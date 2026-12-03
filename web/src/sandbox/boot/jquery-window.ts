@@ -42,6 +42,7 @@ __kdHostDocumentFacade.defaultView=__kdHostWindowFacade;
 __kdHostWindowFacade.document=__kdHostDocumentFacade;
 // 作者脚本也可能直接 window.addEventListener(绕过 ownerDocument 链路):同样补绑宿主。
 // 沙箱自己的 window 收不到宿主事件,补绑不会造成双触发。
+if(window&&typeof window.addEventListener==='function'&&typeof window.removeEventListener==='function'){
 try{
   const __kdWinAdd=window.addEventListener.bind(window);
   const __kdWinRemove=window.removeEventListener.bind(window);
@@ -54,6 +55,7 @@ try{
     return r;
   }});
 }catch(_e){warn('window 事件门面安装失败(窗口级拖拽收尾可能失效): '+(_e&&_e.message?_e.message:_e));}
+}
 let __kdElSeq=0;
 const __kdNativeHooks=typeof WeakMap==='function'?new WeakMap():null;
 const __kdHookOf=function(el){

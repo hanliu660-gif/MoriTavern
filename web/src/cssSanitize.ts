@@ -14,33 +14,52 @@
  * 偏移/pointer-events/cursor/content、vw/vh 视口单位、https 与 data:image 的 url()。
  * 仍禁:behavior/binding(IE 脚本绑定)、expression()、@import、javascript:,
  * 以及非白名单的 url()(http 混合内容、data: 文档、file: 本地读取)。
- * 条件规则(@media/@supports/@container/@layer)与 @font-face 递归/声明级清洗后保留
- * (整页前端卡靠断点做窄栏兜底,丢弃即塌;见下方分支注释)。
  */
+/** F-P0-3:循环剥离 `</style` 闭合序列(杜绝 `</st</styleyle>` 单次替换重构逃逸) */
+export function stripStyleCloseTags(input: string): string {
+  let out = input;
+  while (/<\/\s*style/i.test(out)) {
+    out = out.replace(/<\/\s*style/gi, '');
+  }
+  return out;
+}
+
+/** F-P0-3:解码 CSS 反斜杠/十六进制转义,仅用于安全检测视图(不篡改合法原声明如 content:"\2022") */
+function decodeCssEscapes(input: string): string {
+  if (!input.includes('\\')) return input;
+  return input.replace(/\\([0-9a-fA-F]{1,6})[\t\r\n\f ]?|\\([^\r\n\f])/g, (_m, hex?: string, ch?: string) => {
+    if (hex) {
+      const code = Number.parseInt(hex, 16);
+      if (code === 0 || code > 0x10ffff) return '\uFFFD';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '\uFFFD';
+      }
+    }
+    return ch ?? '';
+  });
+}
+
 export function sanitizeScopedCss(css: string): string {
   const cleanBlocks = (input: string, keyframe = false): string => splitCssBlocks(input)
     .map(({ head, inner, isAt }) => {
       const name = head.trim();
+      const decodedHead = decodeCssEscapes(name);
       if (isAt) {
         if (/^@(?:-webkit-)?keyframes\s+[\w-]+$/i.test(name)) {
-          return `${name}{${cleanBlocks(inner, true)}}`;
+          const body = cleanBlocks(inner, true);
+          return body ? `${name}{${body}}` : '';
         }
-        // 条件/分组规则(@media/@supports/@container/@layer)递归清洗内部规则后保留:
-        // 酒馆前端卡按整页设计,断点是它唯一的响应式兜底(RE 卡 3 个 <style> 共 10 个
-        // @media,max-width:600px 那条负责窄栏布局)。整块丢弃会让卡的宽屏规则在窄气泡
-        // 里照旧生效,把四列/两列压成一字一行;而 scopeCss 本就支持对这些 at-rule 递归
-        // 加前缀(见其注释与单测),丢在更上游这步等于把那份能力变成死代码。
-        if (/^@(?:media|supports|container|layer|scope)\b/i.test(name)) {
-          const sub = cleanBlocks(inner);
-          return sub ? `${name}{${sub}}` : '';
-        }
-        // @font-face 在声明级清洗后保留(卡自带字体);@import/@charset/@page 仍丢弃
-        if (/^@font-face$/i.test(name)) {
-          const body = sanitizeCssDeclarations(inner);
-          return body ? `@font-face { ${body} }` : '';
+        const badAt = /url\s*\(|src\s*\(|expression\s*\(|@import|javascript:|<|<!--|;/i;
+        if (/^@(?:media|supports|container|layer|scope)\b/i.test(name) && !badAt.test(name) && !badAt.test(decodedHead)) {
+          const body = cleanBlocks(inner, false);
+          return body ? `${name} { ${body} }` : '';
         }
         return '';
       }
+      // F-P0-3:普通选择器禁止含 `<`(保留 `>` 子代组合器),防止选择器段提前闭合 `<style>`
+      if (name.includes('<') || decodedHead.includes('<')) return '';
       const body = sanitizeCssDeclarations(inner);
       if (!body) return '';
       if (keyframe && !/^(?:from|to|(?:\d{1,3}(?:\.\d+)?)%)(?:\s*,\s*(?:from|to|(?:\d{1,3}(?:\.\d+)?)%))*$/i.test(name)) return '';
@@ -49,8 +68,8 @@ export function sanitizeScopedCss(css: string): string {
     .filter(Boolean)
     .join('\n');
 
-  // 注释必须先剥:注释内若含 {} 会破坏 splitCssBlocks 的顶层块切分
-  return cleanBlocks(stripCssComments(css).replace(/<\/style/gi, ''));
+  // 注释必须先剥:注释内若含 {} 会破坏 splitCssBlocks 的顶层块切分;返回前再循环兜底清除 </style
+  return stripStyleCloseTags(cleanBlocks(stripCssComments(stripStyleCloseTags(css))));
 }
 
 /**
@@ -94,30 +113,94 @@ export function stripCssComments(css: string): string {
   return out;
 }
 
-/** url() 逐条白名单:仅 https 与 data:image(外链图/内联图);无 url() 直接放行 */
-export function cssUrlsSafe(value: string): boolean {
-  const re = /url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
+/** 读取从 index 起(位于开引号)的转义感知字符串,返回 [内容, 闭引号后索引] 或 null */
+function readCssQuoted(s: string, start: number): [string, number] | null {
+  const quote = s[start];
+  let i = start + 1;
+  let buf = '';
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '\\' && i + 1 < s.length) {
+      buf += s[i + 1];
+      i += 2;
+    } else if (c === quote) {
+      return [buf, i + 1];
+    } else {
+      buf += c;
+      i++;
+    }
+  }
+  return null;
+}
+
+/** 提取声明值中全部 url(...) / src(...) 参数(引号感知 + fail-closed:未闭合引号或闭合后杂项返回 null) */
+function extractCssUrls(value: string): string[] | null {
+  const urls: string[] = [];
+  const re = /(?:^|[\s,:;(])(?:url|src)\s*\(/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(value)) !== null) {
-    if (!cssUrlAllowed(m[2])) return false;
+    let i = m.index + m[0].length;
+    while (i < value.length && /\s/.test(value[i])) i++;
+    if (i >= value.length) return null;
+    const ch = value[i];
+    if (ch === '"' || ch === "'") {
+      const parsed = readCssQuoted(value, i);
+      if (!parsed) return null;
+      let j = parsed[1];
+      while (j < value.length && /\s/.test(value[j])) j++;
+      if (j >= value.length || value[j] !== ')') return null;
+      urls.push(parsed[0]);
+    } else {
+      const end = value.indexOf(')', i);
+      if (end === -1) return null;
+      const raw = value.slice(i, end).trim();
+      if (!raw || /["'\s(]/.test(raw)) return null;
+      urls.push(raw);
+    }
   }
-  // FE-8:image-set()/-webkit-image-set() 的**裸字符串**形态是 URL 的另一条入口
-  // (CSS 允许 `image-set("https://…" 1x)`),不走 url() 正则——同一白名单逐条校验。
-  for (const arg of imageSetArgs(value)) {
-    for (const q of arg.matchAll(/'([^']*)'|"([^"]*)"/g)) {
-      if (!cssUrlAllowed(q[1] ?? q[2])) return false;
+  return urls;
+}
+
+/** 引号+反斜杠转义感知地提取字符串字面量(F-P0-3:未闭合返回 null) */
+function extractQuotedStrings(input: string): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] !== '"' && input[i] !== "'") continue;
+    const parsed = readCssQuoted(input, i);
+    if (!parsed) return null;
+    out.push(parsed[0]);
+    i = parsed[1] - 1;
+  }
+  return out;
+}
+
+/** url()/src()/image-set() 逐条白名单(原文与 CSS 转义解码视图双检):仅 https、data:image 与 #id */
+export function cssUrlsSafe(value: string): boolean {
+  const views = value.includes('\\') ? [value, decodeCssEscapes(value)] : [value];
+  for (const view of views) {
+    const urls = extractCssUrls(view);
+    if (urls === null) return false;
+    for (const u of urls) {
+      if (!cssUrlAllowed(u) || !cssUrlAllowed(decodeCssEscapes(u))) return false;
+    }
+    for (const arg of imageSetArgs(view)) {
+      const quoted = extractQuotedStrings(arg);
+      if (quoted === null) return false;
+      for (const q of quoted) {
+        if (!cssUrlAllowed(q) || !cssUrlAllowed(decodeCssEscapes(q))) return false;
+      }
     }
   }
   return true;
 }
 
-/** 单条 URL 白名单:仅 https 与 data:image。 */
+/** 单条 URL 白名单:仅 https、data:image 与同文档片段 #id(供 filter:url(#...) / clip-path 用)。 */
 function cssUrlAllowed(raw: string): boolean {
   const u = raw.trim();
-  return /^https:\/\//i.test(u) || /^data:image\//i.test(u);
+  return /^https:\/\//i.test(u) || /^data:image\//i.test(u) || /^#[\w-]+$/.test(u);
 }
 
-/** 取所有 `image-set(…)` / `-webkit-image-set(…)` 的括号内文本(引号感知的括号配平)。 */
+/** 取所有 `image-set(…)` / `-webkit-image-set(…)` 的括号内文本(引号+转义感知的括号配平)。 */
 function imageSetArgs(value: string): string[] {
   const args: string[] = [];
   const re = /(?:-webkit-)?image-set\s*\(/gi;
@@ -130,7 +213,8 @@ function imageSetArgs(value: string): string[] {
     for (; i < value.length && depth > 0; i++) {
       const ch = value[i];
       if (quote) {
-        if (ch === quote) quote = null;
+        if (ch === '\\') i++;
+        else if (ch === quote) quote = null;
       } else if (ch === '"' || ch === "'") quote = ch;
       else if (ch === '(') depth++;
       else if (ch === ')') depth--;
@@ -142,21 +226,22 @@ function imageSetArgs(value: string): string[] {
 
 /**
  * CSS 声明清洗(规则体与 style 属性共用):
- * 先剥注释(否则注释会被并入下一条声明的属性名,整条声明被丢弃),
- * 再剥 behavior/binding、expression()/@import/javascript:、非白名单 url();
+ * 先剥注释,再对原文+转义解码视图双检 behavior/binding、expression()/@import/javascript:/</style 与 URL 白名单;
  * 属性名限小写字母/连字符或 -- 自定义属性。
  */
 export function sanitizeCssDeclarations(input: string): string {
   const deniedProperties = new Set(['behavior', 'binding', '-moz-binding']);
-  const unsafeValue = /expression\s*\(|@import|javascript:/i;
+  const unsafeValue = /expression\s*\(|@import|javascript:|<\/\s*style/i;
   return splitCssDeclarations(stripCssComments(input))
     .map((declaration) => {
       const colon = declaration.indexOf(':');
       if (colon <= 0) return '';
-      const property = declaration.slice(0, colon).trim().toLowerCase();
+      const rawProp = declaration.slice(0, colon).trim();
+      const property = rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase();
       const value = declaration.slice(colon + 1).trim();
       if (!/^--[\w-]+$|^[a-z-]+$/.test(property)) return '';
-      if (deniedProperties.has(property) || unsafeValue.test(value) || /<\/style/i.test(value)) return '';
+      const decodedVal = decodeCssEscapes(value);
+      if (deniedProperties.has(property) || unsafeValue.test(value) || unsafeValue.test(decodedVal)) return '';
       if (!cssUrlsSafe(value)) return '';
       return `${property}: ${value}`;
     })
@@ -191,20 +276,13 @@ function splitCssDeclarations(input: string): string[] {
 }
 
 /**
- * 单条选择器作用域化。作者 CSS 按整文档思维常以前导 body/html 为根(如
- * `body.theme-blue .tide-card`,wuwa 状态栏 35 处)——作用域容器就是「文档根」:
- * 前导 body/html 重写为容器自身,紧邻 body 的类/伪类/属性选择器落到容器上
- * (与沙箱 $('body') → 容器的特判对称;$('body').addClass('theme-blue') 因而生效)。
- *
- * `:root` 同属「文档根」:酒馆前端卡把主题令牌全写在 `:root{--paper:…;--ink:…}`。
- * 旧实现只认 body/html,`:root` 落到兜底分支变成 `[attr] :root` —— 容器是 div,
- * 这个选择器永不匹配,卡的全部令牌与 color-scheme 失效,卡会继承宿主的同名令牌
- * (Kedai 自身也用 --sv-* 命名空间)表现为暗底暗字。故三者一并重写到容器本体。
+ * 单条选择器作用域化。作者 CSS 按整文档思维常以前导 :root/html/body 为根(如
+ * `:root { --accent: ... }`、`body.theme-blue .tide-card`,wuwa 状态栏 35 处)——
+ * 作用域容器就是「文档根」:前导 :root/html/body 重写为容器自身,紧邻其后的
+ * 类/伪类/属性选择器落到容器上(与沙箱 $('body') → 容器的特判对称)。
  */
 function scopeSelector(s: string, attr: string): string {
   if (!s || s.startsWith(attr)) return s;
-  // 逐个剥掉前导根标记(:root / html / body),把它们的行内选择器攒到容器上;
-  // `html body .x` 这类多级前导也一并折叠。最多 4 跳,防止死循环。
   const rootAt = /^(?::root(?![\w-])|html(?![\w-])|body(?![\w-]))((?:[.:#][\w-]+(?:\([^)]*\))?|\[[^\]]*\])*)\s*/;
   let rest = s;
   let own = '';
@@ -219,6 +297,32 @@ function scopeSelector(s: string, attr: string): string {
   }
   if (hops > 0) return rest ? `${attr}${own} ${rest}` : `${attr}${own}`;
   return `${attr} ${s}`;
+}
+
+/** 按顶层逗号拆分选择器列表(括号/方括号/引号内的逗号不切分,保真 :is(.a, .b) 等伪类) */
+function splitSelectorList(sel: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let paren = 0;
+  let bracket = 0;
+  let quote: string | null = null;
+  for (let i = 0; i <= sel.length; i++) {
+    const ch = sel[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if ((ch === ',' || i === sel.length) && paren === 0 && bracket === 0) {
+      const part = sel.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  return parts;
 }
 
 /**
@@ -258,12 +362,13 @@ export function scopeCss(css: string, scopeId: string): { css: string; keyframes
         const sub = scopeCss(inner, scopeId);
         sub.keyframes.forEach((v, k) => kfMap.set(k, v));
         out.push(`${name}{${sub.css}}`);
-      } else if (/^@keyframes\b/i.test(name)) {
-        // 重命名 keyframes 名字
-        const orig = name.replace(/^@keyframes\s+/i, '').trim();
+      } else if (/^@(?:-webkit-)?keyframes\b/i.test(name)) {
+        // 重命名 keyframes 名字(兼顾 @-webkit-keyframes)
+        const prefix = /^@-webkit-keyframes\b/i.test(name) ? '@-webkit-keyframes' : '@keyframes';
+        const orig = name.replace(/^@(?:-webkit-)?keyframes\s+/i, '').trim();
         const renamed = `kd-${scopeId}-${orig}`;
         kfMap.set(orig, renamed);
-        out.push(`@keyframes ${renamed}{${inner}}`);
+        out.push(`${prefix} ${renamed}{${inner}}`);
       } else {
         // @font-face / @import / @page / @charset 等原样
         out.push(inner ? `${name}{${inner}}` : name);
@@ -271,10 +376,7 @@ export function scopeCss(css: string, scopeId: string): { css: string; keyframes
     } else {
       const sel = head.trim();
       if (!sel) continue;
-      const scopedSel = sel
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
+      const scopedSel = splitSelectorList(sel)
         .map((s) => scopeSelector(s, attr))
         // FE-7:越界守卫(见 escapesScope)。全被剔除则整条规则丢弃。
         .filter((s) => !escapesScope(s, attr))
@@ -319,12 +421,13 @@ function splitCssBlocks(css: string): Array<{ head: string; inner: string; isAt:
       continue;
     }
     // 收集 head(直到 '{' 或 ';',跳过引号内的分号)
-    let headStart = i;
+    const headStart = i;
     let j = i;
     let headQuote: string | null = null;
     while (j < n) {
       const ch = css[j];
       if (headQuote) {
+        if (ch === '\\') { j += 2; continue; }
         if (ch === headQuote) headQuote = null;
       } else if (ch === '"' || ch === "'") {
         headQuote = ch;
@@ -340,13 +443,14 @@ function splitCssBlocks(css: string): Array<{ head: string; inner: string; isAt:
       i = j + 1;
       continue;
     }
-    // 有 '{':扫描匹配的 '}'(注意字符串)
+    // 有 '{':扫描匹配的 '}'(注意字符串与反斜杠转义)
     let depth = 1;
     let k = j + 1;
     let quote: string | null = null;
     while (k < n && depth > 0) {
       const ch = css[k];
       if (quote) {
+        if (ch === '\\') { k += 2; continue; }
         if (ch === quote) quote = null;
       } else if (ch === '"' || ch === "'") {
         quote = ch;

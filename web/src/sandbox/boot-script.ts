@@ -1,5 +1,6 @@
 // boot-script.ts — 沙箱 boot 文档字符串生成(sandboxScript:变量快照/兼容 API/jQuery 子集/事件总线等沙箱内代码的代码生成)
 import type { MvuVariables } from '../mvu/variables';
+import { stripEsmSyntax } from '../utils/htmlCompat';
 import { CHANNEL, cloneData, type ContainerGeo, type ScriptSegment } from './protocol';
 import { MESSAGE_BUS_SCRIPT } from './boot/message-bus';
 import { getRuntimeCompatScript } from './boot/runtime-compat';
@@ -39,7 +40,8 @@ export function sandboxScript(
   controls: Array<Record<string, unknown>> = [],
 ): string {
   const segments = typeof code === 'string' ? null : code;
-  const escapedCode = segments === null ? (code as string).replace(/<\/script/gi, '<\\/script') : '';
+  const escapedCode =
+    segments === null ? stripEsmSyntax(code as string).replace(/<\/script/gi, '<\\/script') : '';
   const initialData = JSON.stringify(cloneData(variables)).replace(/</g, '\\u003c');
   const initialGlobals = JSON.stringify(cloneData(globals)).replace(/</g, '\\u003c');
   const initialStorage = JSON.stringify(cloneData(storage)).replace(/</g, '\\u003c');
@@ -51,7 +53,7 @@ export function sandboxScript(
   const initialShared = JSON.stringify(cloneData(sharedGlobals)).replace(/</g, '\\u003c');
   // 多段正文经 JSON 内联(< → < 转义双保险;段文本最终以 textContent 注入,不经 HTML 解析)
   const segmentsJson = JSON.stringify(
-    (segments ?? []).map((s) => ({ name: String(s?.name ?? ''), code: String(s?.code ?? '') })),
+    (segments ?? []).map((s) => ({ name: String(s?.name ?? ''), code: stripEsmSyntax(String(s?.code ?? '')) })),
   ).replace(/</g, '\\u003c');
   const runUserCode = segments === null
     // 单段(消息级):现行为不变,仅在 done 前挂共享桥首次 diff。

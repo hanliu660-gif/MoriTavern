@@ -10,22 +10,6 @@ import { parseUpdateVariable } from './mvu/parser';
 const STATUS_VAR_RE = /<\/?\s*status_current_variable\s*>/gi;
 
 /**
- * 酒馆正文包装标签(`<maintext>…</maintext>`)剥离:内容保留,只去掉标签本身。
- * 起因:B1 批实测的卡片把正文整段包在 `<maintext>` 里交给 SillyTavern 排版,
- * ST 不认识这个标签会当文本渲染。Kedai 的 HTML 白名单本就不含它,
- * 于是它以字面 `</maintext>` 出现在气泡顶部(魔法少女的星庇岛卡实测)。
- */
-const MAIN_TEXT_RE = /<\/?\s*maintext\s*>/gi;
-
-/**
- * 酒馆「前端渲染」卡的**整条消息包装标签**:`<secask>…</secask>` 一类的容器由作者在
- * 正则脚本里消费(把里面的 `<live_streaming>`/`<action_options_*>` 换成界面),容器标签本身
- * 没有任何脚本去动它,于是一字面形式露在气泡顶部(露出日记-0615 实测:`<secask>` 顶在界面上方)。
- * 与 `<maintext>` 同样处理:只去标签、内容保留(内容若已被正则换成界面,这里就是白的)。
- */
-const CARD_ENVELOPE_RE = /<\/?\s*(?:secask|sec_ask|maintext|options_block)\s*>/gi;
-
-/**
  * 剥离 HTML 注释(含**未闭合的尾部注释**)。酒馆式 HTML 渲染路径在 markdown 化之前调用。
  * 未闭合注释按「至文本结尾」剥除:流式输出下注释常跨帧未闭合,若把 `<!--` 后的半截
  * 文本当正文渲染,注释闭合的下一帧会出现「多一行再消失」的闪字面跳变;
@@ -35,20 +19,12 @@ export function stripHtmlComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
 }
 
-/** 剥离协议块/段标签:UpdateVariable 块 + status_current_variable 标签 + maintext 包装标签 */
+/** 剥离协议块/段标签:UpdateVariable 块 + status_current_variable 标签 */
 export function stripProtocolBlocks(text: string): string {
   let t = parseUpdateVariable(text).cleaned;
   if (STATUS_VAR_RE.test(t)) {
     STATUS_VAR_RE.lastIndex = 0;
     t = t.replace(STATUS_VAR_RE, '');
-  }
-  if (MAIN_TEXT_RE.test(t)) {
-    MAIN_TEXT_RE.lastIndex = 0;
-    t = t.replace(MAIN_TEXT_RE, '');
-  }
-  if (CARD_ENVELOPE_RE.test(t)) {
-    CARD_ENVELOPE_RE.lastIndex = 0;
-    t = t.replace(CARD_ENVELOPE_RE, '');
   }
   return t;
 }
@@ -144,6 +120,48 @@ export function renderMarkdownWithHtml(text: string): string {
 /** 仅剥离协议块/段标签(供纯文本场景复用) */
 export function stripMvuBlocks(text: string): string {
   return stripProtocolBlocks(text);
+}
+
+/**
+ * 用户消息 markdown 实例(2026-10-31 UIVIS-2/UI-A3)。
+ *
+ * 与助手路径的差异只有两条:**关闭 linkify**(用户粘贴的 URL 不该被自动改写成可点链接——
+ * 用户输入是「我打的字」,自动加链接会改掉原文语义)、**不剥协议块**(mvu 变量块是助手输出
+ * 的约定,用户正文里出现同名字样应当原样显示)。html 仍是 false(与助手同一安全基线),
+ * 原始标签一律转义。
+ */
+let mdUser: MarkdownItInstance | null = null;
+
+function buildMdUser(): MarkdownItInstance {
+  const instance = new MarkdownIt({
+    html: false,
+    linkify: false,
+    breaks: true,
+    typographer: false,
+  });
+  const defaultLink = instance.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+  instance.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    tokens[idx].attrSet('target', '_blank');
+    tokens[idx].attrSet('rel', 'noopener noreferrer');
+    return defaultLink(tokens, idx, options, env, self);
+  };
+  for (const ext of mdExtensions) ext(instance);
+  return instance;
+}
+
+/**
+ * 渲染用户消息 markdown(UI-A3)。
+ *
+ * 背景:用户气泡此前走纯文本插值,同一会话里用户写 `- 第一条` 是字面文本、助手写同样的
+ * 是 `<ul><li>`——两种排版并存会被读成「回复坏了」。改为与助手同走 markdown,但按
+ * 用户输入的语义差异关掉自动链接(见上)。md 语法之外的内容(lone 空行、缩进代码块)
+ * 由 markdown-it 的 breaks/缩进规则处理,与助手侧观感一致。
+ */
+export function renderUserMarkdown(text: string): string {
+  if (!text) return '';
+  if (!text.trim()) return '';
+  if (!mdUser) mdUser = buildMdUser();
+  return mdUser.render(text);
 }
 
 /** 导出 md 实例(供测试/高级插件) */

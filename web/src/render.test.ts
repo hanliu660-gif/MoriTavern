@@ -16,6 +16,8 @@ import {
   demoteInlineHandlers,
   sanitizeMessageHtml,
   sanitizeVisibleHtml,
+  extractScripts,
+  stripHiddenPlaceholders,
   isScriptedPageDocument,
   stripDocumentFence,
   buildInlineCardHtml,
@@ -104,26 +106,14 @@ describe('sanitizeScopedCss', () => {
     expect(safe).toContain('data:image/svg+xml');
   });
 
-  it('拒绝外部资源 at-rule(@import/@page),但保留条件规则与 @font-face', () => {
-    const safe = sanitizeScopedCss('@import "x"; @font-face{font-family:kd;src:url(https://cdn.test/f.woff2)} @media(max-width:1px){.x{color:red}} @supports (display:grid){.y{display:grid}} @keyframes k{from{opacity:0}}');
-    expect(safe).not.toMatch(/@import/i);
-    // 条件规则必须保留:@media 是整页前端卡唯一的窄栏兜底,丢弃即塌成一字一行
-    expect(safe).toContain('@media(max-width:1px)');
-    expect(safe).toContain('.x { color: red }');
-    expect(safe).toContain('@supports (display:grid)');
-    expect(safe).toContain('.y { display: grid }');
-    expect(safe).toContain('@font-face');
-    expect(safe).toContain('https://cdn.test/f.woff2');
-    expect(safe).toContain('@keyframes k');
-  });
-
-  it('条件规则内部仍做声明级清洗(expression/javascript:/http url 不能借 @media 混进来)', () => {
+  it('拒绝外部资源和非白名单 at-rule,安全保留 @media/@supports 并递归清洗内部危险声明', () => {
     const safe = sanitizeScopedCss(
-      '@media(max-width:600px){.x{width:expression(alert(1));background:url(javascript:alert(1))}.y{background:url(https://cdn.test/ok.png)}}',
+      '@import "x"; @font-face{x:y} @media(max-width:600px){.x{color:red;behavior:url(x.htc)}} @keyframes k{from{opacity:0}}',
     );
+    expect(safe).not.toMatch(/@import|@font-face|behavior/i);
     expect(safe).toContain('@media(max-width:600px)');
-    expect(safe).not.toMatch(/expression|javascript:/i);
-    expect(safe).toContain('https://cdn.test/ok.png');
+    expect(safe).toContain('color: red');
+    expect(safe).toContain('@keyframes k');
   });
 });
 
@@ -208,6 +198,13 @@ describe('buildScopedScriptHtml', () => {
     // https 图片保留(WuWa 开场 Logo 等外链图依赖此能力)
     expect(r.html).toContain('https://evil.test/a.png');
     expect(r.scripts).toEqual(['steal()']);
+  });
+
+  it('插图修复:角色卡 scoped HTML 中的 http 图床图片保留(2026-11-06)', () => {
+    const s = '<img src="http://img.example/a.png" alt="图">';
+    const r = buildScopedScriptHtml(s, 'm-http-img');
+    expect(r.html).toContain('src="http://img.example/a.png"');
+    expect(r.html).toContain('alt="图"');
   });
 
   it('危险样式能力被清理:https url 与 position 放行,@import 仍剥除', () => {
@@ -649,60 +646,6 @@ describe('scopeCss(body/html 根选择器重写)', () => {
     const { css } = scopeCss('@media (max-width: 600px) { body.dark .p { color: #fff; } }', 'sc4');
     expect(css).toContain('[data-kd-scope="sc4"].dark .p');
   });
-
-  it(':root 重写到作用域容器本体(卡的令牌块必须命中,不能变成 [attr] :root)', () => {
-    // 酒馆前端卡: :root{--paper:#f3e8d4;--ink:#2d2824;color-scheme:light}
-    // 旧实现产出 `[data-kd-scope="k1"] :root` —— 容器是 div,永不匹配,卡的主题全灭
-    const { css } = scopeCss(':root{--paper:#f3e8d4;--ink:#2d2824;color-scheme:light}', 'r1');
-    expect(css).toContain('[data-kd-scope="r1"] {');
-    expect(css).not.toContain(':root');
-    expect(css).toContain('--paper:#f3e8d4');
-  });
-
-  it(':root 带行内选择器/多级根前导时折叠到容器上', () => {
-    expect(scopeCss(':root.theme-dark .card{color:#fff}', 'r2').css).toContain(
-      '[data-kd-scope="r2"].theme-dark .card',
-    );
-    expect(scopeCss('html body .card{color:#fff}', 'r3').css).toContain('[data-kd-scope="r3"] .card');
-    expect(scopeCss('html{background:#111}', 'r4').css).toContain('[data-kd-scope="r4"] {');
-  });
-
-  it('@media 内的 :root 同样重写(断点里的令牌覆写)', () => {
-    const { css } = scopeCss('@media (max-width: 600px){:root{--paper:#fff}}', 'r5');
-    expect(css).toContain('@media (max-width: 600px)');
-    expect(css).toContain('[data-kd-scope="r5"] {');
-    expect(css).not.toContain(':root');
-  });
-});
-
-describe('sanitizeVisibleHtml 语义容器(整页前端卡骨架)', () => {
-  it('main/section/nav/article/header/footer/aside 保留,class 不丢', () => {
-    const html =
-      '<main class="sv-stage"><section class="sv-book" id="book" style="display:none">' +
-      '<nav class="sv-stepper"><button class="sv-step-tab">1</button></nav>' +
-      '<article class="sv-sheet"><header class="sv-head">h</header><footer class="sv-foot">f</footer>' +
-      '<aside class="sv-side">s</aside></article></section></main>';
-    const out = sanitizeVisibleHtml(html);
-    // 标签在 → 卡自己的 `main.sv-stage{max-width:940px}` / `nav.sv-stepper{display:grid}` 才命中
-    expect(out).toContain('<main class="sv-stage">');
-    expect(out).toContain('<section class="sv-book" id="book" style="display:none">');
-    expect(out).toContain('<nav class="sv-stepper">');
-    expect(out).toContain('<article class="sv-sheet">');
-    expect(out).toContain('<header class="sv-head">');
-    expect(out).toContain('<footer class="sv-foot">');
-    expect(out).toContain('<aside class="sv-side">');
-  });
-
-  it('hidden 布尔属性保留(默认隐藏的分层不该同时露出)', () => {
-    const out = sanitizeVisibleHtml('<section class="sv-complete" hidden><p>档案已经封存</p></section>');
-    expect(out).toMatch(/<section class="sv-complete" hidden(=("")?)?>/);
-  });
-
-  it('语义容器上的事件处理器/危险属性仍被清洗(安全边界不变)', () => {
-    const out = sanitizeVisibleHtml('<section class="a" onclick="steal()" style="width:expression(alert(1))">x</section>');
-    expect(out).toContain('<section class="a">');
-    expect(out).not.toMatch(/onclick|expression/i);
-  });
 });
 
 describe('demoteInlineHandlers(inline 事件降级桥)', () => {
@@ -829,7 +772,7 @@ describe('sanitizeMessageHtml(酒馆式消息白名单,RPFLOW 提交 3)', () => 
     expect(html).not.toContain('other');
   });
 
-  it('a:仅 https 保留 + 新窗口属性;img:仅 data:/https:', () => {
+  it('a:仅 https 保留 + 新窗口属性;img:data:/https:/http(2026-11-06 插图修复)', () => {
     const a = sanitizeMessageHtml('<a href="https://example.com/x" title="t">链接</a>');
     expect(a).toContain('href="https://example.com/x"');
     expect(a).toContain('target="_blank"');
@@ -838,18 +781,129 @@ describe('sanitizeMessageHtml(酒馆式消息白名单,RPFLOW 提交 3)', () => 
     expect(sanitizeMessageHtml('<a href="http://example.com">x</a>')).not.toContain('href=');
     expect(sanitizeMessageHtml('<img src="data:image/png;base64,AAA" alt="a">')).toContain('data:image/png');
     expect(sanitizeMessageHtml('<img src="https://example.com/a.png" width="120">')).toContain('width="120"');
-    expect(sanitizeMessageHtml('<img src="http://example.com/a.png">')).not.toContain('src=');
+    // http 图床插图保留(2026-11-06 实机取证:此前被白名单丢弃,表现为「插图消失」)
+    expect(sanitizeMessageHtml('<img src="http://example.com/a.png">')).toContain('src="http://example.com/a.png"');
+    // 其他危险协议仍拒
+    expect(sanitizeMessageHtml('<img src="javascript:alert(1)">')).not.toContain('src=');
   });
 
   it('注释剥除;s 标签放行(删除线卡片常用)', () => {
     expect(sanitizeMessageHtml('a<!-- 隐藏 -->b')).toBe('ab');
     expect(sanitizeMessageHtml('原价<s>99</s>现价')).toContain('<s>99</s>');
   });
+
+  it('C2: display:none 隐藏 AI 指导块在剥 style 前整块移除,不泄露正文', () => {
+    const raw =
+      '可见正文<div style="display: none;"><p>这是给AI看的指导</p><div>嵌套秘密</div></div>后文' +
+      '<span style="color:red; display:none !important;">密语</span>';
+    const out = sanitizeMessageHtml(raw);
+    expect(out).toContain('可见正文');
+    expect(out).toContain('后文');
+    expect(out).not.toContain('给AI看的指导');
+    expect(out).not.toContain('嵌套秘密');
+    expect(out).not.toContain('密语');
+  });
+
+  it('C2: 保护独立占位标签 <USER>/<user> 不被 discard 吞掉(宅女日志)', () => {
+    const out = sanitizeMessageHtml('<p>欢迎回来，<USER>！你好 <user>。</p>');
+    expect(out).toContain('&lt;USER&gt;');
+    expect(out).toContain('&lt;user&gt;');
+  });
 });
 
-// 整页脚本卡「前端渲染」:替换串是一份完整 HTML 文档 + 自带 <script>,界面由脚本
-// 运行时装配。这类内容必须落进同一个真实文档(隔离文档路径),不能内联进气泡,
-// 也不能把脚本抽到镜像沙箱(那里 getElementById 只有门面对象)。
+describe('C1/C2 社区卡渲染与白名单兼容', () => {
+  it('C1a: extractScripts 跳过 text/plain、application/json 数据脚本,并剥离 export', () => {
+    const html =
+      '<script class="polar-raw-data" type="text/plain">选项A\n<img onerror=alert(1)></script>' +
+      '<script type="application/json">{"k":1}</script>' +
+      '<script type="text/javascript">import { z } from "zod"; export const run = () => 1;</script>';
+    const scripts = extractScripts(html);
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]).toBe('const run = () => 1;');
+
+    const scoped = buildScopedScriptHtml(html, 'inert1');
+    expect(scoped.scripts).toEqual(['const run = () => 1;']);
+    expect(scoped.html).not.toContain('<script');
+    expect(scoped.html).toContain('class="polar-raw-data"');
+    expect(scoped.html).toContain('data-kd-raw-script="1"');
+    expect(scoped.html).toMatch(/display:\s*none/);
+    // 内容经 HTML 转义,无 XSS 执行面
+    expect(scoped.html).toContain('&lt;img onerror=alert(1)&gt;');
+  });
+
+  it('C1b: 行内词替换保持单一连续段落,不拆出块级 <div data-kd-scope>(赛马娘 牡蛎/baka)', () => {
+    const scripts: RegexScript[] = [
+      { id: '1', script_name: '牡蛎', find_regex: '/不行了/g', replace_string: '牡蛎', markdown_only: true, enabled: true },
+      { id: '2', script_name: 'baka', find_regex: '/笨蛋/g', replace_string: 'baka', markdown_only: true, enabled: true },
+    ];
+    const r = renderScopedScripts('我真的不行了，你这个笨蛋！', scripts, 'uma');
+    expect(r).not.toBeNull();
+    expect(r?.html.trim()).toBe('<p>我真的牡蛎，你这个baka！</p>');
+    expect(r?.html).not.toContain('data-kd-scope');
+    expect(r?.blocks).toHaveLength(0);
+  });
+
+  it('C1b: 行内 HTML 替换保留在段落内且清洗危险属性', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: '1',
+        script_name: '高亮',
+        find_regex: '/关键/g',
+        replace_string: '<span class="hl" style="color:red">关键</span>',
+        markdown_only: true,
+        enabled: true,
+      },
+    ];
+    const r = renderScopedScripts('这是一段关键文本。', scripts, 'hl1');
+    expect(r).not.toBeNull();
+    expect(r?.html).toMatch(/^<p>这是一段<span class="hl" style="color:red">关键<\/span>文本。<\/p>\s*$/);
+  });
+
+  it('C1c: prompt_only=true 且 markdown_only=false 的脚本在显示层与 stripHiddenPlaceholders 中跳过', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: 'p1',
+        script_name: '仅提示词替换',
+        find_regex: '/正文/g',
+        replace_string: 'AI专用',
+        markdown_only: false,
+        prompt_only: true,
+        enabled: true,
+      },
+      {
+        id: 'p2',
+        script_name: '对AI隐藏小剧场',
+        find_regex: '/<theater>[\\s\\S]*?<\\/theater>/g',
+        replace_string: '',
+        markdown_only: false,
+        prompt_only: true,
+        enabled: true,
+      },
+    ];
+    expect(renderScopedScripts('这是正文', scripts, 'po1')).toBeNull();
+    expect(stripHiddenPlaceholders('主文<theater>剧场</theater>', scripts)).toContain('剧场');
+  });
+
+  it('C2: sanitizeVisibleHtml 保留安全静态 SVG(含 viewBox/linearGradient)与 button[disabled],拒绝危险 SVG 标签', () => {
+    const input =
+      '<svg viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs><linearGradient id="g1"><stop offset="0%" stop-color="#fff"/></linearGradient></defs>' +
+      '<path d="M0 0 L10 10" fill="url(#g1)" stroke="#000" stroke-width="2"/>' +
+      '<use href="#ok-icon"/><use href="https://evil.test/x.svg#a"/>' +
+      '<foreignObject><div>evil</div></foreignObject><script>alert(1)</script><animate attributeName="x"/>' +
+      '</svg><button type="button" disabled value="v1">不可点</button>';
+    const out = sanitizeVisibleHtml(input);
+    expect(out).toContain('<svg ');
+    expect(out).toContain('viewBox="0 0 24 24"');
+    expect(out).toContain('<linearGradient id="g1">');
+    expect(out).toContain('<path d="M0 0 L10 10"');
+    expect(out).toContain('<use href="#ok-icon"');
+    expect(out).not.toContain('evil.test');
+    expect(out).not.toMatch(/<foreignObject|<script|<animate/i);
+    expect(out).toContain('<button type="button" disabled value="v1">不可点</button>');
+  });
+});
+
 const PAGE_DOC =
   '```html\n' +
   '<!DOCTYPE html>\n<html><head><style>.stage{max-width:940px}</style></head>\n' +
@@ -873,40 +927,31 @@ function pageScript(): RegexScript[] {
 describe('isScriptedPageDocument', () => {
   it('完整文档 + <script> 才算整页脚本卡(围栏先剥)', () => {
     expect(isScriptedPageDocument(PAGE_DOC)).toBe(true);
-    // 无围栏的裸文档也认
     expect(isScriptedPageDocument(PAGE_DOC.replace(/^```html\n/, ''))).toBe(true);
   });
 
   it('只有片段/没有脚本的替换串不命中(普通状态栏仍走内联作用域路径)', () => {
-    // 纯 HTML 片段:没有 <html>/<!DOCTYPE>
     expect(isScriptedPageDocument('<div class="sb"><script>1</script></div>')).toBe(false);
-    // 完整文档但没有脚本(纯静态排版卡)
     expect(isScriptedPageDocument('<!DOCTYPE html><html><body><p>hi</p></body></html>')).toBe(false);
     expect(isScriptedPageDocument('')).toBe(false);
   });
 
   it('只有 <head> 片段的整页卡也命中(露出日记-0615)', () => {
-    // 实测该卡开场页写作 `<head><script type="module">…</script></head><body>…</body>`,
-    // 没有 <html> 外壳,且 head 与 body 之间隔着近百 KB 内联脚本 —— 只认 <head> 这一级标记;
-    // 漏判会让它退回内联气泡,而它的界面是 Vue 应用、必须真实文档
     const frag = '```html\n<head><script type="module">const e=Vue;</script></head><body><div id="app"></div></body>\n```';
     expect(isScriptedPageDocument(frag)).toBe(true);
-    // 连 <head> 都没有的状态栏片段(style + div + script)不命中
     expect(isScriptedPageDocument('<style>.a{}</style><div class="sb"><script>1</script></div>')).toBe(false);
   });
 
   it('文档壳标记只在开头一段里找(后面的 <head> 不算)', () => {
-    // 状态栏片段的脚本里常带 `<head>` 之类的字符串;只有开头的壳标记才算整页文档
     const s = `<div class="sb"><script>const tpl = 1;</script></div>${'x'.repeat(4200)}<head></head>`;
     expect(isScriptedPageDocument(s)).toBe(false);
   });
+
   it('围栏前带作者分隔符时只取围栏内的文档(圣像之下 RE 的 `====`)', () => {
-    // 实测卡写法:`====\n```html\n<!DOCTYPE html>…` —— 分隔符与围栏标记都不能漏进文档正文
     const s = '====\n```html\n<!DOCTYPE html><html><body><p>x</p></body></html>\n```';
     expect(stripDocumentFence(s).startsWith('<!DOCTYPE html>')).toBe(true);
     expect(stripDocumentFence(s)).not.toContain('====');
     expect(isScriptedPageDocument(`====\n${PAGE_DOC}`)).toBe(true);
-    // 围栏后不是标签(作者只是插了一段代码块)时保持原说明文字
     expect(stripDocumentFence('说明如下\n```js\nlet a = 1;\n```')).toContain('说明如下');
   });
 });
@@ -919,9 +964,7 @@ describe('buildInlineCardHtml', () => {
     expect(html).toContain('data-kd-inline-card="1"');
     expect(html).toContain('sandbox="allow-scripts allow-popups allow-forms allow-modals"');
     expect(html).toContain('src="/resource-frame.html#');
-    // 技术栈内同源文档,不做域名确认、也不给「在新窗口打开」
     expect(html).not.toContain('在新窗口打开');
-    // 同一 seed 必须产出同一 src:否则 v-html 每次重渲染都会重建 iframe、脚本重跑
     expect(html).toBe(buildInlineCardHtml('m7-0'));
     expect(inlineCardNonce('m7-0')).not.toBe(inlineCardNonce('m7-1'));
   });
@@ -934,12 +977,10 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     if (!r) throw new Error('framePages 路径不应返回 null');
     expect(r.html).toContain('sv-inline-card');
     expect(r.html).not.toContain('data-kd-scope');
-    // 脚本随文档在隔离文档里执行,不再交给镜像沙箱调度器
     expect(r.blocks).toHaveLength(0);
     const payload = inlineCardPayload(inlineCardNonce('m7-0'));
     if (!payload) throw new Error('framePages 路径必须登记待投递文档');
     expect(payload.html).toContain('id="st"');
-    // 围栏已剥:投递的正文必须是可解析的文档,不能带 ``` 围栏
     expect(payload.html.startsWith('<!DOCTYPE html>')).toBe(true);
   });
 

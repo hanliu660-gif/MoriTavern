@@ -1,47 +1,14 @@
-// runtime-compat.ts — 变量路径工具、lodash 子集、宿主几何与存储兼容 API（从 boot-script.ts 拆出）
+// runtime-compat.ts — 变量路径工具、lodash/zod 兼容层、宿主几何与存储兼容 API（从 boot-script.ts 拆出）
+import { LODASH_ZOD_SHIM_JS } from '../lodash-zod-shim';
 
 export function getRuntimeCompatScript(initialGeo: string): string {
   return `// ---- 变量路径工具(防原型污染,与宿主 mvu/variables 一致) ----
 const FORBIDDEN=new Set(['__proto__','constructor','prototype']);
 const pathGet=(obj,path)=>{if(path==='')return obj;const segs=path.split('.');if(segs.some(s=>FORBIDDEN.has(s)))return undefined;let cur=obj;for(const seg of segs){if(cur===null||cur===undefined)return undefined;if(typeof cur!=='object')return undefined;cur=cur[seg];}return cur;};
 const pathSet=(obj,path,value)=>{if(path===''){if(typeof value==='object'&&value!==null)Object.assign(obj,value);return;}const segs=path.split('.');if(segs.some(s=>FORBIDDEN.has(s)))return;let cur=obj;for(let i=0;i<segs.length-1;i++){const seg=segs[i];const next=cur[seg];const isIndex=/^\\d+$/.test(segs[i+1]);if(typeof next!=='object'||next===null){const created=isIndex?[]:{};cur[seg]=created;cur=created;}else{cur=next;}}cur[segs[segs.length-1]]=value;};
-// ---- lodash 子集(stat_data 叶子为 [新值,原因],_.get 自动取 [0]) ----
-// 镜像:此处 _.get 的解包段(Array.isArray(v)&&v.length>=1 → v[0])与
+// 镜像:_.get 的解包段(Array.isArray(v)&&v.length>=1 → v[0])与
 // mvu/unwrap.ts 的 unwrapStatLeaf 语义同步,改动必须双侧同改。
-const _=Object.freeze({
-  get:(obj,path,def)=>{let v=pathGet(obj,path);if(Array.isArray(v)&&v.length>=1)v=v[0];return v===undefined||v===null?def:v;},
-  set:(obj,path,value)=>{pathSet(obj,path,value);return obj;},
-  has:(obj,path)=>{const v=pathGet(obj,path);return v!==undefined;},
-  unset:(obj,path)=>{const keys=Array.isArray(path)?path.map(String):String(path).split('.');if(!keys.length)return true;let o=obj;for(let i=0;i<keys.length-1;i++){if(!o||typeof o!=='object')return true;o=o[keys[i]];}if(o&&typeof o==='object')delete o[keys[keys.length-1]];return true;},
-  // 类型判断(卡脚本最常用的 11 个):露出日记-0615 的 LLM 模块与状态栏全靠它们分支
-  isArray:(v)=>Array.isArray(v),
-  isPlainObject:(v)=>{if(!v||typeof v!=='object'||Array.isArray(v))return false;const p=Object.getPrototypeOf(v);return p===Object.prototype||p===null;},
-  isObject:(v)=>v!==null&&typeof v==='object',
-  isString:(v)=>typeof v==='string',
-  isNumber:(v)=>typeof v==='number'&&Number.isFinite(v),
-  isBoolean:(v)=>typeof v==='boolean',
-  isFunction:(v)=>typeof v==='function',
-  isNil:(v)=>v===null||v===undefined,
-  isNull:(v)=>v===null,
-  isUndefined:(v)=>v===undefined,
-  isEmpty:(v)=>{
-    if(v===null||v===undefined)return true;
-    if(typeof v==='string'||Array.isArray(v))return v.length===0;
-    if(v instanceof Map||v instanceof Set)return v.size===0;
-    if(typeof v==='object')return Object.keys(v).length===0;
-    return true;
-  },
-  isEqual:(a,b)=>{try{return JSON.stringify(a)===JSON.stringify(b);}catch(_e){return a===b;}},
-  clamp:(n,lo,hi)=>Math.min(Math.max(n,lo),hi),
-  uniq:(arr)=>Array.isArray(arr)?Array.from(new Set(arr)):[],
-  keys:(o)=>(o&&typeof o==='object'?Object.keys(o):[]),
-  values:(o)=>(o&&typeof o==='object'?Object.values(o):[]),
-  assign:(t,...srcs)=>{const out=t&&typeof t==='object'?t:{};for(const s of srcs)if(s&&typeof s==='object')for(const k in s)out[k]=s[k];return out;},
-  cloneDeep:(v)=>{try{return v===undefined?undefined:JSON.parse(JSON.stringify(v));}catch(_e){return v;}},
-  sum:(arr)=>Array.isArray(arr)?arr.reduce((a,b)=>a+(Number(b)||0),0):0,
-  max:(arr)=>Array.isArray(arr)&&arr.length?Math.max(...arr.map(Number)):undefined,
-  min:(arr)=>Array.isArray(arr)&&arr.length?Math.min(...arr.map(Number)):undefined,
-});
+${LODASH_ZOD_SHIM_JS}
 
 // ---- 兼容 API ----
 const waitGlobalInitialized=()=>Promise.resolve();
@@ -89,5 +56,6 @@ const __kdMakeStorage=function(saved,persist){
 const __kdMemoryStorage=__kdMakeStorage(__kdSavedLocal,true);
 const __kdSessionStorage=__kdMakeStorage(null,false);
 // ---- toastr stub:作者脚本经 window.parent.toastr 桥接失败(宿主无 toastr)时仍可调用 ----
-const toastr=Object.freeze({info:function(m){console.info('[kedai-toastr]',m);},success:function(m){console.info('[kedai-toastr]',m);},warning:function(m){console.warn('[kedai-toastr]',m);},error:function(m){console.warn('[kedai-toastr]',m);},remove:function(){},clear:function(){},options:{}});`;
+const toastr=Object.freeze({info:function(m){console.info('[kedai-toastr]',m);},success:function(m){console.info('[kedai-toastr]',m);},warning:function(m){console.warn('[kedai-toastr]',m);},error:function(m){console.warn('[kedai-toastr]',m);},remove:function(){},clear:function(){},options:{}});
+`;
 }

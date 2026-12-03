@@ -17,6 +17,10 @@ export interface DomEventContext {
   targetWindow: Window | null;
   nonce: string;
   container: HTMLElement;
+  /** 沙箱实例级元素句柄表(委托事件命中元素复用同一受控表,随 cleanup.clear 统一释放) */
+  targets?: Map<number, HTMLElement>;
+  /** 分配下一个实例级元素句柄 ID */
+  nextTargetId?: () => number;
   /** 事件回包附带的全量表单控件镜像(沙箱回调里读其它控件) */
   controlsProvider: () => Array<Record<string, unknown>>;
   /** 登记监听器供沙箱 cleanup 统一摘除;capture 需与注册时一致,否则摘不掉 */
@@ -65,9 +69,14 @@ function postEvent(
   ui?: { position: { left: number; top: number } },
   delegateTargetId = 0,
   payload: Record<string, unknown> = {},
+  delegateEl?: HTMLElement,
 ): void {
   if (!ctx.targetWindow || !Number.isFinite(jqId) || jqId <= 0) return;
-  const delegate = delegateTargetId > 0 ? globalDelegateTargets.get(delegateTargetId) : undefined;
+  const delegate =
+    delegateEl ??
+    (delegateTargetId > 0
+      ? (ctx.targets?.get(delegateTargetId) ?? globalDelegateTargets.get(delegateTargetId))
+      : undefined);
   const target = delegate
     ? {
         kind: 'target',
@@ -234,17 +243,35 @@ export function bindGlobalEvents(
 ): void {
   if (!ctx.targetWindow || eventNames.length === 0 || !Number.isFinite(jqId)) return;
   const target: EventTarget = ref.kind === 'window' ? ctx.hostWindow : ctx.hostDocument;
+  let localSeq = 0;
+  const localTargets = ctx.targets ? null : new Map<number, HTMLElement>();
+  const allocTarget = (el: HTMLElement): number => {
+    if (ctx.targets && ctx.nextTargetId) {
+      const id = ctx.nextTargetId();
+      ctx.targets.set(id, el);
+      return id;
+    }
+    if (localTargets) {
+      const id = ++localSeq;
+      localTargets.set(id, el);
+      return id;
+    }
+    return bindDelegateTarget(el);
+  };
   for (const eventName of eventNames) {
     const listener = (event: Event): void => {
       // 委托写法 $(document).on('click', '.btn', fn):以 closest 命中的目标回发,
-      // 未被委托选择器命中则忽略(实跑问题 7 R3)
-      let hitId = 0;
+      // F-P0-2 强校验目标必须落在 ctx.container 子树内,严禁跨容器窃听宿主
       if (selector) {
         const raw = event.target as Element | null;
         const found = raw && typeof raw.closest === 'function' ? raw.closest(selector) : null;
         if (!found || !(found instanceof HTMLElement)) return;
-        hitId = bindDelegateTarget(found);
-        postEvent(ctx, jqId, eventName, undefined, hitId, eventPayload(event, eventName));
+        const inContainer =
+          found === ctx.container ||
+          (typeof ctx.container.contains === 'function' && ctx.container.contains(found));
+        if (!inContainer) return;
+        const hitId = allocTarget(found);
+        postEvent(ctx, jqId, eventName, undefined, hitId, eventPayload(event, eventName), found);
         return;
       }
       postEvent(ctx, jqId, eventName, undefined, 0, eventPayload(event, eventName));

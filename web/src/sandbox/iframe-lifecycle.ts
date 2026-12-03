@@ -19,6 +19,10 @@ import {
 // 存活沙箱广播已下沉 L1（C-2F-3）：stores 不再反向依赖本 L3 门面。
 // 此处保留再导出，既有 `characterScriptSandbox` 导入面不变。
 import { registerSandboxSink, unregisterSandboxSink } from '../utils/sandboxBroadcast';
+import {
+  appendDynamicCardScriptButtons,
+  replaceDynamicCardScriptButtons,
+} from '../utils/cardScriptButtons';
 export { broadcastCardEvent, broadcastMvuUpdate } from '../utils/sandboxBroadcast';
 import { sandboxScript } from './boot-script';
 import {
@@ -376,8 +380,9 @@ export async function executeSandboxedCharacterScript(
         } else if (utf8Bytes(message) > MAX_MESSAGE_BYTES) {
           throw new Error('角色卡脚本消息过大');
         } else if (message.type === 'script-buttons') {
-          // 卡脚本按钮登记(appendInexistentScriptButtons):交给宿主渲染按钮栏,
-          // 点击时再经 sendToSandbox 回投 script-button-click(酒馆脚本按钮语义)
+          // C9:沙箱运行期动态登记/替换 TavernHelper 脚本按钮(同时兼容旧 onScriptButtons 回调)
+          if (message.op === 'replace') replaceDynamicCardScriptButtons(message.buttons);
+          else appendDynamicCardScriptButtons(message.buttons);
           const list = Array.isArray(message.buttons) ? message.buttons : [];
           context.onScriptButtons?.(list);
         } else if (message.type === 'local-storage') {
