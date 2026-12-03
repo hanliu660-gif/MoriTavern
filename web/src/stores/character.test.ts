@@ -176,6 +176,19 @@ describe('FE-1 迟到响应守卫(切角色不丢新选择)', () => {
     expect(mocked.fetchHistory).toHaveBeenCalledWith('s9');
     expect(readLastSessionId('c2')).toBe('s9');
   });
+
+  it('流式生成中切换到另一角色:立即中止在途流并复位 generating,避免串写入新角色', async () => {
+    const character = useCharacterStore();
+    const chat = useChatStore();
+    await character.selectCharacter('c1');
+    chat.generating = true;
+    const abortSpy = vi.spyOn(chat, 'abortForCharacterSwitch');
+
+    await character.selectCharacter('c2');
+    expect(abortSpy).toHaveBeenCalledTimes(1);
+    expect(chat.generating).toBe(false);
+    expect(character.currentCharacterId).toBe('c2');
+  });
 });
 
 describe('全局正则库纳入授权哈希(IMPHUB ⑥ 缓存键闸门)', () => {

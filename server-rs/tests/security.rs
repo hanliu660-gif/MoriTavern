@@ -210,6 +210,7 @@ async fn strict_client_header_gates_writes() {
 
     // 两者齐备 → 通过安全校验(进入后续处理,不再被安全中间件拦截)
     let allowed = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -225,6 +226,39 @@ async fn strict_client_header_gates_writes() {
         .await
         .unwrap();
     assert_ne!(allowed.status(), StatusCode::FORBIDDEN);
+
+    // DELETE 无请求体:缺 X-Kedai-Client 同样必须被 403 拦截;带齐头但无 Content-Type 不得误判 415
+    let delete_blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/characters/non-existent")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .header("host", "127.0.0.1:3001")
+                .header("origin", "http://localhost:5173")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_blocked.status(), StatusCode::FORBIDDEN);
+
+    let delete_allowed = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/characters/non-existent")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .header("host", "127.0.0.1:3001")
+                .header("x-kedai-client", "kedai-web")
+                .header("origin", "http://localhost:5173")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_allowed.status(), StatusCode::NOT_FOUND);
 }
 
 /// 批次 2(可观测性):请求关联 ID 必须落在**早退路径**上。

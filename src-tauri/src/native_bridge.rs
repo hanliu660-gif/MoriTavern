@@ -31,46 +31,92 @@ pub struct ShareFilePayload {
     pub content: String,
 }
 
+/// 校验外链是否允许交给系统浏览器打开:仅放行 http/https,且拒绝含控制字符/空字节的载荷。
+#[cfg(not(target_os = "android"))]
+fn validate_external_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(format!("拒绝打开非 http(s) 链接: {url}"));
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("外链包含非法控制字符".into());
+    }
+    Ok(trimmed)
+}
+
 /// 用系统浏览器打开外链。
 ///
 /// 桌面侧顺带修好同一问题:此前后端正文明文链接在 WebView2 里也会「在应用内开窗」,
 /// 行为与浏览器不一致;现在统一交给系统默认浏览器。
 #[cfg(not(target_os = "android"))]
 pub fn open_external(url: &str) -> Result<(), String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(format!("拒绝打开非 http(s) 链接: {url}"));
-    }
-    spawn_url_opener(url)
-        .map(|_| ())
-        .map_err(|e| format!("调用系统浏览器失败: {e}"))
+    let valid = validate_external_url(url)?;
+    open_url_with_os(valid).map_err(|e| format!("调用系统浏览器失败: {e}"))
 }
 
-/// 按平台派生「打开链接」的系统命令。
+/// Windows 桌面:直接经 Win32 ShellExecuteW("open", url) 打开默认浏览器。
 ///
-/// 按平台拆成三个 `#[cfg]` 分支(而非 `if cfg!(...)`)是因为 Windows 分支要
-/// `use std::os::windows::process::CommandExt`,该模块在非 Windows 平台不存在,
-/// `cfg!` 的假分支同样参与编译会直接编译失败。
+/// 严禁使用 `cmd /C start "" <url>`:Rust 在参数不含空格/引号时不会包裹双引号,
+/// 带查询串的 URL(如 `https://a.com/?x=1&y=2`)中的 `&`/`|` 会被 cmd.exe 解析为
+/// 命令分隔符,既截断正常外链又导致任意命令注入(CWE-78)。ShellExecuteW 不经过任何
+/// shell 解析器,零黑窗且完整保留全部 URL 字符。
 #[cfg(all(not(target_os = "android"), windows))]
-fn spawn_url_opener(url: &str) -> std::io::Result<std::process::Child> {
-    // cmd /C start 的第一个参数在部分情况下会被当作窗口标题,故先给一个空标题占位。
-    // CREATE_NO_WINDOW:本进程是 GUI 子系统(无控制台),不设该标志时 cmd 自身会闪一个
-    // 黑窗(2026-09-18,与后端 exec/desktop.rs 同源修复;只影响 cmd 进程,浏览器照常弹出)。
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
+fn open_url_with_os(url: &str) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+    let op: Vec<u16> = std::ffi::OsStr::new("open")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let target: Vec<u16> = std::ffi::OsStr::new(url)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: op 与 target 均为 NUL 结尾 UTF-16 缓冲区,在调用期间存活;句柄与可选指针传空。
+    let code = unsafe {
+        ShellExecuteW(
+            0,
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "ShellExecuteW 返回错误码 {code}"
+        )))
+    }
 }
 
 #[cfg(all(not(target_os = "android"), target_os = "macos"))]
-fn spawn_url_opener(url: &str) -> std::io::Result<std::process::Child> {
-    std::process::Command::new("open").arg(url).spawn()
+fn open_url_with_os(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
 }
 
 #[cfg(all(not(target_os = "android"), not(windows), not(target_os = "macos")))]
-fn spawn_url_opener(url: &str) -> std::io::Result<std::process::Child> {
-    std::process::Command::new("xdg-open").arg(url).spawn()
+fn open_url_with_os(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
 }
 
 #[cfg(target_os = "android")]
@@ -120,4 +166,19 @@ pub fn request_shizuku_permission() -> Result<(), String> {
 #[cfg(target_os = "android")]
 pub fn request_shizuku_permission() -> Result<(), String> {
     kedai_server::services::exec::android::request_shizuku_permission()
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::validate_external_url;
+
+    #[test]
+    fn external_url_validation_keeps_query_ampersand_and_blocks_bad_schemes() {
+        let u = validate_external_url("https://example.com/p?a=1&b=2#frag").unwrap();
+        assert_eq!(u, "https://example.com/p?a=1&b=2#frag");
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_url("https://example.com/\r\ncalc").is_err());
+        assert!(validate_external_url("https://example.com/\0").is_err());
+    }
 }

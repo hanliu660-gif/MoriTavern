@@ -585,6 +585,22 @@ export const useChatStore = defineStore('app.chat', () => {
     }, STOP_FALLBACK_MS);
   }
 
+  /**
+   * 切换角色卡前立即掐断在途流并复位生成态:防止上一角色 SSE chunk 与 applyMvuUpdate
+   * 串写入新角色会话。通知后端 stop 走异步 best-effort,本地连接立即 abort。
+   */
+  function abortForCharacterSwitch(): void {
+    if (!generating.value && !stopping.value) return;
+    const prevSid = currentSessionId.value;
+    clearStopFallback();
+    chatStream.abortLocal();
+    generating.value = false;
+    stopping.value = false;
+    if (prevSid) {
+      void chatStream.stop(prevSid).catch(() => {});
+    }
+  }
+
   // ===== 会话压缩(阶段借鉴 harness) =====
 
   // 手动压缩当前会话历史:调用后端摘要,成功后刷新历史展示。
@@ -763,6 +779,7 @@ export const useChatStore = defineStore('app.chat', () => {
     swipeMessage,
     onSseEvent,
     stop,
+    abortForCharacterSwitch,
     compactCurrentChat,
     clearCurrentCompaction,
     removeMessage,

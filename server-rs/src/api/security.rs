@@ -32,7 +32,7 @@ pub async fn guard(State(state): State<Arc<AppState>>, request: Request, next: N
         if !valid_origin(request.headers().get(header::ORIGIN)) {
             return reject(StatusCode::FORBIDDEN, "Origin 不受信任");
         }
-        if mutates(request.method())
+        if has_request_body(request.method())
             && !valid_content_type(request.headers().get(header::CONTENT_TYPE))
         {
             return reject(
@@ -42,7 +42,7 @@ pub async fn guard(State(state): State<Arc<AppState>>, request: Request, next: N
         }
         // 写请求强化校验(KEDAI_STRICT_CLIENT_HEADER=1 开启,默认关):
         // 要求同源页面附带 X-Kedai-Client 头 + Origin,堵原生客户端可仿造、浏览器跨站
-        // 无 Origin 的写旁路。默认关闭以不破坏 curl 等原生调用。
+        // 无 Origin 的写旁路(含无请求体的 DELETE 删除类接口)。默认关闭以不破坏 curl 等原生调用。
         if mutates(request.method()) && state.config.strict_client_header {
             if request.headers().get("x-kedai-client").is_none() {
                 return reject(StatusCode::FORBIDDEN, "缺少 X-Kedai-Client 头");
@@ -105,8 +105,15 @@ pub async fn guard(State(state): State<Arc<AppState>>, request: Request, next: N
     }
 }
 
-fn mutates(method: &Method) -> bool {
+fn has_request_body(method: &Method) -> bool {
     matches!(*method, Method::POST | Method::PUT | Method::PATCH)
+}
+
+fn mutates(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
 }
 
 fn valid_content_type(value: Option<&HeaderValue>) -> bool {
@@ -345,7 +352,7 @@ fn resource_frame_headers(mut response: Response<Body>) -> Response<Body> {
              img-src https: http: data: blob:; style-src 'self' 'unsafe-inline' https: http:; \
              font-src 'self' https: http: data: blob:; media-src https: http: blob:; \
              object-src 'none'; frame-src https: http:; child-src https: http:; \
-             worker-src 'none'; form-action https: http:; base-uri 'none'; \
+             worker-src 'none'; form-action https: http:; base-uri https: http: 'self'; \
              frame-ancestors 'self'",
         ),
     );

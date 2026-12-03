@@ -71,15 +71,30 @@ pub async fn upload(
     }
 }
 
-/// 从 Content-Type 提取 boundary(值保留原大小写)
+/// 从 Content-Type 提取 boundary(值保留原大小写)。
+///
+/// 按 ASCII 忽略大小写直接在原串字节上定位 `boundary=`,避免 `to_lowercase()` 对
+/// `İ` 等非 ASCII 字符改变 UTF-8 字节长度后反切原串触发越界/字符中间切片 panic。
 pub(crate) fn parse_boundary(content_type: &str) -> Option<String> {
-    let lower = content_type.to_lowercase();
-    let idx = lower.find("boundary=")?;
-    // 在原字符串中定位同位置
-    let rest = &content_type[idx + "boundary=".len()..];
-    let rest = rest.trim().trim_matches('"');
-    let end = rest.find(';').unwrap_or(rest.len());
-    Some(rest[..end].to_string())
+    const KEY: &[u8] = b"boundary=";
+    let bytes = content_type.as_bytes();
+    let idx = bytes
+        .windows(KEY.len())
+        .position(|w| w.eq_ignore_ascii_case(KEY))?;
+    let rest = &content_type[idx + KEY.len()..];
+    let rest = rest.trim();
+    let val = if let Some(stripped) = rest.strip_prefix('"') {
+        let end = stripped.find('"').unwrap_or(stripped.len());
+        &stripped[..end]
+    } else {
+        let end = rest.find(';').unwrap_or(rest.len());
+        rest[..end].trim()
+    };
+    if val.is_empty() {
+        None
+    } else {
+        Some(val.to_string())
+    }
 }
 
 /// 在完整 multipart 字节中查找 file 字段,返回 (filename, content)
@@ -98,12 +113,28 @@ pub(crate) struct MultipartPart {
 
 pub(crate) fn parse_multipart(body: &[u8], boundary: &str) -> Vec<MultipartPart> {
     let mut parts = Vec::new();
+    if boundary.is_empty() {
+        return parts;
+    }
     let delim = format!("--{boundary}");
     let delim_bytes = delim.as_bytes();
     let mut search_from = 0usize;
     while let Some(rel) = find_subsequence(&body[search_from..], delim_bytes) {
-        // 跳过 boundary + 后续 CRLF
-        let part_start = search_from + rel + delim_bytes.len() + 2;
+        let after_delim = search_from + rel + delim_bytes.len();
+        // 尾边界 `--boundary--` 或截断报文不足 2 字节 CRLF 时安全结束,防止越界 panic
+        let Some(tail) = body.get(after_delim..after_delim + 2) else {
+            break;
+        };
+        if tail == b"--" {
+            break;
+        }
+        let part_start = if tail == b"\r\n" {
+            after_delim + 2
+        } else if body.get(after_delim) == Some(&b'\n') {
+            after_delim + 1
+        } else {
+            break;
+        };
         let Some(hdr_end_rel) = find_subsequence(&body[part_start..], b"\r\n\r\n") else {
             break;
         };
@@ -214,5 +245,28 @@ pub async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_boundary, parse_multipart};
+
+    #[test]
+    fn parse_boundary_handles_unicode_expansion_without_panic() {
+        // 'İ' lowercase 会从 2 字节变为 3 字节,旧实现按 lower 偏移切原串会越界/切半字符 panic
+        let ct = "multipart/form-data; name=\"İİİ\"; BOUNDARY=\"----KedaiBound123\"";
+        assert_eq!(parse_boundary(ct).as_deref(), Some("----KedaiBound123"));
+    }
+
+    #[test]
+    fn parse_multipart_handles_truncated_or_closing_boundary_without_panic() {
+        assert!(parse_multipart(b"----B", "--B").is_empty());
+        assert!(parse_multipart(b"----B--", "--B").is_empty());
+        let body = b"----B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.json\"\r\n\r\n{}\r\n----B--";
+        let parts = parse_multipart(body, "--B");
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].filename.as_deref(), Some("a.json"));
+        assert_eq!(parts[0].content, b"{}");
     }
 }

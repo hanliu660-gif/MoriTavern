@@ -178,24 +178,31 @@ pub async fn execute(req: ExecRequest) -> Result<ExecResult, String> {
         }
     }
 
-    // 限时等待:超时则显式 kill(连同 kill_on_drop 双保险),再回收输出。
-    // Windows:作业清理覆盖孙进程;Unix:kill 只作用于直接子进程,孙进程残留
-    // 登记在 `docs/遗留.md` EXEC-TREE-1(与 mcp/process.rs 的 v1 保守语义同源)。
+    // 并发排空 stdout/stderr:必须在 child.wait() **期间**同步读取,否则子进程输出一旦超过
+    // OS 匿名管道缓冲区(Windows/Linux 约 4KB~64KB)就会阻塞在写端,父进程又在等 wait(),
+    // 100% 死锁直至超时。同时保留 2026-09-30 脱离外壳后台孙进程的清理语义:
+    // 主进程一退出立即 terminate 作业关闭所有继承写端,随后限时汇总两侧读取任务。
+    let stdout_task = tokio::spawn(read_pipe(child.stdout.take()));
+    let stderr_task = tokio::spawn(read_pipe(child.stderr.take()));
+
     let deadline = std::time::Duration::from_millis(timeout);
     match tokio::time::timeout(deadline, child.wait()).await {
         Ok(Ok(status)) => {
-            // 正常结束也**先收作业、再读管道**:`read_to_end` 要等**所有**写端关闭才返回,
-            // 而继承了 stdout/stderr 的后台进程握着的正是这些写端。外壳 cmd 会等 `start /B`
-            // 的子孙(2026-09-30 实测),但真正脱离外壳的派生方式(常驻/服务化)不会——
-            // 那时旧实现会一路挂到注册表超时。顺序同时就是本批的清理语义:
-            // 命令返回 ≠ 它派生的进程可以接着活。
             #[cfg(windows)]
             if let Some(job) = job.as_ref() {
                 job.terminate();
             }
-            // wait() 后输出仍可读(piped);用 take 避免重复消费
-            let stdout = read_pipe(child.stdout.take()).await;
-            let stderr = read_pipe(child.stderr.take()).await;
+            let drain_limit = std::time::Duration::from_millis(500);
+            let stdout = tokio::time::timeout(drain_limit, stdout_task)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
+            let stderr = tokio::time::timeout(drain_limit, stderr_task)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
             Ok(ExecResult {
                 exit_code: status.code().unwrap_or(-1),
                 stdout: truncate_output(&stdout),
@@ -204,7 +211,11 @@ pub async fn execute(req: ExecRequest) -> Result<ExecResult, String> {
                 timed_out: false,
             })
         }
-        Ok(Err(e)) => Err(format!("命令执行失败: {e}")),
+        Ok(Err(e)) => {
+            stdout_task.abort();
+            stderr_task.abort();
+            Err(format!("命令执行失败: {e}"))
+        }
         Err(_) => {
             // 超时:显式强杀并 wait 回收,避免僵尸;作业内全部进程(含孙进程)一并收掉
             let _ = child.start_kill();
@@ -213,6 +224,8 @@ pub async fn execute(req: ExecRequest) -> Result<ExecResult, String> {
                 job.terminate();
             }
             let _ = child.wait().await;
+            stdout_task.abort();
+            stderr_task.abort();
             Err(format!(
                 "命令超时({timeout} ms)已终止。建议:拆小步骤、或调高 timeout_ms(上限 {} ms)。",
                 super::MAX_TIMEOUT_MS
@@ -221,14 +234,26 @@ pub async fn execute(req: ExecRequest) -> Result<ExecResult, String> {
     }
 }
 
-/// 读干一个管道到字符串(进程已退出,读不会阻塞)。
+/// 读干一个管道到字符串:仅保留前 2 MiB 字节防失控输出撑爆内存,超限部分继续抽干丢弃以免子进程 EPIPE。
 async fn read_pipe(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> String {
     use tokio::io::AsyncReadExt;
+    const MAX_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
     let Some(mut p) = pipe else {
         return String::new();
     };
     let mut buf = Vec::new();
-    let _ = p.read_to_end(&mut buf).await;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match p.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if buf.len() < MAX_CAPTURE_BYTES {
+                    let take = (MAX_CAPTURE_BYTES - buf.len()).min(n);
+                    buf.extend_from_slice(&chunk[..take]);
+                }
+            }
+        }
+    }
     String::from_utf8_lossy(&buf).into_owned()
 }
 
@@ -477,5 +502,22 @@ mod tests {
             tick_before, tick_after,
             "孙进程在调用被取消后仍在写文件({tick_before} → {tick_after}):drop 路径未清理进程树"
         );
+    }
+
+    /// 输出远超匿名管道缓冲区(64KB)时不得死锁:验证并发排空管道生效。
+    #[tokio::test]
+    async fn large_stdout_does_not_deadlock_pipe_buffer() {
+        let cmd = if cfg!(windows) {
+            "for /L %i in (1,1,4000) do @echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        } else {
+            "i=0; while [ $i -lt 4000 ]; do echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef; i=$((i+1)); done"
+        };
+        let mut r = req(cmd);
+        r.timeout_ms = Some(8_000);
+        let out = super::super::execute(r, &[ShellTier::Sandbox])
+            .await
+            .expect("大输出命令不应死锁超时");
+        assert_eq!(out.exit_code, 0);
+        assert!(out.stdout.contains("0123456789abcdef"));
     }
 }

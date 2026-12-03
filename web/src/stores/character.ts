@@ -145,6 +145,13 @@ export const useCharacterStore = defineStore('app.character', () => {
   }
 
   async function selectCharacter(id: string): Promise<void> {
+    const prevId = currentCharacterId.value;
+    const chat = useChatStore();
+    // 同一角色正在流式生成时重复点击侧栏不重置现场;切换到另一角色则先中止在途流防串写
+    if (prevId === id && chat.generating) return;
+    if (prevId !== id && (chat.generating || chat.stopping)) {
+      chat.abortForCharacterSwitch();
+    }
     currentCharacterId.value = id;
     writeLastCharacterId(id);
     // HTML 渲染开关按角色卡记忆:有记忆用记忆,无记忆回退全局默认
@@ -177,7 +184,6 @@ export const useCharacterStore = defineStore('app.character', () => {
         currentScriptHash.value = next;
       }
     });
-    const chat = useChatStore();
     chat.currentSessionId = null;
     chat.sessions = [];
     chat.messages = [];
