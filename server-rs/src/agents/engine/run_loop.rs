@@ -974,10 +974,8 @@ impl AgentEngine {
     }
 }
 
-/// 构造步骤级消息视图(RPFLOW-1:草稿步与既有生成步共用同一装配语义):
-/// 先把 scopes 镜像同步到当前变量树(步骤提示词的 getvar 类宏能读到本步骤之前的
-/// setvar 副作用),再把步骤 system_prompt 宏展开后以「[本步指令]」追加到 system 末尾。
-/// 返回独立视图,不污染共享 llm_messages(反思回退后按步骤重建、无中间消息残留)。
+/// 构造步骤级消息视图:同步 scopes 镜像后将步骤 system_prompt 宏展开并以「[本步指令]」
+/// 追加到 system 末尾;返回独立视图,不污染共享 llm_messages(反思回退无中间残留)。
 fn step_messages(
     rctx: &mut RunContext<'_>,
     ctx: &CollectedCtx,
@@ -1000,7 +998,8 @@ fn step_messages(
         let mut mctx = MacroCtx {
             character_name: &ctx.chara_name,
             character_description: &ctx.chara_desc,
-            user_name: "用户",
+            user_name: &ctx.user_name,
+            user_description: &ctx.user_description,
             user_input,
             personality: &ctx.personality,
             scenario: &ctx.scenario,

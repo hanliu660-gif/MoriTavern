@@ -71,14 +71,25 @@ fn hidden_command(program: &str) -> std::process::Command {
     c
 }
 
-/// 结束占用指定端口的**其它**进程(排除自身):关闭 Kedai 时一并清理可能存在的
+/// 判定指定 PID 是否为 Kedai 相关进程(kedai-server / kedai-desktop / Kedai.exe)。
+/// 防误杀:用户若通过环境变量将端口改到其它本地服务占用的端口,退出时绝不能强杀非 Kedai 进程。
+#[cfg(all(desktop, windows))]
+fn is_kedai_process(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let Ok(out) = hidden_command("tasklist")
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+        .output()
+    else {
+        return false;
+    };
+    let line = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+    line.contains("kedai")
+}
+
+/// 结束占用指定端口的**其它 Kedai** 进程(排除自身):关闭 Kedai 时一并清理可能存在的
 /// 独立后端残留(例如上次直接运行 dist\kedai-server.exe 未退出、或旧桌面版未回收)。
 /// 桌面版的内嵌后端与本进程同 PID,会被排除,不影响正常退出路径。
-/// 实跑反馈「点退出后 kedai-server 仍在跑」的兜底修复。
-///
-/// 平台差异:依赖 netstat/taskkill,仅 Windows 桌面存在;Android 沙箱内既无这些命令,
-/// 也不存在「多个 Kedai 实例争抢固定端口」的场景(系统 launcher 保证单实例)。
-#[cfg(desktop)]
+#[cfg(all(desktop, windows))]
 fn terminate_other_port_owners(port: u16) {
     let self_pid = std::process::id();
     let out = match hidden_command("netstat").arg("-ano").output() {
@@ -100,7 +111,7 @@ fn terminate_other_port_owners(port: u16) {
             Ok(p) => p,
             Err(_) => continue,
         };
-        if pid == self_pid {
+        if pid == self_pid || !is_kedai_process(pid) {
             continue;
         }
         let _ = hidden_command("taskkill")
@@ -109,12 +120,48 @@ fn terminate_other_port_owners(port: u16) {
     }
 }
 
+/// 非 Windows 桌面:不依赖 netstat/taskkill,内嵌后端随本进程退出自然回收。
+#[cfg(all(desktop, not(windows)))]
+fn terminate_other_port_owners(_port: u16) {}
+
 /// app_data_dir() 失败时的回退目录。
-/// - 桌面:沿用历史行为 %APPDATA%\com.kedai.app;
-/// - Android:无 %APPDATA%,返回错误由启动流程记录并退出(宁可明确报错也不写错位置)。
-#[cfg(desktop)]
+/// - Windows 桌面:%APPDATA%\com.kedai.app(环境变量为空时明确报错,不落当前工作目录);
+/// - Linux/macOS 桌面:XDG_DATA_HOME 或 HOME 标准应用目录;
+/// - Android:无环境变量兜底,返回错误由启动流程记录并退出。
+#[cfg(all(desktop, windows))]
 fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    Ok(PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("com.kedai.app"))
+    let appdata = std::env::var("APPDATA")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| "无法解析应用数据目录(app_data_dir 与 APPDATA 均不可用)".to_string())?;
+    Ok(PathBuf::from(appdata).join("com.kedai.app"))
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn fallback_app_data_dir() -> Result<PathBuf, String> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            return Ok(PathBuf::from(xdg).join("com.kedai.app"));
+        }
+    }
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| "无法解析应用数据目录(app_data_dir 与 HOME 均不可用)".to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("com.kedai.app"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("com.kedai.app"))
+    }
 }
 
 #[cfg(mobile)]

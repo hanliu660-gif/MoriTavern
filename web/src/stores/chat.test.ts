@@ -24,6 +24,7 @@ vi.mock('../api', () => ({
   countTokens: vi.fn(),
   streamChat: vi.fn(),
   stopChat: vi.fn(),
+  saveMessageVariables: vi.fn(),
 }));
 
 vi.mock('../utils/sandboxBroadcast', () => ({
@@ -327,5 +328,26 @@ describe('SENDFIX-2 停止竞态(停止中过渡态)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('replaceMvuVariables: display_data 不得递归嵌套包裹', () => {
+  it('连续多轮写回保持 display_data 平坦展示值,stat_data 保持单层 [值, 原因]', async () => {
+    const store = useChatStore();
+    store.mvuVariables = {
+      stat_data: { hp: [100, '初始'] },
+      display_data: { hp: '90->100(初始)' },
+    };
+
+    // 模拟沙箱 updateVariablesWith 连续三轮读(stat 解包 + display 原值)并写回
+    for (const hp of [80, 65, 50]) {
+      await store.replaceMvuVariables({
+        stat_data: { hp },
+        display_data: store.mvuVariables.display_data,
+      });
+    }
+
+    expect(store.mvuVariables.stat_data).toEqual({ hp: [50, '初始'] });
+    expect(store.mvuVariables.display_data).toEqual({ hp: '90->100(初始)' });
   });
 });

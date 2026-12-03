@@ -11,6 +11,7 @@ import { enabledCardScriptsOf } from '../cardScripts';
 import { cleanupCardScriptSandbox, ensureCardScriptSandbox, makeCardScriptRpcExtensions, clickCardScriptButton } from '../cardScriptHost';
 import { useVirtualMessages } from '../composables/useVirtualMessages';
 import { useResourceFrames } from '../composables/useResourceFrames';
+import { useUserPersona } from '../composables/useUserPersona';
 import { scriptBlocksCache, buildScriptBlocksKey } from '../renderCache';
 import { mergedRegexScripts } from '../utils/regexMerge';
 import type { UiMessage } from '../sseReducer';
@@ -22,6 +23,7 @@ import RenderPanelHost from './RenderPanelHost.vue';
 import { alertAction } from '../composables/useConfirm';
 
 const store = useAppStore();
+const { userName } = useUserPersona();
 const {
   messages, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, currentScriptHash, currentScriptAuthorized, mvuVariables, initVarEntries, lastError,
@@ -105,11 +107,13 @@ function renderScriptsCached(
 ): ReturnType<typeof renderScopedScripts> {
   // depth 参与缓存键:同一条消息在不同楼层深度下脚本适用性不同(实跑问题 7 R2)
   // framePages 参与:整页脚本文档改走隔离文档后不再产出镜像脚本块(见 render.ts)
-  const key = buildScriptBlocksKey(scopeId, currentScriptHash.value, depth, text, framePages);
+  const currentUserName = userName.value;
+  const key = buildScriptBlocksKey(scopeId, currentScriptHash.value, depth, text, framePages, currentUserName);
   const hit = scriptBlocksCache.get(key);
   if (hit !== undefined) return hit;
   const scoped = renderScopedScripts(text, scripts, scopeId, depth, {
     charName: currentCharacter.value?.chara_name ?? currentCharacter.value?.name ?? '',
+    userName: currentUserName,
   }, framePages);
   scriptBlocksCache.set(key, scoped ?? null);
   return scoped;
@@ -145,6 +149,7 @@ async function executeCurrentMessageScripts(): Promise<void> {
     initVarEntries: initVarEntries.value,
     mvuVariables: mvuVariables.value,
     charName: currentCharacter.value?.chara_name ?? currentCharacter.value?.name ?? '',
+    userName: userName.value,
     rpcExtensions: messageRpcExtensions(),
     isAuthorized: store.isCharacterScriptAuthorized,
     getScrollArea: () => scrollArea.value,

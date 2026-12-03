@@ -671,9 +671,14 @@ export const useChatStore = defineStore('app.chat', () => {
    * (作者脚本可能误把整个 DOM 塞进变量树,落库会让会话每次加载都变慢)。
    */
   async function replaceMvuVariables(next: { stat_data?: unknown; display_data?: unknown }): Promise<void> {
-    const stat = next?.stat_data && typeof next.stat_data === 'object' ? next.stat_data : {};
+    const stat =
+      next?.stat_data && typeof next.stat_data === 'object' && !Array.isArray(next.stat_data)
+        ? next.stat_data
+        : {};
     const disp =
-      next?.display_data && typeof next.display_data === 'object' ? next.display_data : stat;
+      next?.display_data && typeof next.display_data === 'object' && !Array.isArray(next.display_data)
+        ? next.display_data
+        : stat;
     let size = 0;
     try {
       size = JSON.stringify({ stat_data: stat, display_data: disp }).length;
@@ -686,13 +691,14 @@ export const useChatStore = defineStore('app.chat', () => {
       return;
     }
     // 作者脚本看到/写回的是酒馆同款**裸值树**(帧内已整树解包,见 mvu/unwrap.ts),
-    // 存储侧仍要 MagVarUpdate 的 [值, 原因] 成对约定 ⇒ 写回边界原路包回,
-    // 原因沿用旧树同路径(不抹掉 AI 的更新理由)。包不回的话下一次读取会把裸值当叶子对。
+    // 存储侧 stat_data 仍要 MagVarUpdate 的 [值, 原因] 成对约定 ⇒ 写回边界原路包回,
+    // 原因沿用旧树同路径(不抹掉 AI 的更新理由)。display_data 为展示树(帧内未对其做解包),
+    // 不能套 wrapStatTree —— 否则每轮写回都会递归叠一层 [..., '界面写入'] 数组。
     const wrappedStat = wrapStatTree(stat, mvuVariables.value.stat_data) as Record<string, unknown>;
-    const wrappedDisp = wrapStatTree(disp, mvuVariables.value.display_data) as Record<string, unknown>;
+    const clonedDisp = JSON.parse(JSON.stringify(disp)) as Record<string, unknown>;
     mvuVariables.value = {
       stat_data: wrappedStat,
-      display_data: wrappedDisp,
+      display_data: clonedDisp,
     };
     emitMvuEvent('mag_variable_update_ended', {
       stat_data: mvuVariables.value.stat_data,

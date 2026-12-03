@@ -512,7 +512,9 @@ impl CharacterService {
         changed.then_some(())
     }
 
-    /// 删除:删库记录 + 删原文件与头像文件,级联删会话/消息
+    /// 删除:删库记录 + 删原文件与头像文件,级联删会话/消息。
+    /// 若数据库记录的绝对路径因搬移 DATA_DIR / 跨平台迁移已失效,回退按文件名在当前
+    /// `data_dir/{characters,avatars}` 下定位清理,避免留下磁盘孤儿文件。
     pub fn delete(&self, id: &str) -> bool {
         let Some(rec) = self.get(id) else {
             return false;
@@ -523,14 +525,34 @@ impl CharacterService {
             .map(|n| n > 0)
             .unwrap_or(false)
         {
-            let _ = std::fs::remove_file(Path::new(&rec.file_path));
+            remove_stored_or_relocated(&self.data_dir, "characters", &rec.file_path);
             if let Some(av) = &rec.avatar_path {
-                let _ = std::fs::remove_file(Path::new(av));
+                remove_stored_or_relocated(&self.data_dir, "avatars", av);
             }
             true
         } else {
             false
         }
+    }
+}
+
+/// 删除角色卡关联文件:优先尝试库中记录路径;不存在时提取跨平台 basename 回退到
+/// `data_dir/<subdir>/<basename>`,兼容便携目录整体迁移或跨系统分隔符差异。
+fn remove_stored_or_relocated(data_dir: &Path, subdir: &str, stored_path: &str) {
+    if stored_path.trim().is_empty() {
+        return;
+    }
+    let direct = Path::new(stored_path);
+    if direct.is_file() && std::fs::remove_file(direct).is_ok() {
+        return;
+    }
+    if let Some(name) = stored_path
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+    {
+        let relocated = data_dir.join(subdir).join(name);
+        let _ = std::fs::remove_file(relocated);
     }
 }
 
@@ -554,5 +576,36 @@ fn strip_ext(name: &str) -> String {
         name[..pos].to_string()
     } else {
         name.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::db::Db;
+    use crate::utils::test_support::TempDataDir;
+
+    #[test]
+    fn delete_cleans_up_files_after_data_dir_relocation() {
+        let dir = TempDataDir::new("char-relocated-del");
+        let db = Arc::new(Db::open(&dir.join("kedai.db"), &dir).unwrap());
+        let svc = CharacterService::new(db.clone(), dir.path().to_path_buf());
+        let card_file = dir.join("characters").join("c1.json");
+        let avatar_file = dir.join("avatars").join("c1.png");
+        std::fs::write(&card_file, r#"{"name":"阿绫"}"#).unwrap();
+        std::fs::write(&avatar_file, b"png").unwrap();
+
+        // 模拟搬移前的旧盘符/跨平台路径
+        db.write()
+            .execute(
+                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at) \
+                 VALUES ('c1', 'aling', '阿绫', '', 'Z:\\old\\data\\characters\\c1.json', '/old/data/avatars/c1.png', '{}', '2026-12-04')",
+                [],
+            )
+            .unwrap();
+
+        assert!(svc.delete("c1"));
+        assert!(!card_file.exists(), "搬移后的角色卡文件应按 basename 清理");
+        assert!(!avatar_file.exists(), "搬移后的头像文件应按 basename 清理");
     }
 }

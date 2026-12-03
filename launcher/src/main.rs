@@ -227,13 +227,27 @@ fn pids_listening_on(port: u16) -> Vec<u32> {
     pids
 }
 
-/// 结束占用指定端口的进程(排除自身,避免启动器在自清理时把自己杀掉)。
+/// 判定指定 PID 是否为 Kedai 相关进程(防误杀占用同端口的第三方本地服务)。
+fn is_kedai_process(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let Ok(out) = hidden_command("tasklist")
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+        .output()
+    else {
+        return false;
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .to_ascii_lowercase()
+        .contains("kedai")
+}
+
+/// 结束占用指定端口的 Kedai 进程(排除自身与非 Kedai 进程)。
 /// 返回是否至少成功结束一个进程。
 fn terminate_port_owner(port: u16) -> bool {
     let self_pid = std::process::id();
     let mut killed = false;
     for pid in pids_listening_on(port) {
-        if pid == self_pid {
+        if pid == self_pid || !is_kedai_process(pid) {
             continue;
         }
         let ok = hidden_command("taskkill")
@@ -314,9 +328,17 @@ fn migrate_data_if_needed(root: &Path) {
         .unwrap_or(0);
 
     // 目标可能已被空库跑过一次,留下属于那个空库的 WAL/SHM。
-    // 新主库覆盖上去后,这对陈旧的 WAL 会被回放到不匹配的库上导致损坏,必须先清掉。
+    // 新主库覆盖上去前必须先清掉目标侧旧 WAL/SHM,防止把空库的 WAL 回放到迁入库上。
     for suffix in ["kedai.db-wal", "kedai.db-shm"] {
         let _ = std::fs::remove_file(dst.join(suffix));
+    }
+    // 若源库存在未 checkpoint 的 WAL 且系统装有 sqlite3,先在源库做一次 TRUNCATE checkpoint,
+    // 确保即便后续单文件打开也能读到完整提交;无 sqlite3 时由 copy_tree 连带搬运匹配的 -wal。
+    if src.join("kedai.db-wal").is_file() {
+        let _ = hidden_command("sqlite3")
+            .arg(&src_db)
+            .arg("PRAGMA wal_checkpoint(TRUNCATE);")
+            .output();
     }
 
     match copy_tree(&src, &dst, stamp) {
@@ -362,8 +384,10 @@ fn rewrite_avatar_paths(dst: &Path, old_root: &Path) -> Result<usize, String> {
     }
 
     let sql = format!(
-        "UPDATE characters SET avatar_path = replace(avatar_path, '{old}', '{new}') \
-         WHERE avatar_path LIKE '{old}%'; SELECT changes();"
+        "UPDATE characters SET \
+         file_path = replace(file_path, '{old}', '{new}'), \
+         avatar_path = replace(avatar_path, '{old}', '{new}') \
+         WHERE file_path LIKE '{old}%' OR avatar_path LIKE '{old}%'; SELECT changes();"
     );
 
     let out = hidden_command("sqlite3")
@@ -412,15 +436,12 @@ fn copy_tree(src: &Path, dst: &Path, stamp: u64) -> std::io::Result<usize> {
         let name = entry.file_name();
         let name_str = name.to_string_lossy().to_string();
 
-        // 这些不该跨目录搬:日志属于各自实例,.bak/.verify 是开发残留。
-        //
-        // -wal/-shm 尤其危险:它们与特定的 kedai.db 强绑定。若把源库的 WAL 搬到
-        // 目标、或让目标残留的旧 WAL 遇上新主库,SQLite 会把不匹配的 WAL 回放到
-        // 主库上,直接损坏数据。只搬主库文件,让 SQLite 自己重建 WAL 才安全。
+        // 日志属于各自实例,.bak/.verify 是开发残留;-shm 为共享内存索引文件,SQLite 打开时会从
+        // 主库 + 匹配的 -wal 自动重建(注意:不可丢弃与源 kedai.db 同批复制的 -wal,否则异常退出
+        // 尚未 checkpoint 的近期消息会在迁移中丢失;目标旧 -wal 已在迁移前预先清空)。
         if name_str.ends_with(".log")
             || name_str.starts_with(".verify")
             || name_str.contains(".bak-")
-            || name_str.ends_with("-wal")
             || name_str.ends_with("-shm")
         {
             continue;

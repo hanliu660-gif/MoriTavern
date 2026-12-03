@@ -384,6 +384,15 @@ export interface RuntimeSettingsPatch {
   task_default_connection_id?: string;
 }
 
+/** 用户设定(USERPERSONA-1;角色扮演专属,全局一份) */
+export interface UserPersonaConfig {
+  enabled: boolean;
+  /** 称呼/名字(空 = 宏回退「用户」;注入段称呼用「你」) */
+  name: string;
+  /** 用户角色设定(经 untrusted 包裹注入) */
+  description: string;
+}
+
 // ===== 音频播放器(阶段五 5a;契约对齐酒馆助手 audio.d.ts) =====
 
 /** 提示词注入模式:简单模式 / 复杂模式(楼层系统) */

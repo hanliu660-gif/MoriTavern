@@ -1580,32 +1580,27 @@ pub async fn prompt_preview(
         Err(error) => return internal(error),
     }
 
-    // 预览按模式走 for_mode 合并值(docs/契约-协议与配置.md 第五节):
-    // 缺省/未知值按 roleplay(旧客户端零变化);task 为覆盖层合并后的有效设置,
-    // agent_system_prompt 经类型级隔离转换(None 已注入内置任务默认词)。
+    // 预览按模式走 for_mode 合并值(缺省按 roleplay,task 为覆盖层合并值)
     let mode = match query.mode.as_deref() {
         Some("task") => AppMode::Task,
         _ => AppMode::Roleplay,
     };
-    // 设置快照:不留锁跨 await(for_mode 为纯计算,锁在 snapshot 内即释放)
+    let user_persona_block = state
+        .user_persona
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .block();
     let settings = state.settings_snapshot().for_mode(mode);
-    // 文学能力包(LIT-3):两段值取自设置层方法(开关判定 + 文本单一出处)。此处先取好——
-    // 下方若干 push 会按值移动 settings 的字段(如 reflect_advice_prompt),之后再借用会编译错。
     let literary_tail = settings.literary_system_tail();
     let literary_note = settings.literary_user_note();
-    // 文学能力包(LIT-6):位置 0 文风素材段(开关关或预设为空 → None)
     let literary_style = settings.literary_style_note();
-    // 自定义模板缺 `{{world_info}}` → 角色卡常驻条目按「Custom Prompt 完整替换」契约不注入
-    // (引擎状态块除外)。判据与引擎侧 `messages/build.rs` 的 `has_world_placeholder` 同一占位符字面;
-    // 契约不改,只补可见性。任务模式不适用(世界书由引擎拼装,不经模板占位符)。
+    // 自定义模板缺 `{{world_info}}` → 常驻条目按「完整替换」契约不注入(引擎状态块除外)
     let template_missing_world_info = matches!(mode, AppMode::Roleplay)
         && !settings.agent_system_prompt.0.trim().is_empty()
         && !settings.agent_system_prompt.0.contains("{{world_info}}");
 
-    // agent_system_prompt 为 RoleplayPromptConfig(WP7),.0 取字符串
     if settings.agent_system_prompt.0.trim().is_empty() {
-        // 空值回退文案按模式区分:roleplay 空 = 用内置人设模板;
-        // task 走到这里 = 覆盖层 Some("") 显式清空(None 已被 for_mode 注入任务默认词)
         let fallback = match mode {
             AppMode::Task => "任务模式 Agent 系统提示词已显式清空,执行时仅注入下方三层固定提示词",
             AppMode::Roleplay => "内置默认角色扮演 / 文学创作模板（运行时按角色展开）",
@@ -1619,6 +1614,13 @@ pub async fn prompt_preview(
             5,
             settings.agent_system_prompt.0.clone(),
         );
+    }
+
+    // USERPERSONA-1:【用户角色】段在模板之后、simple/complex 注入之前(block() 单一出处)
+    if matches!(mode, AppMode::Roleplay) {
+        if let Some(block) = user_persona_block.as_deref() {
+            push_preview_layer(&mut layers, "user_persona", "system", 3, block);
+        }
     }
 
     // task 模式追加规划器/执行者/汇总者三层固定提示词(单一来源 task_service/prompt.rs)
@@ -1638,10 +1640,7 @@ pub async fn prompt_preview(
             5,
             task_prompts::EXECUTOR_PROMPT,
         );
-        // 执行者工具纪律段(提交 3 · D3-c):**条件注入**——只有本轮真的下发了工具时
-        // 才追加在 EXECUTOR_PROMPT 之后(legacy 的步骤没有工具,不发这一段)。
-        // 预览无「本轮有没有工具」的概念,故按「工具档」形态展示;口径写进
-        // docs/契约-协议与配置.md 第五节,避免读者以为它恒在。
+        // 执行者工具纪律段(D3-c)与视觉验证纪律段(D4)为条件注入,预览按「工具档」展示
         push_preview_layer(
             &mut layers,
             "task_executor_tool_discipline",
@@ -1649,9 +1648,6 @@ pub async fn prompt_preview(
             5,
             task_prompts::EXECUTOR_TOOL_DISCIPLINE,
         );
-        // 视觉验证纪律段(视觉能力包 D4;修复批次扩充到「任一图像工具」):同样是
-        // **条件注入**——仅当本轮工具面含图像工具(视觉三件 ∪ screenshot)时追加在
-        // 工具纪律之后。预览按「工具档」形态展示(与上一条同口径)。
         push_preview_layer(
             &mut layers,
             "task_executor_vision_discipline",

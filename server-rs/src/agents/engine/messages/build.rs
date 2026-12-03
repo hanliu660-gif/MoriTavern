@@ -106,6 +106,66 @@ pub(in crate::agents::engine) struct LiteraryTexts<'a> {
     pub(in crate::agents::engine) style: Option<&'a str>,
 }
 
+/// 用户设定文本(USERPERSONA-1):称呼、用户角色原文与已包裹的【用户角色】段。
+/// `block` 由装配层用 `UserPersonaConfig::block()` 生成(单一出处),build 层只负责
+/// 在模板之后、注入层之前拼入 system。
+#[derive(Default, Clone, Copy)]
+pub(in crate::agents::engine) struct PersonaTexts<'a> {
+    pub(in crate::agents::engine) user_name: &'a str,
+    pub(in crate::agents::engine) user_description: &'a str,
+    pub(in crate::agents::engine) block: Option<&'a str>,
+}
+
+/// 测试兼容入口:不带用户设定(称呼回退「用户」,行为与加参数前逐字节一致)。
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(in crate::agents::engine) fn build_llm_messages_with_position(
+    character_name: &str,
+    character_description: &str,
+    personality: &str,
+    scenario: &str,
+    world_constant: &[WorldInjection],
+    world_triggered: &[WorldInjection],
+    history: &[(String, String)],
+    history_images: &[Vec<ImageRef>],
+    custom_prompt: Option<&str>,
+    inject: Option<&PromptInjectConfig>,
+    preset_tail: Option<&str>,
+    preset_tail_role: &str,
+    reflect_advice: Option<&str>,
+    reflect_advice_role: &str,
+    vars: &mut HashMap<String, String>,
+    assistant_vars: &mut AssistantVars,
+    scopes: Option<&mut crate::parsing::scopes::ScopeVars>,
+    literary: LiteraryTexts<'_>,
+) -> (Vec<LlmMessage>, usize) {
+    build_llm_messages_with_persona(
+        character_name,
+        character_description,
+        personality,
+        scenario,
+        PersonaTexts {
+            user_name: "用户",
+            user_description: "",
+            block: None,
+        },
+        world_constant,
+        world_triggered,
+        history,
+        history_images,
+        custom_prompt,
+        inject,
+        preset_tail,
+        preset_tail_role,
+        reflect_advice,
+        reflect_advice_role,
+        vars,
+        assistant_vars,
+        scopes,
+        literary,
+    )
+}
+
 /// build_llm_messages 的 6 层位置版本(位置定义见 build_llm_messages 文档)。
 /// 世界书常驻(role=system)并入 system;激发与预设尾部追加到最新用户消息尾部
 /// (system + 早期历史前缀保持稳定 → 前缀缓存命中率显著提升,缓存友好)。
@@ -113,11 +173,12 @@ pub(in crate::agents::engine) struct LiteraryTexts<'a> {
 /// reflect_advice = 反思失败建议(位置0,自动生成的改进建议;注入到位置1 激发之后、
 /// 预设尾部之前,不再作为最末尾内容);reflect_advice_role = user / assistant(system 钳制为 user)。
 #[allow(clippy::too_many_arguments)]
-pub(in crate::agents::engine) fn build_llm_messages_with_position(
+pub(in crate::agents::engine) fn build_llm_messages_with_persona(
     character_name: &str,
     character_description: &str,
     personality: &str,
     scenario: &str,
+    persona: PersonaTexts<'_>,
     world_constant: &[WorldInjection],
     world_triggered: &[WorldInjection],
     history: &[(String, String)],
@@ -143,12 +204,15 @@ pub(in crate::agents::engine) fn build_llm_messages_with_position(
         untrusted_boundary("character_card.description", character_description);
     let bounded_personality = untrusted_boundary("character_card.personality", personality);
     let bounded_scenario = untrusted_boundary("character_card.scenario", scenario);
+    // USERPERSONA-1:用户角色设定属不可信素材,只包裹替换值,不改写原始文本。
+    let bounded_user_description = untrusted_boundary("user_persona", persona.user_description);
     // 宏上下文:自定义系统提示词 / 简单合成 / 楼层 / 世界书共享同一 vars,按序展开,
     // 保证 {{setvar}} 在前面的文本写入、{{getvar}} 在后面的文本能读到(时序与 ST prompt_order 一致)。
     let mut mctx = MacroCtx {
         character_name,
         character_description: &bounded_description,
-        user_name: "用户",
+        user_name: persona.user_name,
+        user_description: &bounded_user_description,
         user_input: "",
         personality: &bounded_personality,
         scenario: &bounded_scenario,
@@ -298,6 +362,13 @@ pub(in crate::agents::engine) fn build_llm_messages_with_position(
             s
         }
     };
+    // USERPERSONA-1:用户显式启用的全局层——与「Custom Prompt 完整替换」并列,
+    // 模板之后、simple/complex 注入之前。任务模式不经本函数,天然隔离。
+    if let Some(block) = persona.block {
+        if !block.trim().is_empty() {
+            sys.push_str(&format!("\n\n{block}"));
+        }
+    }
     // 拼入 system 尾部的注入文本总长度(截断保护用)
     let mut protected_tail: usize = 0;
 

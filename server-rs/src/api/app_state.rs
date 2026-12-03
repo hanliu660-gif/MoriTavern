@@ -395,6 +395,7 @@ impl AppState {
             },
             EnginePrompt {
                 prompt_inject: prompt_inject.clone(),
+                user_persona: user_persona.clone(),
                 quick_replies: quick_replies.clone(),
                 runtime_prompt: runtime_prompt.clone(),
                 memory: memory.clone(),
