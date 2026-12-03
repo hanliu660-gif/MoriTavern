@@ -787,12 +787,12 @@ mod tests {
     use crate::utils::test_support::TempDataDir;
 
     struct Fixture {
-        _guard: TempDataDir,
-        /// 工作区父目录守卫:必须随夹具存活(否则目录在 fixture() 返回时即被删)
-        _ws_dir: TempDataDir,
         deps: Arc<ToolDeps>,
         ws: PathBuf,
         scope: Arc<ExecScope>,
+        /// 工作区父目录与库目录守卫:必须放在 deps 之后声明,确保 SQLite 句柄释放后再删目录
+        _ws_dir: TempDataDir,
+        _guard: TempDataDir,
     }
 
     fn fixture(tag: &str) -> Fixture {

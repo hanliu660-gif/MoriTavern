@@ -1,4 +1,4 @@
-# install-hooks.ps1 — 安装仓库 git hooks(当前为 pre-push 门禁)
+﻿# install-hooks.ps1 — 安装仓库 git hooks(当前为 pre-push 门禁)
 #
 # 用法:powershell -NoProfile -ExecutionPolicy Bypass -File tools/install-hooks.ps1
 #

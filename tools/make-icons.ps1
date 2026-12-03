@@ -1,4 +1,4 @@
-# Kedai brand icon generator v2 (no external deps, uses .NET System.Drawing)
+﻿# Kedai brand icon generator v2 (no external deps, uses .NET System.Drawing)
 # Steps: draw source (contain-fit) -> per-pixel: white-bg removal + rounded-corner mask -> resize -> emit .ico + .png
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File make-icons.ps1
 #   -Source  input PNG (default: desktop logo photo)

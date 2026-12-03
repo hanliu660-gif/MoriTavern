@@ -44,8 +44,9 @@ function Write-KedaiBuildStamp {
         dist_hash  = Get-KedaiDistHash -Root $Root
     }
     $sidecar = "$ExePath.build.json"
-    # PS 5.1 的 UTF8 带 BOM;ConvertFrom-Json 与 launcher 的子串提取均不受影响
-    $stamp | ConvertTo-Json -Compress | Set-Content -Path $sidecar -Encoding UTF8
+    # 无 BOM UTF-8 写出扁平紧凑 JSON:兼顾 Node JSON.parse、PS ConvertFrom-Json 与 launcher 子串提取
+    $rawJson = $stamp | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($sidecar, $rawJson, (New-Object System.Text.UTF8Encoding $false))
     return $sidecar
 }
 
@@ -138,7 +139,7 @@ function Clear-KedaiLockedBuildArtifact {
 function Clear-KedaiLockedServerArtifacts {
     param([Parameter(Mandatory = $true)][string]$TargetDir)
 
-    foreach ($profile in @("debug", "release")) {
+    foreach ($profile in @("debug", "release", "dist")) {
         [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $TargetDir "$profile\kedai-server.exe"))
     }
 }

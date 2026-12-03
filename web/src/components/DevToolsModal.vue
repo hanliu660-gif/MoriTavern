@@ -3,7 +3,7 @@
 // 采集在 store.onSseEvent 一处埋点(100% 事件流经此处,含本地合成事件);
 // 本面板仅消费:类型过滤 / 暂停-恢复实时采集 / 清空 / 当前会话过滤。
 // 后端 recent API(环形缓冲 + send_event 全链路透传)留扩展位,见 plan6 6c 记录。
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import {
@@ -29,16 +29,18 @@ const frozen = ref<ApiEventLogEntry[]>([]);
 const expandedTs = ref<number | null>(null);
 
 const shown = computed<ApiEventLogEntry[]>(() => {
-  const src = paused.value
+  return paused.value
     ? frozen.value
     : filterEventLog(
         eventLog.value,
         typeFilter.value,
         sessionOnly.value ? (currentSessionId.value ?? '') : '',
       );
-  // 新增事件默认折叠(重置展开态,避免长载荷自动铺开)
-  expandedTs.value = null;
-  return src;
+});
+
+// 过滤条件或会话变化时折叠展开项(不在 computed 内做响应式写副作用)
+watch([typeFilter, sessionOnly, currentSessionId, () => eventLog.value.length], () => {
+  if (!paused.value) expandedTs.value = null;
 });
 
 function togglePause(): void {

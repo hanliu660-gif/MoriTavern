@@ -34,7 +34,8 @@ for (let i = 1; i < argv.length; i++) {
     flags[k] = v;
   }
 }
-const positional = argv.slice(1).filter((a) => !a.startsWith('--') && a !== flags.domain && a !== flags.priority && a !== flags.kedai && a !== flags.authority);
+const statusFlag = flags.kedai || flags.status;
+const positional = argv.slice(1).filter((a) => !a.startsWith('--') && a !== flags.domain && a !== flags.priority && a !== flags.kedai && a !== flags.status && a !== flags.authority);
 
 const all = loadAll();
 const P_ORDER = { P0: 0, P1: 1, P2: 2 };
@@ -42,7 +43,7 @@ const P_ORDER = { P0: 0, P1: 1, P2: 2 };
 const filter = (list) => list.filter((e) => {
   if (flags.domain && e.domain !== flags.domain) return false;
   if (flags.priority && e.priority !== flags.priority) return false;
-  if (flags.kedai && e.kedai?.status !== flags.kedai) return false;
+  if (statusFlag && e.kedai?.status !== statusFlag) return false;
   if (flags.authority && e.authority !== flags.authority) return false;
   return true;
 });

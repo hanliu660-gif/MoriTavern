@@ -167,8 +167,15 @@ if (-not $SkipRust -and -not $AuditOnly) {
             # 编译前让位:运行中的 kedai-server 会锁住产物,导致 cargo 链接失败(os error 5)
             $serverTargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "server-rs\target" }
             Clear-KedaiLockedServerArtifacts -TargetDir $serverTargetDir
-            Invoke-Stage 'cargo fmt --check'        { cargo fmt --check }
-            Invoke-Stage 'cargo clippy'             { cargo clippy --all-targets @cargoTargetArgs -- -D warnings }
+            Invoke-Stage 'cargo fmt --check' {
+                cargo fmt --check
+                if ($LASTEXITCODE -eq 0) { cargo fmt --check --manifest-path "$root\src-tauri\Cargo.toml" }
+                if ($LASTEXITCODE -eq 0) { cargo fmt --check --manifest-path "$root\launcher\Cargo.toml" }
+            }
+            Invoke-Stage 'cargo clippy' {
+                cargo clippy --all-targets @cargoTargetArgs -- -D warnings
+                if ($LASTEXITCODE -eq 0) { cargo clippy --manifest-path "$root\launcher\Cargo.toml" --all-targets -- -D warnings }
+            }
             # 后端测试(2026-10-31 起优先 nextest,缺则回退 cargo test)。
             #
             # 为何换 nextest:实测 1781 例 108.7s vs 原生 827s(**快 7.6 倍**),
@@ -190,12 +197,22 @@ if (-not $SkipRust -and -not $AuditOnly) {
             # check-doc-claims 静态数 Invoke-Stage 次数当作「阶段数」,
             # 两个分支各写一次会被数成 2 个阶段,与实际每次只跑 1 个不符。
             Invoke-Stage 'cargo test --workspace' {
-                if ($hasNextest) {
-                    # 优先 nextest(跨二进制并行,实测快 7.6 倍);--no-fail-fast 保证跑全量。
-                    & cargo nextest run --workspace --no-fail-fast @cargoTargetArgs
-                } else {
-                    # 回退:缺少 nextest 的机器走原生 cargo test(-j 8 见上方注释)。
-                    cargo test --workspace -j 8 @cargoTargetArgs
+                try {
+                    if ($hasNextest) {
+                        # 优先 nextest(跨二进制并行,实测快 7.6 倍);--no-fail-fast 保证跑全量。
+                        & cargo nextest run --workspace --no-fail-fast @cargoTargetArgs
+                    } else {
+                        # 回退:缺少 nextest 的机器走原生 cargo test(-j 8 见上方注释)。
+                        cargo test --workspace -j 8 @cargoTargetArgs
+                    }
+                } finally {
+                    $testExit = $LASTEXITCODE
+                    # 回收进程级 OnceLock 测试数据目录(%TEMP%\kedai-test-<pid> 等):所有测试子进程
+                    # 此刻均已退出释放 SQLite 句柄,统一清扫可避免单轮残留 ~250MB 压满系统盘。
+                    Get-ChildItem -Path $env:TEMP -Force -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Name -match '^kedai-(?:test|secure-test|chg-test|chg-ws|chg-patch|idle-test|idle-scratch|tool-test|plugin-parse|tree)(?:-|$)' } |
+                        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+                    $global:LASTEXITCODE = $testExit
                 }
             }
             # cargo audit 已迁出本块,升级为下方独立「审计段」:不再受 -SkipRust 影响,
@@ -280,7 +297,7 @@ Write-Host "`n===== npm audit(生产依赖,硬门禁)=====" -ForegroundColor Cya
 $npmAuditOut = (npm audit --omit=dev 2>&1 | Out-String)
 if ($LASTEXITCODE -eq 0) {
     Write-Host '[ OK ] npm audit 无生产依赖漏洞' -ForegroundColor Green
-} elseif ($npmAuditOut -match 'found\s+(\d+)\s+vulnerabilit' -or $npmAuditOut -match '(\d+)\s+(?:low|moderate|high|critical)\s+severity vulnerabilit') {
+} elseif ($npmAuditOut -match 'found\s+(\d+)\s+vulnerabilit' -or $npmAuditOut -match '(\d+)\s+(?:(?:low|moderate|high|critical)\s+severity\s+)?vulnerabilit') {
     Write-Host ($npmAuditOut.Trim() -split "`n" | Select-Object -Last 8 | Out-String).Trim() -ForegroundColor Yellow
     Write-Host '[FAIL] npm audit 报告生产依赖漏洞(硬门禁;评估修复,勿裸升依赖)' -ForegroundColor Red
     exit 1

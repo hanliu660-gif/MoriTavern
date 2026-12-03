@@ -287,10 +287,8 @@ fn migrate_data_if_needed(root: &Path) {
         return;
     }
     // 目标不存在 = 桌面版还没跑过,首次启动时由服务自己建即可,但我们提前搬更省事
-    if !dst.exists() {
-        if std::fs::create_dir_all(&dst).is_err() {
-            return;
-        }
+    if !dst.exists() && std::fs::create_dir_all(&dst).is_err() {
+        return;
     }
 
     if !looks_pristine(&dst) {

@@ -620,15 +620,17 @@ mod tests {
     use crate::models::types::ExecScope;
     use crate::utils::test_support::TempDataDir;
 
-    /// 注册工具族所需的依赖(测试用空依赖)与工作区
+    /// 注册工具族所需的依赖(测试用空依赖)与工作区。
+    /// 注意:Rust 结构体按字段声明顺序析构,_dir/dir 必须置于 deps 之后,
+    /// 否则 Windows 下 t.db 仍被 deps 持有即触发删除失败导致临时目录静默残留。
     struct Fixture {
-        _dir: TempDataDir,
         deps: Arc<ToolDeps>,
         ws: PathBuf,
-        dir: TempDataDir,
         /// 每任务**一份**作用域:生产同款(TaskRunContext 构造一次,随 ToolContext 克隆共享)。
         /// 若每次调用现建一份,读记录就存不住,「先读后写」永远不成立——那会掩盖被测语义。
         scope: Arc<ExecScope>,
+        dir: TempDataDir,
+        _dir: TempDataDir,
     }
 
     fn fixture(tag: &str) -> Fixture {

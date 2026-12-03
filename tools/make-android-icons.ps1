@@ -16,12 +16,11 @@
 #
 # 用法:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-android-icons.ps1
-#     -Source           源 logo PNG(默认 D:\kedai-android\artifacts\app-icon-1024.png,
-#                       不存在则回退 src-tauri\icons\icon.png)
+#     -Source           源 logo PNG(默认依次探测 src-tauri\icons\icon.png 与 web\public\logo.png)
 #     -OutRoot          项目根(默认本仓库根)
 #     -SafeRadiusRatio  前景内容最大半径占画布半宽的比例(默认 0.60;
 #                       adaptive icon 安全圆理论值 66/108≈0.611)
-#     -PreviewDir       预览图输出目录(默认 D:\kedai-android\artifacts)
+#     -PreviewDir       预览图输出目录(默认 dist\android-icons-preview)
 
 param(
     [string]$Source = "",
@@ -37,13 +36,13 @@ if (-not $OutRoot) { $OutRoot = Split-Path -Parent (Split-Path -Parent $MyInvoca
 
 if (-not $Source) {
     $candidates = @(
-        "D:\kedai-android\artifacts\app-icon-1024.png",
-        (Join-Path $OutRoot "src-tauri\icons\icon.png")
+        (Join-Path $OutRoot "src-tauri\icons\icon.png"),
+        (Join-Path $OutRoot "web\public\logo.png")
     )
     foreach ($c in $candidates) { if (Test-Path $c) { $Source = $c; break } }
 }
 if (-not $Source -or -not (Test-Path $Source)) { throw "找不到源 logo 图片。请用 -Source 指定。" }
-if (-not $PreviewDir) { $PreviewDir = "D:\kedai-android\artifacts" }
+if (-not $PreviewDir) { $PreviewDir = Join-Path $OutRoot "dist\android-icons-preview" }
 
 $resDir = Join-Path $OutRoot "src-tauri\gen\android\app\src\main\res"
 if (-not (Test-Path $resDir)) { throw "找不到 Android res 目录: $resDir" }

@@ -227,11 +227,13 @@ function Get-WebSourceHash {
     param([Parameter(Mandatory = $true)][string]$RootPath)
 
     $files = @()
-    $srcDir = Join-Path $RootPath "web\src"
-    if (Test-Path $srcDir) {
-        $files += Get-ChildItem -Path $srcDir -Recurse -File -ErrorAction SilentlyContinue
+    foreach ($sub in @("web\src", "web\public")) {
+        $dir = Join-Path $RootPath $sub
+        if (Test-Path $dir) {
+            $files += Get-ChildItem -Path $dir -Recurse -File -ErrorAction SilentlyContinue
+        }
     }
-    foreach ($rel in @("web\index.html", "web\vite.config.ts", "web\package.json", "package-lock.json")) {
+    foreach ($rel in @("web\index.html", "web\vite.config.ts", "web\tsconfig.json", "web\package.json", "package-lock.json")) {
         $p = Join-Path $RootPath $rel
         if (Test-Path $p) { $files += Get-Item -Path $p }
     }
