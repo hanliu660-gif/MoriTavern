@@ -387,3 +387,161 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(wrapper.text()).toContain('设置加载失败：网络中断');
   });
 });
+
+describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', () => {
+  beforeEach(() => {
+    memStorage.clear();
+  });
+
+  it('从「界面与工具」点开子面板再关闭时,自动重开综合设置并还原原功能域与分区', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.settingsOpen = true;
+    const first = mount(SettingsHub);
+
+    const toolsDomain = first
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('界面与工具'));
+    await toolsDomain?.trigger('click');
+    expect(first.find('.sv-hub-content-title').text()).toBe('界面与工具 · 界面');
+
+    const wbBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
+    await wbBtn?.trigger('click');
+    await nextTick();
+
+    // 打开子面板时先收起 Hub(不双层叠放)
+    expect(store.worldBooksOpen).toBe(true);
+    expect(store.settingsOpen).toBe(false);
+    first.unmount();
+
+    // 关闭子面板 → 自动回到综合设置并还原到「界面与工具 · 界面」
+    store.worldBooksOpen = false;
+    await nextTick();
+    expect(store.settingsOpen).toBe(true);
+
+    const restored = mount(SettingsHub);
+    await nextTick();
+    expect(restored.find('.sv-hub-content-title').text()).toBe('界面与工具 · 界面');
+    expect(store.settingsRestore).toBeNull();
+    restored.unmount();
+
+    // 之后手动关闭再重新打开综合设置,不应被上一次还原状态劫持
+    store.settingsOpen = false;
+    await nextTick();
+    store.settingsOpen = true;
+    const manual = mount(SettingsHub);
+    await nextTick();
+    expect(manual.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
+    manual.unmount();
+  });
+
+  it('任务模式纯动作域(对话与提示词)点开子面板关闭后,还原回动作引导页', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.appMode = 'task';
+    store.settingsOpen = true;
+    const first = mount(SettingsHub);
+
+    const dialogDomain = first
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('对话与提示词'));
+    await dialogDomain?.trigger('click');
+    const importBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('综合导入 / 导出'));
+    await importBtn?.trigger('click');
+    await nextTick();
+    expect(store.importBundleOpen).toBe(true);
+    expect(store.settingsOpen).toBe(false);
+    first.unmount();
+
+    store.importBundleOpen = false;
+    await nextTick();
+    expect(store.settingsOpen).toBe(true);
+
+    const restored = mount(SettingsHub);
+    await nextTick();
+    expect(restored.find('.sv-hub-content-title').text()).toBe('对话与提示词');
+    expect(restored.find('.sv-hub-action-stage').exists()).toBe(true);
+    restored.unmount();
+  });
+
+  it('子面板跳往另一个子面板(如提示词管理 → 世界书)时顺延返回锚点,不提前叠放设置', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.settingsOpen = true;
+    const first = mount(SettingsHub);
+
+    const toolsDomain = first
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('界面与工具'));
+    await toolsDomain?.trigger('click');
+    const promptsBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('提示词管理'));
+    await promptsBtn?.trigger('click');
+    await nextTick();
+    expect(store.promptsOpen).toBe(true);
+    expect(store.settingsOpen).toBe(false);
+    first.unmount();
+
+    // 在提示词管理里点「去创建世界书」:同一 tick 打开世界书并关提示词管理
+    store.worldBooksOpen = true;
+    store.promptsOpen = false;
+    await nextTick();
+    expect(store.worldBooksOpen).toBe(true);
+    expect(store.settingsOpen).toBe(false);
+
+    // 最终关闭世界书才回到综合设置的「界面与工具 · 界面」
+    store.worldBooksOpen = false;
+    await nextTick();
+    expect(store.settingsOpen).toBe(true);
+    const restored = mount(SettingsHub);
+    await nextTick();
+    expect(restored.find('.sv-hub-content-title').text()).toBe('界面与工具 · 界面');
+    restored.unmount();
+  });
+
+  it('教程 openSettingsPanel / cancelSettingsReturn / openSettingsAt 均不误弹回旧设置页', async () => {
+    // 1) 教程跳转打开面板后关闭 → 不弹回综合设置
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.openSettingsPanel('importBundle');
+    const tourHub = mount(SettingsHub);
+    await nextTick();
+    expect(store.importBundleOpen).toBe(true);
+    expect(store.settingsOpen).toBe(false);
+    tourHub.unmount();
+
+    store.importBundleOpen = false;
+    await nextTick();
+    expect(store.settingsOpen).toBe(false);
+
+    // 2) cancelSettingsReturn(如聊天记录切入会话)取消返回
+    store.openPanelFromSettings('chatRecordsOpen', 'tools', 'ui');
+    await nextTick();
+    store.cancelSettingsReturn();
+    store.chatRecordsOpen = false;
+    await nextTick();
+    expect(store.settingsOpen).toBe(false);
+
+    // 3) 显式 openSettingsAt(如附件管理跳「执行流程」)优先于旧返回位置
+    store.openPanelFromSettings('assetsOpen', 'dialog', 'prompt');
+    await nextTick();
+    store.assetsOpen = false;
+    store.openSettingsAt('flow');
+    await nextTick();
+    expect(store.settingsOpen).toBe(true);
+    const flowHub = mount(SettingsHub);
+    await nextTick();
+    expect(flowHub.find('.sv-hub-content-title').text()).toBe('Agent 与任务 · 执行流程');
+    flowHub.unmount();
+  });
+
+  it('退出确认已打开时关闭子面板不抢开综合设置', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.openPanelFromSettings('scriptsOpen', 'tools', 'ui');
+    await nextTick();
+    store.exitConfirmOpen = true;
+    store.scriptsOpen = false;
+    await nextTick();
+    expect(store.settingsOpen).toBe(false);
+  });
+});

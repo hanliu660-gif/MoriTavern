@@ -66,6 +66,8 @@ async function openSession(s: api.SessionWithCharacter): Promise<void> {
     if (currentSessionId.value !== s.id) {
       await store.switchSession(s.id);
     }
+    // 已切入具体会话:直接回到聊天区,不再弹回综合设置
+    store.cancelSettingsReturn();
     close();
   } catch (e) {
     feedback.value = { kind: 'err', text: `切换失败:${(e as Error).message}` };
@@ -85,6 +87,8 @@ async function newSession(): Promise<void> {
   try {
     await store.newSession();
     await load();
+    // 已新建并切入会话:直接回到聊天区,不再弹回综合设置
+    store.cancelSettingsReturn();
     close();
   } catch (e) {
     feedback.value = { kind: 'err', text: `新建失败:${(e as Error).message}` };

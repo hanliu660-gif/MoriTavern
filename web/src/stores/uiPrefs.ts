@@ -105,7 +105,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
    * App 级环境层据此暂停:模态/抽屉打开后背景冻结,避免 30fps 动画画布
    * 在遮罩下继续逐帧绘制与合成。
    */
-  const modalFlags = [
+  const modalFlagMap = {
     settingsOpen,
     promptsOpen,
     worldBooksOpen,
@@ -123,9 +123,96 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     taskExecutorsOpen,
     onboardingOpen,
     exitConfirmOpen,
+  } as const;
+  type UiModalFlag = keyof typeof modalFlagMap;
+  /** 可由综合设置打开并在关闭后自动回到综合设置的独立子面板(不含设置自身/新手教程/退出确认) */
+  const SUB_PANEL_FLAGS: readonly UiModalFlag[] = [
+    'promptsOpen',
+    'worldBooksOpen',
+    'quickRepliesOpen',
+    'assetsOpen',
+    'importBundleOpen',
+    'contractsOpen',
+    'scriptsOpen',
+    'macrosOpen',
+    'eventsOpen',
+    'optimizeOpen',
+    'memoryOpen',
+    'repoIndexOpen',
+    'chatRecordsOpen',
+    'taskExecutorsOpen',
   ];
+  const subPanelFlagSet: ReadonlySet<UiModalFlag> = new Set(SUB_PANEL_FLAGS);
+  const modalFlags = Object.values(modalFlagMap);
   const overlayOpen = computed(
     () => modalFlags.some((flag) => flag.value) || sidebarOpen.value || agentPanelOpen.value,
+  );
+
+  // ===== 综合设置 → 子面板 → 关闭后回到综合设置原位置 =====
+  /** 当前等待返回综合设置的子面板与来源位置(仅内存态;从综合设置手动点开子面板时写入) */
+  const settingsReturnTarget = ref<{
+    readonly flag: UiModalFlag;
+    readonly domain: string;
+    readonly section: SettingsSectionKey;
+  } | null>(null);
+  /** 重开综合设置时待还原的功能域与分区(SettingsHub 挂载后立即消费清空) */
+  const settingsRestore = ref<{
+    readonly domain: string;
+    readonly section: SettingsSectionKey;
+  } | null>(null);
+
+  /**
+   * 从综合设置打开独立子面板:收起设置弹窗避免双层遮罩叠黑;
+   * `returnOnClose = true` 时记住当前功能域与分区,子面板关闭后自动回到综合设置原位置。
+   * 教程 `openSettingsPanel` 等外部直达入口传 `false`,保持关完直接回主界面的语义。
+   */
+  function openPanelFromSettings(
+    flag: UiModalFlag,
+    domain: string,
+    section: SettingsSectionKey,
+    returnOnClose = true,
+  ): void {
+    if (flag === 'settingsOpen') return;
+    settingsRestore.value = null;
+    settingsReturnTarget.value =
+      returnOnClose && subPanelFlagSet.has(flag) ? { flag, domain, section } : null;
+    modalFlagMap[flag].value = true;
+    settingsOpen.value = false;
+  }
+
+  /** 取消「关闭子面板后回到综合设置」(如聊天记录切换/新建会话直接回到聊天区) */
+  function cancelSettingsReturn(): void {
+    settingsReturnTarget.value = null;
+    settingsRestore.value = null;
+  }
+
+  /** 消费待还原的综合设置位置(SettingsHub 应用后调用,避免下次手动打开设置被旧位置劫持) */
+  function consumeSettingsRestore(): { readonly domain: string; readonly section: SettingsSectionKey } | null {
+    const target = settingsRestore.value;
+    settingsRestore.value = null;
+    return target;
+  }
+
+  watch(
+    () => {
+      const target = settingsReturnTarget.value;
+      return target ? modalFlagMap[target.flag].value : null;
+    },
+    (isOpen, wasOpen) => {
+      if (wasOpen !== true || isOpen !== false) return;
+      const target = settingsReturnTarget.value;
+      if (!target) return;
+      // 子面板内部跳往另一个子面板(如提示词管理 → 去创建世界书):把返回锚点顺延给新面板
+      const handoff = SUB_PANEL_FLAGS.find((f) => f !== target.flag && modalFlagMap[f].value);
+      if (handoff) {
+        settingsReturnTarget.value = { ...target, flag: handoff };
+        return;
+      }
+      settingsReturnTarget.value = null;
+      if (exitConfirmOpen.value || settingsOpen.value) return;
+      settingsRestore.value = { domain: target.domain, section: target.section };
+      settingsOpen.value = true;
+    },
   );
 
   /** 启动动画是否完成 */
@@ -184,6 +271,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
 
   /** 打开综合设置并定位到指定分区(教程/引导用;目标分区不存在时接收方保持原分区) */
   function openSettingsAt(section: SettingsSectionKey): void {
+    cancelSettingsReturn();
     settingsNavNonce += 1;
     settingsNav.value = { request: { kind: 'section', section }, nonce: settingsNavNonce };
     settingsOpen.value = true;
@@ -194,6 +282,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
    * 接收方找不到同名 action 时**什么都不做、不报错**——指路失败不该把设置弹窗弄成异常态。
    */
   function openSettingsPanel(panel: TutorialPanelKey): void {
+    cancelSettingsReturn();
     settingsNavNonce += 1;
     settingsNav.value = { request: { kind: 'panel', panel }, nonce: settingsNavNonce };
     settingsOpen.value = true;
@@ -512,6 +601,10 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     setSplitDataDirs,
     dismissSplitDataDirs,
     settingsNav,
+    settingsRestore,
+    openPanelFromSettings,
+    cancelSettingsReturn,
+    consumeSettingsRestore,
     openSettingsAt,
     openSettingsPanel,
     clearSettingsNav,

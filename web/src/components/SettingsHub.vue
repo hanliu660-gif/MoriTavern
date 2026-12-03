@@ -57,9 +57,19 @@ interface Domain {
   items: HubItem[];
 }
 
-/** 打开独立面板的统一写法:设开关后关闭 Hub,避免两层弹窗叠着 */
+/** 教程 `openSettingsPanel` 转发到 action 时为 true,避免关掉目标面板后弹回综合设置 */
+let suppressReturnToSettings = false;
+
+/** 打开独立面板的统一写法:收起 Hub 避免两层遮罩叠黑;手动从设置进入时记住当前位置,关子面板自动回来 */
 function openPanel(flag: ModalFlag): () => void {
-  return () => { store[flag] = true; close(); };
+  return () => {
+    store.openPanelFromSettings(
+      flag,
+      activeDomain.value,
+      activeSection.value,
+      !suppressReturnToSettings,
+    );
+  };
 }
 
 /**
@@ -309,6 +319,29 @@ watch(
  *   - `panel`:执行同名 action 项(`item.run()` = 打开独立面板 + 关掉 Hub),复用 `openPanel`
  *     的既有语义,不另开一条通往 store 开关的路;找不到时同样什么都不做。
  */
+// 从子面板关闭返回综合设置时还原原停留的功能域与分区(先于 settingsNav 执行,确保显式深链接优先)
+watch(
+  () => store.settingsRestore,
+  (target) => {
+    if (!target) return;
+    store.consumeSettingsRestore();
+    const domain = visibleDomains.value.find((d) => d.key === target.domain);
+    if (!domain) return;
+    activeDomain.value = domain.key;
+    const resolved = resolveSectionKey(target.section);
+    const matched = domain.items.find((it) => it.type === 'section' && it.key === resolved);
+    if (matched && matched.type === 'section') {
+      activeSection.value = matched.key;
+      return;
+    }
+    const firstSection = domain.items.find((it) => it.type === 'section');
+    if (firstSection && firstSection.type === 'section') {
+      activeSection.value = firstSection.key;
+    }
+  },
+  { immediate: true },
+);
+
 watch(
   () => store.settingsNav,
   (req) => {
@@ -319,7 +352,14 @@ watch(
       const item = visibleDomains.value
         .flatMap((d) => d.items)
         .find((it) => it.type === 'action' && it.key === request.panel);
-      if (item && item.type === 'action') item.run();
+      if (item && item.type === 'action') {
+        suppressReturnToSettings = true;
+        try {
+          item.run();
+        } finally {
+          suppressReturnToSettings = false;
+        }
+      }
       return;
     }
     const domain = visibleDomains.value.find((d) =>

@@ -157,7 +157,10 @@ export const useAppStore = defineStore('app', () => {
     togglePinCharacter: uiPrefs.togglePinCharacter,
     removePinnedCharacter: uiPrefs.removePinnedCharacter,
     setCharacterSortMode: uiPrefs.setCharacterSortMode,
-    // 设置二级项定位(新手教程「带我去设置」:打开综合设置并落到指定分区/独立面板)
+    // 设置二级项定位(新手教程「带我去设置」:打开综合设置并落到指定分区/独立面板)与子面板返回原位
+    openPanelFromSettings: uiPrefs.openPanelFromSettings,
+    cancelSettingsReturn: uiPrefs.cancelSettingsReturn,
+    consumeSettingsRestore: uiPrefs.consumeSettingsRestore,
     openSettingsAt: uiPrefs.openSettingsAt,
     openSettingsPanel: uiPrefs.openSettingsPanel,
     clearSettingsNav: uiPrefs.clearSettingsNav,

@@ -206,6 +206,7 @@ async function retryModalLoad(): Promise<void> {
   const err = store.modalLoadError;
   if (!err) return;
   store.modalLoadError = null;
+  store.cancelSettingsReturn();
   storeFlags[err.flag] = false;
   await nextTick();
   storeFlags[err.flag] = true;
