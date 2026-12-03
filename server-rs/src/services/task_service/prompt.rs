@@ -14,8 +14,8 @@ use super::*;
 // 既有使用者所需的三层固定提示词(executor.rs / api/settings.rs / 本文件),
 // 调用方零改动。team/custom 专属常量由 task_engine 侧直接从 task_core 引用。
 pub(crate) use crate::services::task_core::prompt_consts::{
-    EXECUTOR_PROMPT, EXECUTOR_TOOL_DISCIPLINE, PLANNER_PROMPT, PLANNER_REVISE_GUIDANCE,
-    SUMMARIZER_PROMPT, VISION_VERIFY_DISCIPLINE,
+    EXECUTOR_PROMPT, EXECUTOR_TOOL_DISCIPLINE, EXECUTOR_WRITE_FIRST_DISCIPLINE, PLANNER_PROMPT,
+    PLANNER_REVISE_GUIDANCE, SUMMARIZER_PROMPT, VISION_VERIFY_DISCIPLINE,
 };
 
 impl TaskService {
@@ -77,9 +77,13 @@ impl TaskService {
     /// `user_goal` 供 {{lastUserMessage}} 占位符渲染(步骤生成传任务目标,主 agent 传 goal)。
     /// `has_tools`(提交 3 · D3-c):本轮是否真的下发了工具——true 时在内置执行者指令后
     /// 追加工具使用纪律段(单一出处 `EXECUTOR_TOOL_DISCIPLINE`);legacy(无工具)传 false。
+    /// `has_write_tools`(TMR-1,2026-10-19):本轮实际下发工作区写工具
+    /// (`fs_write`/`fs_edit`/`fs_patch`)时追加写盘优先纪律段(单一出处
+    /// `EXECUTOR_WRITE_FIRST_DISCIPLINE`);只读策略/无工作区的任务不追加。
     /// `has_image_tools`(视觉能力包 D4;修复批次并含截图):本轮工具面是否含任一图像
     /// 工具(视觉三件 ∪ 截图)——true 时再追加视觉验证纪律段(单一出处
     /// `VISION_VERIFY_DISCIPLINE`);无图像工具时该段不出现。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn assemble_executor_system_prompt(
         &self,
         settings: &RuntimeSettings,
@@ -87,6 +91,7 @@ impl TaskService {
         character_id: Option<&str>,
         user_goal: &str,
         has_tools: bool,
+        has_write_tools: bool,
         has_image_tools: bool,
     ) -> String {
         let executor = self.executor_for(executor_id);
@@ -96,13 +101,51 @@ impl TaskService {
         } else {
             self.character_for(character_id)
         };
+        // 世界书过滤口径与身份来源一致:执行者库路径只取全局(传 None,
+        // 执行者与角色卡无关联关系),角色卡路径按该角色过滤(旧语义:原样传 character_id,
+        // 即使该角色已被删除也与改造前一致);无身份时也是全局。
+        // 提前到此是因为运行时主提示词与 Agent 提示词的占位符渲染都要用同一份文本。
+        let world_char_id = if executor.is_some() {
+            None
+        } else {
+            character_id
+        };
+        let world = self.world_context(world_char_id);
 
-        let mut sys = String::from(EXECUTOR_PROMPT);
+        let mut sys = String::new();
+        // 运行时主提示词(RTSPLIT-1):任务模式独占 `DATA_DIR/AGENTS_RUNTIME.task.md`。
+        // 放在最前(与角色扮演链「前缀拼到 system 开头」同位),因为它是最高层的模式级约定;
+        // 缺省为空 → 存量任务实际 system 逐字节不变。占位符与 Agent 提示词同款渲染
+        // ({{char}}/{{user}}/{{lastUserMessage}}),外部来源一律 untrusted 包裹。
+        let runtime_prompt = self
+            .runtime_prompt
+            .read_optional()
+            .ok()
+            .flatten()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty());
+        if let Some(text) = runtime_prompt {
+            let rendered = self.render_agent_prompt(&text, character.as_ref(), &world, user_goal);
+            sys.push_str(&crate::services::prompt_kit::untrusted_boundary_task(
+                "runtime_prompt",
+                &rendered,
+            ));
+            sys.push_str("\n\n");
+        }
+        sys.push_str(EXECUTOR_PROMPT);
         // 工具纪律段紧随内置指令(属内置块,不经 untrusted 包裹);仅在真有工具时追加
         if has_tools {
             sys.push_str(&format!(
                 "\n\n{}",
                 crate::services::task_core::prompt_consts::EXECUTOR_TOOL_DISCIPLINE
+            ));
+        }
+        // 写盘优先纪律(TMR-1):仅当本轮实际下发工作区写工具时追加。与工具纪律同族
+        // (条件段、内置块、不进 untrusted);没有写工具的任务不追加,避免误导纯文本/调研任务。
+        if has_write_tools {
+            sys.push_str(&format!(
+                "\n\n{}",
+                crate::services::task_core::prompt_consts::EXECUTOR_WRITE_FIRST_DISCIPLINE
             ));
         }
         // 视觉验证纪律段(D4;修复批次并含截图):仅当工具面含图像工具时追加
@@ -119,26 +162,20 @@ impl TaskService {
                 sys.push_str(&format!(
                     "\n\n执行者职责(执行者「{}」):\n{}",
                     e.name,
-                    crate::services::prompt_kit::untrusted_boundary("task_executor", instruction)
+                    crate::services::prompt_kit::untrusted_boundary_task(
+                        "task_executor",
+                        instruction
+                    )
                 ));
             }
         }
         // 角色卡人设段已随「执行者人设档位」一并退役(TM-SET-2):执行者身份段只认执行者
         // 指令;旧任务(仅读侧可达,含 character_id)不再注入「写作风格参考」。character
-        // 仍参与下方世界书过滤口径与占位符渲染({{char}} 等),那两项维持现状。
-        // 世界书过滤口径与身份来源一致:执行者库路径只取全局(传 None,
-        // 执行者与角色卡无关联关系),角色卡路径按该角色过滤(旧语义:原样传 character_id,
-        // 即使该角色已被删除也与改造前一致);无身份时也是全局
-        let world_char_id = if executor.is_some() {
-            None
-        } else {
-            character_id
-        };
-        let world = self.world_context(world_char_id);
+        // 仍参与世界书过滤口径与占位符渲染({{char}} 等),那两项维持现状。
         if !world.is_empty() {
             sys.push_str(&format!(
                 "\n\n{}",
-                crate::services::prompt_kit::untrusted_boundary("world_book", &world)
+                crate::services::prompt_kit::untrusted_boundary_task("world_book", &world)
             ));
         }
         // 提示词注入**恒隔离**(TM-SET-2):原 task_prompt_inject_enabled 开关退役后固定为
@@ -155,20 +192,24 @@ impl TaskService {
             );
             sys.push_str(&format!(
                 "\n\n{}",
-                crate::services::prompt_kit::untrusted_boundary("agent_prompt", &rendered)
+                crate::services::prompt_kit::untrusted_boundary_task("agent_prompt", &rendered)
             ));
         }
         sys
     }
 
     /// 世界书常驻条目文本:过滤 enabled && constant 且内容非空,按 position→order→id 排序,
-    /// 拼成「世界书设定」段落。无执行者时传空 id 仅取全局世界书。
-    /// 过滤/排序/格式化逻辑下沉 prompt_kit::constant_world_text(WP7),与引擎侧共用口径。
-    /// pub(crate):任务引擎 solo 提示词组装复用(勿复制实现)。
+    /// 拼成「世界书资料」段落。无执行者时传空 id 仅取全局世界书。
+    /// 过滤/排序/格式化逻辑下沉 prompt_kit::constant_world_text_with_prefix(WP7 + RTSPLIT-R4),
+    /// 与引擎侧共用同一实现。
+    /// pub(crate):任务引擎 solo/team 提示词组装复用(勿复制实现)。
+    ///
+    /// 前缀按模式分叉(RTSPLIT-R4,2026-11-02):任务链把世界书条目当**资料依据**输入,
+    /// 沿用角色扮演侧的「世界书设定」会让模型读成创作背景。仅前缀一词不同,拼接规则一致。
     pub(crate) fn world_context(&self, character_id: Option<&str>) -> String {
         let cid = character_id.unwrap_or("");
         let entries = self.world_books.collect_entries_for_character(cid);
-        crate::services::prompt_kit::constant_world_text(&entries)
+        crate::services::prompt_kit::constant_world_text_with_prefix(&entries, "世界书资料")
     }
 
     /// 渲染任务模式 Agent 系统提示词占位符(与角色扮演同款占位符语义):

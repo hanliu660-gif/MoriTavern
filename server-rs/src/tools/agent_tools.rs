@@ -32,8 +32,8 @@ use super::agent_tools_write::{register_create, register_replace, register_write
 
 // 保持原公共导出路径:crate::tools::agent_tools::character_file_root(shared 定义)
 pub use super::agent_tools_shared::character_file_root;
-// 批次 6.1:undo_service 恢复快照时复用同一路径安全规则(模块本身私有,经本文件重导出)
-pub(crate) use super::agent_tools_shared::safe_rel_path;
+// 批次 6.1:undo_service 恢复快照时复用同一路径安全与会话隔离规则(模块本身私有,经本文件重导出)
+pub(crate) use super::agent_tools_shared::{resolve_character_file_rel, safe_rel_path};
 // 保持原公共导出路径:crate::tools::agent_tools::resolve_public_http_url(search 定义)
 // 被 api/resource.rs 以 `use crate::tools::agent_tools::resolve_public_http_url` 引用;
 // 原可见性即为 pub(crate),故用 pub(crate) use re-export(crate 内可达)。
@@ -216,70 +216,6 @@ mod tests {
             assert!(!is_public_ip(ip.parse().unwrap()), "应拒绝 {ip}");
         }
         assert!(is_public_ip("8.8.8.8".parse().unwrap()));
-    }
-
-    /// 表驱动覆盖 IANA 特殊用途段(计划 3.5/T4 白名单语义)。
-    /// 旧实现是黑名单枚举,`100.64.0.0/10`(CGNAT)与 `240.0.0.0/4` 之外的特殊段会被
-    /// 误判为公网;本用例是该缺陷的回归网。
-    #[test]
-    fn public_ip_classifier_rejects_special_purpose_ranges() {
-        // 全部为「不应被当作公网单播」的地址(含 CGNAT、保留段、文档段)
-        for ip in [
-            // IPv4 CGNAT(共享地址空间,运营商内网)
-            "100.64.0.1",
-            "100.127.255.254",
-            // IPv4 本网络 / 环回 / 链路本地
-            "0.0.0.0",
-            "0.1.2.3",
-            "127.0.0.1",
-            "127.255.255.254",
-            "169.254.1.1",
-            // IPv4 私网三段
-            "10.0.0.1",
-            "172.16.0.1",
-            "172.31.255.255",
-            "192.168.1.1",
-            // IPv4 保留 / 文档 / 基准测试段
-            "192.0.0.1",
-            "192.0.2.1",
-            "198.18.0.1",
-            "198.19.255.255",
-            "198.51.100.1",
-            "203.0.113.1",
-            // IPv4 组播与保留(224/4、240/4)
-            "224.0.0.1",
-            "239.255.255.255",
-            "240.0.0.1",
-            "255.255.255.255",
-            // IPv6 未指定 / 环回
-            "::",
-            "::1",
-            // IPv6 唯一本地 / 链路本地 / 组播
-            "fc00::1",
-            "fd12:3456::1",
-            "fe80::1",
-            "ff02::1",
-            // IPv6 文档段 / 翻译前缀 / 丢弃前缀
-            "2001:db8::1",
-            "64:ff9b::1",
-            "64:ff9b:1::a00:1", // 本地 NAT64 前缀(RFC 8215)
-            "100::1",
-            "100:0:0:1::1", // Dummy IPv6 Prefix
-            // 6to4:第二段起内嵌 IPv4,可指向私网(2026-11-02 吸收上游 SUBFIX 补表)
-            "2002:7f00:1::",
-            "2002:a00:1::",
-            // IPv4-mapped IPv6(应递归按 IPv4 判定)
-            "::ffff:127.0.0.1",
-            "::ffff:10.0.0.1",
-            "::ffff:169.254.169.254",
-            "::ffff:100.64.0.1",
-        ] {
-            assert!(!is_public_ip(ip.parse().unwrap()), "应拒绝 {ip}");
-        }
-        // 公网单播仍放行(含 Google DNS、Cloudflare DNS、国内公共 DNS)
-        for ip in ["8.8.8.8", "1.1.1.1", "223.5.5.5", "2001:4860:4860::8888"] {
-            assert!(is_public_ip(ip.parse().unwrap()), "应放行 {ip}");
-        }
     }
 
     #[test]

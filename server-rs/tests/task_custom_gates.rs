@@ -1,7 +1,8 @@
 // 调用闸与默认节点上下文的**可配置性**回归(A 批 A3/A4)。
 //
 // 口径(见 `交接稿-自定义流程AB批.md` R4/R5):
-//   - A3:`max_flow_call_depth`(默认 2,1..=5)与 `max_flow_calls_per_task`(默认 8,1..=64)
+//   - A3:`max_flow_call_depth`(TPROF-2 起默认 5,1..=5)与
+//     `max_flow_calls_per_task`(TPROF-2 起默认 64,1..=64)
 //     是**任务侧**设置项,`agent_flow_service` 的两个常量退居缺省值与测试基准;
 //     消费点在 `task_engine/flow_call.rs`(取执行开始时的设置快照,执行期改设置不影响本轮);
 //   - A4:`default_node_max_context`(默认 **0 = 不裁剪**,否则 256..=1048576)只在该节点
@@ -10,44 +11,10 @@
 // 独立成文件的原因:本文件**会改进程级设置**(任务侧覆盖层),与其它文件共享进程会让
 // 它们的缺省假设失效——这正是 `settings_connector` 的 TEST-ISO-1 踩过的坑,
 // 故凡改设置的用例一律新开文件(单文件即单进程/单数据目录)。
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+use axum::http::StatusCode;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
-use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-/// 串行化全局共享状态(流程库 + 设置 + current_flow_id)的用例
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, test_lock};
 
 /// 任务侧设置写入(路径带 mode=task,故落在 ModeSettings 覆盖层)
 async fn put_task_settings(app: &axum::Router, patch: Value) -> (StatusCode, Value) {
@@ -92,17 +59,9 @@ async fn run_task(app: &axum::Router, id: &str) {
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 }
 
+/// 任务终态轮询:沿用本文件历史的 120 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {
-    for _ in 0..120 {
-        let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        let st = json["task"]["status"].as_str().unwrap_or("").to_string();
-        if matches!(st.as_str(), "done" | "partial" | "error" | "ended") {
-            return (st, json);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("任务 {id} 未在超时内到达终态");
+    common::wait_terminal_with_attempts(app, id, 120).await
 }
 
 fn result_of(detail: &Value) -> String {
@@ -223,8 +182,8 @@ async fn flow_call_budget_setting_drives_the_gate() {
         "上限设为 1 时只应有 1 次动态调用落地: {calls}"
     );
 
-    // 缺省设置(8)下同一份钩子应真的跑出 3 次
-    let (status, _) = put_task_settings(app, json!({ "max_flow_calls_per_task": 8 })).await;
+    // 缺省设置(64)下同一份钩子应真的跑出 3 次
+    let (status, _) = put_task_settings(app, json!({ "max_flow_calls_per_task": 64 })).await;
     assert_eq!(status, StatusCode::OK);
     let (status, json) = send_json(
         app,
@@ -265,16 +224,16 @@ async fn gate_settings_roundtrip_and_stay_task_scoped() {
     assert_eq!(task_view["max_flow_call_depth"], 4, "{task_view}");
     assert_eq!(task_view["max_flow_calls_per_task"], 20, "{task_view}");
 
-    // 角色扮演侧(扁平值)不受影响:那里仍是缺省 2 / 8
+    // 角色扮演侧(扁平值)不受影响:那里仍是缺省 5 / 64
     let (status, roleplay_view) =
         send_json(app, "GET", "/api/settings?mode=roleplay", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        roleplay_view["max_flow_call_depth"], 2,
+        roleplay_view["max_flow_call_depth"], 5,
         "任务侧改设置不得污染角色扮演侧: {roleplay_view}"
     );
     assert_eq!(
-        roleplay_view["max_flow_calls_per_task"], 8,
+        roleplay_view["max_flow_calls_per_task"], 64,
         "{roleplay_view}"
     );
 
@@ -287,7 +246,7 @@ async fn gate_settings_roundtrip_and_stay_task_scoped() {
     // 复位
     let (status, _) = put_task_settings(
         app,
-        json!({ "max_flow_call_depth": 2, "max_flow_calls_per_task": 8 }),
+        json!({ "max_flow_call_depth": 5, "max_flow_calls_per_task": 64 }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

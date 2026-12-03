@@ -49,6 +49,10 @@ pub(crate) trait TaskStore: Send + Sync {
     /// (绑定优先 → 冻结快照;否则当时的当前流程),那由 `TaskFlowAccess` 单一提供。
     fn set_flow_snapshot(&self, id: &str, snapshot: &FlowSnapshot) -> bool;
 
+    /// 仅当前未取消 token 可写运行期自检问题(空切片 = 清空);返回是否更新。
+    /// 详情侧读同一列由宿主 `TaskService::runtime_issues` 提供,引擎只需写。
+    fn set_runtime_issues(&self, id: &str, token: u64, issues: &[String]) -> bool;
+
     /// 设置任务状态;返回是否命中并更新。
     fn set_status(&self, id: &str, status: TaskStatus) -> bool;
 
@@ -71,6 +75,13 @@ pub(crate) trait TaskStore: Send + Sync {
         name: &str,
         instruction: &str,
     ) -> Result<String, String>;
+
+    /// 某任务累计的非回滚文件变更行数(TMR-3 文件交付门槛)。
+    ///
+    /// 语义:任务台账(`task_file_changes`)里 `op != 'rollback'` 的行数;任务终身累计,
+    /// 调用方在执行前后各取一次、比较差值来判定**本次执行**有没有产出文件。
+    /// 查询失败返回 0(失败方向 = 判无产物,宁可 partial 也不伪装 done)。
+    fn file_change_count(&self, task_id: &str) -> usize;
 }
 
 // ==================== 窄接口(2/9):调用追踪与用量留痕 ====================
@@ -137,9 +148,14 @@ pub(crate) trait TaskPromptKit: Send + Sync {
     /// 编译结果算,策略收窄到空集时为 false)。true 时在内置指令后追加
     /// [`crate::services::task_core::prompt_consts::EXECUTOR_TOOL_DISCIPLINE`];
     /// legacy 的步骤没有工具(传 false),不追加——那条纪律讲的是怎么用工具。
+    /// `has_write_tools`(TMR-1,2026-10-19):本轮工具面是否含工作区写工具
+    /// (`fs_write`/`fs_edit`/`fs_patch`)——true 时追加
+    /// [`crate::services::task_core::prompt_consts::EXECUTOR_WRITE_FIRST_DISCIPLINE`],
+    /// 把「产出文件类任务先落盘」的优先级压进 system;只读策略/无工作区不追加。
     /// `has_image_tools`(视觉能力包 D4;修复批次并含截图):本轮工具面是否含任一
     /// 图像工具(`tool_sets::is_image_tool`:视觉三件 ∪ 截图)——true 时再追加
     /// [`crate::services::task_core::prompt_consts::VISION_VERIFY_DISCIPLINE`]。
+    #[allow(clippy::too_many_arguments)]
     fn assemble_executor_system_prompt(
         &self,
         settings: &RuntimeSettings,
@@ -147,6 +163,7 @@ pub(crate) trait TaskPromptKit: Send + Sync {
         character_id: Option<&str>,
         user_goal: &str,
         has_tools: bool,
+        has_write_tools: bool,
         has_image_tools: bool,
     ) -> String;
 
@@ -201,6 +218,23 @@ pub(crate) trait TaskEvents: Send + Sync {
         title: Option<String>,
         status: Option<TaskStatus>,
         detail: Option<String>,
+    );
+
+    /// 广播「工具待确认」任务事件(2026-11-06 三档授权;瞬态,不落库)。
+    ///
+    /// 引擎桥把 `SseEvent::ToolAuthorizationRequired` 翻译成本事件——任务模式没有聊天
+    /// SSE 客户端,不翻译的话前端只能看到一行 `agent_status` 文案,无从点确认。
+    fn emit_tool_authorization_required(
+        &self,
+        task_id: &str,
+        auth: crate::models::types::TaskToolAuthorization,
+    );
+
+    /// 广播「待确认已收束」任务事件(2026-11-06;瞬态,不落库)。
+    fn emit_tool_authorization_resolved(
+        &self,
+        task_id: &str,
+        decision: crate::models::types::TaskToolAuthorizationDecision,
     );
 
     /// 构造挂在任务事件广播通道上的 delta 攒批器。
@@ -285,7 +319,8 @@ pub(crate) trait TaskGenerator: Send + Sync {
         )
     }
 
-    /// 执行单个步骤的单次生成(注入执行者人设/世界书/注入/Agent 提示词)。
+    /// 执行单个步骤的单次生成(注入执行者指令/世界书/Agent 提示词;
+    /// 提示词注入按 TM-SET-2 恒隔离,任务侧不继承 `prompt_floors.json`)。
     fn generate_step<'a>(
         &'a self,
         task: &'a TaskRecord,
@@ -366,6 +401,53 @@ pub(crate) trait TaskGenerator: Send + Sync {
 pub(crate) trait TaskScratch: Send + Sync {
     /// 任务 scratch 目录:`<scratch_root>/<task_id>`,不存在则创建。
     fn scratch_dir_for(&self, task_id: &str) -> Result<std::path::PathBuf, String>;
+
+    /// 任务附件清单(ATTACH-1)。
+    ///
+    /// 挂在窄接口 9 而不是新开一条:附件与 scratch 同属「任务的文件作用域」,
+    /// 消费方也只有同一处(`task_engine::run_inner` 拼目标文本)。
+    /// 返回类型用**无结构的 `(name, rel_path, size, mime)` 四元组**,不把
+    /// `TaskAttachmentRecord`(宿主侧的类型)泄进 task_core:`task_core` 是窄接口层,
+    /// 不认识 DB 行;真需要整行时再另立接口(与 `TaskTrace` / `TaskTimeline` 的
+    /// 「名字相近、职责不同」同一处置)。
+    fn list_task_attachments(&self, task_id: &str) -> Result<Vec<TaskAttachmentBrief>, String>;
+}
+
+/// 目标注入只需要这四个字段:名字(给人看)、相对路径(给 `fs_read` 用)、
+/// 大小(给模型判断要不要读)与 MIME(决定 fs_read 还是 view_image)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskAttachmentBrief {
+    pub name: String,
+    pub rel_path: String,
+    pub size: i64,
+    pub mime: Option<String>,
+}
+
+// ==================== 窄接口(10/10):任务执行轨迹(TMSHOW-1) ====================
+
+/// 任务执行轨迹落库(`task_trace`):思考正文 / 工具入出参 / 节点产出。
+///
+/// **与 [`TaskTrace`] 的区别(名字相近,职责不同)**:
+/// - `TaskTrace`(窄接口 2)是**调用记账**——`task_llm_calls` 每次调用一行、token/耗时/摘要,
+///   回答「这次调用花了多少、看到了什么」;
+/// - 本接口是**执行内容**——`task_trace` 一条轨迹一行完整正文,回答「这一轮想了什么、
+///   调了哪个工具、bash 回了什么」。前者是成本与诊断视角,后者是渲染视角。
+///
+/// 只有真的多了一种**要渲染的内容**才走本接口;只是想多记一个统计量,应加在 `TaskTrace`。
+pub(crate) trait TaskTimeline: Send + Sync {
+    /// 落一条轨迹并广播 `kind=trace` 事件。
+    ///
+    /// 空正文由实现侧早退(不落库不广播);正文超上限在实现侧截断并置标记。
+    /// 返回值 = 轨迹序号(未落库时为 None),供调用方观测/测试断言。
+    fn record_trace(
+        &self,
+        task_id: &str,
+        phase: &str,
+        step_index: Option<usize>,
+        kind: crate::models::types::TaskTraceKind,
+        name: Option<&str>,
+        content: &str,
+    ) -> Option<i64>;
 }
 
 // ==================== 聚合别名(兼容既有构造点) ====================
@@ -382,6 +464,7 @@ pub(crate) trait TaskBackend:
     + TaskTerminalSink
     + TaskGenerator
     + TaskScratch
+    + TaskTimeline
 {
 }
 
@@ -395,5 +478,6 @@ impl<T> TaskBackend for T where
         + TaskTerminalSink
         + TaskGenerator
         + TaskScratch
+        + TaskTimeline
 {
 }

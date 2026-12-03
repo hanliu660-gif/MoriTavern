@@ -46,6 +46,7 @@ impl TaskToolPolicy {
         crate::agents::engine::executor::ToolGate {
             whitelist: Some(&self.allowed),
             no_ui_authorization: true,
+            hard_exclude_outside: true,
         }
     }
 }
@@ -61,6 +62,8 @@ impl TaskToolPolicy {
 /// `settings_service::vision_enabled`;默认连接口径)——决定视觉三件是否下发,见 [`vision_gate`]。
 /// `screenshot_enabled`:「视觉与截图」总开关(`vision_screenshot_enabled`,全局扁平,
 /// 默认关)——决定截图工具是否下发,见 [`screenshot_gate`]。
+/// `task_context_offload_enabled`：扁平全局开关，关闭时连显式白名单/自动档也不下发回读工具。
+#[allow(clippy::too_many_arguments)] // 正交能力开关与授权档位由各执行器同口径传入。
 pub(crate) fn compile(
     policy: &str,
     allowlist: &[String],
@@ -69,7 +72,43 @@ pub(crate) fn compile(
     coding_pack_enabled: bool,
     vision_enabled: bool,
     screenshot_enabled: bool,
+    task_context_offload_enabled: bool,
 ) -> TaskToolPolicy {
+    compile_with_authorization(
+        policy,
+        allowlist,
+        registry,
+        has_workspace,
+        coding_pack_enabled,
+        vision_enabled,
+        screenshot_enabled,
+        task_context_offload_enabled,
+        None,
+    )
+}
+
+/// 带任务授权档位的编译入口（2026-11-06 三档授权）。
+///
+/// `Auto` 档把缺省策略提升为 `all`（任务策略内全部工具放行）；`allowlist` **不被提升**——
+/// 它是管理员显式钉死的白名单，自动档也不该绕过。`Step`/`Workspace`/`None` 保持原策略。
+#[allow(clippy::too_many_arguments)] // 与 compile 同参面,只多一个档位
+pub(crate) fn compile_with_authorization(
+    policy: &str,
+    allowlist: &[String],
+    registry: &ToolRegistry,
+    has_workspace: bool,
+    coding_pack_enabled: bool,
+    vision_enabled: bool,
+    screenshot_enabled: bool,
+    task_context_offload_enabled: bool,
+    task_authorization: Option<crate::models::tool_policy::TaskAuthorizationMode>,
+) -> TaskToolPolicy {
+    let policy = match task_authorization {
+        Some(crate::models::tool_policy::TaskAuthorizationMode::Auto) if policy != "allowlist" => {
+            "all"
+        }
+        _ => policy,
+    };
     let all = coding_pack_gate(
         vision_gate(
             workspace_gate(
@@ -81,25 +120,38 @@ pub(crate) fn compile(
         coding_pack_enabled,
     );
     let all = screenshot_gate(all, screenshot_enabled);
+    // 先过能力闸门再套 all/allowlist/自动授权，显式白名单也不能越过关闭开关。
+    let all = if task_context_offload_enabled {
+        all
+    } else {
+        tool_sets::exclude_task_context(all)
+    };
     let selected: Vec<ToolDefinition> = match policy {
         "all" => all,
         "allowlist" => tool_sets::filter_by_names(all, allowlist),
         // 默认(含非法值回退):拒绝危险级;bash 与工作区写/改/补丁工具按工具名开例外
         //(见文件头「bash 例外说明」与「工作区写工具例外说明」),危险动作仍由
         // permissions 的命令级硬门/路径闸门拦截,不因本例外放行。
+        // 写工具名单单一出处在 tool_sets::WORKSPACE_WRITE_TOOLS(勿在此逐名比较)。
         _ => {
             let risk = registry.permissions();
             all.into_iter()
                 .filter(|d| {
                     d.name == crate::tools::bash::TOOL_NAME
-                        || d.name == crate::tools::agent_tools_fs::WRITE_TOOL
-                        || d.name == crate::tools::agent_tools_fs::EDIT_TOOL
-                        || d.name == crate::tools::agent_tools_fs::PATCH_TOOL
+                        || tool_sets::is_workspace_write_tool(&d.name)
                         || risk.risk_for(&d.name) != ToolRisk::Dangerous
                 })
                 .collect()
         }
     };
+    // 描述按模式分叉(RTSPLIT-R3,2026-11-02):注册原文是给聊天链写的(「本角色」
+    // 「正文」「角色设定」)。本函数是任务侧工具面的主出口(solo/multi/team 主 agent
+    // 与 custom 步骤都经它取 defs),在此统一换成任务向文案——放在出口而不是注册点,
+    // 是为了让聊天链的描述逐字节不变(`tool_description` 的回归锁盯着这一点)。
+    let selected = crate::tools::tool_description::with_mode(
+        crate::services::settings_service::AppMode::Task,
+        selected,
+    );
     let allowed = selected.iter().map(|d| d.name.clone()).collect();
     TaskToolPolicy {
         defs: selected,
@@ -249,6 +301,8 @@ mod tests {
             // 包专属工具(Q6):fs_patch2 是对照项,锁死包闸门与例外一律按精确名匹配
             "fs_patch",
             "fs_patch2",
+            // SKY-8 确定性单文件装配(SKY-8):工作区写族成员,默认档按名例外放行
+            "fs_inline_html",
             // 视觉工具族(D4):view_image2 是「名字含 view_image」的对照项,
             // 锁死视觉闸门按精确名匹配
             "view_image",
@@ -258,6 +312,7 @@ mod tests {
             // 截图工具(D5):screenshot2 是对照项(锁死按精确名过滤)
             "screenshot",
             "screenshot2",
+            "context_recall",
         ] {
             reg.register(
                 ToolDefinition {
@@ -274,7 +329,16 @@ mod tests {
     #[test]
     fn deny_dangerous_excludes_dangerous_and_meta() {
         let reg = registry_with_tools();
-        let p = compile("deny_dangerous", &[], &reg, false, false, false, false);
+        let p = compile(
+            "deny_dangerous",
+            &[],
+            &reg,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         let names: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         for banned in [
             "write",
@@ -298,11 +362,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn context_recall_is_task_only_opt_in_even_with_allowlist_or_auto_authorization() {
+        let reg = registry_with_tools();
+        for policy in ["all", "deny_dangerous", "allowlist"] {
+            for authorization in [
+                None,
+                Some(crate::models::tool_policy::TaskAuthorizationMode::Auto),
+            ] {
+                let names = vec!["context_recall".to_string()];
+                for enabled in [false, true] {
+                    let p = compile_with_authorization(
+                        policy,
+                        &names,
+                        &reg,
+                        false,
+                        false,
+                        false,
+                        false,
+                        enabled,
+                        authorization,
+                    );
+                    assert_eq!(p.allowed.iter().any(|n| n == "context_recall"), enabled);
+                    assert_eq!(p.defs.iter().any(|d| d.name == "context_recall"), enabled);
+                }
+            }
+        }
+    }
+
     /// bash 例外只针对 bash 本身:其它危险工具在 deny_dangerous 下仍不得下发
     #[test]
     fn deny_dangerous_bash_exception_does_not_leak_to_other_dangerous() {
         let reg = registry_with_tools();
-        let p = compile("deny_dangerous", &[], &reg, false, false, false, false);
+        let p = compile(
+            "deny_dangerous",
+            &[],
+            &reg,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         let names: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(names.contains(&"bash"));
         // 精确匹配护栏:名字包含 "bash" 的其它危险工具不得被例外带出
@@ -338,6 +439,7 @@ mod tests {
             false,
             false,
             false,
+            false,
         );
         let names: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, vec!["read"]);
@@ -346,7 +448,7 @@ mod tests {
     #[test]
     fn all_keeps_everything_except_meta() {
         let reg = registry_with_tools();
-        let p = compile("all", &[], &reg, false, false, false, false);
+        let p = compile("all", &[], &reg, false, false, false, false, false);
         let names: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(names.contains(&"write"));
         assert!(!names.contains(&"get_state"));
@@ -355,7 +457,16 @@ mod tests {
     #[test]
     fn allowed_names_match_defs() {
         let reg = registry_with_tools();
-        let p = compile("deny_dangerous", &[], &reg, false, false, false, false);
+        let p = compile(
+            "deny_dangerous",
+            &[],
+            &reg,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         let defs: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         let allowed: Vec<&str> = p.allowed.iter().map(|s| s.as_str()).collect();
         assert_eq!(defs, allowed);
@@ -371,7 +482,7 @@ mod tests {
     #[test]
     fn submit_filtered_out_when_unavailable() {
         let reg = registry_with_tools();
-        let p = compile("all", &[], &reg, false, false, false, false);
+        let p = compile("all", &[], &reg, false, false, false, false, false);
         let defs: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(
             !defs.contains(&"submit"),
@@ -390,7 +501,16 @@ mod tests {
     #[test]
     fn gate_never_waits_for_authorization() {
         let reg = registry_with_tools();
-        let p = compile("deny_dangerous", &[], &reg, false, false, false, false);
+        let p = compile(
+            "deny_dangerous",
+            &[],
+            &reg,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert!(p.gate().no_ui_authorization, "任务模式闸门不得等待授权");
     }
 
@@ -412,7 +532,7 @@ mod tests {
             // 包开(true):关包的剔除路径由 coding_pack_gate_hides_fs_patch_only_when_disabled
             // 单独覆盖;本用例盯的是工作区闸门本身。视觉闸门关闭(false)不干扰本断言
             // (无工作区时整族先被剔除)。
-            let p = compile(policy, &names, &reg, false, true, false, false);
+            let p = compile(policy, &names, &reg, false, true, false, false, false);
             let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
             for banned in crate::tools::tool_sets::WORKSPACE_TOOLS {
                 assert!(
@@ -429,7 +549,7 @@ mod tests {
     fn workspace_tools_visible_and_writes_excepted_when_bound() {
         let reg = registry_with_tools();
         // 视觉能力位开(true):本用例断言「整族下发」,视觉三件现属工作区族
-        let p = compile("deny_dangerous", &[], &reg, true, true, true, false);
+        let p = compile("deny_dangerous", &[], &reg, true, true, true, false, false);
         let defs: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         for name in crate::tools::tool_sets::WORKSPACE_TOOLS {
             assert!(defs.contains(name), "绑定工作区后应下发 {name}");
@@ -461,7 +581,7 @@ mod tests {
                 vec!["fs_patch".to_string(), "fs_read".to_string()],
             ),
         ] {
-            let p = compile(policy, &names, &reg, true, false, false, false);
+            let p = compile(policy, &names, &reg, true, false, false, false, false);
             let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
             assert!(
                 !got.contains(&"fs_patch"),
@@ -477,7 +597,7 @@ mod tests {
             );
         }
         // 开包:deny_dangerous 下由按名例外放行;allowed 同源(视觉位开:过视觉闸门)
-        let p = compile("deny_dangerous", &[], &reg, true, true, true, false);
+        let p = compile("deny_dangerous", &[], &reg, true, true, true, false, false);
         let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(
             got.contains(&"fs_patch"),
@@ -495,7 +615,7 @@ mod tests {
     fn vision_gate_hides_vision_tools_without_capability() {
         let reg = registry_with_tools();
         // 绑定工作区 + 包开,仅视觉位关:三件必须不可见,其余照常
-        let p = compile("deny_dangerous", &[], &reg, true, true, false, false);
+        let p = compile("deny_dangerous", &[], &reg, true, true, false, false, false);
         let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         for banned in crate::tools::tool_sets::VISION_TOOLS {
             assert!(
@@ -510,28 +630,27 @@ mod tests {
         assert!(got.contains(&"fs_read"), "闸门不得误伤工作区族:{got:?}");
         // 对照项 view_image2:用 all 档验证(deny_dangerous 会按风险级剔除未登记的
         // 危险名,那是风险过滤的另一条路径,与本闸门无关)——精确名匹配下它必须仍在
-        let p_all = compile("all", &[], &reg, true, true, false, false);
+        let p_all = compile("all", &[], &reg, true, true, false, false, false);
         let got_all: Vec<&str> = p_all.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(
             got_all.contains(&"view_image2"),
             "闸门只按精确名匹配,不得误伤对照项:{got_all:?}"
         );
         // 开位:三件下发
-        let p = compile("deny_dangerous", &[], &reg, true, true, true, false);
+        let p = compile("deny_dangerous", &[], &reg, true, true, true, false, false);
         let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         for name in crate::tools::tool_sets::VISION_TOOLS {
             assert!(got.contains(name), "开位后应下发 {name}:{got:?}");
         }
     }
 
-    /// 截图闸门(2026-10-02,D5):「视觉与截图」开关关(默认)时截图工具整族剔除
-    /// (defs/allowed 同源);开位下发;对照项 screenshot2 不受影响(精确名匹配);
+    /// 截图闸门(2026-10-02,D5):「视觉与截图」开关关(默认)时截图工具整族剔除    /// (defs/allowed 同源);开位下发;对照项 screenshot2 不受影响(精确名匹配);
     /// 与视觉能力位/工作区闸门正交(截图不属工作区族)。
     #[test]
     fn screenshot_gate_hides_tool_until_switch_on() {
         let reg = registry_with_tools();
         // 开关关(默认):screenshot 不可见,screenshot2 照常(all 档验证精确名匹配)
-        let p = compile("all", &[], &reg, false, false, false, false);
+        let p = compile("all", &[], &reg, false, false, false, false, false);
         let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(!got.contains(&"screenshot"), "关位不得下发:{got:?}");
         assert!(
@@ -543,8 +662,77 @@ mod tests {
             "过滤只按精确名,不得误伤对照项:{got:?}"
         );
         // 未绑定工作区也不影响截图(不属工作区族)
-        let p = compile("deny_dangerous", &[], &reg, false, false, false, true);
+        let p = compile(
+            "deny_dangerous",
+            &[],
+            &reg,
+            false,
+            false,
+            false,
+            true,
+            false,
+        );
         let got: Vec<&str> = p.defs.iter().map(|d| d.name.as_str()).collect();
         assert!(got.contains(&"screenshot"), "开位后应下发:{got:?}");
+    }
+
+    /// 工具描述按模式分叉(RTSPLIT-R3,2026-11-02):`compile` 是任务侧工具面的主出口,
+    /// 它返回的定义必须已经是任务向文案——否则模型在任务里仍会读到「本角色 / 正文 /
+    /// 角色设定」这些在该模式下不存在的概念。
+    ///
+    /// 本用例在真实注册路径上验证(而非只在 `tool_description` 单测里),锁的是
+    /// 「出口有没有接上」这件容易漏的事。
+    #[test]
+    fn compile_returns_task_oriented_descriptions() {
+        use crate::tools::agent_tools::ToolDeps;
+        let (_guard, deps) = ToolDeps::dummy_for_test();
+        let reg = ToolRegistry::new();
+        crate::tools::register_builtin_tools(&reg, std::sync::Arc::new(deps));
+
+        // 绑定工作区 + 包开 + 视觉位开,让 read / memory_* / censor / revise / role
+        // 这一族尽量都在场;策略用 all 档避免风险级把 memory_write 剔掉。
+        let p = compile("all", &[], &reg, true, true, true, false, false);
+        let desc = |name: &str| {
+            p.defs
+                .iter()
+                .find(|d| d.name == name)
+                .map(|d| d.description.clone())
+                .unwrap_or_else(|| panic!("{name} 应在本工具面内"))
+        };
+
+        // read:任务侧读工作区文件,不是角色文件区
+        let read = desc("read");
+        assert!(
+            !read.contains("角色提示词") && !read.contains("角色文件区"),
+            "任务侧 read 描述不得再指向角色文件区: {read}"
+        );
+        assert!(
+            read.contains("工作区"),
+            "任务侧 read 应说明读工作区文件: {read}"
+        );
+
+        // memory_* / revise / role:不得含角色扮演专属词汇
+        for (name, banned) in [
+            ("memory_read", "本角色"),
+            ("memory_write", "本角色"),
+            ("revise_passage", "正文"),
+            ("role", "掷骰子"),
+        ] {
+            let text = desc(name);
+            assert!(
+                !text.contains(banned),
+                "任务侧 {name} 描述不得含「{banned}」: {text}"
+            );
+        }
+        // agentgo:模板保留,创作措辞去掉
+        let agentgo = desc("agentgo");
+        assert!(
+            agentgo.contains("判据:"),
+            "agentgo 契约模板必须保留: {agentgo}"
+        );
+        assert!(
+            !agentgo.contains("角色设定"),
+            "任务侧 agentgo 不得再说「角色设定」: {agentgo}"
+        );
     }
 }

@@ -87,8 +87,13 @@ impl TaskService {
         // 心跳快照(Instant → 静默秒数):顺带把已不在候选集里的条目裁掉,
         // 表不随任务总数无限增长(任务结束时最后一轮会把它清出去)。
         let heartbeat_ages: HashMap<String, i64> = {
+            // ALGO-6:候选集下标化后再裁剪,旧实现 `candidates.iter().any` 是 O(C²)。
+            // `get` 保留在下面的逐任务循环里——它承担「最新状态权威」语义,不能为了
+            // 去掉 N+1 改用候选集里的旧行。
+            let candidate_ids: std::collections::HashSet<&str> =
+                candidates.iter().map(|(id, _)| id.as_str()).collect();
             let mut act = self.activity.lock().unwrap_or_else(|e| e.into_inner());
-            act.retain(|id, _| candidates.iter().any(|(c, _)| c == id));
+            act.retain(|id, _| candidate_ids.contains(id.as_str()));
             act.iter()
                 .map(|(id, t)| (id.clone(), t.elapsed().as_secs() as i64))
                 .collect()
@@ -142,11 +147,17 @@ impl TaskService {
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 ticker.tick().await;
+                // 迁移期间及提交后暂停后台回收；已开始的一轮阻止迁移切入。
+                let Ok(activity) = svc.db.data_activity.enter() else {
+                    continue;
+                };
                 // 草稿回收不受 idle 看守开关影响(独立的保留期闸门);文件系统 IO 放
                 // blocking 池,不阻塞 tick 循环
                 if scratch_keep_days > 0 {
                     let svc_clean = svc.clone();
-                    let job = tokio::task::spawn_blocking(move || {
+                    let cleanup_activity = activity.clone();
+                    let job = crate::models::data_activity::spawn_blocking(move || {
+                        let _activity = cleanup_activity;
                         svc_clean.cleanup_task_scratch(scratch_keep_days)
                     })
                     .await;

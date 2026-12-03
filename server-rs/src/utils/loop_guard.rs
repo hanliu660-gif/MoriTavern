@@ -31,8 +31,12 @@ pub const DEFAULT_SEMANTIC_MAX_DISTINCT: usize = 2;
 /// 取值依据:4 次同工具调用即可判别空转;「连续写多个不同文件」不会误伤——
 /// `fs_write` 输出含相对路径(`已写入 {rel}(N 字节)`)、`fs_edit` 含替换处数,
 /// 不同文件的输出指纹互不相同,去重数必然超过 max_distinct。
+///
+/// SKY-6 第 4 项(2026-10-23):本上限只约束**非纯读**工具。纯读工具走
+/// [`SemanticGuard::record_classified`] 的整窗阈值,与 `min_calls` 无关——少量文件
+/// 被反复读是核对/装配的常态,按 4 次判空转会把探索主预算烧光(全题复跑 4/8/2 实测)。
 pub const TASK_MAX_SEMANTIC_WINDOW: usize = 8;
-/// 任务模式同工具调用次数上限(见 [`TASK_MAX_SEMANTIC_WINDOW`])
+/// 任务模式同工具调用次数上限(见 [`TASK_MAX_SEMANTIC_WINDOW`];纯读工具不适用)
 pub const TASK_MAX_SEMANTIC_MIN_CALLS: usize = 4;
 /// 任务模式输出指纹去重上限(见 [`TASK_MAX_SEMANTIC_WINDOW`])
 pub const TASK_MAX_SEMANTIC_MAX_DISTINCT: usize = 2;
@@ -84,6 +88,11 @@ pub struct LoopGuard {
 }
 
 impl LoopGuard {
+    /// 产物内容已改变：旧版本上的重复验证不再代表当前版本空转。
+    pub fn clear(&mut self) {
+        self.history.clear();
+    }
+
     pub fn new(window: usize, threshold: usize) -> Self {
         Self {
             window: window.max(1),
@@ -134,32 +143,116 @@ impl LoopGuard {
 
 /// 输出归一化:抹掉易变噪声,保留「实质内容」。
 /// 抹掉的对象是那些与语义无关、每次都变的字节:时间戳/耗时/字节计数/PID/带数字的路径
-/// (数字统一折叠为 `#`),同时折叠空白避免缩进差异。
+/// (连续 **3 位及以上**的数字折叠为 `#`),同时折叠空白避免缩进差异。
 /// 刻意保留非数字文本:读不同文件、返回不同条目都会留下可区分的内容。
+///
+/// TMR-5(2026-10-19)收窄:原实现把所有连续数字(含 1~2 位)都折叠成 `#`,导致
+/// `NEXT=a02.txt` 与 `a03.txt` 指纹相同——任务侧 4 次链式 `fs_read` 就被误判
+/// 「输出实质无变化」熔断(审计文档已取证)。改为只折叠 ≥3 位数字:时间戳/耗时/计数
+/// 仍是噪声,而文件名/版本号里的短数字可区分。
+///
+/// TMR-L5(2026-10-20):3 位以上数字仍会折叠,`part-001.md` / `part-002.md` 依旧同构。
+/// 本版在数字折叠**之前**先识别「文件名 token」:路径片段末尾是 `.` + 字母开头的
+/// ≥2 位扩展名时,只把 basename 原样保留(目录部分丢弃)。于是分片序号可区分,
+/// 而时间戳/耗时/字节计数仍按噪声折叠;`/tmp/proj-1234/out.txt` 这类只有目录在变的
+/// 输出仍视为同构(只保护 basename,见遗留 TMR-L5 的新边界)。
 fn normalize_tool_output(output: &str) -> String {
-    let mut out = String::with_capacity(output.len().min(4096));
-    let mut prev_digit = false;
-    let mut prev_space = false;
-    for ch in output.chars() {
-        if ch.is_ascii_digit() {
-            if !prev_digit {
-                out.push('#');
-            }
-            prev_digit = true;
-            prev_space = false;
-            continue;
+    /// 把一段连续数字写入输出:≥3 位折叠为 `#`,1~2 位原样保留。
+    fn flush_digits(digits: &mut String, out: &mut String) {
+        if digits.is_empty() {
+            return;
         }
-        prev_digit = false;
-        if ch.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-            }
-            prev_space = true;
+        if digits.len() >= 3 {
+            out.push('#');
         } else {
-            prev_space = false;
+            out.push_str(digits);
+        }
+        digits.clear();
+    }
+
+    /// 普通字符:数字进折叠缓冲,空白折叠为单空格,其余原样。
+    fn push_char(ch: char, digits: &mut String, out: &mut String, prev_space: &mut bool) {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            return;
+        }
+        flush_digits(digits, out);
+        if ch.is_whitespace() {
+            if !*prev_space {
+                out.push(' ');
+                *prev_space = true;
+            }
+        } else {
+            *prev_space = false;
             out.push(ch);
         }
     }
+
+    /// 路径片段字符集:只收 ASCII,便于按字节切分且不会切断 UTF-8。
+    fn is_path_run_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'/' | b'\\' | b':')
+    }
+
+    /// 命中文件名时返回 basename(保留在输出里,不参与数字折叠)。
+    ///
+    /// 判定:最后一个 `.` 之后是「字母开头、总长 ≥2、全字母数字」的扩展名,
+    /// 且 `.` 前还有非空文件名。`1.23s` / `12.34` 这类耗时/小数不会被误保护。
+    fn file_basename_token(run: &str) -> Option<&str> {
+        let last_dot = run.rfind('.')?;
+        let ext = &run[last_dot + 1..];
+        if ext.len() < 2 {
+            return None;
+        }
+        let mut ext_chars = ext.chars();
+        if !ext_chars.next()?.is_ascii_alphabetic() {
+            return None;
+        }
+        if !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let before = &run[..last_dot];
+        if before.is_empty() {
+            return None;
+        }
+        let base_start = before.rfind(['/', '\\']).map(|p| p + 1).unwrap_or(0);
+        let basename = &run[base_start..];
+        // `.md` 这种只有扩展名的片段不算文件名
+        if basename.len() <= ext.len() + 1 {
+            return None;
+        }
+        Some(basename)
+    }
+
+    let bytes = output.as_bytes();
+    let mut out = String::with_capacity(output.len().min(4096));
+    let mut digits = String::new();
+    let mut prev_space = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if is_path_run_byte(bytes[i]) {
+            let start = i;
+            while i < bytes.len() && is_path_run_byte(bytes[i]) {
+                i += 1;
+            }
+            // 片段是纯 ASCII,按字节切片安全
+            let run = &output[start..i];
+            if let Some(basename) = file_basename_token(run) {
+                flush_digits(&mut digits, &mut out);
+                out.push_str("#f:");
+                out.push_str(basename);
+                prev_space = false;
+            } else {
+                for ch in run.chars() {
+                    push_char(ch, &mut digits, &mut out, &mut prev_space);
+                }
+            }
+        } else {
+            let ch = output[i..].chars().next().expect("字节索引必在字符边界");
+            push_char(ch, &mut digits, &mut out, &mut prev_space);
+            i += ch.len_utf8();
+        }
+    }
+    flush_digits(&mut digits, &mut out);
     out
 }
 
@@ -181,8 +274,39 @@ pub fn output_fingerprint(output: &str) -> u64 {
     fnv1a_hash(&[&lines.len().to_string(), &head, &uniq_hash.to_string()])
 }
 
+/// 文件改性工具:成功回执文本与「改了什么」无关,同一文件的多段编辑会得到相同
+/// 输出。语义熔断若只看输出,会把正常的多段总装误判为空转——2026-10-23 空岛
+/// team 实测即 4 次 `fs_edit` / 2 种输出被 HB-2 熔断,`index.html` 停在占位符骨架。
+///
+/// `bash` 刻意不在名单内:命令各不相同而输出恒定,正是 HB-2 要抓的病态形态
+/// (见 `semantic_guard_breaks_on_constant_output_with_varying_args`),不能因为
+/// 「参数变了」就放过。
+pub fn is_file_mutation_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "fs_write" | "fs_edit" | "fs_patch" | "apply_patch" | "write" | "replace" | "create"
+    )
+}
+
+/// 供 [`SemanticGuard`] 使用的语义指纹。
+///
+/// 普通工具只看输出;文件改性工具额外混入「工具名 + 参数」,使不同编辑目标/内容
+/// 可区分。完全相同的参数 + 输出仍得到同一指纹,真正的原地重试照样会被熔断。
+pub fn semantic_fingerprint(tool: &str, output: &str, arguments: &str) -> u64 {
+    let out_fp = output_fingerprint(output);
+    if is_file_mutation_tool(tool) {
+        let args_fp = fnv1a_hash(&[tool, arguments]);
+        fnv1a_hash(&[&out_fp.to_string(), &args_fp.to_string()])
+    } else {
+        out_fp
+    }
+}
+
 /// 语义熔断守卫:近 `window` 次调用内,同一工具出现 ≥ `min_calls` 次且其输出指纹
 /// 去重后 ≤ `max_distinct` 个 → 判定空转。
+///
+/// 纯读工具(`fs_read/fs_glob/fs_grep`)走 `record_classified(..., true)` 的**整窗**
+/// 阈值,见该方法文档;其余工具维持 `min_calls` 原口径。
 pub struct SemanticGuard {
     window: usize,
     min_calls: usize,
@@ -191,6 +315,11 @@ pub struct SemanticGuard {
 }
 
 impl SemanticGuard {
+    /// 只清历史，保留窗口、阈值与关闭态。
+    pub fn clear(&mut self) {
+        self.history.clear();
+    }
+
     pub fn new(window: usize, min_calls: usize, max_distinct: usize) -> Self {
         Self {
             window: window.max(1),
@@ -212,7 +341,26 @@ impl SemanticGuard {
     }
 
     /// 记录一次工具调用与其输出指纹;触发时返回 (工具名, 窗口内该工具次数, 去重指纹数)。
+    ///
+    /// 非纯读类口径(原样):窗口内同工具 ≥ `min_calls` 且输出去重 ≤ `max_distinct`。
     pub fn record(&mut self, tool: &str, output_fp: u64) -> Option<(String, usize, usize)> {
+        self.record_classified(tool, output_fp, false)
+    }
+
+    /// 带工具分类的登记(SKY-6 第 4 项,2026-10-23)。
+    ///
+    /// `readonly_class = true` 表示纯读工具(`fs_read/fs_glob/fs_grep`):这类工具的
+    /// 输出就是文件内容,少量文件被反复读(核对、装配前通读)是任务常态——2026-10-23
+    /// 全题复跑实测「8 次调用中 4 次、去重 2 种输出」被误熔断,把预算烧在探索主上。
+    /// 故纯读类的次数下限抬到**整窗**(`window.max(min_calls)`):必须最近一整窗都是
+    /// 同一纯读工具、且输出去重 ≤ `max_distinct`,才判空转。读/写交替时同工具占不满
+    /// 整窗,天然放行;集成主读 N 个不同分片时输出去重数远超上限,同样不会误伤。
+    pub fn record_classified(
+        &mut self,
+        tool: &str,
+        output_fp: u64,
+        readonly_class: bool,
+    ) -> Option<(String, usize, usize)> {
         if self.min_calls == 0 {
             return None; // 关闭态:不登记也不判定
         }
@@ -220,6 +368,11 @@ impl SemanticGuard {
         while self.history.len() > self.window {
             self.history.pop_front();
         }
+        let min_calls = if readonly_class {
+            self.window.max(self.min_calls)
+        } else {
+            self.min_calls
+        };
         let mut calls = 0usize;
         let mut fps: Vec<u64> = Vec::new();
         for (t, fp) in &self.history {
@@ -228,7 +381,7 @@ impl SemanticGuard {
                 fps.push(*fp);
             }
         }
-        if calls < self.min_calls {
+        if calls < min_calls {
             return None;
         }
         fps.sort_unstable();
@@ -358,6 +511,52 @@ drwxr-xr-x 2 user
         assert_eq!(distinct, 1, "输出只有一种");
     }
 
+    /// 2026-10-23 空岛 team 实测回归:同一文件的多段 `fs_edit` 成功回执恒同,
+    /// 但编辑参数各不相同——这属于正常总装,不得被 HB-2 熔断。
+    #[test]
+    fn semantic_fingerprint_keeps_edit_targets_distinct() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for i in 0..6 {
+            let args =
+                format!("{{\"path\":\"index.html\",\"old\":\"/*@@slot{i}@@*/\",\"new\":\"body\"}}");
+            let fp = semantic_fingerprint("fs_edit", "已编辑 index.html(1 处替换)", &args);
+            assert!(
+                g.record("fs_edit", fp).is_none(),
+                "不同编辑参数不得熔断(第 {i} 次)"
+            );
+        }
+    }
+
+    /// 同参数 + 同输出的 `fs_edit` 仍是真空转:第 4 次必须熔断。
+    #[test]
+    fn semantic_fingerprint_still_breaks_identical_edits() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        let args = "{\"path\":\"index.html\",\"old\":\"a\",\"new\":\"b\"}";
+        let fp = semantic_fingerprint("fs_edit", "已编辑 index.html(1 处替换)", args);
+        for i in 0..3 {
+            assert!(g.record("fs_edit", fp).is_none(), "第 {i} 次不应熔断");
+        }
+        assert!(
+            g.record("fs_edit", fp).is_some(),
+            "同参数同输出第 4 次应熔断"
+        );
+    }
+
+    /// `bash` 保持输出侧判定:命令每轮不同但输出恒定,仍须熔断(病态空转的原始形态)。
+    #[test]
+    fn semantic_fingerprint_keeps_bash_output_only() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for i in 0..4 {
+            let fp = semantic_fingerprint("bash", "total 0", &format!("cmd-{i}"));
+            let hit = g.record("bash", fp);
+            if i == 3 {
+                assert!(hit.is_some(), "bash 命令不同、输出恒定应熔断");
+            } else {
+                assert!(hit.is_none(), "第 {i} 次不应熔断");
+            }
+        }
+    }
+
     /// 正常形态:同一工具读不同文件(输出文本不同)→ 不得误杀。
     ///
     /// 注意归一化的**已知取舍**:数字统一折叠为 `#`,故「只差数值」的输出会被视作同构
@@ -461,6 +660,136 @@ drwxr-xr-x 2 user
             assert!(g.record("bash", 42).is_none(), "关闭态不得熔断");
         }
         assert!(g.is_empty(), "关闭态不登记历史");
+    }
+
+    /// TMR-5:短数字标识符必须可区分——原实现把 1~2 位数字也折叠成 `#`,导致
+    /// `NEXT=a02.txt` / `a03.txt` 被语义熔断误判为同一种输出(任务侧 4 次链式
+    /// `fs_read` 即误杀)。3 位以上仍按噪声折叠,见 `output_fingerprint_is_noise_insensitive`。
+    #[test]
+    fn output_fingerprint_keeps_short_numeric_identifiers() {
+        assert_ne!(
+            output_fingerprint("NEXT=a02.txt"),
+            output_fingerprint("NEXT=a03.txt"),
+            "两位文件名序号必须可区分"
+        );
+        assert_ne!(
+            output_fingerprint("NEXT=a2.txt"),
+            output_fingerprint("NEXT=a3.txt"),
+            "一位文件名序号必须可区分"
+        );
+        assert_ne!(
+            output_fingerprint("v1.2.3"),
+            output_fingerprint("v1.2.4"),
+            "短版本号必须可区分"
+        );
+        // 反向钉住:3 位以上的时间戳/计数仍折叠(该取舍不因本修复丢失)
+        assert_eq!(
+            output_fingerprint("耗时 120ms"),
+            output_fingerprint("耗时 980ms"),
+            "三位耗时仍属噪声"
+        );
+    }
+
+    /// TMR-L5:3 位以上分片序号必须可区分——原实现把 `part-001.md` / `part-002.md`
+    /// 的数字统一折叠,任务侧链式读取 4 个分片即被语义熔断误杀。
+    #[test]
+    fn output_fingerprint_keeps_long_file_sequence_numbers() {
+        assert_ne!(
+            output_fingerprint("part-001.md (共 10 行)\nNEXT=part-002.md"),
+            output_fingerprint("part-002.md (共 10 行)\nNEXT=part-003.md"),
+            "三位分片序号必须可区分"
+        );
+        assert_ne!(
+            output_fingerprint("C:\\ws\\part-001.md"),
+            output_fingerprint("C:\\ws\\part-002.md"),
+            "Windows 路径下的分片序号同样必须可区分"
+        );
+        // 目录噪声仍被抹掉:只保护 basename
+        assert_eq!(
+            output_fingerprint("/tmp/proj-1234/out.txt"),
+            output_fingerprint("/tmp/proj-5678/out.txt"),
+            "只有目录中的数字在变时仍视为同构"
+        );
+        // 已知边界:同 basename 不同目录会同构(遗留 TMR-L5 新边界)
+        assert_eq!(
+            output_fingerprint("src/a/x.js"),
+            output_fingerprint("src/b/x.js"),
+            "basename-only 保护下同文件名不同目录视为同构"
+        );
+    }
+
+    /// TMR-L5:任务侧收紧参数(窗口 8 / 同工具 4 / 去重 2)下,链式读取
+    /// `part-001`…`part-006` 不得被误熔断。
+    #[test]
+    fn semantic_guard_keeps_part_sequence_reads() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for i in 1..=6 {
+            let out = format!("part-{i:03}.md (共 10 行)\nNEXT=part-{:03}.md", i + 1);
+            assert!(
+                g.record_classified("fs_read", output_fingerprint(&out), true)
+                    .is_none(),
+                "第 {i} 个分片的读取不得被误熔断"
+            );
+        }
+    }
+
+    // ===== SKY-6 第 4 项:纯读工具的整窗阈值(2026-10-23) =====
+
+    /// 纯读工具必须占满整窗:7 次同输出不熔断,第 8 次才熔断(任务侧窗口 8)。
+    #[test]
+    fn semantic_guard_readonly_class_needs_full_window() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for i in 1..8 {
+            assert!(
+                g.record_classified("fs_read", 7, true).is_none(),
+                "第 {i} 次同输出纯读未占满整窗,不得熔断"
+            );
+        }
+        assert_eq!(
+            g.record_classified("fs_read", 7, true),
+            Some(("fs_read".to_string(), 8, 1)),
+            "第 8 次占满整窗且输出去重 ≤2 种必须熔断"
+        );
+    }
+
+    /// 全题复跑的 4/8/2 形态:窗内 4 次 `fs_read`、2 种输出,其余为其它工具。
+    /// 未分档时第 4 次即熔断;整窗阈值下同工具只占 4/8,恒不触发。
+    #[test]
+    fn semantic_guard_readonly_class_ignores_interleaved_reads() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for round in 0..4 {
+            assert!(g.record_classified("fs_read", 100, true).is_none());
+            assert!(g.record_classified("bash", 900 + round, false).is_none());
+            assert!(g.record_classified("fs_read", 200, true).is_none());
+            assert!(g.record_classified("bash", 950 + round, false).is_none());
+        }
+    }
+
+    /// 整窗阈值不是「关掉」:整窗 8 次 + 2 种输出仍熔断(去重上限仍是 2)。
+    #[test]
+    fn semantic_guard_readonly_class_breaks_on_full_window_two_outputs() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for i in 0..7 {
+            let fp = if i % 2 == 0 { 100 } else { 200 };
+            assert!(g.record_classified("fs_read", fp, true).is_none());
+        }
+        let hit = g
+            .record_classified("fs_read", 100, true)
+            .expect("整窗 8 次、2 种输出仍须熔断");
+        assert_eq!((hit.1, hit.2), (8, 2));
+    }
+
+    /// 非纯读工具维持原口径:同工具 4 次同输出即熔断(bash 抓「输出恒定」的病态)。
+    #[test]
+    fn semantic_guard_default_record_keeps_threshold_for_other_tools() {
+        let mut g = SemanticGuard::new(8, 4, 2);
+        for i in 1..4 {
+            assert!(g.record("bash", 7).is_none(), "第 {i} 次不应熔断");
+        }
+        assert!(
+            g.record("bash", 7).is_some(),
+            "非纯读工具仍按同工具 4 次熔断"
+        );
     }
 
     /// 归一化/指纹的稳定性:同内容(含噪声差异)指纹相同,不同内容指纹不同

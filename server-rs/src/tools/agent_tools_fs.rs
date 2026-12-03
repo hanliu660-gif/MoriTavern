@@ -19,13 +19,16 @@ use crate::tools::registry::ToolRegistry;
 use crate::tools::workspace_guard::safe_workspace_path;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::agent_tools::ToolDeps;
 // 遍历实现与排除表/相对路径展示:2026-09-30 批次 4b 起统一在 workspace_scan
 // (fs_glob/fs_grep 与 bash 侧扫描共用同一份遍历,见该模块头注释)
-use super::workspace_scan::{display_rel, walk_tree, EXCLUDED_SEGMENTS};
+use super::workspace_scan::{
+    display_rel, walk_tree, walk_tree_until, WalkResult, EXCLUDED_SEGMENTS,
+};
 
 /// 任务侧文件变更记账(2026-09-30 批次 4,PRODCAP-4「交付可审计」)。
 ///
@@ -95,6 +98,9 @@ pub fn register_fs_tools(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
     register_edit_tool(registry, deps.clone());
     register_glob_tool(registry, deps.clone());
     register_grep_tool(registry, deps.clone());
+    // SKY-8:确定性单文件装配(读分片 → 替换槽位 → 写入口);与 fs_patch 同族,
+    // 可见性由工作区闸门与任务策略的写工具例外共同决定。
+    super::agent_tools_fs_inline::register_inline_tool(registry, deps.clone());
     // 第六员(Q6):结构化补丁;可见性在策略层另受包开关闸门(仅编码能力包开启时下发)
     super::agent_tools_fs_patch::register_patch_tool(registry, deps);
 }
@@ -108,7 +114,7 @@ pub(super) fn scope_of(ctx: &ToolContext) -> Result<Arc<ExecScope>, String> {
 }
 
 /// 解析工作区内的路径(闸门入口 + 作用域取值合一,五个工具共用)
-fn resolve(
+pub(super) fn resolve(
     deps: &ToolDeps,
     ctx: &ToolContext,
     raw: &str,
@@ -253,6 +259,9 @@ fn run_write(
         .unwrap_or("")
         .to_string();
     let (scope, path) = resolve(deps, ctx, &raw)?;
+    // TMR-4:文件所有权「检查 + 认领」。放在先读后写之前——越权写应直接告诉模型
+    // 「这不是你的文件」,而不是让它先读一遍再被所有权拒绝(白烧一轮上下文)。
+    scope.reserve_write(&path)?;
     // 先读后写:只对「已存在的文件」要求(覆盖别人写过的内容必须基于读过的版本);
     // 目标不存在时是新建,没有可盲写的旧内容——否则本工具将永远无法新建文件。
     if path.exists() {
@@ -326,6 +335,8 @@ fn run_edit(
         return Err("old 不能为空:请给出要被替换的原文(含足够上下文以保证唯一)".into());
     }
     let (scope, path) = resolve(deps, ctx, &raw)?;
+    // TMR-4:与 fs_write 同口径,先过所有权再谈先读后写
+    scope.reserve_write(&path)?;
     // 先读后写(与 fs_write 同口径):这里目标文件必须存在,故无「新建」例外
     scope.check_read_before_write(&path)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("读取失败({raw}):{e}"))?;
@@ -334,20 +345,7 @@ fn run_edit(
     }
     let content = String::from_utf8(bytes)
         .map_err(|_| format!("{raw} 不是 UTF-8 文本,本工具不改;请用 bash 处理"))?;
-    let hits = content.matches(&old).count();
-    if hits == 0 {
-        return Err("未找到要替换的文本".into());
-    }
-    if hits > 1 && !replace_all {
-        return Err(format!(
-            "匹配到 {hits} 处,请给出更长的唯一上下文,或显式 replace_all=true"
-        ));
-    }
-    let updated = if replace_all {
-        content.replace(&old, &new)
-    } else {
-        content.replacen(&old, &new, 1)
-    };
+    let (updated, hits) = apply_edit_preserving_eol(&content, &old, &new, replace_all)?;
     let baseline = task_change_service::Baseline::capture(&path);
     crate::utils::fs_atomic::write_atomic(&path, updated.as_bytes())
         .map_err(|e| format!("写入失败({raw}):{e}"))?;
@@ -360,6 +358,76 @@ fn run_edit(
     Ok(format!("已修改 {rel}(替换 {hits} 处)"))
 }
 
+/// 在保留目标文件原有行尾风格(CRLF / LF)的前提下执行精确替换。
+///
+/// 为什么不能只做裸 `content.matches(&old)`:
+/// `fs_read` 通过 `str::lines()` 剥离了 `\r`,模型看到的永远是 LF;而 Windows 源码文件
+/// 常见 CRLF,模型照抄多行上下文调 `fs_edit` 会 100% 失配报错。
+/// 规则:
+/// 1. 优先按原文直匹配(混合行尾或单行编辑保原字节);若原文件是纯 CRLF 且 `new` 含裸 `\n`,
+///    自动把 `new` 补齐为 CRLF,防止把 CRLF 文件改脏成混合行尾。
+/// 2. 仅在直匹配 0 次且任一侧含 `\r` 时,退回 LF 空间匹配替换,再按原文件主导行尾还原。
+fn apply_edit_preserving_eol(
+    content: &str,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+) -> Result<(String, usize), String> {
+    let crlf_count = content.matches("\r\n").count();
+    let total_lf = content.matches('\n').count();
+    let lf_only_count = total_lf.saturating_sub(crlf_count);
+    let crlf_dominant = crlf_count > 0 && crlf_count >= lf_only_count;
+
+    let direct_hits = content.matches(old).count();
+    if direct_hits > 0 {
+        if direct_hits > 1 && !replace_all {
+            return Err(format!(
+                "匹配到 {direct_hits} 处,请给出更长的唯一上下文,或显式 replace_all=true"
+            ));
+        }
+        let replacement =
+            if crlf_dominant && lf_only_count == 0 && new.contains('\n') && !new.contains("\r\n") {
+                new.replace('\n', "\r\n")
+            } else {
+                new.to_string()
+            };
+        let updated = if replace_all {
+            content.replace(old, &replacement)
+        } else {
+            content.replacen(old, &replacement, 1)
+        };
+        return Ok((updated, direct_hits));
+    }
+
+    if !content.contains('\r') && !old.contains('\r') {
+        return Err("未找到要替换的文本".into());
+    }
+
+    let content_lf = content.replace("\r\n", "\n");
+    let old_lf = old.replace("\r\n", "\n");
+    let new_lf = new.replace("\r\n", "\n");
+    let hits = content_lf.matches(&old_lf).count();
+    if hits == 0 {
+        return Err("未找到要替换的文本".into());
+    }
+    if hits > 1 && !replace_all {
+        return Err(format!(
+            "匹配到 {hits} 处,请给出更长的唯一上下文,或显式 replace_all=true"
+        ));
+    }
+    let updated_lf = if replace_all {
+        content_lf.replace(&old_lf, &new_lf)
+    } else {
+        content_lf.replacen(&old_lf, &new_lf, 1)
+    };
+    let updated = if crlf_dominant {
+        updated_lf.replace('\n', "\r\n")
+    } else {
+        updated_lf
+    };
+    Ok((updated, hits))
+}
+
 // ==================== fs_glob ====================
 
 fn register_glob_tool(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
@@ -367,7 +435,8 @@ fn register_glob_tool(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
         ToolDefinition {
             name: GLOB_TOOL.into(),
             description: "按通配模式列出本任务工作区内的文件(相对路径,字典序)。\
-                          `*` 不跨目录、`**` 跨目录(如 src/**/*.rs);.git/target/node_modules 等目录自动排除。"
+                          `*` 只匹配一层，`**/` 匹配零层或多层目录；`**/*` 包含根目录文件。\
+                          .git/target/node_modules 等目录自动排除。"
                 .into(),
             parameters: json!({
                 "type": "object",
@@ -459,6 +528,15 @@ fn run_grep(
     ctx: &ToolContext,
     args: &serde_json::Value,
 ) -> Result<String, String> {
+    run_grep_scanned(deps, ctx, args).map(|(output, _)| output)
+}
+
+/// 保留共享遍历的访问统计，便于验证截断确实停止扫描；工具线格式仍只有文本。
+fn run_grep_scanned(
+    deps: &ToolDeps,
+    ctx: &ToolContext,
+    args: &serde_json::Value,
+) -> Result<(String, WalkResult), String> {
     let pattern = args
         .get("pattern")
         .and_then(|v| v.as_str())
@@ -494,41 +572,42 @@ fn run_grep(
     let mut truncated = false;
     let mut skipped_binary = 0usize;
     let mut skipped_large = 0usize;
-    walk_files(scope.workspace(), &mut |path| {
-        if truncated {
-            return;
-        }
-        let rel = display_rel(scope.workspace(), path);
-        if let Some(f) = &file_filter {
-            if !f.is_match(&rel) {
-                return;
+    let scan = walk_tree_until(
+        scope.workspace(),
+        EXCLUDED_SEGMENTS,
+        None,
+        &mut |path, meta| {
+            let rel = display_rel(scope.workspace(), path);
+            if let Some(f) = &file_filter {
+                if !f.is_match(&rel) {
+                    return ControlFlow::Continue(());
+                }
             }
-        }
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        if meta.len() > MAX_GREP_FILE_BYTES {
-            skipped_large += 1;
-            return;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
-            return;
-        };
-        if bytes.contains(&0) {
-            skipped_binary += 1;
-            return;
-        }
-        for (i, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-            if !re.is_match(line) {
-                continue;
+            // 遍历已确认普通文件并取得元数据；不再对同一路径额外 stat。
+            if meta.len() > MAX_GREP_FILE_BYTES {
+                skipped_large += 1;
+                return ControlFlow::Continue(());
             }
-            if hits.len() >= max {
-                truncated = true;
-                return;
+            let Ok(bytes) = std::fs::read(path) else {
+                return ControlFlow::Continue(());
+            };
+            if bytes.contains(&0) {
+                skipped_binary += 1;
+                return ControlFlow::Continue(());
             }
-            hits.push(format!("{rel}:{}:{}", i + 1, line.trim_end()));
-        }
-    });
+            for (i, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+                if !re.is_match(line) {
+                    continue;
+                }
+                if hits.len() >= max {
+                    truncated = true;
+                    return ControlFlow::Break(());
+                }
+                hits.push(format!("{rel}:{}:{}", i + 1, line.trim_end()));
+            }
+            ControlFlow::Continue(())
+        },
+    );
     // 命中数已到上限即提前收手(truncated):此时总数未知,如实说「还有更多」而不是编一个数
     let shown = hits.len();
     let mut out = format_matches(
@@ -542,7 +621,7 @@ fn run_grep(
             "(已跳过 {skipped_binary} 个二进制文件、{skipped_large} 个超过 {MAX_GREP_FILE_BYTES} 字节的文件)\n"
         ));
     }
-    Ok(out)
+    Ok((out, scan))
 }
 
 // ==================== 共用件 ====================
@@ -552,26 +631,28 @@ fn run_grep(
 /// 回调收到的是文件的绝对路径;遍历按目录内子项排序,顺序稳定。
 /// 实现统一在 `tools::workspace_scan::walk_tree`(2026-09-30 批次 4b 收拢为单一出处,
 /// 并把每条目的元数据调用从三次降为一次 lstat)。
-fn walk_files(dir: &Path, f: &mut impl FnMut(&Path)) {
-    let _ = walk_tree(dir, EXCLUDED_SEGMENTS, None, &mut |path, _md| f(path));
+fn walk_files(dir: &Path, f: &mut impl FnMut(&Path)) -> WalkResult {
+    walk_tree(dir, EXCLUDED_SEGMENTS, None, &mut |path, _md| f(path))
 }
 
-/// 通配模式 → 正则:先归一分隔符,再 `**`→`.*`、`*`→`[^/]*`、`?`→`[^/]`,
-/// 其余字符逐字转义(唯一新依赖是仓库既有的 `regex`)。
-///
-/// 注意语义边界(已写进工具描述,避免模型误用):`**` 只等价「任意字符序列」,
-/// 故 `**/*.rs` 需要路径里真有一个 `/` 才匹配——工作区根下的 `main.rs` 用 `*.rs`。
+/// 只有整段 `**/` 能吃掉分隔符本身，因此 `src/**/*.rs` 也命中 `src/lib.rs`。
+/// 其它星号组合沿用字符级语义；glob 和 grep 共用，不能因过滤工具不同漏掉根文件。
 fn glob_matcher(pattern: &str) -> Result<regex::Regex, String> {
     let normalized = pattern.trim().replace('\\', "/");
     let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
     let mut re = String::from("^");
-    let mut chars = normalized.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut chars = normalized.char_indices().peekable();
+    while let Some((offset, c)) = chars.next() {
         match c {
             '*' => {
-                if chars.peek() == Some(&'*') {
-                    chars.next();
-                    re.push_str(".*");
+                if chars.next_if(|(_, next)| *next == '*').is_some() {
+                    if (offset == 0 || normalized.as_bytes()[offset - 1] == b'/')
+                        && chars.next_if(|(_, next)| *next == '/').is_some()
+                    {
+                        re.push_str("(?:[^/]+/)*");
+                    } else {
+                        re.push_str(".*");
+                    }
                 } else {
                     re.push_str("[^/]*");
                 }
@@ -615,354 +696,4 @@ fn format_matches(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::types::ExecScope;
-    use crate::utils::test_support::TempDataDir;
-
-    /// 注册工具族所需的依赖(测试用空依赖)与工作区。
-    /// 注意:Rust 结构体按字段声明顺序析构,_dir/dir 必须置于 deps 之后,
-    /// 否则 Windows 下 t.db 仍被 deps 持有即触发删除失败导致临时目录静默残留。
-    struct Fixture {
-        deps: Arc<ToolDeps>,
-        ws: PathBuf,
-        /// 每任务**一份**作用域:生产同款(TaskRunContext 构造一次,随 ToolContext 克隆共享)。
-        /// 若每次调用现建一份,读记录就存不住,「先读后写」永远不成立——那会掩盖被测语义。
-        scope: Arc<ExecScope>,
-        dir: TempDataDir,
-        _dir: TempDataDir,
-    }
-
-    fn fixture(tag: &str) -> Fixture {
-        let (_guard, deps) = ToolDeps::dummy_for_test();
-        let dir = TempDataDir::new(&format!("fstools-{tag}"));
-        let ws = dir.join("ws");
-        std::fs::create_dir_all(ws.join("src")).unwrap();
-        std::fs::write(
-            ws.join("src/main.rs"),
-            "fn main() {\n    println!(\"hi\");\n}\n",
-        )
-        .unwrap();
-        std::fs::write(ws.join("README.md"), "hello\nworld\n").unwrap();
-        std::fs::create_dir_all(ws.join("node_modules/pkg")).unwrap();
-        std::fs::write(ws.join("node_modules/pkg/x.js"), "nope\n").unwrap();
-        std::fs::create_dir_all(ws.join(".git")).unwrap();
-        std::fs::write(ws.join(".git/config"), "nope\n").unwrap();
-        std::fs::create_dir_all(ws.join("target")).unwrap();
-        std::fs::write(ws.join("target/out.bin"), "nope\n").unwrap();
-        let scope = {
-            // 先取 owned 字符串:`scope_for_task` 收 `Option<&str>`,直接借用临时的 Cow
-            // 会因临时值在语句末被丢弃而报借用错误
-            let ws_str = ws.to_string_lossy().into_owned();
-            crate::tools::workspace_guard::scope_for_task(Some(&ws_str))
-                .unwrap()
-                .unwrap()
-        };
-        Fixture {
-            _dir: _guard,
-            deps: Arc::new(deps),
-            ws,
-            dir,
-            scope,
-        }
-    }
-
-    impl Fixture {
-        fn scope(&self) -> Arc<ExecScope> {
-            self.scope.clone()
-        }
-
-        fn ctx(&self) -> ToolContext {
-            ToolContext {
-                session_id: "task:t1".into(),
-                character_id: String::new(),
-                agent_depth: 0,
-                scope: Some(self.scope()),
-                budget: None,
-            }
-        }
-
-        fn bindless_ctx() -> ToolContext {
-            ToolContext {
-                session_id: "s1".into(),
-                character_id: String::new(),
-                agent_depth: 0,
-                scope: None,
-                budget: None,
-            }
-        }
-
-        fn registry(&self) -> ToolRegistry {
-            let reg = ToolRegistry::new();
-            register_fs_tools(&reg, self.deps.clone());
-            reg
-        }
-
-        /// 已裁决放行:fs_write / fs_edit 是危险级工具,任务模式下由 ToolGate 名单放行
-        /// (见 task_engine/tool_policy.rs 的工具名例外);测试走同一「已获授权」路径,
-        /// 否则会被 permissions 的通用授权弹窗分支拦下。未授权路径本身由 permissions
-        /// 的既有测试覆盖,此处不重复。
-        fn allow() -> crate::tools::permissions::PermissionDecision {
-            crate::tools::permissions::PermissionDecision {
-                allowed: true,
-                risk: crate::tools::permissions::ToolRisk::Dangerous,
-                reason: "测试放行".into(),
-            }
-        }
-
-        async fn call(&self, name: &str, args: serde_json::Value) -> Result<String, String> {
-            self.registry()
-                .execute_with_decision(name, &args.to_string(), self.ctx(), &Self::allow())
-                .await
-        }
-
-        async fn call_unbound(
-            &self,
-            name: &str,
-            args: serde_json::Value,
-        ) -> Result<String, String> {
-            self.registry()
-                .execute_with_decision(
-                    name,
-                    &args.to_string(),
-                    Self::bindless_ctx(),
-                    &Self::allow(),
-                )
-                .await
-        }
-    }
-
-    /// 未绑定工作区:5 个工具一律拒绝,且文案点明「未绑定工作区」
-    #[tokio::test]
-    async fn unbound_scope_rejects_all_five_tools() {
-        let f = fixture("unbound");
-        let cases: Vec<(&str, serde_json::Value)> = vec![
-            (READ_TOOL, json!({ "path": "README.md" })),
-            (WRITE_TOOL, json!({ "path": "a.txt", "content": "x" })),
-            (
-                EDIT_TOOL,
-                json!({ "path": "README.md", "old": "hello", "new": "hi" }),
-            ),
-            (GLOB_TOOL, json!({ "pattern": "*.md" })),
-            (GREP_TOOL, json!({ "pattern": "hello" })),
-        ];
-        for (name, args) in cases {
-            let err = f.call_unbound(name, args).await.unwrap_err();
-            assert!(
-                err.contains("未绑定工作区"),
-                "{name} 在未绑定时应报未绑定工作区: {err}"
-            );
-        }
-    }
-
-    /// fs_read:带行号分页 + 读记录写入(供 fs_write 的先读后写)
-    #[tokio::test]
-    async fn read_numbers_lines_and_notes_read() {
-        let f = fixture("read");
-        let out = f
-            .call(READ_TOOL, json!({ "path": "src/main.rs" }))
-            .await
-            .unwrap();
-        assert!(
-            out.starts_with("src/main.rs (共 3 行)"),
-            "首行应含路径与总行数: {out}"
-        );
-        assert!(out.contains("     1\tfn main() {"), "应带行号正文: {out}");
-        // 分页:只取第 2 行(输出 = 路径行 + 1 行正文 + 截断提示)
-        let page = f
-            .call(
-                READ_TOOL,
-                json!({ "path": "src/main.rs", "offset": 2, "limit": 1 }),
-            )
-            .await
-            .unwrap();
-        assert!(page.contains("     2\t"), "应只给第 2 行: {page}");
-        assert!(!page.contains("fn main"), "第 1 行不应出现: {page}");
-        assert!(page.contains("已截断"), "应提示后续 offset: {page}");
-        // 越界路径被闸门拒
-        assert!(f
-            .call(READ_TOOL, json!({ "path": "../README.md" }))
-            .await
-            .is_err());
-    }
-
-    /// fs_write:先读后写(未读拒、读过通过),新建文件不受先读限制
-    #[tokio::test]
-    async fn write_requires_prior_read_for_existing_file() {
-        let f = fixture("write");
-        let err = f
-            .call(WRITE_TOOL, json!({ "path": "README.md", "content": "new" }))
-            .await
-            .unwrap_err();
-        assert!(err.contains("尚未读取"), "未读应先被拦: {err}");
-        // 新建文件:没有可盲写的旧内容 → 放行
-        f.call(
-            WRITE_TOOL,
-            json!({ "path": "src/new.rs", "content": "// new\n" }),
-        )
-        .await
-        .unwrap();
-        assert!(f.ws.join("src/new.rs").exists(), "新文件应落盘");
-        // 读过之后可以覆盖,且连续两次不被自己拦下(写后刷新读记录)
-        f.call(READ_TOOL, json!({ "path": "README.md" }))
-            .await
-            .unwrap();
-        f.call(
-            WRITE_TOOL,
-            json!({ "path": "README.md", "content": "one\n" }),
-        )
-        .await
-        .unwrap();
-        f.call(
-            WRITE_TOOL,
-            json!({ "path": "README.md", "content": "two\n" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(f.ws.join("README.md")).unwrap(),
-            "two\n"
-        );
-    }
-
-    /// fs_write/fs_edit 的越界与符号链接逃逸一律被闸门拦下(执行侧兜底)
-    #[tokio::test]
-    async fn write_and_edit_are_gated_by_guard() {
-        let f = fixture("gated");
-        let outside = f.dir.join("outside.txt");
-        std::fs::write(&outside, "x").unwrap();
-        let abs = outside.to_string_lossy().into_owned();
-        for (name, args) in [
-            (WRITE_TOOL, json!({ "path": abs, "content": "y" })),
-            (
-                EDIT_TOOL,
-                json!({ "path": "../outside.txt", "old": "x", "new": "y" }),
-            ),
-        ] {
-            assert!(f.call(name, args).await.is_err(), "{name} 越界应被拒");
-        }
-        assert_eq!(
-            std::fs::read_to_string(&outside).unwrap(),
-            "x",
-            "外部文件不得被改"
-        );
-    }
-
-    /// fs_edit 的三种分支:0 处 / 2 处(未给 replace_all)/ replace_all=true
-    #[tokio::test]
-    async fn edit_uniqueness_branches() {
-        let f = fixture("edit");
-        std::fs::write(f.ws.join("dup.txt"), "aaa\nbbb\naaa\n").unwrap();
-        f.call(READ_TOOL, json!({ "path": "dup.txt" }))
-            .await
-            .unwrap();
-        let miss = f
-            .call(
-                EDIT_TOOL,
-                json!({ "path": "dup.txt", "old": "zzz", "new": "y" }),
-            )
-            .await
-            .unwrap_err();
-        assert!(miss.contains("未找到"), "0 处文案: {miss}");
-        let many = f
-            .call(
-                EDIT_TOOL,
-                json!({ "path": "dup.txt", "old": "aaa", "new": "y" }),
-            )
-            .await
-            .unwrap_err();
-        assert!(many.contains("匹配到 2 处"), "2 处应回报实际次数: {many}");
-        // 加上下文后唯一,可替换
-        f.call(
-            EDIT_TOOL,
-            json!({ "path": "dup.txt", "old": "bbb\naaa", "new": "bbb\nzzz" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(f.ws.join("dup.txt")).unwrap(),
-            "aaa\nbbb\nzzz\n"
-        );
-        // replace_all 放行全部出现处(先重读:文件已被自己改过)
-        f.call(READ_TOOL, json!({ "path": "dup.txt" }))
-            .await
-            .unwrap();
-        let all = f
-            .call(
-                EDIT_TOOL,
-                json!({ "path": "dup.txt", "old": "zzz", "new": "w", "replace_all": true }),
-            )
-            .await
-            .unwrap();
-        assert!(all.contains("替换 1 处"), "应回报替换处数: {all}");
-        // 空 old 直接拒
-        assert!(f
-            .call(
-                EDIT_TOOL,
-                json!({ "path": "dup.txt", "old": "", "new": "x" })
-            )
-            .await
-            .is_err());
-    }
-
-    /// fs_glob:字典序相对路径 + 排除表生效 + 截断如实说明
-    #[tokio::test]
-    async fn glob_sorts_and_excludes() {
-        let f = fixture("glob");
-        let out = f
-            .call(GLOB_TOOL, json!({ "pattern": "**/*.rs" }))
-            .await
-            .unwrap();
-        assert!(out.contains("src/main.rs"), "应命中工作区源码: {out}");
-        assert!(
-            !out.contains("node_modules"),
-            "node_modules 应被排除: {out}"
-        );
-        let all = f.call(GLOB_TOOL, json!({ "pattern": "**" })).await.unwrap();
-        for excluded in [".git", "target", "node_modules"] {
-            assert!(!all.contains(excluded), "{excluded} 应被排除: {all}");
-        }
-        let none = f
-            .call(GLOB_TOOL, json!({ "pattern": "*.ts" }))
-            .await
-            .unwrap();
-        assert!(none.contains("无匹配"), "空集应如实说明: {none}");
-        let capped = f
-            .call(GLOB_TOOL, json!({ "pattern": "**", "max": 1 }))
-            .await
-            .unwrap();
-        assert!(capped.contains("还有更多"), "截断应如实说明: {capped}");
-    }
-
-    /// fs_grep:命中格式 path:line:text、glob 过滤、非法正则回原错
-    #[tokio::test]
-    async fn grep_reports_path_line_and_filters() {
-        let f = fixture("grep");
-        let out = f
-            .call(GREP_TOOL, json!({ "pattern": "fn main" }))
-            .await
-            .unwrap();
-        assert!(out.contains("src/main.rs:1:fn main() {"), "命中格式: {out}");
-        let filtered = f
-            .call(GREP_TOOL, json!({ "pattern": "hello", "glob": "**/*.rs" }))
-            .await
-            .unwrap();
-        assert!(
-            filtered.contains("无命中"),
-            "glob 过滤后应无命中: {filtered}"
-        );
-        let bad = f
-            .call(GREP_TOOL, json!({ "pattern": "([", }))
-            .await
-            .unwrap_err();
-        assert!(bad.contains("正则表达式非法"), "应回 regex 原错: {bad}");
-        let skipped = f
-            .call(GREP_TOOL, json!({ "pattern": "nope" }))
-            .await
-            .unwrap();
-        assert!(
-            skipped.contains("无命中"),
-            "被排除目录不应被检索: {skipped}"
-        );
-    }
-}
+mod tests;

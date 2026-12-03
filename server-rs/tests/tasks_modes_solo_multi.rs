@@ -5,64 +5,23 @@
 // `build_test_app()` 的 `DATA_DIR`（`%TEMP%\kedai-test-<pid>`）与 `OnceLock` 单例 app 随
 // 文件独立，原先「同一进程内共享 settings.json / 流程库」的顺序耦合由此消失。**别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点，与本次拆分的用意相悖。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：`build_test_app()`（mock 连接器 + 临时数据目录 + 免鉴权）；mock 钩子 `[[reply:内容]]`
 // 让规划器返回 JSON 计划、子智能体返回指定结果，实现确定性端到端。
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+use axum::http::StatusCode;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, wait_terminal};
 
 /// 创建任务并返回 id
 async fn create_task(app: &axum::Router, title: &str) -> String {
     let (status, json) = send_json(app, "POST", "/api/tasks", json!({ "title": title })).await;
     assert_eq!(status, StatusCode::CREATED, "创建任务应返回 201: {json}");
     json["task"]["id"].as_str().unwrap().to_string()
-}
-
-/// 轮询任务详情直到终态(done/partial/error/ended)或超时;返回最终 status 与详情
-async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {
-    for _ in 0..50 {
-        let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        let st = json["task"]["status"].as_str().unwrap_or("").to_string();
-        if st == "done" || st == "partial" || st == "error" || st == "ended" {
-            return (st, json);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("任务 {id} 未在超时内到达终态");
 }
 
 /// 创建指定模式的任务并返回 id
@@ -188,13 +147,14 @@ async fn task_multi_mode_subagent_runs_to_done() {
     );
 }
 
-/// multi 取消:运行中 stop → ended(主循环走 mock 默认逐字流式回复,约 1s 窗口)。
+/// multi 取消:运行中 stop → ended(goal 带慢流哨兵,显式申请约 1s 窗口;
+/// 测试构建的 mock 默认零延时,不申请就观测不到 running 态)。
 #[tokio::test]
 async fn task_multi_mode_stop_running() {
     let app = test_app();
     let id = create_task_with_mode(
         app,
-        "慢慢写一篇长文,不要任何钩子 __KEDAI_SLOW_STREAM__",
+        "慢慢写一篇长文,不要任何钩子__KEDAI_SLOW_STREAM__",
         "multi",
     )
     .await;
@@ -306,15 +266,15 @@ async fn task_legacy_subtasks_still_from_db() {
 /// 问题①截断自愈:solo 任务经 mock [[tool_raw:]] 钩子模拟「max_tokens 把 tool_call
 /// 参数 JSON 切成半截 + finish=length」(2026-08-31 deepseek 实测形态:calculator/
 /// agentgo 参数截断直接判步骤 error)——run_tool_loop 单轮自愈:max_tokens 翻倍
-/// (8192→16384,任务侧首轮预算 = TM-SET-1 起的任务缺省 8192)原样重发,第二轮预算充足
+/// (65536→131072,任务侧首轮预算 = TPROF-2 起的任务缺省 65536)原样重发,第二轮预算充足
 /// 返回完整 tool_call,工具正常执行,任务 done;
 /// 调用追踪产生两次记录(被截断的 error 标注行 + 最终成功行)。
 #[tokio::test]
 async fn task_solo_truncated_tool_call_self_heals() {
     let app = test_app();
 
-    // [[tool_raw:]] 钩子:max_tokens < 16384 返回左半 arguments(非法 JSON)+ finish=length;
-    // ≥16384(自愈翻倍后)返回完整 tool_call。内容不得含 "]]"(首个 "]]" 截断语义)。
+    // [[tool_raw:]] 钩子:max_tokens < 98304 返回左半 arguments(非法 JSON)+ finish=length;
+    // ≥98304(自愈翻倍后 131072)返回完整 tool_call。内容不得含 "]]"(首个 "]]" 截断语义)。
     let title = r#"[[tool_raw:calculator {"expression":"12*34"}]] 截断自愈目标"#;
     let id = create_task_with_mode(app, title, "solo").await;
 

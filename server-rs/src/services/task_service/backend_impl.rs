@@ -17,9 +17,11 @@ use crate::models::types::{
 };
 use crate::services::agent_flow_service::FlowSnapshot;
 use crate::services::settings_service::RuntimeSettings;
+use crate::services::task_core::backend::TaskAttachmentBrief;
 use crate::services::task_core::{
     DeltaBatcher, TaskEvents, TaskFlowAccess, TaskGenerator, TaskPromptKit, TaskScratch,
-    TaskSettings, TaskStore, TaskTerminal, TaskTerminalSink, TaskTrace, TruncationHeal,
+    TaskSettings, TaskStore, TaskTerminal, TaskTerminalSink, TaskTimeline, TaskTrace,
+    TruncationHeal,
 };
 use futures::future::BoxFuture;
 use std::time::Duration;
@@ -34,6 +36,14 @@ impl TaskStore for TaskService {
 
     fn set_flow_snapshot(&self, id: &str, snapshot: &FlowSnapshot) -> bool {
         TaskService::set_flow_snapshot(self, id, snapshot)
+    }
+
+    fn set_runtime_issues(&self, id: &str, token: u64, issues: &[String]) -> bool {
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.is_current_run(id, token) || self.run_cancelled(id, token) {
+            return false;
+        }
+        TaskService::set_runtime_issues(self, id, issues)
     }
 
     fn set_status(&self, id: &str, status: TaskStatus) -> bool {
@@ -61,6 +71,10 @@ impl TaskStore for TaskService {
         instruction: &str,
     ) -> Result<String, String> {
         TaskService::create_subtask(self, task_id, name, instruction)
+    }
+
+    fn file_change_count(&self, task_id: &str) -> usize {
+        crate::services::task_change_service::count_deliverable(&self.db, task_id)
     }
 }
 
@@ -110,6 +124,22 @@ impl TaskTrace for TaskService {
     }
 }
 
+// ==================== TaskTimeline:任务执行轨迹(TMSHOW-1) ====================
+
+impl TaskTimeline for TaskService {
+    fn record_trace(
+        &self,
+        task_id: &str,
+        phase: &str,
+        step_index: Option<usize>,
+        kind: crate::models::types::TaskTraceKind,
+        name: Option<&str>,
+        content: &str,
+    ) -> Option<i64> {
+        TaskService::emit_trace(self, task_id, phase, step_index, kind, name, content)
+    }
+}
+
 // ==================== TaskSettings:任务模式有效设置 ====================
 
 impl TaskSettings for TaskService {
@@ -128,6 +158,7 @@ impl TaskPromptKit for TaskService {
         character_id: Option<&str>,
         user_goal: &str,
         has_tools: bool,
+        has_write_tools: bool,
         has_image_tools: bool,
     ) -> String {
         TaskService::assemble_executor_system_prompt(
@@ -137,6 +168,7 @@ impl TaskPromptKit for TaskService {
             character_id,
             user_goal,
             has_tools,
+            has_write_tools,
             has_image_tools,
         )
     }
@@ -187,6 +219,22 @@ impl TaskEvents for TaskService {
     fn delta_batcher(&self, task_id: &str, phase: &str, step_index: Option<usize>) -> DeltaBatcher {
         TaskService::delta_batcher(self, task_id, phase, step_index)
     }
+
+    fn emit_tool_authorization_required(
+        &self,
+        task_id: &str,
+        auth: crate::models::types::TaskToolAuthorization,
+    ) {
+        TaskService::emit_tool_authorization_required(self, task_id, auth)
+    }
+
+    fn emit_tool_authorization_resolved(
+        &self,
+        task_id: &str,
+        decision: crate::models::types::TaskToolAuthorizationDecision,
+    ) {
+        TaskService::emit_tool_authorization_resolved(self, task_id, decision)
+    }
 }
 
 // ==================== TaskTerminalSink:执行终态落库 ====================
@@ -208,6 +256,18 @@ impl TaskTerminalSink for TaskService {
 impl TaskScratch for TaskService {
     fn scratch_dir_for(&self, task_id: &str) -> Result<std::path::PathBuf, String> {
         TaskService::scratch_dir_for(self, task_id)
+    }
+
+    fn list_task_attachments(&self, task_id: &str) -> Result<Vec<TaskAttachmentBrief>, String> {
+        Ok(TaskService::list_attachments(self, task_id)?
+            .into_iter()
+            .map(|a| TaskAttachmentBrief {
+                name: a.name,
+                rel_path: a.rel_path,
+                size: a.size,
+                mime: a.mime,
+            })
+            .collect())
     }
 }
 

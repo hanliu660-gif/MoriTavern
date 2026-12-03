@@ -1,10 +1,4 @@
-// 上下文裁剪:trim_to_context(按 token 预算丢弃旧消息、极端情况截断 system)
-// 与受保护头部长度(protected_head_len,供裁剪保护首条 system 与摘要槽/记忆槽)
-// (自 messages.rs 拆分迁入,纯代码移动,逻辑不变)
-// R3b:trim_tool_history(工具循环历史回灌上限,keep-recent + 预算双闸门,
-// 旧轮 tool 结果原地替换为短摘要,tool_calls/tool_call_id 配对不破坏)。
-// 可见性说明:trim_to_context 原 pub(super)(= 对 engine 可见)改为
-// pub(in crate::agents::engine),供 messages/mod.rs 以相同可见性再导出,范围不变。
+// 上下文裁剪:trim_to_context、protected_head_len 与 R3b trim_tool_history。
 use crate::models::types::LlmMessage;
 
 /// R3b:已摘要 tool 消息的幂等标记前缀(替换内容以此开头;
@@ -12,12 +6,7 @@ use crate::models::types::LlmMessage;
 /// 集成测试(tasks.rs 工具循环回灌用例)按「已省略」子串断言,改动需同步。
 pub(in crate::agents::engine) const TOOL_HISTORY_SUMMARY_PREFIX: &str = "(较早工具结果已省略:";
 
-/// 2026-09-14:被回收的工具参数占位前缀(后接 `"chars":N}` 构成合法 JSON 对象)。
-/// 工具参数的 token 体量可远超工具结果——模型用 write 等工具写入长内容时,单轮参数
-/// 可达数十万字符,而此前摘要只处理 tool 结果、token 计数也只数 content,
-/// 参数因此既不被看见也不被裁剪,是 plan 模式 prompt 无界膨胀(实测单任务累计 150 万
-/// token、单次调用 88 万)的主因。占位保持合法 JSON:严格后端对 arguments 做 JSON 解析,
-/// 半截或非法会直接 400。
+/// 2026-09-14:被回收的工具参数占位前缀(后接 `"chars":N}` 构成合法 JSON,防止严格后端 400)。
 pub(in crate::agents::engine) const TOOL_ARGUMENTS_TRIMMED_PREFIX: &str = r#"{"_trimmed":true,"#;
 
 /// trim_tool_history 的执行结果(供调用方观测「未能收敛」并留痕)。
@@ -36,40 +25,55 @@ pub(in crate::agents::engine) struct ToolHistoryTrimOutcome {
     pub converged: bool,
 }
 
-/// 按上下文窗口上限裁剪:始终保留 system(角色设定)与摘要槽(独立 system 消息,
-/// 缓存感知管线·改造 A),从最旧的 user/assistant 起丢弃,直到总 token 不超过预算;
-/// 极端情况下(仅剩 system 仍超)截断 system 内容,并优先保留尾部注入文本
-/// (protected_tail 字符),避免注入先于角色设定被切掉。
+/// Phase 3 Continue 续写指令常量(追加在待续写 assistant 之后,兼容不支持 assistant prefill 的模型)。
+pub(in crate::agents::engine) const CONTINUE_USER_PROMPT: &str =
+    "请紧接你上一条回复的末尾自然续写，不要重复已经写过的内容，保持人称、口吻与格式一致。";
+
+/// 按上下文窗口上限裁剪:始终保留 system 与摘要槽,从最旧消息丢弃至不超预算;
+/// 极端情况下截断 system 并优先保留 protected_tail;返回 `(total_tokens, chars)`。
 pub(in crate::agents::engine) fn trim_to_context(
     messages: &mut Vec<LlmMessage>,
     max_context: Option<u32>,
     token_service: &mut crate::services::token_service::TokenService,
     model: &str,
     protected_tail: usize,
-) {
-    let Some(budget) = max_context else { return };
+) -> (i64, usize) {
+    let Some(budget) = max_context else {
+        return token_service.count_message_tokens_and_chars(messages, model);
+    };
     if budget == 0 || messages.len() <= 1 {
-        return;
+        return token_service.count_message_tokens_and_chars(messages, model);
     }
     // 受保护头部:首条 system + 摘要槽(存在时)——裁剪从其后开始
     let head = protected_head_len(messages);
-    let mut total: i64 = token_service.count_message_tokens(messages, model);
-    // 从最旧消息(head 起)丢弃,直到不超预算或仅剩受保护头部;idx 保持不变(remove 后自动前移)
-    let idx = head;
-    while total > budget as i64 && idx < messages.len() {
-        // 与 count_message_tokens 同口径(含 tool_calls 的参数成本,2026-09-14 修复)
-        let cost = token_service.count_single_message_tokens(&messages[idx], model);
-        messages.remove(idx);
-        total -= cost;
+    let (mut total, mut chars): (i64, usize) =
+        token_service.count_message_tokens_and_chars(messages, model);
+    // 从最旧消息(head 起)丢弃,始终保留最新一条 user(续写时同时保其紧邻的待续写 assistant)。
+    let mut keep_from = messages
+        .iter()
+        .rposition(|m| m.role == "user")
+        .filter(|&idx| idx >= head)
+        .unwrap_or_else(|| messages.len().saturating_sub(1));
+    if keep_from > head
+        && messages[keep_from].content == CONTINUE_USER_PROMPT
+        && messages[keep_from - 1].role == "assistant"
+    {
+        keep_from -= 1;
+    }
+    let mut end = head;
+    while total > budget as i64 && end < keep_from && end + 1 < messages.len() {
+        total -= token_service.count_single_message_tokens(&messages[end], model);
+        chars -= messages[end].content.chars().count();
+        end += 1;
+    }
+    if end > head {
+        messages.drain(head..end);
     }
     // 仍超预算(极长角色设定):按预算截断 system,保留尾部注入块
-    if total > budget as i64 && messages.len() == head && head > 0 {
+    if total > budget as i64 && head > 0 {
         let sys = &mut messages[0];
         let text = sys.content.clone();
-        // 字符预算估计(2026-09-13 批次 3 修正量纲混用):此前写成 `budget * 0.8` 直接把
-        // **token 数当字符数**用,对中文(约 1.5 字符/token)属过度截断。改为
-        // 「1 token ≈ 2 字符」的保守估计起步(英文约 4、中文约 1.5,取偏小侧保证不超窗),
-        // 再用真实 tokenizer 复测:仍超预算则按比例收缩一次,消除量纲混用。
+        // 按「1 token ≈ 2 字符」起步估算并用真实 tokenizer 复测一次(避免把 token 当字符过度截断)
         let mut n: usize = ((budget as usize).saturating_mul(2)).max(200);
         let probe: String = text.chars().take(n).collect();
         let measured = token_service.count_tokens(&probe, model);
@@ -100,7 +104,12 @@ pub(in crate::agents::engine) fn trim_to_context(
             sys.content = text.chars().take(n).collect();
             tracing::warn!(budget = budget, "上下文超限:系统提示词被截断");
         }
+        // 截断后内容变了,返回的 total/chars 必须按新内容重算(仅极端分支付这一次)。
+        let (new_total, new_chars) = token_service.count_message_tokens_and_chars(messages, model);
+        total = new_total;
+        chars = new_chars;
     }
+    (total, chars)
 }
 
 /// 消息数组中受裁剪保护的头部条数:首条 system(恒保护)+ 开头连续的
@@ -199,9 +208,18 @@ pub(in crate::agents::engine) fn trim_tool_history(
     if budget_tokens > 0 {
         let mut total = token_service.count_message_tokens(messages, model);
         while total > budget_tokens as i64 && cursor + 1 < full.len() {
-            summarize_round(messages, &rounds[full[cursor]]);
+            // 只重算被摘要的那一轮:旧实现每轮全量重扫全部历史(长工具循环 O(M·N))。
+            let round = &rounds[full[cursor]];
+            let before = round_cost(messages, round, token_service, model);
+            summarize_round(messages, round);
+            let after = round_cost(messages, round, token_service, model);
+            total += after - before;
+            debug_assert_eq!(
+                total,
+                token_service.count_message_tokens(messages, model),
+                "增量计数与全量口径分叉(摘要轮)"
+            );
             cursor += 1;
-            total = token_service.count_message_tokens(messages, model);
             outcome.summarized_rounds += 1;
         }
         // 5) 参数回收兜底(2026-09-14):仍超预算说明体量集中在「保底轮」本身
@@ -211,9 +229,17 @@ pub(in crate::agents::engine) fn trim_tool_history(
         //    这一步是防「单轮参数即超预算导致闸门永不达标」的关键兜底。
         if total > budget_tokens as i64 {
             for &ri in full.iter().skip(cursor) {
-                if reclaim_round_arguments(messages, rounds[ri].0) {
+                let a_idx = rounds[ri].0;
+                let before = token_service.count_single_message_tokens(&messages[a_idx], model);
+                if reclaim_round_arguments(messages, a_idx) {
                     outcome.reclaimed_argument_rounds += 1;
-                    total = token_service.count_message_tokens(messages, model);
+                    let after = token_service.count_single_message_tokens(&messages[a_idx], model);
+                    total += after - before;
+                    debug_assert_eq!(
+                        total,
+                        token_service.count_message_tokens(messages, model),
+                        "增量计数与全量口径分叉(参数回收)"
+                    );
                     if total <= budget_tokens as i64 {
                         break;
                     }
@@ -226,6 +252,23 @@ pub(in crate::agents::engine) fn trim_tool_history(
         outcome.total_tokens = token_service.count_message_tokens(messages, model);
     }
     outcome
+}
+
+/// 一轮消息的 token 成本(assistant 起头 + 该轮全部 tool 消息),与
+/// `count_message_tokens` 同口径(含 reasoning_content 与 tool_calls 参数)。
+/// 预算闸门用它只重算被改动的一轮,避免每摘要一轮就全量重扫历史。
+fn round_cost(
+    messages: &[LlmMessage],
+    round: &(usize, Vec<usize>),
+    token_service: &mut crate::services::token_service::TokenService,
+    model: &str,
+) -> i64 {
+    let (a_idx, tool_idxs) = round;
+    let mut total = token_service.count_single_message_tokens(&messages[*a_idx], model);
+    for &ti in tool_idxs {
+        total += token_service.count_single_message_tokens(&messages[ti], model);
+    }
+    total
 }
 
 /// 从工具参数 JSON 里取「工作状态锚点」摘要(批次 3)。
@@ -259,7 +302,7 @@ fn anchor_excerpt(arguments: &str, key: &str) -> String {
 /// - 其余写类/命令类按 `state_anchor_arg` 的键取参数值首行(截断与判空在原路径)。
 ///
 /// 返回 (标签, 值):标签进占位 JSON 的键名与摘要句的 `{key}=` 前缀。
-fn anchor_of(name: &str, arguments: &str) -> Option<(String, String)> {
+pub(crate) fn anchor_of(name: &str, arguments: &str) -> Option<(String, String)> {
     if let Some(v) = crate::tools::agent_tools_fs_patch::patch_anchor(name, arguments) {
         return Some(("files".to_string(), v));
     }
@@ -366,7 +409,8 @@ mod tests {
             "deepseek-v4-flash",
             protected_tail,
         );
-        assert_eq!(messages.len(), 1, "历史消息应被丢弃,仅剩 system");
+        assert_eq!(messages.len(), 2, "最新 user 消息必须保留");
+        assert_eq!(messages[1].role, "user");
         assert!(
             messages[0].content.ends_with(inject_text.as_str()),
             "注入文本应保留在 system 尾部,实际: ...{}",
@@ -400,11 +444,35 @@ mod tests {
             LlmMessage::plain("user", "你好"),
         ];
         trim_to_context(&mut messages, Some(50), &mut ts, "deepseek-v4-flash", 0);
-        assert_eq!(messages.len(), 1);
+        assert_eq!(messages.len(), 2, "最新 user 消息必须保留");
+        assert_eq!(messages[1].role, "user");
         assert!(
             messages[0].content.starts_with("你是角色「测试」"),
             "无保护尾部时应从头部截断,保留开头,实际: {}",
             &messages[0].content[..20.min(messages[0].content.len())]
+        );
+    }
+
+    /// ALGO-3/ALGO-6:裁剪返回的 (tokens, chars) 与全量口径一致
+    /// (含头部丢弃与 system 截断两条路径)。
+    #[test]
+    fn trim_to_context_returns_final_token_total_and_chars() {
+        let model = "deepseek-v4-flash";
+        let mut ts = crate::services::token_service::TokenService::new();
+        let mut messages = loop_messages(4, 10);
+        let want = ts.count_message_tokens(&messages, model);
+        let want_chars: usize = messages.iter().map(|m| m.content.chars().count()).sum();
+        let (got, got_chars) = trim_to_context(&mut messages, Some(10_000), &mut ts, model, 0);
+        assert_eq!(got, want, "未裁剪时返回值应等于全量计数");
+        assert_eq!(got_chars, want_chars, "未裁剪时字符数应等于全量口径");
+
+        let (got, got_chars) = trim_to_context(&mut messages, Some(5), &mut ts, model, 0);
+        let want = ts.count_message_tokens(&messages, model);
+        let want_chars: usize = messages.iter().map(|m| m.content.chars().count()).sum();
+        assert_eq!(got, want, "裁剪(含 system 截断)后返回值应等于全量计数");
+        assert_eq!(
+            got_chars, want_chars,
+            "裁剪(含 system 截断)后字符数应等于全量口径"
         );
     }
 
@@ -628,6 +696,22 @@ mod tests {
             "预算超限时 keep 之内的轮也应被摘要"
         );
         assert!(round_intact(&messages, 3), "保底:最近一轮始终完整");
+    }
+
+    /// ALGO-3:预算闸门的增量 total 必须与全量口径一致(含摘要轮与参数回收)。
+    #[test]
+    fn tool_history_incremental_total_matches_full_count() {
+        let model = "deepseek-v4-flash";
+        for &(rounds, keep, budget) in &[(4usize, 3usize, 60u32), (6, 2, 200), (8, 1, 40)] {
+            let mut ts = crate::services::token_service::TokenService::new();
+            let mut messages = loop_messages(rounds, 2000);
+            let out = trim_tool_history(&mut messages, keep, budget, &mut ts, model);
+            let full = ts.count_message_tokens(&messages, model);
+            assert_eq!(
+                out.total_tokens, full,
+                "rounds={rounds} keep={keep} budget={budget} 增量计数应与全量一致"
+            );
+        }
     }
 
     /// 幂等 + 配对完整:二次调用结果不变;tool_call_id/tool_calls 配对不破坏;
@@ -901,11 +985,11 @@ mod tests {
             "fs_edit 同理,实际: {}",
             tool_contents[1]
         );
-        // 只读工具**不带**锚点(回收口径不退化:读操作的 path 没必要进历史)
+        // 工作区只读工具(fs_read/fs_glob/fs_grep)同样保留路径/模式锚点,防止超 16 轮后重复读同一文件
         assert!(
             tool_contents[2].starts_with(TOOL_HISTORY_SUMMARY_PREFIX)
-                && !tool_contents[2].contains("src/x.rs"),
-            "只读工具被摘要但不带锚点,实际: {}",
+                && tool_contents[2].contains("src/x.rs"),
+            "fs_read 被摘要后仍应保留目标路径锚点,实际: {}",
             tool_contents[2]
         );
         assert!(tool_contents[0].contains("fs_write"), "工具名仍须可见");

@@ -87,8 +87,10 @@ pub struct CoreServices {
     pub tasks: Arc<TaskService>,
     /// slash 命令注册表(阶段四 4a)
     pub slash: Arc<crate::slash::SlashRegistry>,
-    /// 运行时主 Agent 提示词文件服务
+    /// 运行时主 Agent 提示词文件服务(角色扮演:`AGENTS_RUNTIME.md`)
     pub runtime_prompt: Arc<RuntimePromptService>,
+    /// 任务模式运行时主提示词文件服务(`AGENTS_RUNTIME.task.md`,RTSPLIT-1)
+    pub runtime_prompt_task: Arc<RuntimePromptService>,
     /// 自定义 Agent 执行流程(custom 模式),持久化到 data/agent_flows.json
     pub flow: Arc<Mutex<AgentFlowService>>,
     /// 任务执行者库(任务模式的执行者,与角色扮演角色卡解耦),
@@ -97,6 +99,8 @@ pub struct CoreServices {
     /// 图像通道(DATA_DIR/images;视觉能力包 D2):聊天附件落盘、
     /// /api/images 路由与引擎历史图像解析共用同一实例
     pub images: Arc<crate::services::image_service::ImageService>,
+    /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
+    pub data_location: Arc<crate::services::data_location_service::DataLocationService>,
 }
 
 /// 并发与限流脚手架(M4.3 归组):只服务于「串行化 / 取消 / 防滥用」,
@@ -141,10 +145,19 @@ impl AppState {
         let kaleido_state = Arc::new(KaleidoStateService::new(db.clone()));
         let sessions = Arc::new(SessionService::new(db.clone()));
         let agent_sessions = Arc::new(AgentSessionService::new(db.clone()));
-        // 图像通道(DATA_DIR/images;视觉能力包 D2):附件落盘 / 历史解析 / 图像路由
-        let images = Arc::new(crate::services::image_service::ImageService::new(
-            config.data_dir.clone(),
+        // 图像通道(根模式为 <root>/outputs/images;旧模式为 DATA_DIR/images):附件落盘 /
+        // 历史解析 / 图像路由共用同一实例。目录由配置派生,服务本身仍按文件名白名单读。
+        let images = Arc::new(crate::services::image_service::ImageService::new_in(
+            config.images_dir.clone(),
         ));
+        // 数据位置服务:持有配置快照(数据目录/图像/任务草稿的当前来源),迁移在
+        // spawn_blocking 里跑(见 api/data_location.rs);此处只需装配。
+        let data_location = Arc::new(
+            crate::services::data_location_service::DataLocationService::new(
+                config.clone(),
+                db.data_activity.clone(),
+            ),
+        );
         let world_books = Arc::new(WorldBookService::new(db.clone()));
         let skills = Arc::new(SkillService::new(db.clone()));
         // Skill 库加载情况(供启动器/控制台确认;与下方工具插件日志保持一致)
@@ -267,6 +280,7 @@ impl AppState {
             settings.clone(),
             config.data_dir.clone(),
         ));
+        undo.set_world_books(world_books.clone());
         tool_registry.set_undo(undo.clone());
 
         // 契约注册表:引擎与多步工具共享同一实例(缓存一致;改卡后写路径 invalidate)。
@@ -281,6 +295,15 @@ impl AppState {
                 move |id: &str| world_books.collect_entries_for_character(id)
             },
         ));
+        // 世界书写路径 → 契约缓存失效钩子(2026-10-14 修复批):独立世界书是
+        // [nlkaleido_contract] 契约来源之一,而 worldbook_update 归档工具与脚本
+        // importRawWorldbook 都绕过 API 端点直写 WorldBookService——钩子挂在服务层
+        // 唯一写汇聚点,这些路径自动覆盖,防止「改世界书后引擎继续用旧契约直到重启」。
+        // 全局书影响任意角色,无法定位单条 → 整体清空(与 API 层原口径一致)。
+        {
+            let registry = contract_registry.clone();
+            world_books.set_write_hook(Arc::new(move || registry.clear()));
+        }
         // P4:多步模式工具(get_state/apply_patch)。契约经共享 registry(与引擎同缓存);
         // 不进入 agent 正文模式的默认下发列表(chat.rs 过滤)。P6:apply_patch 契约生效时
         // 经 kaleido 服务留痕(changelog + meta.pending 维护)。
@@ -315,6 +338,9 @@ impl AppState {
             config.data_dir.clone(),
         )));
 
+        // 用户设定(角色扮演专属;任务模式不消费);同样先于 engine 创建
+        let user_persona = Arc::new(Mutex::new(UserPersonaService::new(config.data_dir.clone())));
+
         // 全局正则库(IMPHUB ⑥):跨角色的显示层正则;渲染侧消费点在前端
         // (与卡级脚本合并后应用),后端只负责整体读写与落盘
         let regex = Arc::new(Mutex::new(RegexScriptService::new(config.data_dir.clone())));
@@ -338,6 +364,13 @@ impl AppState {
             }
             // 默认:DATA_DIR;文件与旧文件都缺失时回退内置默认提示词
             None => RuntimePromptService::new(config.data_dir.clone(), legacy_runtime_prompt),
+        });
+        // 任务模式运行时主提示词(RTSPLIT-1):独立文件(AGENTS_RUNTIME.task.md)+ **无**内置默认
+        // + 不迁移角色扮演的旧文件(那份是创作向文本,迁过去会污染任务执行)。
+        // 与上面那份同受 KEDAI_RUNTIME_PROMPT_DIR 约束,测试隔离语义对两者一致。
+        let runtime_prompt_task = Arc::new(match std::env::var_os("KEDAI_RUNTIME_PROMPT_DIR") {
+            Some(dir) => RuntimePromptService::with_dir_task(std::path::PathBuf::from(dir)),
+            None => RuntimePromptService::new_task(config.data_dir.clone()),
         });
 
         // 自定义 Agent 执行流程(custom 模式);保存时按当前已注册工具校验白名单
@@ -369,45 +402,45 @@ impl AppState {
         // 任务执行者库(执行者与角色扮演角色卡解耦);空库即「只有通用执行者」
         let executors = Arc::new(Mutex::new(ExecutorService::new(config.data_dir.clone())));
 
-        // 用户设定(角色扮演专属;任务模式不消费)
-        let user_persona = Arc::new(Mutex::new(UserPersonaService::new(config.data_dir.clone())));
-
         // 聊天引擎:先于 TaskService 构造(engine 不依赖 tasks,无循环;
         // 批次 4.2 起 TaskService 注入 Arc<AgentEngine> 供六模式执行器复用工具循环)
-        let engine = Arc::new(AgentEngine::new(
-            EngineCore {
-                connector: connector.clone(),
-                // 连接器池(二维批次 5b):进程内唯一一份,引擎与任务服务共用
-                // (计划改动点 1 明令不在 TaskService 里另建缓存,否则数据源分裂)。
-                connector_pool: std::sync::Arc::new(ConnectorPool::new()),
-                settings: settings.clone(),
-                db: db.clone(),
-                initial_model: initial_model.clone(),
-            },
-            EngineStorage {
-                characters: characters.clone(),
-                sessions: sessions.clone(),
-                agent_sessions: agent_sessions.clone(),
-                world_books: world_books.clone(),
-                contract_registry: contract_registry.clone(),
-                kaleido_state: kaleido_state.clone(),
-                images: images.clone(),
-            },
-            EnginePrompt {
-                prompt_inject: prompt_inject.clone(),
-                user_persona: user_persona.clone(),
-                quick_replies: quick_replies.clone(),
-                runtime_prompt: runtime_prompt.clone(),
-                memory: memory.clone(),
-                skills: skills.clone(),
-            },
-            EngineExt {
-                tool_registry: tool_registry.clone(),
-                user_scripts: user_scripts.clone(),
-                script_authorizations: script_authorizations.clone(),
-                slash: slash.clone(),
-            },
-        ));
+        let engine = Arc::new(
+            AgentEngine::new(
+                EngineCore {
+                    connector: connector.clone(),
+                    // 连接器池(二维批次 5b):进程内唯一一份,引擎与任务服务共用
+                    // (计划改动点 1 明令不在 TaskService 里另建缓存,否则数据源分裂)。
+                    connector_pool: std::sync::Arc::new(ConnectorPool::new()),
+                    settings: settings.clone(),
+                    db: db.clone(),
+                    initial_model: initial_model.clone(),
+                },
+                EngineStorage {
+                    characters: characters.clone(),
+                    sessions: sessions.clone(),
+                    agent_sessions: agent_sessions.clone(),
+                    world_books: world_books.clone(),
+                    contract_registry: contract_registry.clone(),
+                    kaleido_state: kaleido_state.clone(),
+                    images: images.clone(),
+                },
+                EnginePrompt {
+                    prompt_inject: prompt_inject.clone(),
+                    user_persona: user_persona.clone(),
+                    quick_replies: quick_replies.clone(),
+                    runtime_prompt: runtime_prompt.clone(),
+                    memory: memory.clone(),
+                    skills: skills.clone(),
+                },
+                EngineExt {
+                    tool_registry: tool_registry.clone(),
+                    user_scripts: user_scripts.clone(),
+                    script_authorizations: script_authorizations.clone(),
+                    slash: slash.clone(),
+                },
+            )
+            .with_regex_service(regex.clone()),
+        );
         let engine_model = engine.model();
         // 批次 4.3b:引擎弱引用注入 ToolDeps(子 agent 工具化经 run_tool_loop 跑
         // 白名单工具循环);OnceLock 仅此处 set 一次,set 失败说明重复装配(不应发生)
@@ -423,6 +456,7 @@ impl AppState {
             flow.clone(),
             agent_subtasks.clone(),
             executors.clone(),
+            runtime_prompt_task.clone(),
             // 未绑定工作区的任务在此根下按任务 id 建 scratch(任务模式 D1)
             config.task_scratch_dir.clone(),
         ));
@@ -463,9 +497,11 @@ impl AppState {
                 mcp: Arc::new(McpManager::empty()),
                 slash,
                 runtime_prompt,
+                runtime_prompt_task,
                 flow,
                 executors,
                 images,
+                data_location,
                 tasks,
             },
             guards: ConcurrencyGuards {
@@ -490,13 +526,10 @@ impl AppState {
     }
 
     /// 失效契约缓存(角色卡写路径调用:契约来源之一变化)。
+    /// 世界书写路径不再经此方法——契约缓存随 WorldBookService 的写钩子整体清空
+    /// (见 AppState::new 的接线;工具/脚本写路径同样覆盖)。
     pub fn invalidate_contracts_for_character(&self, character_id: &str) {
         self.engine.invalidate_character_contract(character_id);
-    }
-
-    /// 清空全部契约缓存(世界书写路径调用:全局世界书可能影响任意角色的契约来源)。
-    pub fn clear_all_contracts(&self) {
-        self.engine.contract_registry.clear();
     }
 
     /// 在阻塞线程池执行只读 DB 闭包(2026-08 DB 并发改造:把同步 rusqlite 调用
@@ -508,7 +541,7 @@ impl AppState {
         F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
     {
         let db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::models::data_activity::spawn_blocking(move || {
             let conn = db.read()?;
             f(&conn)
         })
@@ -525,7 +558,7 @@ impl AppState {
         F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
     {
         let db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::models::data_activity::spawn_blocking(move || {
             let conn = db.write();
             f(&conn)
         })
@@ -572,7 +605,7 @@ impl AppState {
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,
     {
-        tokio::task::spawn_blocking(f)
+        crate::models::data_activity::spawn_blocking(f)
             .await
             .map_err(|e| format!("DB 任务执行失败: {e}"))
     }

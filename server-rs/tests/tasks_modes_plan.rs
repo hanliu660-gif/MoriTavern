@@ -5,65 +5,24 @@
 // `build_test_app()` 的 `DATA_DIR`（`%TEMP%\kedai-test-<pid>`）与 `OnceLock` 单例 app 随
 // 文件独立，原先「同一进程内共享 settings.json / 流程库」的顺序耦合由此消失。**别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点，与本次拆分的用意相悖。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：`build_test_app()`（mock 连接器 + 临时数据目录 + 免鉴权）；mock 钩子 `[[reply:内容]]`
 // 让规划器返回 JSON 计划、子智能体返回指定结果，实现确定性端到端。
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+use axum::http::StatusCode;
 use kedai_server::utils::test_support::TempDataDir;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, wait_terminal};
 
 /// 创建任务并返回 id
 async fn create_task(app: &axum::Router, title: &str) -> String {
     let (status, json) = send_json(app, "POST", "/api/tasks", json!({ "title": title })).await;
     assert_eq!(status, StatusCode::CREATED, "创建任务应返回 201: {json}");
     json["task"]["id"].as_str().unwrap().to_string()
-}
-
-/// 轮询任务详情直到终态(done/partial/error/ended)或超时;返回最终 status 与详情
-async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {
-    for _ in 0..50 {
-        let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        let st = json["task"]["status"].as_str().unwrap_or("").to_string();
-        if st == "done" || st == "partial" || st == "error" || st == "ended" {
-            return (st, json);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("任务 {id} 未在超时内到达终态");
 }
 
 /// 创建指定模式的任务并返回 id
@@ -531,7 +490,8 @@ async fn task_plan_approve_resume_stop_marks_remaining_steps_error() {
     let app = test_app();
 
     // 规划钩子用 reply_if(仅匹配规划器 system 提示词「任务规划器」):步骤执行的
-    // system 提示词不含该子串,故步骤调用落空到默认慢速流式回复,留出 stop 窗口
+    // system 提示词不含该子串,故步骤调用落空到默认回复。stop 窗口由 goal 里的
+    // 慢流哨兵显式申请(测试构建默认零延时;哨兵无括号,不会截断 reply_if 的 `]]`)。
     let title = concat!(
         r#"[[reply_if:任务规划器|[{"name":"步骤一","goal":"慢慢写第一段__KEDAI_SLOW_STREAM__"},{"name":"步骤二","goal":"慢慢写第二段__KEDAI_SLOW_STREAM__"}] ]]"#,
         " 计划取消目标"
@@ -590,7 +550,8 @@ async fn task_plan_resume_stop_keeps_done_step_output() {
 
     // 规划器用 [[reply_if:任务规划器|…]] (只命中规划器 system):步骤的 user 消息里
     // 携带整份已批准计划(含各步 goal),任何 user 侧无条件钩子都会毒化全部步骤——
-    // 步骤统一落回 mock 默认逐字流式回复(约 8ms/字符 ≈ 1s/步),留出 stop 窗口。
+    // 步骤统一落回 mock 默认回复。stop 窗口由 goal 里的慢流哨兵显式申请
+    // (测试构建默认零延时;哨兵无括号,不会截断 reply_if 的 `]]`)。
     let title = concat!(
         r#"[[reply_if:任务规划器|[{"name":"甲步","goal":"写第一段__KEDAI_SLOW_STREAM__"},"#,
         r#"{"name":"乙步","goal":"写第二段__KEDAI_SLOW_STREAM__"},{"name":"丙步","goal":"写第三段__KEDAI_SLOW_STREAM__"}] ]]"#,

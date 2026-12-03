@@ -25,6 +25,7 @@ use crate::models::types::{
 use crate::services::agent_flow_service::{AgentFlowService, FlowSnapshot};
 use crate::services::agent_subtask_service::AgentSubtaskService;
 use crate::services::character_service::CharacterService;
+use crate::services::runtime_prompt_service::RuntimePromptService;
 use crate::services::settings_service::{connection_label, AppMode, RuntimeSettings};
 use crate::services::world_book_service::WorldBookService;
 use rusqlite::{params, OptionalExtension};
@@ -43,7 +44,17 @@ pub(crate) mod events;
 pub(crate) mod executor;
 pub(crate) mod idle;
 pub(crate) mod prompt;
+pub(crate) mod runtime_issues;
 pub(crate) mod scratch;
+pub(crate) mod trace;
+// 任务工具待授权的两条瞬态事件(2026-11-06 三档授权;events.rs 已接近千行阈值)
+pub(crate) mod tool_auth_events;
+// legacy 三段纯文本生成的附件注入(ATTACH-1-L1:executor.rs 有只降不升基线)
+pub(crate) mod legacy_attachments;
+// 任务附件(ATTACH-1):用户随任务提供的任意文件的落盘与元数据
+pub(crate) mod attachments;
+
+pub use self::attachments::TaskAttachmentRecord;
 
 use self::db::{row_to_task, TASK_COLS};
 
@@ -96,14 +107,20 @@ pub struct TaskService {
     agent_subtasks: Arc<AgentSubtaskService>,
     /// 运行期设置(读任务模式的生成参数);与 AppState 共享同一实例
     settings: Arc<Mutex<RuntimeSettings>>,
-    /// 世界书(注入执行者人设的世界观设定)
+    /// 世界书(任务侧按**资料依据**注入,段落前缀为「世界书资料」;RTSPLIT-R4)
     world_books: Arc<WorldBookService>,
+    /// 任务模式运行时主提示词(`DATA_DIR/AGENTS_RUNTIME.task.md`,RTSPLIT-1)。
+    /// 与角色扮演那份(`AGENTS_RUNTIME.md`)是两个文件:前者是创作向文本,注入任务
+    /// 执行会污染任务语义。此处缺省为空(无内置默认),故存量任务行为逐字节不变。
+    runtime_prompt: Arc<RuntimePromptService>,
     /// 执行者库(任务创建时校验 executor_id 是否存在;执行期按 id 取执行者指令
     /// 注入 system 提示词;与 AppState 共享同一实例)
     executors: Arc<Mutex<crate::services::executor_service::ExecutorService>>,
     /// 任务 id → (取消信号, 本次执行 token)。token 用于区分同一任务的先后执行:
     /// stop 后立即重跑时,旧后台任务退出不得删除/覆盖新任务的取消条目与状态。
     cancels: Mutex<HashMap<String, (watch::Sender<bool>, u64)>>,
+    /// 同步认领、停止与终态写入串行化；绝不持锁跨 await。
+    lifecycle: Mutex<()>,
     /// 任务 id → **最近活动时刻**(提交 3 · D7,空闲看守的活动心跳)。
     ///
     /// 为什么需要内存心跳而不是只看库:任务侧的 `task_llm_calls` 行是**整轮工具循环
@@ -129,6 +146,7 @@ impl TaskService {
         flow: Arc<Mutex<AgentFlowService>>,
         agent_subtasks: Arc<AgentSubtaskService>,
         executors: Arc<Mutex<crate::services::executor_service::ExecutorService>>,
+        runtime_prompt: Arc<RuntimePromptService>,
         scratch_root: std::path::PathBuf,
     ) -> Self {
         let svc = TaskService {
@@ -140,8 +158,10 @@ impl TaskService {
             agent_subtasks,
             settings,
             world_books,
+            runtime_prompt,
             executors,
             cancels: Mutex::new(HashMap::new()),
+            lifecycle: Mutex::new(()),
             activity: Mutex::new(HashMap::new()),
             events: tokio::sync::broadcast::channel(events::EVENTS_CAPACITY).0,
         };
@@ -240,6 +260,7 @@ impl TaskService {
         flow_ids: Option<&[String]>,
         connection_id: Option<&str>,
         workspace: Option<&str>,
+        tool_authorization: Option<crate::models::tool_policy::TaskAuthorizationMode>,
     ) -> Result<TaskRecord, String> {
         let title = title.trim();
         if title.is_empty() {
@@ -353,8 +374,8 @@ impl TaskService {
             // db.write(),若仍持锁则自死锁(非重入锁)
             let conn = self.db.write();
             conn.execute(
-                "INSERT INTO tasks (id, title, status, plan, result, error, character_id, created_at, updated_at, task_mode, executor_id, flow_id, flow_snapshot, flow_ids, connection_id, workspace) \
-                 VALUES (?1, ?2, 'pending', '[]', '', '', ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO tasks (id, title, status, plan, result, error, character_id, created_at, updated_at, task_mode, executor_id, flow_id, flow_snapshot, flow_ids, connection_id, workspace, tool_authorization) \
+                 VALUES (?1, ?2, 'pending', '[]', '', '', ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id,
                     title,
@@ -366,7 +387,8 @@ impl TaskService {
                     frozen,
                     flow_ids_json,
                     connection_id,
-                    workspace
+                    workspace,
+                    tool_authorization.map(|m| m.as_str())
                 ],
             )
             .map_err(|e| format!("创建任务失败: {e}"))?;
@@ -402,6 +424,8 @@ impl TaskService {
             connection_id: connection_id.map(str::to_string),
             // 工作区(编码通道批次):原样回带回冻结值(前端据此显示「已绑定工作区」)
             workspace: workspace.map(str::to_string),
+            // 三档授权(2026-11-06):原样回带(前端据此在任务详情显示当前档位)
+            tool_authorization,
         })
     }
 
@@ -425,7 +449,24 @@ impl TaskService {
         // 快照里本就含名单闭包,这里取出的 extra_ids 只为保持两个分支入口一致。
         let extra_ids: Vec<String> = task.and_then(|t| t.flow_ids.clone()).unwrap_or_default();
         let Some(flow_id) = task.and_then(|t| t.flow_id.clone()) else {
-            return guard.current_snapshot(&extra_ids);
+            let snapshot = guard.current_snapshot(&extra_ids)?;
+            // RTSPLIT-R1:未显式绑定流程的 custom 任务若落到角色扮演内置的「文学创作协调流程」,
+            // 自动切到任务模式通用内置流程,防止跑出文学角色口吻与被过滤为空的工具面;
+            // 用户显式绑定 flow_id="builtin-coordination" 或自建/切换了其它流程时原样放行。
+            if snapshot.root_id == "builtin-coordination" {
+                let general = crate::services::agent_flow_service::builtin_task_flow();
+                let mut flows = vec![general.clone()];
+                for f in snapshot.flows {
+                    if f.id != snapshot.root_id && f.id != general.id {
+                        flows.push(f);
+                    }
+                }
+                return Ok(FlowSnapshot {
+                    root_id: general.id,
+                    flows,
+                });
+            }
+            return Ok(snapshot);
         };
         let task_id = task.map(|t| t.id.as_str()).unwrap_or_default();
         let snapshot = self
@@ -556,13 +597,22 @@ impl TaskService {
     pub fn delete(&self, id: &str) -> bool {
         self.signal_cancel(id);
         self.remove_cancel_entry(id);
-        let deleted = self
-            .db
-            .write()
+        let conn = self.db.write();
+        let deleted = conn
             .execute("DELETE FROM tasks WHERE id = ?1", params![id])
             .map(|n| n > 0)
             .unwrap_or(false);
         if deleted {
+            // UNDOFIX2-L1:任务会话是虚拟 id(`task:{id}`),undo_snapshots 无外键,
+            // 不随 tasks 级联删除。写入侧已对这类会话跳过产快照(见 undo_service),
+            // 这里再清一次,覆盖升级前遗留的历史行。
+            if let Err(e) = conn.execute(
+                "DELETE FROM undo_snapshots WHERE session_id = ?1",
+                params![format!("task:{id}")],
+            ) {
+                tracing::warn!(op = "undo_snapshots task prune", error = %e, "删除任务时清理回退快照失败");
+            }
+            drop(conn);
             self.emit_event(
                 TaskEventKind::Deleted,
                 id,
@@ -629,3 +679,6 @@ fn read_or_log(db: &Db, op: &str) -> Option<PooledRead> {
         }
     }
 }
+
+#[cfg(test)]
+mod audit_tests;

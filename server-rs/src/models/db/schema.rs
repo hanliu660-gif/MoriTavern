@@ -57,7 +57,10 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   input            TEXT NOT NULL,
   output           TEXT NOT NULL,
   duration_ms      INTEGER NOT NULL,
-  created_at       TEXT NOT NULL
+  created_at       TEXT NOT NULL,
+  -- 本次调用成功落库的回退快照 id(批 D-1,可空:非写工具/开关关/旧行 → NULL);
+  -- 供历史重载后「回退到此处」按调用精确绑定快照(不再按工具名+锚点启发式猜测)。
+  snapshot_id      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tool_calls_agent ON tool_calls(agent_session_id);
 CREATE TABLE IF NOT EXISTS world_books (
@@ -141,7 +144,16 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- canonicalize 后冻结,绑定后任务获得工作区文件工具族(fs_*)且 bash 缺省 cwd 落在
   -- 其内。旧库经 migration::ensure_tasks_workspace_column 幂等补列;列追加在表尾以对齐
   -- ALTER ADD COLUMN 的追加顺序(schema 指纹比对依赖)。
-  workspace    TEXT
+  workspace    TEXT,
+  -- 最近一次终态运行期自检的问题(JSON 字符串数组;SKY-9-L1,2026-10-25)。
+  -- 空数组 = 未执行自检或自检通过;重跑/批准/追加指令起跑时清空,避免陈旧问题残留。
+  -- 详情 `delivery.runtime_issues` 读这一列(读时不再重跑浏览器)。
+  -- 旧库经 migration::ensure_tasks_runtime_issues_column 幂等补列,列在表尾。
+  runtime_issues TEXT NOT NULL DEFAULT '[]',
+  -- 任务模式工具授权档位(2026-11-06 三档授权):step|workspace|auto;
+  -- NULL = 旧任务/旧客户端,保持改动前的 deny_dangerous 行为(旧行零回填)。
+  -- 旧库经 migration::ensure_tasks_tool_authorization_column 幂等补列,列在表尾。
+  tool_authorization TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
 -- 任务列表按角色 / 状态过滤(2026-09-13 批次 3 补;旧库经 ensure_perf_indexes 补建)
@@ -419,6 +431,9 @@ CREATE TABLE IF NOT EXISTS backfill_meta (
 -- (文件原内容内嵌,单文件超 256KB 截断并标 truncated=true,restore 拒绝);
 -- anchor_message_id = 快照时该会话 max(messages.id)(无消息为 NULL)。
 -- 不设外键:快照生命周期独立于消息清理(truncate/删除),恢复语义由 undo_service 校验。
+-- 批 D-1/D-2(2026-10-16 审查修复 03~05):seq = 持久排序字段(写锁内 max+1 分配,
+-- 恢复按 seq 逆序界定「目标及其后续」,不再用毫秒时间戳——同毫秒不再误伤);
+-- call_id/run_id = 产生快照的工具调用身份(可空:旧行与身份缺失场景为 NULL,不伪造)。
 CREATE TABLE IF NOT EXISTS undo_snapshots (
   id                TEXT PRIMARY KEY,
   session_id        TEXT NOT NULL,
@@ -426,9 +441,16 @@ CREATE TABLE IF NOT EXISTS undo_snapshots (
   tool_name         TEXT NOT NULL,
   label             TEXT NOT NULL DEFAULT '',
   payload           TEXT NOT NULL,
-  created_at        TEXT NOT NULL
+  created_at        TEXT NOT NULL,
+  seq               INTEGER,
+  call_id           TEXT,
+  run_id            TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_undo_snapshots_session ON undo_snapshots(session_id, created_at);
+-- 注意:`idx_undo_snapshots_session_seq` **不在建表批创建**——旧库的 undo_snapshots 里
+-- 没有 seq 列(建表批的 CREATE INDEX 会在 ensure 补列之前执行,旧库升级直接炸
+-- 「no such column: seq」);该索引由 `ensure_undo_snapshots_restore_columns` 在补列后
+-- 创建(fresh 与升级两路径同函数同结果,2026-10-16 批 D 实测修复 + schema_migration_meta 把关)。
 
 -- 角色卡脚本授权台账(2026-09-14,known-limitations L12 后端授权门)。
 -- 语义:character_id → 该卡**当前被授权执行的脚本内容哈希**。
@@ -499,6 +521,31 @@ CREATE TABLE IF NOT EXISTS task_events (
 );
 CREATE INDEX IF NOT EXISTS idx_task_events_task_seq ON task_events(task_id, seq);
 
+-- 任务执行轨迹(TMSHOW-1,2026-11-01):任务模式**中间过程**的结构化落库。
+-- 此前的可见性只有三类残缺形态:思考正文被直接丢弃(只数字符数)、工具调用与结果被压成
+-- 一行 200 字中文状态(无入参无出参)、bash 输出只回灌模型不入库。前端「全消息显示」
+-- 与「压缩 + 计数」两档因此无数据可渲染,本表是这两档的唯一数据源。
+-- 语义:一行 = 一条执行轨迹条目;`phase` + `step_index` 与 `task_llm_calls` **同口径**,
+-- 前端据已有 utils/phaseLabel 归组,不另立归属体系。
+-- kind 四值:reasoning=一轮思考正文(整轮一条,不逐块) / tool_call=工具入参 /
+--   tool_result=工具出参 / step_result=流程节点正文产出。
+-- 截断:正文在**写入侧**硬截断(见 task_service::trace::TRACE_CONTENT_MAX_CHARS),
+--   超限置 truncated=1 —— 不设闸门时单任务可膨胀到几十 MB(fs_read 可返回整文件)。
+-- 保留窗口:每任务 TRACE_KEEP_PER_TASK 条,写事务末尾按 seq 删最旧(同 task_events 口径)。
+CREATE TABLE IF NOT EXISTS task_trace (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  seq        INTEGER NOT NULL,
+  phase      TEXT NOT NULL,
+  step_index INTEGER,
+  kind       TEXT NOT NULL,
+  name       TEXT,
+  content    TEXT NOT NULL,
+  truncated  INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_trace_task_seq ON task_trace(task_id, seq);
+
 -- 电脑操作审计(CU-1,2026-10-06「安全前提」批):每次 cu 类工具调用尝试落一行
 -- (成功/被拒都落),回答「模型看了几次屏幕、什么时候被急停/未启用拦下」。
 -- 与 exec_audit 分表而非合并:那份是**命令执行**审计(含命令原文与输出摘要),
@@ -522,6 +569,45 @@ CREATE TABLE IF NOT EXISTS cu_audit (
   sha256     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_cu_audit_ts ON cu_audit(ts DESC);
+
+-- 任务附件(ATTACH-1,2026-11-03):用户随任务提供的任意文件(不再限于角色卡)。
+-- 语义:一行 = 一个已落盘的附件;`rel_path` 是**相对任务 fs 作用域根**的路径
+-- (绑定工作区 = `<workspace>/.kedai/attachments/{seq}-{safe}`,未绑定 = scratch 子目录),
+-- 模型侧经 `fs_read` / `view_image` 按同一相对路径读取。
+-- `name` 保留用户原始文件名(展示用),落盘名另做 sanitize 防覆盖/防穿越。
+-- 不参与交付门槛与写所有权:它是**输入**,不是产物(见 delivery.rs / ownership.rs 的边界注释)。
+CREATE TABLE IF NOT EXISTS task_attachments (
+  id         TEXT PRIMARY KEY,
+  task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  rel_path   TEXT NOT NULL,
+  size       INTEGER NOT NULL,
+  mime       TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_attachments_task ON task_attachments(task_id, created_at);
+
+-- 任务工具上下文无损卸载(CTXZIP-1):参数与结果原文封装归档,随任务删除。
+-- 正文仅首份保存;同任务相同 sha256 的后续记录通过 dedup_of 回读首份。
+CREATE TABLE IF NOT EXISTS task_context_packs (
+  id         TEXT PRIMARY KEY,
+  task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  phase      TEXT NOT NULL DEFAULT '',
+  step_index INTEGER,
+  loop_round INTEGER NOT NULL DEFAULT 0,
+  seq        INTEGER NOT NULL,
+  tool       TEXT NOT NULL,
+  call_id    TEXT NOT NULL DEFAULT '',
+  anchor     TEXT NOT NULL DEFAULT '',
+  sha256     TEXT NOT NULL DEFAULT '',
+  content    TEXT NOT NULL DEFAULT '',
+  dedup_of   TEXT,
+  chars      INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_context_packs_task ON task_context_packs(task_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_context_packs_call ON task_context_packs(task_id, call_id, sha256);
 "#;
 
 /// 暴露建表 SQL 供迁移一致性测试比对(旧库 ALTER 补列后应与新建表 schema normalize 一致)

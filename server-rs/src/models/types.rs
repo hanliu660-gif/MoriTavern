@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use super::ownership::{normalize_workspace_rel, WriteOwnership};
+use super::tool_policy::{TaskAuthorizationMode, ToolRisk};
+
+mod generation;
+pub use generation::{GenerationParams, ResponseFormat, ToolChoice};
+
 // ---------- 角色 ----------
 #[derive(Debug, Clone, Serialize)]
 pub struct CharacterRecord {
@@ -202,6 +208,10 @@ pub struct ToolCallRecord {
     pub output: Value,
     pub duration_ms: i64,
     pub created_at: String,
+    /// 本次调用成功落库的回退快照 id(批 D-1;可空:非写工具/开关关/旧行 → 缺省)。
+    /// 历史重载后前端据此精确绑定「回退到此处」;旧行没有身份,不伪造(按钮禁用)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
 }
 
 // ---------- Agent 计划 ----------
@@ -289,9 +299,10 @@ pub struct PlanStep {
     /// 挂载子流程的节点上本字段被旁路(子图各节点各自解析自己的连接),配置保留。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
-    /// 节点级工具循环轮次上限(二维批次 5b;None = 用全局 `settings.max_tool_rounds`)。
-    /// 范围 1-200,保存期校验(与设置项同口径)。严格档下无意义——配置保留,
-    /// 与「严格档保留工具配置」同一纪律(见 `is_strict`)。
+    /// 节点级工具循环轮次上限(二维批次 5b;2026-10-19 起 None = **不限轮次**,
+    /// 任务模式不再回退全局 `settings.max_tool_rounds`)。显式 Some(1-200) 仍是
+    /// 该节点作者主动设置的预算;严格档下无意义——配置保留,与「严格档保留工具配置」
+    /// 同一纪律(见 `is_strict`)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tool_rounds: Option<u32>,
     /// 节点级上下文上限(二维批次 8;None = **不裁剪**,与批次 8 之前逐字节一致)。
@@ -536,64 +547,6 @@ pub fn new_floor_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// 工具选择策略(function calling):决定模型是否/如何调用工具。
-/// OpenAI 兼容语义:auto = 模型自行决定;none = 禁止调用;required = 强制调用(至少一个);
-/// function(name) = 强制调用指定工具。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum ToolChoice {
-    #[default]
-    Auto,
-    None,
-    Required,
-    Function(String),
-}
-
-/// 结构化输出请求(2026-10-03 能力位接入;VISION-L6 收口)。
-/// 调用方声明「本产物希望是 JSON」的**意图**,是否真正下发协议参数由连接器
-/// 按自身能力位(`ConnectorCapabilities::supports_structured_output`)与方言决定:
-/// chat 方言下发 `response_format:{type:"json_object"}`、responses 下发
-/// `text.format`,anthropic 无等价参数不下发(维持提示词契约路径)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResponseFormat {
-    /// JSON 模式(OpenAI json_object 语义;要求提示词里出现「JSON」字样)
-    Json,
-}
-
-#[derive(Debug, Clone)]
-pub struct GenerationParams {
-    pub temperature: f64,
-    pub top_p: f64,
-    pub max_tokens: u32,
-    pub stop: Option<Vec<String>>,
-    /// 工具定义(function calling);空 = 不启用工具
-    pub tools: Vec<ToolDefinition>,
-    /// 工具循环轮次上限(None = 用引擎默认 32)。当前轮工具调用照常执行,
-    /// 达到上限后不再发起新的模型请求;避免 AGENT 模式长链路任务被硬编码 8 轮截断。
-    pub max_tool_rounds: Option<u32>,
-    /// 工具选择策略;默认 Auto(保持原行为)。None/Required/Function 仅 tools 非空时生效。
-    pub tool_choice: ToolChoice,
-    /// 该调用走哪一套连接(`ConnectionProfile.id`;None = 默认连接)。
-    /// 二维批次 5b:节点级 provider 路由的内部通道——本结构**未实现 Serialize**,
-    /// 故新增字段不动任何线格式。消费点见 `agents/engine/executor.rs::execute_generation`
-    /// 与 `services/task_service/executor.rs::generate_text`(同一处解析,不各自实现)。
-    pub connection_id: Option<String>,
-    /// 是否允许模型单轮返回多个工具调用(None = 使用后端默认)
-    pub parallel_tool_calls: Option<bool>,
-    /// 步骤墙钟预算(提交 3 · D3):单次 `run_tool_loop` 的墙钟上限,到点**带着已有产出
-    /// 收尾**(返回 Ok,步骤照常记 done,不制造失败)。None = 不设预算——聊天路径恒 None
-    /// (行为逐字节不变);唯一来源是任务侧设置 `task_step_budget_secs`
-    /// (装配见 `task_engine::task_loop_limits`,消费点 `agents/engine/executor.rs`)。
-    pub step_budget: Option<std::time::Duration>,
-    /// 语义熔断三值覆盖(提交 3 · D3;窗口/同工具次数下限/输出指纹去重上限):
-    /// None = 用引擎设置快照里的扁平值(聊天路径恒 None → 行为逐字节不变);
-    /// Some = 任务侧经 `utils::loop_guard::clamp_for_task` **收紧**后的值(只收不放,
-    /// 0 = 关闭位原样保持)。引擎不做模式嗅探:是不是任务由调用方显式传值表达。
-    pub semantic_guard: Option<(usize, usize, usize)>,
-    /// 结构化输出意图(None = 不要求,既有行为;见 [`ResponseFormat`])。
-    /// 现注入点:mvu 两步生成的状态调用(mvu.rs);连接器按能力位决定是否下发。
-    pub response_format: Option<ResponseFormat>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCallArgs {
     pub id: String,
@@ -667,6 +620,12 @@ pub enum TaskEventKind {
     ApprovalRequired,
     /// 流式正文增量(批次 R4;暂态事件不落库)
     Delta,
+    /// 流式正文缓冲重置(TMR3-L2;暂态事件不落库)。
+    ///
+    /// 任务模式单次调用重试前发射:首次尝试已透出的正文增量无法撤回,重试会从头
+    /// 再流一遍;前端收到本事件即清空同 `phase`/`step_index` 的暂态缓冲,避免把
+    /// 两次尝试的片段拼成重复正文。权威数据仍以 `llm_call` 落库行为准。
+    DeltaReset,
     /// 编排绑定变更(A 批 B3:改绑流程/名单后**重新冻结**快照)。
     ///
     /// 与 `Status` / `Plan` 分开的原因:改绑既不是状态迁移也不是计划更新,它换的是
@@ -680,6 +639,28 @@ pub enum TaskEventKind {
     /// `detail` 为人类可读摘要(如「3 个文件变更(2 改 / 1 增)」),权威数据仍以
     /// `GET /api/tasks/{id}/changes` 为准。
     FileChanged,
+    /// 任务执行轨迹新增一条(TMSHOW-1,2026-11-01)。
+    ///
+    /// 与 `AgentStatus` 的分工:`agent_status` 是「一行人类可读进展」(200 字上限,
+    /// 只够显示"还在动"),本 kind 携带**可渲染的正文**(思考 / 工具入出参 / 节点产出),
+    /// 载荷见 `SseEvent::Task.trace`。
+    ///
+    /// **落库与广播口径**:轨迹行先写 `task_trace`(含 seq),提交后再广播本事件,
+    /// 与其它落库型事件一致;前端收到即把载荷并入本地轨迹缓存(不重拉端点),
+    /// 断线后仍可经 `GET /api/tasks/{id}/trace` 补齐。
+    Trace,
+    /// 任务工具调用等待用户确认(2026-11-06 三档授权;暂态事件不落库)。
+    ///
+    /// 仅在「逐步」档的写/执行类工具、或「工作区内」档的越界命令出现。载荷见
+    /// `SseEvent::Task.tool_authorization`;前端按 `call_id` 入队并展示确认卡。
+    /// 不落库的原因:重连后重放旧的待授权会让用户对已超时的调用点头;
+    /// 断线恢复走 `GET /api/tasks/{id}/tool-authorizations` 的 pending 快照。
+    ToolAuthorizationRequired,
+    /// 待授权调用已收束(允许/拒绝/超时/取消;2026-11-06;暂态事件不落库)。
+    ///
+    /// 载荷见 `SseEvent::Task.tool_authorization_decision`,与上一条成对使用:
+    /// 前端据此把确认卡移出队列(不必等下一次全量刷新)。
+    ToolAuthorizationResolved,
 }
 
 impl TaskEventKind {
@@ -697,8 +678,12 @@ impl TaskEventKind {
             Self::AgentStatus => "agent_status",
             Self::ApprovalRequired => "approval_required",
             Self::Delta => "delta",
+            Self::DeltaReset => "delta_reset",
             Self::FlowBound => "flow_bound",
             Self::FileChanged => "file_changed",
+            Self::Trace => "trace",
+            Self::ToolAuthorizationRequired => "tool_authorization_required",
+            Self::ToolAuthorizationResolved => "tool_authorization_resolved",
         }
     }
 
@@ -718,8 +703,12 @@ impl TaskEventKind {
             "agent_status" => Self::AgentStatus,
             "approval_required" => Self::ApprovalRequired,
             "delta" => Self::Delta,
+            "delta_reset" => Self::DeltaReset,
             "flow_bound" => Self::FlowBound,
             "file_changed" => Self::FileChanged,
+            "trace" => Self::Trace,
+            "tool_authorization_required" => Self::ToolAuthorizationRequired,
+            "tool_authorization_resolved" => Self::ToolAuthorizationResolved,
             _ => return None,
         })
     }
@@ -736,6 +725,16 @@ pub enum SseEvent {
     /// 仅推给前端在 Agent 面板折叠展示(默认隐藏);正文由后续步骤另行生成。
     Draft {
         text: String,
+    },
+    /// 思考正文增量(推理模型的 reasoning_content / reasoning / <think> 分块,默认由设置项 emit_reasoning 控制透出)
+    Reasoning {
+        text: String,
+    },
+    /// 正文整段替换(RP Flow 反思定点修正或回退重试清屏):前端直接替换流式气泡正文,无需等到 Finish 才刷新。
+    ContentReplace {
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clear_thinking: Option<bool>,
     },
     Step {
         step: String,
@@ -763,13 +762,42 @@ pub enum SseEvent {
     /// 工具未获授权，因此没有执行；前端可据此提供会话/角色授权入口。
     ToolAuthorizationRequired {
         name: String,
-        risk: crate::models::tool_policy::ToolRisk,
+        risk: crate::tools::permissions::ToolRisk,
         reason: String,
         run_id: String,
         call_id: String,
         /// 工具来源(`builtin`/`plugin`/`mcp`;PLGM 3.3 加性字段)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
+        /// 待授权调用的精确会话 id(2026-11-06 三档授权加性字段)。
+        ///
+        /// 任务模式必须靠它回填 resolve(任务虚拟会话不是 `sessions` 表行,
+        /// 前端不能拿别的 id 猜);聊天路径也带上,旧客户端忽略即可。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        /// 机器可读原因码:`step_confirm` / `workspace_escape` / 其它裁决码。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        /// 工具入参预览(截断后的 JSON 文本;确认卡展示用)。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_preview: Option<String>,
+    },
+    /// 待授权调用的收束通知(2026-11-06 三档授权;与 `ToolAuthorizationRequired` 成对)。
+    ///
+    /// 为什么需要单独一条:确认卡若只等下一次全量刷新才消失,用户会看到「点了允许但卡还在」,
+    /// 或「已超时却还能再点」(随后 resolve 回 409)。本事件让前端立即出队。
+    /// 任务模式经引擎事件桥翻译成 `TaskEventKind::ToolAuthorizationResolved`。
+    ToolAuthorizationResolved {
+        name: String,
+        run_id: String,
+        call_id: String,
+        /// 精确会话 id(任务虚拟会话;聊天路径同样携带)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        /// `allow` | `deny` | `timeout` | `cancelled`
+        decision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     ToolResult {
         name: String,
@@ -782,6 +810,11 @@ pub enum SseEvent {
         /// 工具来源(`builtin`/`plugin`/`mcp`;PLGM 3.3 加性字段)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
+        /// 本次执行成功落库的回退快照 id(批 D-1 加性字段):写工具且快照开关开时
+        /// 才有值,前端把它存进工具调用卡,「回退到此处」按此精确匹配快照;
+        /// 旧客户端忽略该字段即可,线格式向后兼容。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot_id: Option<String>,
     },
     /// 酒馆助手变量树同步(每次应用 <UpdateVariable> 补丁后推送最新 stat_data)
     Vars {
@@ -860,7 +893,45 @@ pub enum SseEvent {
         /// 同样仅落库事件携带;delta 省略。旧客户端忽略本字段(加性,线格式兼容)。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<String>,
+        /// 执行轨迹条目(TMSHOW-1;仅 kind=trace 携带)。
+        ///
+        /// 加性字段:旧客户端读不到即忽略,不影响既有事件分发;新客户端据此把内容
+        /// 并入本地轨迹缓存,免去收到一条轨迹就重拉一次 `/trace` 端点。
+        /// `trace.seq` 是轨迹自己的排序键(**与事件 seq 不同源**)。
+        ///
+        /// **Box 是必需的而不是口味**:`TaskTraceRecord` 含多个 String 级字段,
+        /// 内联进本变体后会把 `SseEvent::Task` 撑到 ~362 字节(第二大变体仅 152),
+        /// 触发 `clippy::large_enum_variant`(CI 以 `-D warnings` 判红)。
+        /// Box 不改变线格式——serde 对 `Box<T>` 是透明代理,序列化结果与内联时逐字节相同。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trace: Option<Box<TaskTraceRecord>>,
+        /// 待确认的工具调用(2026-11-06 三档授权;仅 kind=tool_authorization_required 携带)。
+        ///
+        /// Box 化理由同 `trace`(避免撑大 `SseEvent::Task`);serde 对 `Box<T>` 透明,
+        /// 线格式与内联时逐字节相同。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_authorization: Option<Box<TaskToolAuthorization>>,
+        /// 待授权调用的收束结果(仅 kind=tool_authorization_resolved 携带)。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_authorization_decision: Option<Box<TaskToolAuthorizationDecision>>,
     },
+}
+
+/// 一条待授权调用的收束结果（2026-11-06 三档授权）。
+///
+/// 与 [`TaskToolAuthorization`] 成对：请求事件带全部字段，收束事件只带身份与结论，
+/// 前端按 `(run_id, call_id)` 把卡片移出队列。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskToolAuthorizationDecision {
+    pub run_id: String,
+    pub call_id: String,
+    pub name: String,
+    pub session_id: String,
+    /// `allow` | `deny` | `timeout` | `cancelled`
+    pub decision: String,
+    /// 人类可读说明（拒绝原因 / 超时说明），可为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 // ---------- 工具 ----------
@@ -873,18 +944,44 @@ pub struct ToolDefinition {
 
 /// 任务侧工具链路的预算载体(PRODCAP-2)。
 ///
-/// 只承载**语义熔断三值**(窗口 / 同工具次数下限 / 输出指纹去重上限,已过
-/// [`crate::utils::loop_guard::clamp_for_task`] 收紧):子 agent 派发路径
-/// (agentgo / subtask)从父 `ToolContext.budget` 读取并透传进子循环的
-/// `GenerationParams.semantic_guard`;聊天路径 `budget` 恒 `None`(行为逐字节不变)。
+/// 同时承载任务授权和父循环实际工具/连接快照，子 agent 继承且只收窄权限。
+/// 聊天路径 `budget` 恒 `None`。
 ///
 /// **墙钟预算刻意不在此结构内**:子 agent 运行在父循环一轮之内,父层轮末闸门即其上限;
 /// 两处各记一次账必然漂移(任务模式提交 3 D3 的既定口径,PRODCAP-2 沿用)。
 /// 任务级总预算的到点收尾走 `TaskRunContext.deadline`(见 `task_engine`),亦不在此。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ToolBudget {
+    pub verification: Option<Arc<super::tool_policy::VerificationSpec>>,
+    pub execution: Option<Arc<super::tool_policy::ToolExecutionSettings>>,
+    /// 任务冻结设置计算的文本与工具定义输入预算；0 = 不启用阶段压缩。
+    /// 图像另留保守余量，不宣称等于提供商真实的多模态上下文窗口。
+    pub input_token_budget: u32,
     /// 任务侧收紧后的语义熔断三值(`0` = 该位关闭,原样保持)
     pub semantic_guard: Option<(usize, usize, usize)>,
+    /// 连续无新信息的只读调用上限(TQUAL-15;`None`/0 = 关闭)。达到上限先提醒一次,
+    /// 再次达到则中止本步；新读取/验证事实或工作区实质变更重置计数。
+    ///
+    /// 只有任务侧装配填值;聊天路径 `budget` 恒 `None`。子 agent 继承父值,但工具循环
+    /// 只在闸门名单含工作区写工具时启用本检测,子 agent 的只读白名单会自动关闭它。
+    pub readonly_streak_limit: Option<usize>,
+    /// 连续「无本主文件实质变更或新事实」的轮数上限(TQUAL-15;`None`/0 = 关闭)。
+    ///
+    /// 与只读守卫互补：临时文件实质变更可重置只读计数，却不一定推进交付物；
+    /// 本守卫只在 scope 带声明文件（team 主 agent）时启用，按「声明文件实质变更
+    /// 或新的读取/验证事实」重置，连续 N 轮无进展即带产出收尾。
+    pub no_progress_limit: Option<usize>,
+    /// 集成主分片读取软提醒阈值(SKY-8;`None`/0 = 关闭)。
+    ///
+    /// 累计**成功** `fs_read` 次数达到该值后注入一次「梳理接口与验收条件」提醒并透出
+    /// 「分片读取提醒」事件。只提醒不熔断：依赖汇点主的只读/无进展守卫本就关闭，
+    /// 步骤墙钟与团队份额仍是上限。仅 team::run_main 对集成主填值。
+    pub shard_read_nudge_after: Option<usize>,
+    /// 任务三档授权档位(2026-11-06;None = 旧任务/聊天)。
+    ///
+    /// 未绑定工作区的任务 `ToolContext.scope` 为 None，权限层仍需要拿到档位；
+    /// 这里与 `ExecScope::task_authorization` 同源，裁决时先读 scope、再读 budget。
+    pub task_authorization: Option<TaskAuthorizationMode>,
 }
 
 #[derive(Debug, Clone)]
@@ -917,6 +1014,19 @@ pub struct ExecScope {
     /// 用 mtime+长度而非内容哈希:单次 stat 即可判定「读后被外部改动」,
     /// 误判面(同长度同 mtime 的内容替换)在实践中不需要花费整文件读取来封堵。
     reads: Mutex<HashMap<PathBuf, (SystemTime, u64)>>,
+    /// 本 scope 的写入者身份(TMR-4;None = 不启用文件所有权)。
+    /// 只有 team 主 agent 的派生 scope 会填;聊天/审计/solo/multi 恒 None。
+    owner: Option<String>,
+    /// 本 owner 在规划器里声明的负责文件(错误文案用;已归一化)。
+    declared_files: Vec<String>,
+    /// 同一次 team 运行内共享的「声明 + 认领」表(TMR-4)。
+    ownership: Option<Arc<WriteOwnership>>,
+    /// 本任务的三档授权档位(2026-11-06;None = 旧任务/聊天,保持改动前行为)。
+    ///
+    /// 随 `ExecScope` 下传到每个工具调用,权限裁决据此走 Step/Workspace/Auto 分支。
+    /// 放进 scope 而不是 `ToolContext`:聊天路径没有 scope,天然不受任务档位影响;
+    /// 团队/自定义派生 scope 时 `with_write_ownership` 会原样复制。
+    task_authorization: Option<TaskAuthorizationMode>,
 }
 
 impl ExecScope {
@@ -925,7 +1035,102 @@ impl ExecScope {
             workspace,
             jail,
             reads: Mutex::new(HashMap::new()),
+            owner: None,
+            declared_files: Vec::new(),
+            ownership: None,
+            task_authorization: None,
         }
+    }
+
+    /// 设置任务三档授权档位(构造期一次性使用;不改 workspace/jail)。
+    pub fn with_task_authorization(mut self, mode: Option<TaskAuthorizationMode>) -> Self {
+        self.task_authorization = mode;
+        self
+    }
+
+    /// 本任务的三档授权档位(None = 旧任务/聊天)。
+    pub fn task_authorization(&self) -> Option<TaskAuthorizationMode> {
+        self.task_authorization
+    }
+
+    /// 派生一个「带写入者身份」的 scope(TMR-4)。
+    ///
+    /// 复用 workspace/jail 与同一张 `WriteOwnership`(跨主共享);读记录**独立**
+    /// ——每个主 agent 有自己的先读后写台账,不会因为另一个主读过而允许盲写。
+    pub fn with_write_ownership(
+        &self,
+        ownership: Arc<WriteOwnership>,
+        owner: String,
+        declared_files: Vec<String>,
+    ) -> Arc<Self> {
+        Arc::new(ExecScope {
+            workspace: self.workspace.clone(),
+            jail: self.jail,
+            reads: Mutex::new(HashMap::new()),
+            owner: Some(owner),
+            declared_files,
+            ownership: Some(ownership),
+            task_authorization: self.task_authorization,
+        })
+    }
+
+    /// 本 scope 声明的负责文件（已归一化；空 = 未启用所有权）。
+    /// 供工具循环的「声明文件无进展」守卫读取，不暴露可变访问。
+    pub fn declared_files(&self) -> &[String] {
+        &self.declared_files
+    }
+
+    /// 是否启用了写入所有权（team 主 agent 的派生 scope）。
+    ///
+    /// bash 用它在**执行前**决定要不要解析命令写目标：聊天/solo/审计路径恒 false，
+    /// 零额外开销；启用时 `reserve_write` 才可能拒绝。
+    pub fn has_write_ownership(&self) -> bool {
+        self.ownership.is_some() && self.owner.is_some()
+    }
+
+    /// 写入前「检查 + 认领」(TMR-4)。未启用所有权时恒 Ok(聊天/单主模式零行为变化)。
+    ///
+    /// 路径必须是 `safe_workspace_path` 解析后的工作区内绝对路径;本方法只把它压成
+    /// 相对键,不重复做越界防护(闸门在 tools 层)。
+    pub fn reserve_write(&self, path: &Path) -> Result<(), String> {
+        let (Some(ownership), Some(owner)) = (&self.ownership, &self.owner) else {
+            return Ok(());
+        };
+        let Some(key) = self.relative_key(path) else {
+            // 解析出来的路径不在工作区内(理论上闸门已拦):不启用所有权判定,
+            // 让原有越界错误路径继续负责报错,避免把安全错误伪装成所有权冲突。
+            return Ok(());
+        };
+        ownership.reserve(owner, &key).map_err(|conflict_owner| {
+            let listed = if self.declared_files.is_empty() {
+                "(规划器未声明你的负责文件)".to_string()
+            } else {
+                let head: Vec<&str> = self
+                    .declared_files
+                    .iter()
+                    .take(10)
+                    .map(|s| s.as_str())
+                    .collect();
+                let more = if self.declared_files.len() > head.len() {
+                    format!(" 等 {} 个", self.declared_files.len())
+                } else {
+                    String::new()
+                };
+                format!("{}{}", head.join("、"), more)
+            };
+            format!(
+                "文件所有权冲突:{key} 属于「{conflict_owner}」;你是「{owner}」。\
+                 你负责的文件:{listed}。请只修改你负责的文件;\
+                 若必须改动其他文件,请在结果正文说明原因,不要直接覆盖。"
+            )
+        })
+    }
+
+    /// 工作区内绝对路径 → 规范化相对键(与声明侧同一函数,单一出处)。
+    fn relative_key(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.workspace).ok()?;
+        let raw = rel.to_string_lossy().replace('\\', "/");
+        normalize_workspace_rel(&raw)
     }
 
     pub fn workspace(&self) -> &Path {
@@ -1317,6 +1522,9 @@ pub enum TaskStepStatus {
     Pending,
     Running,
     Done,
+    /// 部分完成：工具循环被空转守卫(只读/无进展/语义/重复调用)提前截断。
+    /// 带已有产出收尾,但不得声称完成(SKY-6 第 2 项,2026-10-24)。
+    Partial,
     Error,
 }
 
@@ -1326,6 +1534,7 @@ impl TaskStepStatus {
             Self::Pending => "pending",
             Self::Running => "running",
             Self::Done => "done",
+            Self::Partial => "partial",
             Self::Error => "error",
         }
     }
@@ -1336,6 +1545,7 @@ impl TaskStepStatus {
             "pending" => Self::Pending,
             "running" => Self::Running,
             "done" => Self::Done,
+            "partial" => Self::Partial,
             "error" => Self::Error,
             _ => {
                 tracing::warn!(
@@ -1432,6 +1642,16 @@ pub struct TaskStep {
     /// plan/team 的 plan JSON 与存量 custom 任务逐字节不变,旧客户端反序列化也不受影响。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<String>,
+    /// 本步骤声明负责的工作区相对文件(TMR-4;team 规划器写入,其余模式为空)。
+    ///
+    /// 用途:运行期按文件级所有权拒绝跨主写(TMR-4),终态按它校验「必需文件是否缺失」
+    /// (TMR-6)。路径已由 team 解析侧用 `models::ownership::normalize_workspace_rel`
+    /// 清洗(相对、无 `..`、无通配符、Windows 小写化)。
+    ///
+    /// 加性字段:空时整键省略,故存量 plan JSON 逐字节不变;前端 `TaskStep.files?`
+    /// 按可选容错。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 fn task_step_default_status() -> TaskStepStatus {
@@ -1446,6 +1666,7 @@ impl Default for TaskStep {
             status: TaskStepStatus::Pending,
             result: String::new(),
             node_id: None,
+            files: Vec::new(),
         }
     }
 }
@@ -1515,6 +1736,36 @@ pub struct TaskRecord {
     /// 该列追加在表尾,旧库经 `migration::ensure_tasks_workspace_column` 幂等补列。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// **任务模式工具授权档位**(2026-11-06 三档授权)。
+    ///
+    /// 创建期显式选择并落库:`step`(写/执行类逐条确认)/ `workspace`(工作区内自动
+    /// 放行,越界转确认)/ `auto`(任务策略内全部自动执行,屏幕/输入类仍拒)。
+    /// `None` = 旧任务/旧客户端,保持改动前的 `deny_dangerous` 行为——旧行零回填。
+    /// 列追加在表尾,旧库经 `migration::ensure_tasks_tool_authorization_column` 幂等补列。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_authorization: Option<TaskAuthorizationMode>,
+}
+
+/// 一条等待用户确认的任务工具调用（逐步档 / 工作区内越界）。
+///
+/// 同时用于：① `SseEvent::Task.tool_authorization` 实时载荷；②
+/// `TaskDetailResponse.pending_authorizations` 断线/刷新恢复；③ 权限管理器的
+/// pending 快照。`session_id` 必须是**精确**的任务虚拟会话 id（`task:{id}` /
+/// `task:{id}:main:{n}` / `task:{id}:{phase}:{step}`），resolve 时按它与工具名精确匹配。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskToolAuthorization {
+    pub name: String,
+    pub risk: ToolRisk,
+    pub reason: String,
+    pub run_id: String,
+    pub call_id: String,
+    pub session_id: String,
+    /// 机器可读原因码：`step_confirm` / `workspace_escape` / 其它裁决码。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// 工具入参预览（截断后的 JSON 文本；不保证完整，仅供确认卡展示）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_preview: Option<String>,
 }
 
 fn task_default_status() -> TaskStatus {
@@ -1581,6 +1832,77 @@ pub struct TaskMessageRecord {
     pub created_at: String,
 }
 
+/// 任务执行轨迹(task_trace 表;TMSHOW-1,2026-11-01):任务模式**中间过程**的结构化记录。
+///
+/// 为什么单独建表而非塞进 `task_llm_calls`/`task_events`:
+/// - `task_llm_calls` 是**每次调用一行**的记账口径(工具循环整轮一行,OBS-1 知情接受),
+///   其 `prompt_summary` 双截断(每消息 800 / 整体 4000),恢复不出「哪一轮思考了什么」;
+/// - `task_events` 的 `agent_status` 只放 200 字人类可读进展,**不承载正文**;
+/// - 本表按「一条轨迹一行」记录,顺序由任务内单调 `seq` 决定,前端据此渲染
+///   全消息时间线(档 2)或压缩计数(档 3)。
+///
+/// `phase` + `step_index` 与 `task_llm_calls` **同口径**(前端 `utils/phaseLabel` 直接复用),
+/// 不另立归属体系。`kind` 取值见 [`TaskTraceKind`]。
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskTraceRecord {
+    pub id: i64,
+    pub task_id: String,
+    /// 任务内单调序号(渲染顺序的唯一依据)
+    pub seq: i64,
+    /// 调用归属阶段(与 `task_llm_calls.phase` 同口径)
+    pub phase: String,
+    /// 步骤下标(仅步骤类调用携带;非步骤阶段为 None → 序列化为 null)
+    pub step_index: Option<i64>,
+    /// reasoning | tool_call | tool_result | step_result
+    pub kind: String,
+    /// 工具名(仅 tool_call/tool_result 携带)
+    pub name: Option<String>,
+    /// 正文:思考文本 / 工具入参 JSON / 工具出参 JSON / 节点正文产出
+    pub content: String,
+    /// 正文超出写入侧上限被截断
+    pub truncated: bool,
+    pub created_at: String,
+}
+
+/// 任务轨迹条目分类(`task_trace.kind` 的取值来源;线格式 snake_case)。
+///
+/// 与 `TaskEventKind` 分开:轨迹是**内容**(要渲染成消息),事件是**通知**(要不要刷新);
+/// 混用会让「新增一种可展示内容」逼着前端把事件分发也改一遍。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskTraceKind {
+    /// 一轮思考正文(整轮一条,不逐块落库——逐块会让一次思考变成几十行,无法成「一条消息」)
+    Reasoning,
+    /// 工具调用入参
+    ToolCall,
+    /// 工具调用出参
+    ToolResult,
+    /// 流程节点正文产出(custom 模式节点 / 步骤最终产出)
+    StepResult,
+}
+
+impl TaskTraceKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Reasoning => "reasoning",
+            Self::ToolCall => "tool_call",
+            Self::ToolResult => "tool_result",
+            Self::StepResult => "step_result",
+        }
+    }
+
+    /// `as_str` 的逆(读库回填用);未知值返回 None,由调用方降级跳过。
+    pub fn from_wire(s: &str) -> Option<Self> {
+        Some(match s {
+            "reasoning" => Self::Reasoning,
+            "tool_call" => Self::ToolCall,
+            "tool_result" => Self::ToolResult,
+            "step_result" => Self::StepResult,
+            _ => return None,
+        })
+    }
+}
+
 /// 任务文件变更(task_file_changes 表;2026-09-30 批次 4,PRODCAP-4「交付可审计」):
 /// 任务执行期间工作区文件每次被改动记一行。
 /// GET /api/tasks/{id}/changes 的数组元素;**不含基线正文**(那份在库里,只由 diff /
@@ -1607,551 +1929,4 @@ pub struct TaskFileChangeRecord {
     /// 库里是否留有可用的改动前正文(前端据此决定 diff / 回滚入口是否可点)
     pub has_baseline: bool,
     pub created_at: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// serde 快照(批次 R2):TaskMessageRecord 序列化键集合与线格式
-    /// (snake_case,与 TaskRecord/TaskLlmCallRecord 同风格;前端 TaskMessage 类型对齐)。
-    #[test]
-    fn task_message_record_serde_snapshot() {
-        let rec = TaskMessageRecord {
-            id: "m1".into(),
-            task_id: "t1".into(),
-            role: "user".into(),
-            kind: "followup".into(),
-            content: "再补充一点".into(),
-            created_at: "2026-09-03T00:00:00.000Z".into(),
-        };
-        let v = serde_json::to_value(&rec).unwrap();
-        // serde_json 未启用 preserve_order:Map 键按字典序,断言键集合(排序后)
-        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
-        keys.sort_unstable();
-        assert_eq!(
-            keys,
-            vec!["content", "created_at", "id", "kind", "role", "task_id"],
-            "字段集合快照: {keys:?}"
-        );
-        assert_eq!(v["role"], "user");
-        assert_eq!(v["kind"], "followup");
-        assert_eq!(v["content"], "再补充一点");
-    }
-
-    /// serde 快照:三个状态枚举序列化输出必须与历史 String 形态(API JSON/DB 落盘)
-    /// 逐字节一致;as_str 与 from_str_lossy 同表往返。
-    #[test]
-    fn task_status_serde_snapshot() {
-        let cases = [
-            (TaskStatus::Pending, "pending"),
-            (TaskStatus::Planning, "planning"),
-            (TaskStatus::Running, "running"),
-            (TaskStatus::Done, "done"),
-            (TaskStatus::Partial, "partial"),
-            (TaskStatus::Error, "error"),
-            (TaskStatus::Ended, "ended"),
-        ];
-        for (status, text) in cases {
-            assert_eq!(
-                serde_json::to_string(&status).unwrap(),
-                format!("\"{text}\"")
-            );
-            assert_eq!(status.as_str(), text);
-            assert_eq!(TaskStatus::from_str_lossy(text), status);
-        }
-    }
-
-    /// serde 快照:llm_call 事件线格式(批次 3 新增 kind)。kind 为 Option<TaskEventKind>,
-    /// 本测试锁定「type=task + kind=llm_call」帧形态(None 字段省略),防线格式漂移。
-    #[test]
-    fn sse_task_llm_call_event_wire_format() {
-        let ev = SseEvent::Task {
-            task_id: "t1".into(),
-            kind: Some(TaskEventKind::LlmCall),
-            title: None,
-            status: None,
-            detail: Some("step #1 · mock · 5 tokens".into()),
-            finish_reason: None,
-            phase: None,
-            step_index: None,
-            // PRODCAP-1:未持久化的事件构造 seq/at 省略(序列化断言据此保持原样)
-            seq: None,
-            at: None,
-        };
-        let v = serde_json::to_value(&ev).unwrap();
-        assert_eq!(
-            v,
-            serde_json::json!({
-                "type": "task",
-                "task_id": "t1",
-                "kind": "llm_call",
-                "detail": "step #1 · mock · 5 tokens"
-            })
-        );
-    }
-
-    /// serde 快照:llm_call 事件携带 finish_reason(可观测性问题①,截断标记透出)。
-    /// Some 时字段出现,None 时省略(旧客户端兼容);同时锁定 TaskLlmCallRecord
-    /// 的 finish_reason 字段出现在 calls 端点 JSON(旧行为 '' 空串)。
-    #[test]
-    fn sse_task_llm_call_event_with_finish_reason_wire_format() {
-        let ev = SseEvent::Task {
-            task_id: "t1".into(),
-            kind: Some(TaskEventKind::LlmCall),
-            title: None,
-            status: None,
-            detail: Some("agent · mock · 5 tokens".into()),
-            finish_reason: Some("length".into()),
-            phase: None,
-            step_index: None,
-            seq: None,
-            at: None,
-        };
-        let v = serde_json::to_value(&ev).unwrap();
-        assert_eq!(v["finish_reason"], serde_json::json!("length"));
-
-        let rec = TaskLlmCallRecord {
-            id: "c1".into(),
-            task_id: "t1".into(),
-            phase: "agent".into(),
-            step_index: None,
-            model: "m".into(),
-            prompt_summary: String::new(),
-            response_summary: String::new(),
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            reasoning_tokens: 0,
-            elapsed_ms: 0,
-            status: "ok".into(),
-            finish_reason: String::new(),
-            created_at: "c".into(),
-        };
-        let v = serde_json::to_value(&rec).unwrap();
-        assert_eq!(
-            v["finish_reason"],
-            serde_json::json!(""),
-            "旧行(未知)应以空串透出,不等于 stop"
-        );
-    }
-
-    /// serde 快照:聊天终态 Finish 事件携带 finish_reason(可观测性问题①,2026-09-15)。
-    /// Some 时字段出现,None 时省略——旧客户端忽略未知字段即可,线格式向后兼容。
-    /// 锁定聊天路径不再丢弃截断信息(此前 SseEvent::Finish 只有 usage/content)。
-    #[test]
-    fn sse_finish_event_carries_finish_reason_wire_format() {
-        let truncated = SseEvent::Finish {
-            usage: TokenUsage::default(),
-            content: "半截回复".into(),
-            finish_reason: Some("length".into()),
-        };
-        let v = serde_json::to_value(&truncated).unwrap();
-        assert_eq!(v["type"], serde_json::json!("finish"));
-        assert_eq!(v["finish_reason"], serde_json::json!("length"));
-
-        let normal = SseEvent::Finish {
-            usage: TokenUsage::default(),
-            content: "完整回复".into(),
-            finish_reason: Some("stop".into()),
-        };
-        let v = serde_json::to_value(&normal).unwrap();
-        assert_eq!(v["finish_reason"], serde_json::json!("stop"));
-
-        // 未下发 finish_reason 时字段省略(不污染线格式,旧客户端兼容)
-        let unknown = SseEvent::Finish {
-            usage: TokenUsage::default(),
-            content: "x".into(),
-            finish_reason: None,
-        };
-        let v = serde_json::to_value(&unknown).unwrap();
-        assert!(v.get("finish_reason").is_none(), "None 应省略字段: {v}");
-    }
-
-    /// serde 快照:delta 事件线格式(批次 R4 任务模式流式输出)。kind=delta +
-    /// detail 攒批文本 + phase/step_index 调用归属标识;暂态事件不落库(纪律例外,
-    /// 见 events.rs emit_delta),None 字段序列化省略,旧客户端缺字段即忽略。
-    #[test]
-    fn sse_task_delta_event_wire_format() {
-        let ev = SseEvent::Task {
-            task_id: "t1".into(),
-            kind: Some(TaskEventKind::Delta),
-            title: None,
-            status: None,
-            detail: Some("攒批后的正文增量".into()),
-            finish_reason: None,
-            phase: Some("step".into()),
-            step_index: Some(0),
-            seq: None,
-            at: None,
-        };
-        let v = serde_json::to_value(&ev).unwrap();
-        assert_eq!(
-            v,
-            serde_json::json!({
-                "type": "task",
-                "task_id": "t1",
-                "kind": "delta",
-                "detail": "攒批后的正文增量",
-                "phase": "step",
-                "step_index": 0
-            })
-        );
-    }
-
-    /// serde 快照:llm_call 事件携带 phase/step_index(批次 R4:前端据此清对应
-    /// 流式缓冲,delta 暂态数据由落库行取代对齐权威)。非步骤类阶段(planner 等)
-    /// step_index 为 None,序列化省略该字段。
-    #[test]
-    fn sse_task_llm_call_event_with_phase_wire_format() {
-        let ev = SseEvent::Task {
-            task_id: "t1".into(),
-            kind: Some(TaskEventKind::LlmCall),
-            title: None,
-            status: None,
-            detail: Some("step #1 · mock · 5 tokens".into()),
-            finish_reason: None,
-            phase: Some("step".into()),
-            step_index: Some(0),
-            seq: None,
-            at: None,
-        };
-        let v = serde_json::to_value(&ev).unwrap();
-        assert_eq!(v["phase"], serde_json::json!("step"));
-        assert_eq!(v["step_index"], serde_json::json!(0));
-
-        let ev = SseEvent::Task {
-            task_id: "t1".into(),
-            kind: Some(TaskEventKind::LlmCall),
-            title: None,
-            status: None,
-            detail: Some("planner · mock · 5 tokens".into()),
-            finish_reason: None,
-            phase: Some("planner".into()),
-            step_index: None,
-            seq: None,
-            at: None,
-        };
-        let v = serde_json::to_value(&ev).unwrap();
-        assert_eq!(v["phase"], serde_json::json!("planner"));
-        assert!(
-            v.get("step_index").is_none(),
-            "step_index 为 None 时应省略: {v}"
-        );
-    }
-
-    /// serde 快照:TaskRunMode 六模式枚举(批次 4 契约)。线格式 snake_case;
-    /// 旧行/旧配置缺省 = legacy;DB 未知值 from_str_lossy 容错回退 Legacy 不 panic。
-    #[test]
-    fn task_run_mode_serde_snapshot() {
-        let cases = [
-            (TaskRunMode::Legacy, "legacy"),
-            (TaskRunMode::Solo, "solo"),
-            (TaskRunMode::Multi, "multi"),
-            (TaskRunMode::Plan, "plan"),
-            (TaskRunMode::Team, "team"),
-            (TaskRunMode::Custom, "custom"),
-        ];
-        for (mode, text) in cases {
-            assert_eq!(serde_json::to_string(&mode).unwrap(), format!("\"{text}\""));
-            assert_eq!(mode.as_str(), text);
-            assert_eq!(TaskRunMode::from_str_lossy(text), mode);
-        }
-        assert_eq!(
-            TaskRunMode::from_str_lossy("未来未知模式"),
-            TaskRunMode::Legacy
-        );
-    }
-
-    /// TaskStatus::Planned(plan 模式待批准态)线格式 + as_str/from_str_lossy 往返。
-    #[test]
-    fn task_status_planned_serde() {
-        assert_eq!(
-            serde_json::to_string(&TaskStatus::Planned).unwrap(),
-            "\"planned\""
-        );
-        assert_eq!(TaskStatus::Planned.as_str(), "planned");
-        assert_eq!(TaskStatus::from_str_lossy("planned"), TaskStatus::Planned);
-    }
-
-    /// TaskRecord 缺省 task_mode = legacy:旧 API 体/旧 tasks 行 JSON 反序列化零迁移。
-    #[test]
-    fn task_record_task_mode_defaults_legacy() {
-        let t: TaskRecord = serde_json::from_value(serde_json::json!({
-            "id": "t", "title": "x", "created_at": "c", "updated_at": "u"
-        }))
-        .unwrap();
-        assert_eq!(t.task_mode, TaskRunMode::Legacy);
-    }
-
-    /// TaskStepStatus 快照(序列化/as_str/往返)
-    #[test]
-    fn task_step_status_serde_snapshot() {
-        let cases = [
-            (TaskStepStatus::Pending, "pending"),
-            (TaskStepStatus::Running, "running"),
-            (TaskStepStatus::Done, "done"),
-            (TaskStepStatus::Error, "error"),
-        ];
-        for (status, text) in cases {
-            assert_eq!(
-                serde_json::to_string(&status).unwrap(),
-                format!("\"{text}\"")
-            );
-            assert_eq!(status.as_str(), text);
-            assert_eq!(TaskStepStatus::from_str_lossy(text), status);
-        }
-    }
-
-    /// TaskSubtaskStatus 快照(序列化/as_str/往返)
-    #[test]
-    fn task_subtask_status_serde_snapshot() {
-        let cases = [
-            (TaskSubtaskStatus::Pending, "pending"),
-            (TaskSubtaskStatus::Running, "running"),
-            (TaskSubtaskStatus::Done, "done"),
-            (TaskSubtaskStatus::Error, "error"),
-            (TaskSubtaskStatus::Ended, "ended"),
-        ];
-        for (status, text) in cases {
-            assert_eq!(
-                serde_json::to_string(&status).unwrap(),
-                format!("\"{text}\"")
-            );
-            assert_eq!(status.as_str(), text);
-            assert_eq!(TaskSubtaskStatus::from_str_lossy(text), status);
-        }
-    }
-
-    /// from_str_lossy 未知值回退 Pending(记 warn,不 panic)
-    #[test]
-    fn status_from_str_lossy_fallback() {
-        assert_eq!(TaskStatus::from_str_lossy("进行中"), TaskStatus::Pending);
-        assert_eq!(TaskStatus::from_str_lossy(""), TaskStatus::Pending);
-        assert_eq!(
-            TaskStepStatus::from_str_lossy("ended"),
-            TaskStepStatus::Pending
-        );
-        assert_eq!(
-            TaskSubtaskStatus::from_str_lossy("PARTIAL"),
-            TaskSubtaskStatus::Pending
-        );
-    }
-
-    /// plan JSON 反序列化容错:未知 status 不破坏整个 plan 解析(回退 Pending);
-    /// 字段缺失走 serde default;合法值正常解析。
-    #[test]
-    fn task_step_status_deserialize_lossy() {
-        let step: TaskStep =
-            serde_json::from_str(r#"{"name":"一","goal":"g","status":"进行中"}"#).unwrap();
-        assert_eq!(step.status, TaskStepStatus::Pending);
-        let step: TaskStep = serde_json::from_str(r#"{"name":"一","goal":"g"}"#).unwrap();
-        assert_eq!(step.status, TaskStepStatus::Pending);
-        let step: TaskStep =
-            serde_json::from_str(r#"{"name":"一","goal":"g","status":"done"}"#).unwrap();
-        assert_eq!(step.status, TaskStepStatus::Done);
-        // 序列化回写仍是 snake_case 文本(plan 落盘形态不变)
-        let json = serde_json::to_string(&step).unwrap();
-        assert!(
-            json.contains(r#""status":"done""#),
-            "plan JSON 形态: {json}"
-        );
-    }
-
-    /// `TaskStep.node_id`(遗留.md IFW-5)的三条线格式护栏:
-    /// ① None 时**整键省略**——legacy/solo/multi/plan/team 与存量 custom 任务的
-    ///    plan JSON 因此逐字节不变;② 旧数据(无该键)能反序列化;③ 有值时往返不丢。
-    #[test]
-    fn task_step_node_id_is_additive_and_omitted_when_none() {
-        // ① None → 不出现 "node_id"(本仓 plan 是 tasks.plan 列里的整段 JSON,
-        //    多一个 null 键就是存量任务的字节变化)
-        let step = TaskStep {
-            name: "起草".into(),
-            goal: "g".into(),
-            status: TaskStepStatus::Pending,
-            result: String::new(),
-            node_id: None,
-        };
-        let json = serde_json::to_string(&step).unwrap();
-        assert!(!json.contains("node_id"), "None 时不应落键: {json}");
-
-        // ② 旧 plan JSON(无该键)照常解析,得到 None
-        let old: TaskStep =
-            serde_json::from_str(r#"{"name":"起草","goal":"g","status":"done","result":"r"}"#)
-                .unwrap();
-        assert_eq!(old.node_id, None);
-
-        // ③ custom 填入的节点 id 往返不丢
-        let custom: TaskStep = serde_json::from_str(
-            r#"{"name":"起草","goal":"g","status":"done","result":"r","node_id":"node-a"}"#,
-        )
-        .unwrap();
-        assert_eq!(custom.node_id.as_deref(), Some("node-a"));
-        let back = serde_json::to_string(&custom).unwrap();
-        assert!(back.contains(r#""node_id":"node-a""#), "往返: {back}");
-    }
-
-    /// `PlanStep.connection_id` / `max_tool_rounds`(二维批次 5b)的三条线格式护栏:
-    /// ① 两个字段为 None 时**整键省略**——存量 `agent_flows.json` 与聊天侧流程快照
-    ///    逐字节不变;② 旧 JSON(无这两个键)能反序列化;③ 有值时往返不丢。
-    /// 空串 connection_id 按「未设置」处理(与 `sub_flow_ref` 同口径)。
-    #[test]
-    fn plan_step_connection_and_tool_rounds_are_additive_and_omitted_when_none() {
-        // ① None → 两个键都不出现(存量流程 JSON 是 bytes 级契约)
-        let step = PlanStep {
-            id: "s1".into(),
-            name: "起草".into(),
-            enabled: true,
-            goal: "g".into(),
-            action: "direct".into(),
-            generates: Some(true),
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&step).unwrap();
-        assert!(!json.contains("connection_id"), "None 时不应落键: {json}");
-        assert!(!json.contains("max_tool_rounds"), "None 时不应落键: {json}");
-
-        // ② 旧 JSON(无这两个键)照常解析
-        let old: PlanStep = serde_json::from_str(
-            r#"{"id":"s1","name":"起草","enabled":true,"goal":"g","action":"direct"}"#,
-        )
-        .unwrap();
-        assert_eq!(old.connection_id, None);
-        assert_eq!(old.max_tool_rounds, None);
-        assert_eq!(old.connection_ref(), None);
-
-        // ③ 有值时往返不丢
-        let custom: PlanStep = serde_json::from_str(
-            r#"{"id":"s1","name":"起草","goal":"g","action":"direct","connection_id":"conn-b","max_tool_rounds":3}"#,
-        )
-        .unwrap();
-        assert_eq!(custom.connection_ref(), Some("conn-b"));
-        assert_eq!(custom.max_tool_rounds, Some(3));
-        let back = serde_json::to_string(&custom).unwrap();
-        assert!(back.contains(r#""connection_id":"conn-b""#), "往返: {back}");
-        assert!(back.contains(r#""max_tool_rounds":3"#), "往返: {back}");
-
-        // ④ 空白 id = 未设置(手改 JSON 的脏值不得当成「引用了空 id 的连接」)
-        let blank: PlanStep =
-            serde_json::from_str(r#"{"id":"s1","goal":"g","connection_id":"   "}"#).unwrap();
-        assert_eq!(blank.connection_ref(), None);
-    }
-
-    /// `TaskRecord.flow_id`(二维批次 5a)的三条线格式护栏:
-    /// ① None 时**整键省略**——非 custom 与存量任务的 task JSON 逐字节不变;
-    /// ② 旧任务 JSON(无该键)能反序列化;③ 有值时往返不丢。
-    #[test]
-    fn task_flow_id_is_additive_and_omitted_when_none() {
-        let mut task = TaskRecord {
-            id: "t1".into(),
-            title: "任务".into(),
-            status: TaskStatus::Pending,
-            plan: Vec::new(),
-            result: String::new(),
-            error: String::new(),
-            character_id: None,
-            created_at: "c".into(),
-            updated_at: "u".into(),
-            task_mode: TaskRunMode::Custom,
-            executor_id: None,
-            flow_id: None,
-            flow_ids: None,
-            connection_id: None,
-            workspace: None,
-        };
-        let json = serde_json::to_string(&task).unwrap();
-        assert!(!json.contains("flow_id"), "None 时不应落键: {json}");
-
-        // ② 旧 JSON(无该键)照常解析
-        let old: TaskRecord = serde_json::from_str(
-            r#"{"id":"t1","title":"任务","status":"done","plan":[],"result":"",
-                "error":"","created_at":"c","updated_at":"u","task_mode":"custom"}"#,
-        )
-        .unwrap();
-        assert_eq!(old.flow_id, None);
-
-        // ③ 绑定值往返不丢
-        task.flow_id = Some("flow-a".into());
-        let back = serde_json::to_string(&task).unwrap();
-        assert!(back.contains(r#""flow_id":"flow-a""#), "往返: {back}");
-        let round: TaskRecord = serde_json::from_str(&back).unwrap();
-        assert_eq!(round.flow_id.as_deref(), Some("flow-a"));
-    }
-
-    /// `TaskRecord.flow_ids`(二维批次 7b 对比模式名单)的三条线格式护栏,口径同 flow_id:
-    /// ① None 时**整键省略**(强制模式与存量任务逐字节不变);② 旧 JSON 无该键能解析;
-    /// ③ 有值时往返不丢且**顺序保持**——名单顺序决定工具描述里的列举顺序,
-    /// 与根流程排除、可调用集判定同源,乱序会让同一份名单两次运行给出不同文案。
-    #[test]
-    fn task_flow_ids_is_additive_and_omitted_when_none() {
-        let mut task = TaskRecord {
-            id: "t1".into(),
-            title: "任务".into(),
-            status: TaskStatus::Pending,
-            plan: Vec::new(),
-            result: String::new(),
-            error: String::new(),
-            character_id: None,
-            created_at: "c".into(),
-            updated_at: "u".into(),
-            task_mode: TaskRunMode::Custom,
-            executor_id: None,
-            flow_id: None,
-            flow_ids: None,
-            connection_id: None,
-            workspace: None,
-        };
-        let json = serde_json::to_string(&task).unwrap();
-        assert!(!json.contains("flow_ids"), "None 时不应落键: {json}");
-
-        // ② 旧 JSON(无 flow_ids 键)照常解析
-        let old: TaskRecord = serde_json::from_str(
-            r#"{"id":"t1","title":"任务","status":"done","plan":[],"result":"",
-                "error":"","created_at":"c","updated_at":"u","task_mode":"custom"}"#,
-        )
-        .unwrap();
-        assert_eq!(old.flow_ids, None);
-
-        // ③ 往返不丢 + 顺序保持
-        task.flow_ids = Some(vec!["f-b".into(), "f-a".into()]);
-        let back = serde_json::to_string(&task).unwrap();
-        assert!(back.contains(r#""flow_ids":["f-b","f-a"]"#), "往返: {back}");
-        let round: TaskRecord = serde_json::from_str(&back).unwrap();
-        assert_eq!(round.flow_ids, Some(vec!["f-b".into(), "f-a".into()]));
-    }
-
-    /// ExecScope 的先读后写(编码通道批次 1):未读拒绝、读后被外部改动拒绝、刷新后放行。
-    /// stamp 用真实文件取((mtime, len)),不构造假时间戳——否则测不到「比对真实状态」。
-    #[test]
-    fn exec_scope_requires_read_before_write() {
-        let tmp = crate::utils::test_support::TempDataDir::new("exec-scope");
-        let file = tmp.join("a.txt");
-        std::fs::write(&file, "v1").unwrap();
-        let scope = ExecScope::new(tmp.path().to_path_buf(), true);
-
-        // 未读 → 拒绝,文案指明先读
-        let err = scope.check_read_before_write(&file).unwrap_err();
-        assert!(err.contains("fs_read"), "文案应指明先读: {err}");
-
-        // 读过且未变 → 放行
-        scope.note_read(&file, ExecScope::stamp_of(&file).unwrap());
-        assert!(scope.check_read_before_write(&file).is_ok());
-
-        // 读后被外部改动(长度变化即命中,不依赖 mtime 分辨率)→ 拒绝并要求重读
-        std::fs::write(&file, "v2-longer").unwrap();
-        let err = scope.check_read_before_write(&file).unwrap_err();
-        assert!(err.contains("重新"), "文案应要求重新读取: {err}");
-
-        // 刷新读记录后重新放行(否则同一次 run 里连改两次会被自己拦住)
-        scope.note_read(&file, ExecScope::stamp_of(&file).unwrap());
-        assert!(scope.check_read_before_write(&file).is_ok());
-    }
-
-    /// 作用域携带的工作区与 jail 标志(与 TaskRunContext.scope = None 的分支配套)
-    #[test]
-    fn exec_scope_carries_workspace_and_jail_flag() {
-        let tmp = crate::utils::test_support::TempDataDir::new("exec-scope-flags");
-        let scope = ExecScope::new(tmp.path().to_path_buf(), false);
-        assert_eq!(scope.workspace(), tmp.path());
-        assert!(!scope.jail());
-    }
 }

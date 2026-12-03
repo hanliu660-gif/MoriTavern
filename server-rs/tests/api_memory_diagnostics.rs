@@ -7,43 +7,19 @@
 // settings.json / 设置覆盖层 / 流程库」的顺序耦合由此消失（既有 flake `TEST-ISO-1` 正是这一土壤）。
 // **别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点。`test_lock()` 是**本二进制内**的串行锁，随文件带走即可。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：与 Node 版 `server/tests/api.test.ts` 对齐；mock 连接器 + 临时数据目录 + 免鉴权。
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()
@@ -525,7 +501,7 @@ async fn memory_search_and_prune_endpoints() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-/// 记忆设置白名单透出:GET 默认 关闭/上限 8;PUT 可写,越界(>50)忽略、0 合法
+/// 记忆设置白名单透出:GET 默认 关闭/上限 8;PUT 可写,越界(>50)400、0 合法
 #[tokio::test]
 async fn memory_settings_exposed_and_clamped() {
     let app = test_app();
@@ -543,34 +519,42 @@ async fn memory_settings_exposed_and_clamped() {
     );
     assert_eq!(s["memory_max_entries"], json!(200), "容量默认 200: {s}");
 
-    // 越界值忽略(保持默认);0 合法(关闭注入/不限制/不淘汰)
-    let (status, _) = send_json(
+    // 越界值 400(C-2B 收口:此前静默忽略仍返回 200);0 合法(关闭注入/不限制/不淘汰)
+    let (status, r) = send_json(
         app,
         "PUT",
         "/api/settings",
         json!({ "memory_inject_limit": 999 }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "越界值应 400: {r}");
+    assert!(r["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("memory_inject_limit"));
     let (_, s) = send_json(app, "GET", "/api/settings", json!({})).await;
-    assert_eq!(s["memory_inject_limit"], json!(8), "越界值应被忽略");
+    assert_eq!(s["memory_inject_limit"], json!(8), "越界值不得落库");
 
-    // 新增两字段:越界忽略、合法值生效
-    let (status, _) = send_json(
+    // 新增两字段:越界 400、合法值生效
+    let (status, r) = send_json(
         app,
         "PUT",
         "/api/settings",
         json!({ "memory_inject_char_budget": 999_999, "memory_max_entries": 999_999 }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "越界值应 400: {r}");
+    assert!(r["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("memory_inject_char_budget"));
     let (_, s) = send_json(app, "GET", "/api/settings", json!({})).await;
     assert_eq!(
         s["memory_inject_char_budget"],
         json!(2000),
-        "越界预算应忽略"
+        "越界预算不得落库"
     );
-    assert_eq!(s["memory_max_entries"], json!(200), "越界容量应忽略");
+    assert_eq!(s["memory_max_entries"], json!(200), "越界容量不得落库");
     let (status, _) = send_json(
         app,
         "PUT",
@@ -796,4 +780,34 @@ async fn embedding_test_reports_code_without_http_error() {
         "保留可读 message: {body}"
     );
     assert_no_internal_leak(&body);
+}
+
+// ==================== 双库分叉检测端点(DB-7 UI 侧出口,2026-10-30) ====================
+
+/// 端点必须回 `data_dir` + `others` 两键;`others` 恒为数组(前端按 length 判据)。
+///
+/// 测试环境的 DATA_DIR 是 `%TEMP%\kedai-test-<pid>`,与 `%APPDATA%` / 项目 `data/`
+/// 都可能**恰好**存在另一套有用户数据的库(取决于跑测试的机器),故本用例只断言形状
+/// 与「不含当前目录本身」这条不变式,不断言 others 为空——那会让用例随机器状态飘。
+#[tokio::test]
+async fn diagnostics_data_dirs_reports_shape_and_excludes_self() {
+    let app = test_app();
+    let (status, body) = send_json(app, "GET", "/api/diagnostics/data-dirs", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "双库检测应恒 200: {body}");
+    let selected = body["data_dir"]
+        .as_str()
+        .expect("必须回 data_dir(前端要据此显示当前库位置)");
+    assert!(!selected.is_empty(), "data_dir 不得为空串");
+    let others = body["others"]
+        .as_array()
+        .expect("others 必须是数组(缺字段会让前端判据落 undefined)");
+    // 自身不得出现在分叉列表里(否则每次启动都误报)
+    for item in others {
+        let path = item["path"].as_str().expect("每项必须带 path");
+        assert_ne!(path, selected, "自身目录不得报为分叉");
+        assert!(
+            item["evidence"].as_str().is_some_and(|s| !s.is_empty()),
+            "每项必须带判据说明: {item}"
+        );
+    }
 }

@@ -1,42 +1,9 @@
 // 用户设定(USERPERSONA-1)端点集成测试:CRUD / 校验 / 预览层 / 任务隔离。
 // 用户设定为全局共享(所有角色会话生效);同 binary 内用 test_lock 串行并在收尾复位。
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+mod common;
+use axum::http::StatusCode;
+use common::{send_json, test_app, test_lock};
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::Mutex as AsyncMutex;
-use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn test_lock() -> tokio::sync::MutexGuard<'static, ()> {
-    static LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| AsyncMutex::new(())).lock().await
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let val = serde_json::from_slice(&bytes).unwrap_or(json!({}));
-    (status, val)
-}
 
 fn default_config() -> Value {
     json!({ "enabled": false, "name": "", "description": "" })
@@ -53,10 +20,12 @@ async fn user_persona_crud_and_validation() {
     let app = test_app();
     let _ = put_config(app, default_config()).await;
 
+    // 默认
     let (status, body) = send_json(app, "GET", "/api/user-persona", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["config"], default_config());
 
+    // 往返(enabled=false 也保留文本)
     let saved = json!({
         "enabled": false,
         "name": " 林 ",
@@ -70,6 +39,7 @@ async fn user_persona_crud_and_validation() {
     assert_eq!(body["config"]["name"], "林");
     assert_eq!(body["config"]["description"], "退役侦探,怕黑,随身带打火机");
 
+    // 超长 name → 400 且点名 name
     let too_long_name = "名".repeat(65);
     let (status, body) = put_config(
         app,
@@ -82,6 +52,7 @@ async fn user_persona_crud_and_validation() {
         "错误文案应含字段名: {body}"
     );
 
+    // 超长 description → 400 且点名 description
     let (status, body) = put_config(
         app,
         json!({ "enabled": true, "name": "林", "description": "设".repeat(4001) }),
@@ -93,6 +64,7 @@ async fn user_persona_crud_and_validation() {
         "错误文案应含字段名: {body}"
     );
 
+    // 卫生复位
     let (status, _) = put_config(app, default_config()).await;
     assert_eq!(status, StatusCode::OK);
 }
@@ -104,6 +76,7 @@ async fn user_persona_preview_layer_roleplay_only() {
     let app = test_app();
     let _ = put_config(app, default_config()).await;
 
+    // 未启用:不出现 user_persona 层
     let (status, preview) = send_json(app, "GET", "/api/settings/prompt-preview", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -115,6 +88,7 @@ async fn user_persona_preview_layer_roleplay_only() {
         "未启用不得注入用户设定层: {preview}"
     );
 
+    // 启用:roleplay 预览含该层,内容与 block() 同源(untrusted 包裹)
     let (status, _) = put_config(
         app,
         json!({
@@ -141,6 +115,7 @@ async fn user_persona_preview_layer_roleplay_only() {
         "设定应经 untrusted 包裹: {content}"
     );
 
+    // task 预览不含该层(任务模式不注入)
     let (status, task_preview) = send_json(
         app,
         "GET",
@@ -158,6 +133,7 @@ async fn user_persona_preview_layer_roleplay_only() {
         "task 预览不得含用户设定层: {task_preview}"
     );
 
+    // 卫生复位
     let (status, _) = put_config(app, default_config()).await;
     assert_eq!(status, StatusCode::OK);
 }

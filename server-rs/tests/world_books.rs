@@ -2,41 +2,10 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-/// 世界书测试共享同一 app/DB,须串行执行避免列表计数断言相互干扰
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, test_lock_read};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()
@@ -91,7 +60,7 @@ fn sample_book() -> Value {
 
 #[tokio::test]
 async fn world_book_crud() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
 
     // 上传(全局,未绑定角色)
@@ -195,7 +164,7 @@ async fn world_book_crud() {
 
 #[tokio::test]
 async fn world_book_invalid_upload_rejected() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     // 非 JSON
     let body = "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bad.json\"\r\n\r\nnot json\r\n--BOUND--\r\n";
@@ -215,7 +184,7 @@ async fn world_book_invalid_upload_rejected() {
 
 #[tokio::test]
 async fn world_book_bind_to_character() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     // 上传角色
     let body = format!(
@@ -258,7 +227,7 @@ async fn world_book_bind_to_character() {
 /// (清空会把窗口打回条目 depth 兜底,静默改变世界书触发行为)。
 #[tokio::test]
 async fn world_book_scan_depth_roundtrip() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, book) = upload_world_book(app, &sample_book(), None).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -287,16 +256,24 @@ async fn world_book_scan_depth_roundtrip() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        saved["entries"][0]["scan_depth"],
-        json!(2),
-        "PUT 响应回显窗口"
-    );
+    let saved_entry = saved["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == json!(0))
+        .expect("响应合并视图中必须包含 uid=0");
+    assert_eq!(saved_entry["scan_depth"], json!(2), "PUT 响应回显窗口");
 
     let url = format!("/api/world-books/{id}/entries");
     let (_, got) = send_json(app, "GET", &url, json!({})).await;
+    let got_entry = got["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == json!(0))
+        .expect("GET 必须包含 uid=0");
     assert_eq!(
-        got["entries"][0]["scan_depth"],
+        got_entry["scan_depth"],
         json!(2),
         "视图必须承载 scan_depth,前端才有编辑入口"
     );
@@ -305,27 +282,34 @@ async fn world_book_scan_depth_roundtrip() {
     let (status, _) = send_json(app, "PUT", &url, entry(false)).await;
     assert_eq!(status, StatusCode::OK);
     let (_, got) = send_json(app, "GET", &url, json!({})).await;
+    let got_entry = got["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == json!(0))
+        .expect("GET 必须包含 uid=0");
     assert_eq!(
-        got["entries"][0]["scan_depth"],
+        got_entry["scan_depth"],
         json!(2),
         "PUT 不带 scan_depth 不得清空已声明窗口"
     );
 }
 
-/// 独立世界书条目编辑:PUT /entries 全量回写(关键词/常驻/激发/位置)→ GET 验证
+/// 独立世界书条目编辑:PUT 叠加回写(关键词/常驻/激发/位置)+ 显式 removed 删除 → GET 验证
 #[tokio::test]
 async fn world_book_entries_editable() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, book) = upload_world_book(app, &sample_book(), None).await;
     assert_eq!(status, StatusCode::CREATED);
     let id = book["id"].as_str().unwrap().to_string();
+    let url = format!("/api/world-books/{id}/entries");
 
-    // 回写:改关键词、开常驻、停用、改位置、改内容
+    // 回写:改关键词、开常驻、停用、改位置、改内容(省略 uid=3 → 新语义下必须保留)
     let (status, saved) = send_json(
         app,
         "PUT",
-        &format!("/api/world-books/{id}/entries"),
+        &url,
         json!({ "entries": [
             { "id": 0, "comment": "地点", "keys": ["车站", "铁路"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "车站很繁忙。", "position": 2 },
             { "id": 1, "comment": "人物", "keys": [], "regex": null, "use_regex": false, "constant": true, "enabled": true, "content": "芽衣是兔族少女。", "position": 0 },
@@ -335,16 +319,23 @@ async fn world_book_entries_editable() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["ok"], json!(true));
+    assert_eq!(
+        saved["entries"].as_array().unwrap().len(),
+        4,
+        "PUT 响应必须是合并后视图:未列出的 uid=3 仍保留"
+    );
+    assert!(
+        saved["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == json!(3)),
+        "响应必须包含窗口期/未列出条目"
+    );
 
-    let (_, entries) = send_json(
-        app,
-        "GET",
-        &format!("/api/world-books/{id}/entries"),
-        json!({}),
-    )
-    .await;
+    let (_, entries) = send_json(app, "GET", &url, json!({})).await;
     let arr = entries["entries"].as_array().unwrap();
-    assert_eq!(arr.len(), 3, "回写后条目数应为 3(原 4 条 → 覆盖 3 条)");
+    assert_eq!(arr.len(), 4, "未列出条目保留:原 4 条全在");
     let loc = arr.iter().find(|e| e["comment"] == "地点").unwrap();
     assert_eq!(loc["keys"], json!(["车站", "铁路"]));
     assert_eq!(loc["position"], json!(2));
@@ -353,26 +344,41 @@ async fn world_book_entries_editable() {
     let disabled = arr.iter().find(|e| e["comment"] == "禁用").unwrap();
     assert!(!disabled["enabled"].as_bool().unwrap());
 
-    // POST 新增条目:分配新 id;空条目(无内容无关键词)按约定不参与注入,列表暂不显示
-    let (status, added) = send_json(
+    // 显式删除 uid=3:只有出现在 removed 里的条目才被删除
+    let (status, saved) = send_json(
         app,
-        "POST",
-        &format!("/api/world-books/{id}/entries"),
-        json!({}),
+        "PUT",
+        &url,
+        json!({ "entries": [
+            { "id": 0, "comment": "地点", "keys": ["车站", "铁路"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "车站很繁忙。", "position": 2 }
+        ], "removed": [3] }),
     )
     .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        saved["entries"].as_array().unwrap().len(),
+        3,
+        "removed 显式删除后应剩 3 条"
+    );
+    let (_, entries) = send_json(app, "GET", &url, json!({})).await;
+    assert_eq!(entries["entries"].as_array().unwrap().len(), 3);
+    assert!(
+        !entries["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == json!(3)),
+        "removed 条目不得复活"
+    );
+
+    // POST 新增条目:分配新 id;空条目(无内容无关键词)按约定不参与注入,列表暂不显示
+    let (status, added) = send_json(app, "POST", &url, json!({})).await;
     assert_eq!(status, StatusCode::OK);
     let new_id = added["entry"]["id"]
         .as_i64()
         .expect("新增条目应返回数字 id");
     assert!(new_id >= 3, "新 id 应递增分配,实际 {new_id}");
-    let (_, entries) = send_json(
-        app,
-        "GET",
-        &format!("/api/world-books/{id}/entries"),
-        json!({}),
-    )
-    .await;
+    let (_, entries) = send_json(app, "GET", &url, json!({})).await;
     assert_eq!(
         entries["entries"].as_array().unwrap().len(),
         3,
@@ -383,7 +389,7 @@ async fn world_book_entries_editable() {
     let (status, _) = send_json(
         app,
         "PUT",
-        &format!("/api/world-books/{id}/entries"),
+        &url,
         json!({ "entries": [
             { "id": 0, "comment": "地点", "keys": ["车站", "铁路"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "车站很繁忙。", "position": 2 },
             { "id": 1, "comment": "人物", "keys": [], "regex": null, "use_regex": false, "constant": true, "enabled": true, "content": "芽衣是兔族少女。", "position": 0 },
@@ -393,13 +399,7 @@ async fn world_book_entries_editable() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, entries) = send_json(
-        app,
-        "GET",
-        &format!("/api/world-books/{id}/entries"),
-        json!({}),
-    )
-    .await;
+    let (_, entries) = send_json(app, "GET", &url, json!({})).await;
     let arr = entries["entries"].as_array().unwrap();
     assert_eq!(arr.len(), 4, "编辑新条目后应为 4 条");
     assert!(arr
@@ -407,10 +407,202 @@ async fn world_book_entries_editable() {
         .any(|e| e["comment"] == "新增" && e["keys"] == json!(["雨天"])));
 }
 
+/// WBCONC 核心回归:用户打开编辑器后,窗口期模型/卡脚本写入的条目不得被旧快照 PUT 删除
+#[tokio::test]
+async fn world_book_put_preserves_window_writes() {
+    let _guard = test_lock_read().await;
+    let app = test_app();
+    let (status, book) = upload_world_book(app, &sample_book(), None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = book["id"].as_str().unwrap().to_string();
+    let url = format!("/api/world-books/{id}/entries");
+
+    // 窗口期写入(模拟归档步/卡脚本):新增 uid=99
+    let (status, windowed) = send_json(
+        app,
+        "PUT",
+        &url,
+        json!({ "entries": [
+            { "id": 99, "comment": "窗口期新增", "keys": ["窗口"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "模型在用户编辑期间写入。", "position": 0 }
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        windowed["entries"].as_array().unwrap().len(),
+        5,
+        "叠加语义下窗口期新增不影响原有 4 条"
+    );
+
+    // 用户用打开时的旧快照保存(只带 uid=0,不带 removed)
+    let (status, saved) = send_json(
+        app,
+        "PUT",
+        &url,
+        json!({ "entries": [
+            { "id": 0, "comment": "地点", "keys": ["车站"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "用户改过的内容。", "position": 2 }
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved_arr = saved["entries"].as_array().unwrap();
+    assert!(
+        saved_arr.iter().any(|e| e["id"] == json!(99)),
+        "响应合并视图必须包含窗口期新增条目"
+    );
+    assert!(
+        saved_arr.iter().any(|e| e["comment"] == "窗口期新增"),
+        "窗口期条目内容不得被旧快照覆盖"
+    );
+
+    let (_, entries) = send_json(app, "GET", &url, json!({})).await;
+    let arr = entries["entries"].as_array().unwrap();
+    assert_eq!(arr.len(), 5, "旧快照保存后窗口期新增仍存活");
+    let loc = arr.iter().find(|e| e["id"] == json!(0)).unwrap();
+    assert_eq!(loc["content"], json!("用户改过的内容。"));
+    assert!(
+        arr.iter().any(|e| e["id"] == json!(99)),
+        "窗口期新增不得被删除"
+    );
+}
+
+/// removed + added 撞号:本地新增行与窗口期模型新建同号时,服务端重分配且两者都存活
+#[tokio::test]
+async fn world_book_put_removed_and_added_collision() {
+    let _guard = test_lock_read().await;
+    let app = test_app();
+    let (status, book) = upload_world_book(app, &sample_book(), None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = book["id"].as_str().unwrap().to_string();
+    let url = format!("/api/world-books/{id}/entries");
+
+    // 窗口期:模型从 max=3 出发创建 uid=4
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        &url,
+        json!({ "entries": [
+            { "id": 4, "comment": "模型新建", "keys": ["模型"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "模型窗口期内容。", "position": 0 }
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 用户本地新增行也从 max=3 出发得到 id=4,保存时显式 added=[4],并删除 uid=3
+    let (status, saved) = send_json(
+        app,
+        "PUT",
+        &url,
+        json!({
+            "entries": [
+                { "id": 4, "comment": "本地新增", "keys": ["本地"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "本地新增内容。", "position": 0 }
+            ],
+            "removed": [3],
+            "added": [4]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = saved["entries"].as_array().unwrap();
+    let model = arr
+        .iter()
+        .find(|e| e["comment"] == "模型新建")
+        .expect("窗口期模型条目必须存活");
+    assert_eq!(model["content"], json!("模型窗口期内容。"));
+    let local = arr
+        .iter()
+        .find(|e| e["comment"] == "本地新增")
+        .expect("本地新增条目必须落库");
+    assert_eq!(local["id"], json!(5), "撞号的 added 行必须重分配到 max+1");
+    assert_eq!(local["content"], json!("本地新增内容。"));
+    assert!(
+        !arr.iter().any(|e| e["id"] == json!(3)),
+        "removed 条目必须删除"
+    );
+    assert_eq!(arr.len(), 5, "原 4 条 - 删除 1 + 模型 1 + 本地 1 = 5");
+}
+
+/// 角色卡内嵌数组形态:未列出条目保留、removed 删除、added 撞号重分配
+#[tokio::test]
+async fn character_book_put_preserves_unlisted_and_reassigns_added() {
+    let _guard = test_lock_read().await;
+    let app = test_app();
+    let body = format!(
+        "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"数组书.json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--BOUND--\r\n",
+        json!({
+            "spec": "chara_card_v2", "spec_version": "1.0", "name": "数组书娘",
+            "description": "测试", "first_mes": "你好",
+            "character_book": {
+                "name": "数组世界",
+                "entries": [
+                    { "id": 0, "comment": "世界观", "keys": [], "content": "兽人社会。", "constant": true, "disable": false, "position": 0 },
+                    { "id": 1, "comment": "地点", "keys": ["图书馆"], "content": "图书馆安静。", "constant": false, "disable": false, "position": 0 }
+                ]
+            }
+        })
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/characters/upload")
+        .header("content-type", "multipart/form-data; boundary=BOUND")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let char: Value = serde_json::from_slice(&bytes).unwrap();
+    let cid = char["id"].as_str().unwrap().to_string();
+    let url = format!("/api/characters/{cid}/world-entries");
+
+    // 窗口期:模型从 max=1 出发新建 id=2
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        &url,
+        json!({ "entries": [
+            { "id": 2, "comment": "模型新建", "keys": ["模型"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "窗口期内容。", "position": 0 }
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 用户旧快照只带 id=0,本地新增行 id=2(撞号)+ added,并删除 id=1
+    let (status, saved) = send_json(
+        app,
+        "PUT",
+        &url,
+        json!({
+            "entries": [
+                { "id": 0, "comment": "世界观", "keys": [], "regex": null, "use_regex": false, "constant": true, "enabled": true, "content": "用户改过的世界观。", "position": 1 },
+                { "id": 2, "comment": "本地新增", "keys": ["本地"], "regex": null, "use_regex": false, "constant": false, "enabled": true, "content": "本地内容。", "position": 0 }
+            ],
+            "removed": [1],
+            "added": [2]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = saved["entries"].as_array().unwrap();
+    assert_eq!(arr.len(), 3, "原 2 条 - 删 1 + 模型 1 + 本地 1 = 3");
+    assert!(
+        !arr.iter().any(|e| e["id"] == json!(1)),
+        "removed 条目必须删除"
+    );
+    let model = arr
+        .iter()
+        .find(|e| e["comment"] == "模型新建")
+        .expect("窗口期模型条目必须存活");
+    assert_eq!(model["content"], json!("窗口期内容。"));
+    let local = arr
+        .iter()
+        .find(|e| e["comment"] == "本地新增")
+        .expect("本地新增条目必须落库");
+    assert_eq!(local["id"], json!(3), "数组形态撞号同样重分配");
+}
+
 /// 角色卡内嵌世界书:GET/PUT /api/characters/{id}/world-entries
 #[tokio::test]
 async fn character_card_world_entries_editable() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     let body = format!(
         "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"带世界书.json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--BOUND--\r\n",
@@ -492,7 +684,7 @@ async fn character_card_world_entries_editable() {
 /// 上传时被规范化,响应携带 conversion 统计,条目接口返回规范字段。
 #[tokio::test]
 async fn upload_converts_variant_entries() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     let book = json!({
         "name": "变体书",
@@ -548,7 +740,7 @@ async fn upload_converts_variant_entries() {
 /// 且含 parse / auto_role / convert / ui_auto 全部检查项。
 #[tokio::test]
 async fn auto_assign_check_reports_ok() {
-    let _guard = test_lock().await;
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, result) =
         send_json(app, "GET", "/api/world-books/auto-assign-check", json!({})).await;

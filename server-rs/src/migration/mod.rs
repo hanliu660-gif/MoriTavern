@@ -1,17 +1,18 @@
 // 数据迁移模块(目录化拆分,纯代码移动,逻辑不变):
-//
 // 代际: L1(老层·稳 / Anchored Core)——兼容契约的**载体内**。
 // 判据: 决定「老层经验」能否跨版本延续(幂等 DDL 升级、双库合并、快照备份);
 //       零 `crate::` 出边,是纯基石模块。
 // 纪律: 所有升级必须**幂等**(探测后补列/补表),失败返回 Err 不 panic。
 // 详见 docs/契约-架构与数据.md §2.2。
-//
 //   backup.rs   数据库快照备份(SQLite Online Backup API,含未 checkpoint 的 WAL)
 //   merge.rs    双库合并:schema 一致性比对、按外键依赖序逐表合并、文件树/JSON 配置合并、合并后校验
 //   ddl.rs      幂等 DDL 升级:新增表 DDL 常量与 ensure_* 补列/补表函数
 mod backup;
 mod conflict;
+mod context_packs_ddl;
 mod ddl;
+// 任务三档授权的补列(2026-11-06;ddl.rs 已到千行阈值)
+mod ddl_task_authorization;
 mod merge;
 
 pub use backup::{snapshot_before_upgrade, snapshot_database};
@@ -20,12 +21,15 @@ pub use ddl::{
     ensure_characters_derived_json_column, ensure_cu_audit_table,
     ensure_exec_audit_risk_flag_column, ensure_exec_audit_table, ensure_llm_requests_usage_columns,
     ensure_memory_entries_fts_backfill, ensure_memory_entries_pinned_column, ensure_perf_indexes,
-    ensure_skills_progressive_columns, ensure_task_events_table, ensure_task_file_changes_table,
+    ensure_skills_progressive_columns, ensure_task_attachments_table,
+    ensure_task_context_packs_table, ensure_task_events_table, ensure_task_file_changes_table,
     ensure_task_llm_calls_finish_reason_column, ensure_task_messages_table,
-    ensure_task_scan_marks_table, ensure_task_subtasks_finished_at_column,
-    ensure_tasks_executor_id_column, ensure_tasks_flow_columns, ensure_tasks_task_mode_column,
-    ensure_tasks_workspace_column,
+    ensure_task_scan_marks_table, ensure_task_subtasks_finished_at_column, ensure_task_trace_table,
+    ensure_tasks_executor_id_column, ensure_tasks_flow_columns, ensure_tasks_runtime_issues_column,
+    ensure_tasks_task_mode_column, ensure_tasks_workspace_column,
+    ensure_tool_calls_snapshot_id_column, ensure_undo_snapshots_restore_columns,
 };
+pub use ddl_task_authorization::ensure_tasks_tool_authorization_column;
 pub use merge::{merge_data_dirs, MergeReport, TableReport};
 
 const DATABASE_FILE: &str = "kedai.db";
@@ -33,11 +37,11 @@ const SKIPPED_SIDECARS: [&str; 2] = ["kedai.db-wal", "kedai.db-shm"];
 
 // 供测试经 `use super::*` 取名的内部符号与原文件顶层 import,集中在此保持测试零改动。
 #[cfg(test)]
-use merge::{normalize_sql, table_columns};
-#[cfg(test)]
-use rusqlite::Connection;
-#[cfg(test)]
-use std::path::Path;
+use {
+    merge::{normalize_sql, table_columns},
+    rusqlite::Connection,
+    std::path::Path,
+};
 
 #[cfg(test)]
 mod tests {
@@ -164,6 +168,165 @@ mod tests {
         drop(conn);
     }
 
+    /// 批 D(2026-10-16):undo_snapshots 补 seq/call_id/run_id 列 +
+    /// `(session_id, seq)` 索引;seq 旧行按 rowid 回填(插入顺序 = 当时的执行顺序),
+    /// 身份列保持 NULL(不伪造);幂等可重复执行。
+    #[test]
+    fn ensure_undo_snapshots_restore_columns_adds_backfills_and_is_idempotent() {
+        let dir = temp_dir("undo-restore-columns");
+        let db = dir.join(DATABASE_FILE);
+        let conn = Connection::open(&db).unwrap();
+        // 旧版表结构(批 D 之前):无 seq / call_id / run_id 列
+        conn.execute_batch(
+            "CREATE TABLE undo_snapshots (
+              id                TEXT PRIMARY KEY,
+              session_id        TEXT NOT NULL,
+              anchor_message_id INTEGER,
+              tool_name         TEXT NOT NULL,
+              label             TEXT NOT NULL DEFAULT '',
+              payload           TEXT NOT NULL,
+              created_at        TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO undo_snapshots (id, session_id, tool_name, payload, created_at)
+             VALUES ('a', 's', 'write', '{}', 't1'), ('b', 's', 'write', '{}', 't2')",
+            [],
+        )
+        .unwrap();
+
+        ensure_undo_snapshots_restore_columns(&conn).unwrap();
+        let columns = table_columns(&conn, "main", "undo_snapshots")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect::<Vec<_>>();
+        for expected in ["seq", "call_id", "run_id"] {
+            assert!(
+                columns.iter().any(|c| c == expected),
+                "迁移后应包含列 {expected},实际: {columns:?}"
+            );
+        }
+        // seq 回填:按 rowid(插入顺序),a < b
+        let seq_a: i64 = conn
+            .query_row("SELECT seq FROM undo_snapshots WHERE id = 'a'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let seq_b: i64 = conn
+            .query_row("SELECT seq FROM undo_snapshots WHERE id = 'b'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(seq_a < seq_b, "seq 应按插入顺序回填: a={seq_a} b={seq_b}");
+        // 身份列保持 NULL:旧行没有身份,不伪造
+        let call_id: Option<String> = conn
+            .query_row(
+                "SELECT call_id FROM undo_snapshots WHERE id = 'a'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(call_id.is_none(), "旧行 call_id 应为 NULL(不伪造)");
+        // 排序索引由本 ensure 创建(刻意不在建表批,防旧库引用未补列炸升级——ddl.rs 注释)
+        let has_idx: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index'                  AND name='idx_undo_snapshots_session_seq')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v == 1)
+            .unwrap_or(false);
+        assert!(has_idx, "ensure 应创建 (session_id, seq) 排序索引");
+        // 幂等:重复执行不报错、seq 不被二次改写
+        ensure_undo_snapshots_restore_columns(&conn).unwrap();
+        let seq_a2: i64 = conn
+            .query_row("SELECT seq FROM undo_snapshots WHERE id = 'a'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(seq_a, seq_a2, "重复迁移不应改写已有 seq");
+        // 降级写入:旧版 exe 不认识 seq 列,升级后的库被它写入新快照时 seq 为 NULL。
+        // 再次升级必须回填这些行(否则 COALESCE(seq,rowid) 会把两个 id 域混在一起排序)。
+        conn.execute("UPDATE undo_snapshots SET seq = NULL WHERE id = 'a'", [])
+            .unwrap();
+        ensure_undo_snapshots_restore_columns(&conn).unwrap();
+        let seq_null_filled: Option<i64> = conn
+            .query_row("SELECT seq FROM undo_snapshots WHERE id = 'a'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let rowid_a: i64 = conn
+            .query_row("SELECT rowid FROM undo_snapshots WHERE id = 'a'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            seq_null_filled,
+            Some(rowid_a),
+            "降级写入的 NULL seq 必须在下次迁移回填"
+        );
+        drop(conn);
+    }
+
+    /// 批 D-1(2026-10-16):tool_calls 补 snapshot_id 列(可空不回填——旧调用行
+    /// 没有快照身份,不伪造);幂等可重复执行。
+    #[test]
+    fn ensure_tool_calls_snapshot_id_column_adds_and_is_idempotent() {
+        let dir = temp_dir("tool-calls-snapshot");
+        let db = dir.join(DATABASE_FILE);
+        let conn = Connection::open(&db).unwrap();
+        // 旧版表结构(批 D-1 之前):无 snapshot_id 列
+        conn.execute_batch(
+            "CREATE TABLE tool_calls (
+              id               TEXT PRIMARY KEY,
+              agent_session_id TEXT NOT NULL,
+              name             TEXT NOT NULL,
+              input            TEXT NOT NULL,
+              output           TEXT NOT NULL,
+              duration_ms      INTEGER NOT NULL,
+              created_at       TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (id, agent_session_id, name, input, output, duration_ms, created_at)
+             VALUES ('c1', 'a1', 'write', '{}', '{}', 1, 't')",
+            [],
+        )
+        .unwrap();
+
+        ensure_tool_calls_snapshot_id_column(&conn).unwrap();
+        let columns = table_columns(&conn, "main", "tool_calls")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect::<Vec<_>>();
+        assert!(
+            columns.iter().any(|c| c == "snapshot_id"),
+            "迁移后应包含 snapshot_id 列,实际: {columns:?}"
+        );
+        let snap: Option<String> = conn
+            .query_row(
+                "SELECT snapshot_id FROM tool_calls WHERE id = 'c1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(snap.is_none(), "旧行 snapshot_id 应为 NULL(不伪造)");
+
+        // 幂等:重复执行不报错、不产生重复列
+        ensure_tool_calls_snapshot_id_column(&conn).unwrap();
+        let dup = table_columns(&conn, "main", "tool_calls")
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.name == "snapshot_id")
+            .count();
+        assert_eq!(dup, 1, "重复迁移不应产生重复列");
+        drop(conn);
+    }
+
     /// flow_id / flow_snapshot 列迁移(二维批次 5a 任务绑定流程):旧版 tasks 补两列成功、
     /// 旧行两列均为 NULL(零回填)、幂等可重复执行,且补列后 schema 与新版
     /// CREATE_TABLES 建出的表 normalize 后一致(跨库合并比对依赖)。
@@ -199,16 +362,19 @@ mod tests {
         // 编码通道批次:workspace 列同属表尾追加,Db::open 里紧随 flow 列执行,
         // 本用例按同一顺序补齐,才能与新建库的列定义逐字一致
         ensure_tasks_workspace_column(&conn).unwrap();
+        // SKY-9-L1:runtime_issues 同属表尾追加,Db::open 里紧随 workspace 列执行
+        ensure_tasks_runtime_issues_column(&conn).unwrap();
         let columns: Vec<String> = table_columns(&conn, "main", "tasks")
             .unwrap()
             .into_iter()
             .map(|c| c.name)
             .collect();
         // 列序固定为 flow_id → flow_snapshot → flow_ids → connection_id → workspace
-        // (与新建库建表顺序一致,schema 比对依赖);后两列分别于 A 批 B1 与编码通道批次
-        // 追加在最后,正是为了不打乱上面三列的既有相对顺序。
+        // → runtime_issues(与新建库建表顺序一致,schema 比对依赖);后三列分别于
+        // A 批 B1、编码通道批次与 SKY-9-L1 追加在最后,正是为了不打乱上面三列的既有
+        // 相对顺序。
         let tail = columns
-            .get(columns.len().saturating_sub(5)..)
+            .get(columns.len().saturating_sub(6)..)
             .unwrap_or(&[]);
         assert_eq!(
             tail,
@@ -217,9 +383,10 @@ mod tests {
                 "flow_snapshot",
                 "flow_ids",
                 "connection_id",
-                "workspace"
+                "workspace",
+                "runtime_issues"
             ],
-            "五列应追加在表尾且顺序固定,实际: {columns:?}"
+            "六列应追加在表尾且顺序固定,实际: {columns:?}"
         );
 
         // 旧行零迁移成本:三列均为 NULL(未绑定 / 尚无快照 / 强制模式)
@@ -249,14 +416,32 @@ mod tests {
             .unwrap();
         assert_eq!(ws, None, "旧行未绑定工作区");
 
+        // SKY-9-L1:runtime_issues 零回填为 '[]'（展示层与「未执行自检」同形）
+        let runtime: String = conn
+            .query_row(
+                "SELECT runtime_issues FROM tasks WHERE id = 't1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(runtime, "[]", "旧行默认无运行期问题");
+
         // 幂等:重复执行不报错、不产生重复列
         ensure_tasks_flow_columns(&conn).unwrap();
+        ensure_tasks_runtime_issues_column(&conn).unwrap();
+        ensure_tasks_tool_authorization_column(&conn).unwrap(); // 幂等复跑
         let dup = table_columns(&conn, "main", "tasks")
             .unwrap()
             .into_iter()
             .filter(|c| c.name == "flow_id" || c.name == "flow_snapshot" || c.name == "flow_ids")
             .count();
         assert_eq!(dup, 3, "重复迁移不应产生重复列");
+        let dup_runtime = table_columns(&conn, "main", "tasks")
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.name == "runtime_issues")
+            .count();
+        assert_eq!(dup_runtime, 1, "runtime_issues 重复迁移不应产生重复列");
 
         // 迁移后 schema 与新版 CREATE_TABLES 建出的表**列定义**一致(跨库合并比对依赖)。
         // 比对前剥掉 `--` 行注释:tasks 建表语句里带注释(注释是 sqlite_schema.sql 的

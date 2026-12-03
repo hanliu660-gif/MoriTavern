@@ -7,44 +7,19 @@
 // settings.json / 设置覆盖层 / 流程库」的顺序耦合由此消失（既有 flake `TEST-ISO-1` 正是这一土壤）。
 // **别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点。`test_lock()` 是**本二进制内**的串行锁，随文件带走即可。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：与 Node 版 `server/tests/api.test.ts` 对齐；mock 连接器 + 临时数据目录 + 免鉴权。
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, test_lock_with_prompt_isolation as test_lock};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()
@@ -80,22 +55,6 @@ async fn upload_character(app: &axum::Router, name: &str) -> (StatusCode, Value)
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, json)
-}
-
-/// 串行化修改全局配置(settings / agent-flows)的测试,避免同进程内相互污染
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    // 测试进程级:把运行时主提示词目录指向空目录,避免真实项目根的 AGENTS_RUNTIME.md
-    // 被注入 mock 断言(与 build_test_app 临时数据目录的隔离语义一致)。Once 保证只设一次。
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        // uuid 唯一名(避免多测试二进制并发共用同名目录);守卫随本闭包析构即回收。
-        // 目录是否存在不影响语义:with_dir 关闭内置默认回退,读不到文件即视为「无提示词」,
-        // 与「指向一个空目录」等价(全仓无测试写该文件)。
-        let dir = kedai_server::utils::test_support::TempDataDir::new("test-runtime-prompt-empty");
-        std::env::set_var("KEDAI_RUNTIME_PROMPT_DIR", dir.path());
-    });
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
 }
 
 #[tokio::test]
@@ -459,81 +418,6 @@ async fn render_frame_document_is_served() {
         "宿主文档应含面板 channel"
     );
     assert!(html.contains("booted"), "宿主文档应含 boot 闩锁");
-}
-
-#[tokio::test]
-async fn resource_frame_document_is_served() {
-    // 整页脚本卡 B1:GET /resource-frame.html 是「卡 HTML + 作者脚本」的真实文档宿主。
-    // 该文档必须能:
-    //   1. 执行作者内联/远程 module 脚本 → CSP 需 'self' + 'unsafe-inline' + https:
-    //      ('self' 供本机 /vendor/vue.global.prod.js;https: 供 CDN 上的 MVU/pinia)
-    //   2. 在执行作者脚本前装载 Vue 全局运行时、并带 MVU 垫片
-    //      → 文档正文含 loadVueGlobal 与 kedai-resource-frame-v1
-    let app = test_app();
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/resource-frame.html")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
-    let csp = resp.headers()["content-security-policy"]
-        .to_str()
-        .unwrap()
-        .to_string();
-    assert!(
-        csp.contains("script-src 'self' 'unsafe-inline' https:"),
-        "CSP 需放行本机 Vue 运行时与 CDN module 脚本: {csp}"
-    );
-    assert!(csp.contains("frame-ancestors 'self'"));
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let html = String::from_utf8_lossy(&bytes);
-    assert!(
-        html.contains("kedai-resource-frame-v1"),
-        "宿主文档应含资源框架 channel"
-    );
-    assert!(
-        html.contains("loadVueGlobal"),
-        "宿主文档应在执行作者脚本前装载 Vue 全局运行时"
-    );
-    // B1 补丁:整页卡的「完成确认」= updateVariablesWith(写变量) + createChatMessages +
-    // triggerSlash('/trigger')(发消息并开一轮生成)。三样在酒馆里都是裸全局,缺一个
-    // 就 ReferenceError 且被作者页的 try/finally 吞掉——表现为「点了确认毫无反应」。
-    assert!(
-        html.contains("window.updateVariablesWith"),
-        "宿主文档应补 updateVariablesWith(变量读改写入口)"
-    );
-    assert!(
-        html.contains("window.createChatMessages"),
-        "宿主文档应补 createChatMessages(落消息)"
-    );
-    assert!(
-        html.contains("window.triggerSlash"),
-        "宿主文档应补 triggerSlash(触发生成)"
-    );
-    // B1-Q2:作者文档是 iframe load 之后经 postMessage 注入的,原生 DOMContentLoaded
-    // 早已触发,于是作者脚本里最常见的初始化写法
-    // `document.addEventListener('DOMContentLoaded', ...)` 永远不执行——表现为面板框架在、
-    // 内容是空的(露出日记-0615 的直播间实测:弹幕 0 条)。boot 结束必须补发一次。
-    assert!(
-        html.contains("fireDocumentReady"),
-        "宿主文档应在注入脚本后补发 DOMContentLoaded"
-    );
-    assert!(
-        html.contains("installScriptsInOrder"),
-        "宿主文档应按文档顺序串行安装脚本(module 异步执行)"
-    );
-    // B1-S:高度只量 body。documentElement.scrollHeight 至少等于 iframe 当前高度(=视口高),
-    // 用它上报会让 iframe 只能长不能缩——收起态的折叠面板(内容一行标题)被撑在默认 520px。
-    assert!(
-        html.contains("function contentHeight"),
-        "宿主文档应以 body 为准测量内容高度"
-    );
 }
 
 // ===== 缓存诊断端点(缓存感知管线) =====

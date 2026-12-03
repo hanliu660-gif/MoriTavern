@@ -5,58 +5,18 @@
 // `build_test_app()` 的 `DATA_DIR`（`%TEMP%\kedai-test-<pid>`）与 `OnceLock` 单例 app 随
 // 文件独立，原先「同一进程内共享 settings.json / 流程库」的顺序耦合由此消失。**别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点，与本次拆分的用意相悖。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：`build_test_app()`（mock 连接器 + 临时数据目录 + 免鉴权）；mock 钩子 `[[reply:内容]]`
 // 让规划器返回 JSON 计划、子智能体返回指定结果，实现确定性端到端。
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+use axum::http::StatusCode;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
-
-/// 轮询任务详情直到终态(done/partial/error/ended)或超时;返回最终 status 与详情
-async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {
-    for _ in 0..50 {
-        let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        let st = json["task"]["status"].as_str().unwrap_or("").to_string();
-        if st == "done" || st == "partial" || st == "error" || st == "ended" {
-            return (st, json);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("任务 {id} 未在超时内到达终态");
-}
+use std::path::{Path, PathBuf};
+mod common;
+use common::{send_json, test_app, wait_terminal};
 
 /// 创建指定模式的任务并返回 id
 async fn create_task_with_mode(app: &axum::Router, title: &str, mode: &str) -> String {
@@ -69,6 +29,39 @@ async fn create_task_with_mode(app: &axum::Router, title: &str, mode: &str) -> S
     .await;
     assert_eq!(status, StatusCode::CREATED, "创建任务应返回 201: {json}");
     json["task"]["id"].as_str().unwrap().to_string()
+}
+
+/// 创建指定模式 + 绑定工作区的任务(TMR-2 审计工具需要真实可读文件)
+async fn create_task_with_mode_workspace(
+    app: &axum::Router,
+    title: &str,
+    mode: &str,
+    ws: &Path,
+) -> String {
+    let (status, json) = send_json(
+        app,
+        "POST",
+        "/api/tasks",
+        json!({
+            "title": title,
+            "task_mode": mode,
+            "workspace": ws.to_string_lossy(),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "创建任务应返回 201: {json}");
+    json["task"]["id"].as_str().unwrap().to_string()
+}
+
+/// 临时工作区(进程 id + 纳秒唯一后缀;用例结束显式清理)
+fn temp_workspace(tag: &str) -> PathBuf {
+    let ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("系统时间应晚于 epoch")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("kedai-tmr-{tag}-{}-{ns}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("创建临时工作区失败");
+    dir
 }
 
 /// custom 模式:预置两步启用流程(起草→润色,均 direct+generates 无工具),
@@ -205,6 +198,191 @@ async fn task_custom_mode_flow_steps_and_disabled_flow() {
         json!({ "id": "builtin-coordination" }),
     )
     .await;
+}
+
+/// TMR-2:team 审计/终审挂只读工作区工具。审计首轮经 `[[tool_if:团队审计员|fs_read …]]`
+/// 真实读取工作区文件,拿到 tool 结果后才产出 JSON;用持久化事件断言审计阶段确实调用了
+/// fs_read,防止「审计没挂到工具、但纯文本 reply_if 仍然通过」的假绿。
+#[tokio::test]
+async fn task_team_audit_uses_readonly_workspace_tools() {
+    let app = test_app();
+    let ws = temp_workspace("team-audit");
+    std::fs::write(ws.join("audit.txt"), "验收证据:6 个 PART 全部存在\n")
+        .expect("写审计样本文件失败");
+
+    // 审计 system 含「团队审计员」→ 只对该角色门控:
+    //   [[tool_if:团队审计员|fs_read ...]] 首轮触发一次真实文件读取;
+    //   拿到 tool 结果后由 [[reply_if:团队审计员|...]] 产出 JSON。
+    // 若审计没有挂到 fs_read(工具面为空),tool_if 会被 tool_offered 过滤掉,
+    // 后续工具调用事件断言即失败——本用例因此能钉住「审计真的看了文件」。
+    let title = concat!(
+        r#"[[reply_if:团队规划器|{"mains":["#,
+        r#"{"name":"核对","goals":[{"name":"产出","goal":"\u005b\u005btool:fs_write {\"path\":\"out.txt\",\"content\":\"audit\"}\u005d\u005d \u005b\u005breply:主产出\u005d\u005d 核对文件"}]}]"#,
+        r#" }]]"#,
+        r#"[[tool_if:团队审计员|fs_read {"path":"audit.txt"}]]"#,
+        r#"[[reply_if:团队审计员|{"通过":true,"打回":[],"结论":"已核对 audit.txt"}]]"#,
+        r#"[[reply_if:任务汇总者|团队最终成果]]"#,
+        " 审计工具目标"
+    );
+    let id = create_task_with_mode_workspace(app, title, "team", &ws).await;
+    let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
+
+    let (st, detail) = wait_terminal(app, &id).await;
+    assert_eq!(st, "done", "team 任务应完成,详情: {detail}");
+    let result = detail["task"]["result"].as_str().unwrap_or("");
+    assert!(
+        result.contains("已核对 audit.txt"),
+        "审计结论应来自拿到文件结果后的 JSON: {result}"
+    );
+
+    // 调用追踪:audit 行存在,且响应摘要就是核对后的结论
+    let (_, calls) = send_json(app, "GET", &format!("/api/tasks/{id}/calls"), json!({})).await;
+    let calls = calls["calls"].as_array().unwrap();
+    let audit = calls
+        .iter()
+        .find(|c| c["phase"] == "audit" && c["status"] == "ok")
+        .unwrap_or_else(|| panic!("应有 phase=audit 的成功调用行: {calls:?}"));
+    assert!(
+        audit["response_summary"]
+            .as_str()
+            .unwrap_or("")
+            .contains("已核对"),
+        "审计响应摘要应含文件核对结论: {audit}"
+    );
+
+    // 关键证据:审计阶段确实发生了 fs_read 工具调用(事件已持久化,可断点补拉)
+    let (status, events) = send_json(
+        app,
+        "GET",
+        &format!("/api/tasks/{id}/events?after=0&limit=500"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "拉取任务事件应 200: {events}");
+    let audit_tool = events["events"]
+        .as_array()
+        .map(|rows| {
+            rows.iter().any(|e| {
+                e["detail"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("审计 agent 调用工具 fs_read")
+            })
+        })
+        .unwrap_or(false);
+    assert!(
+        audit_tool,
+        "审计阶段应透出 fs_read 工具调用事件(证明不是纯文本自述审查): {events}"
+    );
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// TMR-4:规划器声明的 `files` 必须落进 plan;跨主写同一声明文件时,声明归属者的
+/// 内容胜出(另一主被所有权拦截,不落盘)。用两个主写同一 `a.txt`、内容不同来区分:
+/// 若无所有权,最终内容取决于并行顺序;有所有权则恒为主 Agent-1 的版本。
+#[tokio::test]
+async fn task_team_plan_carries_files_and_declared_owner_wins() {
+    let app = test_app();
+    let ws = temp_workspace("team-files");
+
+    let title = concat!(
+        r#"[[reply_if:团队规划器|{"mains":["#,
+        r#"{"name":"甲","goals":[{"name":"写A","goal":"\u005b\u005btool:fs_write {\"path\":\"a.txt\",\"content\":\"from-main-1\"}\u005d\u005d \u005b\u005breply:主一产出\u005d\u005d","files":["a.txt"]}]},"#,
+        r#"{"name":"乙","goals":[{"name":"写A2","goal":"\u005b\u005btool:fs_write {\"path\":\"a.txt\",\"content\":\"from-main-2\"}\u005d\u005d \u005b\u005breply:主二产出\u005d\u005d","files":[]}]}"#,
+        r#" ]}]]"#,
+        r#"[[reply_if:团队审计员|{"通过":true,"打回":[],"结论":"通过"}]]"#,
+        r#"[[reply_if:任务汇总者|团队最终成果]]"#,
+        " 文件所有权目标"
+    );
+    let id = create_task_with_mode_workspace(app, title, "team", &ws).await;
+    let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
+
+    let (st, detail) = wait_terminal(app, &id).await;
+    assert_eq!(st, "done", "team 任务应完成,详情: {detail}");
+
+    // 声明随 plan 落库并下发(空数组整键省略)
+    let plan = detail["task"]["plan"].as_array().expect("plan 应为数组");
+    assert_eq!(plan.len(), 2, "应有两步: {plan:?}");
+    assert_eq!(plan[0]["files"], json!(["a.txt"]), "声明应随 plan 下发");
+    assert!(
+        plan[1].get("files").is_none() || plan[1]["files"] == json!([]),
+        "空声明应按省略/空数组处理: {:?}",
+        plan[1]
+    );
+
+    // 声明归属者胜出:主 2 的越权写必须被拒,文件内容保持主 1 版本
+    assert_eq!(
+        std::fs::read_to_string(ws.join("a.txt")).expect("a.txt 应存在"),
+        "from-main-1",
+        "跨主越权写不得覆盖声明归属者的内容"
+    );
+
+    // TMR-6 交付摘要:必需文件齐全、有变更、无缺失
+    let delivery = &detail["delivery"];
+    assert_eq!(
+        delivery["checked"],
+        json!(true),
+        "有声明时 checked=true: {delivery}"
+    );
+    let required = delivery["required"].as_array().expect("required 应为数组");
+    assert_eq!(required.len(), 1, "必需文件应去重: {required:?}");
+    assert_eq!(required[0]["path"], "a.txt");
+    assert_eq!(required[0]["exists"], json!(true));
+    assert_eq!(delivery["missing"], json!([]), "不应有缺失: {delivery}");
+    assert!(
+        delivery["changed"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|p| p == "a.txt")),
+        "变更清单应含 a.txt: {delivery}"
+    );
+    assert!(
+        delivery["changed_count"].as_u64().unwrap_or(0) >= 1,
+        "变更总数应 ≥1: {delivery}"
+    );
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// TMR-6:规划器声明了两个必需文件,主 agent 只写了一个 → 终态 partial,
+/// `tasks.error` 点名缺失文件,交付摘要的 missing 与磁盘一致。
+#[tokio::test]
+async fn task_team_missing_required_file_becomes_partial() {
+    let app = test_app();
+    let ws = temp_workspace("team-missing-file");
+
+    let title = concat!(
+        r#"[[reply_if:团队规划器|{"mains":["#,
+        r#"{"name":"甲","goals":[{"name":"写A","goal":"\u005b\u005btool:fs_write {\"path\":\"a.txt\",\"content\":\"only-a\"}\u005d\u005d \u005b\u005breply:主一产出\u005d\u005d","files":["a.txt","b.txt"]}]}"#,
+        r#" ]}]]"#,
+        r#"[[reply_if:团队审计员|{"通过":true,"打回":[],"结论":"通过"}]]"#,
+        r#"[[reply_if:任务汇总者|团队最终成果]]"#,
+        " 必需文件缺失目标"
+    );
+    let id = create_task_with_mode_workspace(app, title, "team", &ws).await;
+    let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
+
+    let (st, detail) = wait_terminal(app, &id).await;
+    assert_eq!(st, "partial", "缺少必需文件必须降 partial: {detail}");
+    let error = detail["task"]["error"].as_str().unwrap_or("");
+    assert!(error.contains("缺少必需文件"), "error 应点名缺失: {error}");
+    assert!(error.contains("b.txt"), "error 应点名 b.txt: {error}");
+
+    let delivery = &detail["delivery"];
+    assert_eq!(delivery["checked"], json!(true));
+    assert_eq!(
+        delivery["missing"],
+        json!(["b.txt"]),
+        "缺失清单: {delivery}"
+    );
+    let required = delivery["required"].as_array().expect("required 应为数组");
+    assert_eq!(required.len(), 2, "两个声明都应下发: {required:?}");
+    assert_eq!(required[1]["exists"], json!(false));
+
+    let _ = std::fs::remove_dir_all(&ws);
 }
 
 /// team 模式:自动拓扑(规划器拆 2 主 agent,步骤名带【主Agent-N】前缀)→ 两主并行
@@ -474,7 +652,7 @@ async fn task_team_mode_kickback_prior_seed() {
     let redo = *redo.get(1).expect("应有补做轮的第 2 次 agent 调用");
     // 同主未打回子目标的产出被种入(版本衔接;mock 首轮产出为「一」子目标的结果文本)
     assert!(
-        redo.contains("「一」"),
+        redo.contains("本主已完成子目标：一"),
         "补做轮应种入同主未打回子目标的产出: {redo}"
     );
     // 被打回子目标标注旧版本(明确本次是替换而非新增)
@@ -592,7 +770,8 @@ async fn task_team_mode_same_main_goals_run_independently() {
 async fn task_team_mode_stop_running() {
     let app = test_app();
 
-    // 主 agent 子目标不带 reply 钩子 → 主循环走默认慢速流式回复,留出 stop 窗口
+    // 主 agent 子目标不带 reply 钩子 → 主循环走默认回复;stop 窗口由 goal 里的慢流
+    // 哨兵显式申请(测试构建默认零延时;哨兵无括号,不会截断 reply_if 的 `]]`)。
     let title = concat!(
         r#"[[reply_if:团队规划器|{"mains":["#,
         r#"{"name":"甲","goals":[{"name":"子一","goal":"慢慢写第一段__KEDAI_SLOW_STREAM__"}]},"#,

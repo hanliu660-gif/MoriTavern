@@ -23,12 +23,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "../../src-tauri/src/process_owner.rs"]
+pub mod process_owner;
+
 /// Windows 子进程创建标志:有控制台但**无可见控制台窗口**。
 /// 零依赖约束:就地定义,不复用 server-rs 的同名常量(见 server-rs/src/utils/win.rs)。
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// 派生控制台程序(netstat / taskkill / sqlite3)的标准姿势:带 CREATE_NO_WINDOW。
+/// 派生控制台程序(sqlite3)的标准姿势:带 CREATE_NO_WINDOW。
 ///
 /// 本启动器自身无控制台(GUI 子系统),不设该标志时每个子进程都会新开一个可见黑窗
 /// (2026-09-18,与后端 exec/desktop.rs 同源修复)。
@@ -51,12 +54,23 @@ extern "system" {
     fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, utype: u32) -> i32;
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(attrs: *mut std::ffi::c_void, initial_owner: i32, name: *const u16) -> isize;
+}
+
+#[cfg(windows)]
+const ERROR_ALREADY_EXISTS: i32 = 183;
+
 const MB_OK: u32 = 0x0000;
 const MB_YESNO: u32 = 0x0004;
+const MB_YESNOCANCEL: u32 = 0x0003;
 const MB_ICONERROR: u32 = 0x0010;
 const MB_ICONWARNING: u32 = 0x0030;
 const MB_ICONINFO: u32 = 0x0040;
 const IDYES: i32 = 6;
+const IDNO: i32 = 7;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -77,6 +91,31 @@ fn warn(text: &str) {
 
 fn confirm(text: &str) -> bool {
     msgbox(text, "Kedai", MB_YESNO | MB_ICONINFO) == IDYES
+}
+
+// ---------------------------------------------------------------- 单实例守卫
+
+/// 以命名互斥体判定「是否已有另一个启动器在跑」。
+///
+/// 双击图标时若第一份还没画出窗口,用户常会再点一次;没有守卫就会叠出两份启动检测
+/// 弹窗(2026-10-19 实跑反馈的「双重弹窗」)。互斥体由内核持有,进程退出自动释放,
+/// 无需 CloseHandle。创建失败(极端环境)时返回 true,退化为旧行为而不是拒绝启动。
+#[cfg(windows)]
+fn acquire_named_instance(name: &str) -> bool {
+    let name = wide(name);
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
+        handle == 0 || std::io::Error::last_os_error().raw_os_error() != Some(ERROR_ALREADY_EXISTS)
+    }
+}
+
+#[cfg(not(windows))]
+fn acquire_named_instance(_name: &str) -> bool {
+    true
+}
+
+fn acquire_single_instance() -> bool {
+    acquire_named_instance(r"Local\Kedai-Launcher-Singleton")
 }
 
 // ---------------------------------------------------------------- 项目根定位
@@ -107,8 +146,8 @@ fn locate_root() -> Option<PathBuf> {
 enum PortState {
     /// 端口空闲,可以启动
     Free,
-    /// 端口上是健康的 Kedai 服务
-    KedaiRunning,
+    /// 端口返回健康响应；此状态不证明进程属于 Kedai
+    HealthyResponse,
     /// 端口被别的程序占了(连得上但不是 Kedai)
     Occupied,
 }
@@ -145,12 +184,26 @@ fn probe_port(addr: SocketAddr) -> PortState {
     let _ = stream.shutdown(Shutdown::Both);
 
     let text = String::from_utf8_lossy(&buf);
-    let ok = text.starts_with("HTTP/1.1 200") && text.contains("\"ok\"") && text.contains("true");
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .unwrap_or("");
+    let compact: String = body
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace())
+        .collect();
+    let ok = text.starts_with("HTTP/1.1 200 ") && compact.contains("\"ok\":true");
     if ok {
-        PortState::KedaiRunning
+        PortState::HealthyResponse
     } else {
         PortState::Occupied
     }
+}
+
+/// 健康响应必须来自本次创建的子进程；相同端口上的其他响应不能替它报就绪。
+fn child_service_ready(addr: SocketAddr, pid: u32) -> std::io::Result<bool> {
+    Ok(probe_port(addr) == PortState::HealthyResponse
+        && process_owner::listener_owned_by(addr, pid)?)
 }
 
 /// 读 .env 里的 PORT(若存在)。启动器必须和服务端看同一个端口,
@@ -190,90 +243,6 @@ fn parse_port(content: &str) -> Option<u16> {
         }
     }
     None
-}
-
-// ---------------------------------------------------------------- 旧实例清理
-
-/// 列出监听指定端口的进程 PID(Windows:解析 `netstat -ano`)。
-/// 用于结束上一次未正常退出的 Kedai 实例——它占着端口会让新版无法启动,
-/// 用户只看到旧界面,误以为「修复没生效」(实跑反馈)。
-fn pids_listening_on(port: u16) -> Vec<u32> {
-    let out = match hidden_command("netstat").arg("-ano").output() {
-        Ok(o) => o,
-        Err(_) => return Vec::new(),
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port}");
-    let mut pids = Vec::new();
-    for line in text.lines() {
-        // TCP    127.0.0.1:3001    0.0.0.0:0    LISTENING    8748
-        if !line.contains("LISTENING") {
-            continue;
-        }
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 4 {
-            continue;
-        }
-        // 本地地址列须以 :PORT 结尾(避免 :13001 之类的误命中)
-        if !cols[1].ends_with(&needle) {
-            continue;
-        }
-        if let Ok(pid) = cols[cols.len() - 1].parse::<u32>() {
-            if !pids.contains(&pid) {
-                pids.push(pid);
-            }
-        }
-    }
-    pids
-}
-
-/// 判定指定 PID 是否为 Kedai 相关进程(防误杀占用同端口的第三方本地服务)。
-fn is_kedai_process(pid: u32) -> bool {
-    let filter = format!("PID eq {pid}");
-    let Ok(out) = hidden_command("tasklist")
-        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
-        .output()
-    else {
-        return false;
-    };
-    String::from_utf8_lossy(&out.stdout)
-        .to_ascii_lowercase()
-        .contains("kedai")
-}
-
-/// 结束占用指定端口的 Kedai 进程(排除自身与非 Kedai 进程)。
-/// 返回是否至少成功结束一个进程。
-fn terminate_port_owner(port: u16) -> bool {
-    let self_pid = std::process::id();
-    let mut killed = false;
-    for pid in pids_listening_on(port) {
-        if pid == self_pid || !is_kedai_process(pid) {
-            continue;
-        }
-        let ok = hidden_command("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if ok {
-            killed = true;
-        }
-    }
-    killed
-}
-
-/// 等待端口释放(结束旧进程后 TCP 表更新有延迟)
-fn wait_port_free(addr: SocketAddr, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if probe_port(addr) == PortState::Free {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
 }
 
 // ---------------------------------------------------------------- 数据迁移
@@ -328,17 +297,9 @@ fn migrate_data_if_needed(root: &Path) {
         .unwrap_or(0);
 
     // 目标可能已被空库跑过一次,留下属于那个空库的 WAL/SHM。
-    // 新主库覆盖上去前必须先清掉目标侧旧 WAL/SHM,防止把空库的 WAL 回放到迁入库上。
+    // 新主库覆盖上去后,这对陈旧的 WAL 会被回放到不匹配的库上导致损坏,必须先清掉。
     for suffix in ["kedai.db-wal", "kedai.db-shm"] {
         let _ = std::fs::remove_file(dst.join(suffix));
-    }
-    // 若源库存在未 checkpoint 的 WAL 且系统装有 sqlite3,先在源库做一次 TRUNCATE checkpoint,
-    // 确保即便后续单文件打开也能读到完整提交;无 sqlite3 时由 copy_tree 连带搬运匹配的 -wal。
-    if src.join("kedai.db-wal").is_file() {
-        let _ = hidden_command("sqlite3")
-            .arg(&src_db)
-            .arg("PRAGMA wal_checkpoint(TRUNCATE);")
-            .output();
     }
 
     match copy_tree(&src, &dst, stamp) {
@@ -384,10 +345,8 @@ fn rewrite_avatar_paths(dst: &Path, old_root: &Path) -> Result<usize, String> {
     }
 
     let sql = format!(
-        "UPDATE characters SET \
-         file_path = replace(file_path, '{old}', '{new}'), \
-         avatar_path = replace(avatar_path, '{old}', '{new}') \
-         WHERE file_path LIKE '{old}%' OR avatar_path LIKE '{old}%'; SELECT changes();"
+        "UPDATE characters SET avatar_path = replace(avatar_path, '{old}', '{new}') \
+         WHERE avatar_path LIKE '{old}%'; SELECT changes();"
     );
 
     let out = hidden_command("sqlite3")
@@ -436,12 +395,15 @@ fn copy_tree(src: &Path, dst: &Path, stamp: u64) -> std::io::Result<usize> {
         let name = entry.file_name();
         let name_str = name.to_string_lossy().to_string();
 
-        // 日志属于各自实例,.bak/.verify 是开发残留;-shm 为共享内存索引文件,SQLite 打开时会从
-        // 主库 + 匹配的 -wal 自动重建(注意:不可丢弃与源 kedai.db 同批复制的 -wal,否则异常退出
-        // 尚未 checkpoint 的近期消息会在迁移中丢失;目标旧 -wal 已在迁移前预先清空)。
+        // 这些不该跨目录搬:日志属于各自实例,.bak/.verify 是开发残留。
+        //
+        // -wal/-shm 尤其危险:它们与特定的 kedai.db 强绑定。若把源库的 WAL 搬到
+        // 目标、或让目标残留的旧 WAL 遇上新主库,SQLite 会把不匹配的 WAL 回放到
+        // 主库上,直接损坏数据。只搬主库文件,让 SQLite 自己重建 WAL 才安全。
         if name_str.ends_with(".log")
             || name_str.starts_with(".verify")
             || name_str.contains(".bak-")
+            || name_str.ends_with("-wal")
             || name_str.ends_with("-shm")
         {
             continue;
@@ -527,14 +489,31 @@ fn latest_mtime(path: &Path, latest: &mut SystemTime) {
 /// 产品源码(web/src、server-rs/src、src-tauri/src、构建脚本与配置)的最新修改时间。
 /// 与 start.ps1 的 Get-LatestSourceTime 扫描表保持一致。
 fn latest_source_mtime(root: &Path) -> SystemTime {
-    let mut latest = UNIX_EPOCH;
-    let paths: [PathBuf; 17] = [
+    let mut latest = latest_web_source_mtime(root);
+    let rust = latest_rust_source_mtime(root);
+    if rust > latest {
+        latest = rust;
+    }
+    latest
+}
+
+/// 仅前端源码:决定 web/dist 的新鲜度。
+fn latest_web_source_mtime(root: &Path) -> SystemTime {
+    let paths = [
         root.join("web/src"),
         root.join("web/public"),
         root.join("web/index.html"),
         root.join("web/vite.config.ts"),
         root.join("web/tsconfig.json"),
         root.join("web/package.json"),
+    ];
+    latest_mtime_of(&paths)
+}
+
+/// 仅后端/壳源码与构建脚本:决定 kedai-server / 便携版 exe 的新鲜度。
+/// 与前端分开比较,避免「改后端导致 web/dist 被误判过期」而触发全量构建。
+fn latest_rust_source_mtime(root: &Path) -> SystemTime {
+    let paths = [
         root.join("server-rs/src"),
         root.join("server-rs/build.rs"),
         root.join("server-rs/Cargo.toml"),
@@ -547,10 +526,49 @@ fn latest_source_mtime(root: &Path) -> SystemTime {
         root.join("tools/build-portable.ps1"),
         root.join("build.ps1"),
     ];
-    for p in &paths {
+    latest_mtime_of(&paths)
+}
+
+fn latest_mtime_of(paths: &[PathBuf]) -> SystemTime {
+    let mut latest = UNIX_EPOCH;
+    for p in paths {
         latest_mtime(p, &mut latest);
     }
     latest
+}
+
+/// 增量构建(debug 后端 + web/dist)是否已经覆盖当前源码。
+/// watch.ps1 / build.ps1 -Dev 只更新这两处,不产出便携版;启动器据此把「源码更新」
+/// 区分为「已有增量产物可看」而不是无脑弹全量重建。
+fn incremental_build_fresh(root: &Path) -> bool {
+    incremental_build_fresh_within(root, Duration::from_secs(120))
+}
+
+/// 带宽容窗口的版本(测试用 0 容忍做精确断言)。
+fn incremental_build_fresh_within(root: &Path, grace: Duration) -> bool {
+    let server_time = [
+        root.join("server-rs/target/debug/kedai-server.exe"),
+        root.join("server-rs/target/release/kedai-server.exe"),
+    ]
+    .iter()
+    .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+    .max();
+    let server_fresh = match server_time {
+        Some(t) => latest_rust_source_mtime(root)
+            .duration_since(t)
+            .map(|d| d <= grace)
+            .unwrap_or(true),
+        None => false,
+    };
+    let web_fresh =
+        match std::fs::metadata(root.join("web/dist/index.html")).and_then(|m| m.modified()) {
+            Ok(t) => latest_web_source_mtime(root)
+                .duration_since(t)
+                .map(|d| d <= grace)
+                .unwrap_or(true),
+            Err(_) => false,
+        };
+    server_fresh && web_fresh
 }
 
 /// 便携版产物是否比源码旧(超过 2 分钟宽容窗口,与 start.ps1 一致)。
@@ -604,9 +622,77 @@ fn extract_json_string(json: &str, key: &str) -> Option<String> {
     }
 }
 
+/// 端口被旧 Kedai 实例占用时追加到启动决策弹窗的说明。
+///
+/// 旧实现在构建检测之前单独弹「是否结束旧实例」,紧接着再弹「启动测试版/重建/取消」,
+/// 一次双击看到两个弹窗。现在把接管说明并进同一条决策文案,只问一次。
+fn port_takeover_note(port: u16, port_busy: bool) -> String {
+    if port_busy {
+        format!(
+            "\n\n端口 {port} 已有服务响应。正式版会先核对程序路径与数据目录，核验通过才接管；\n\
+             增量测试版要求先手动关闭现有实例。"
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// 端口被占用时是否仍需单独弹窗征询。
+/// 已经问过构建/启动决策(用户明确选择了要启动哪个版本)就不再二次提问——
+/// 正式版的身份核验与接管已在决策文案中说明。
+fn needs_port_confirmation(port_busy: bool, decision_shown: bool) -> bool {
+    port_busy && !decision_shown
+}
+
+/// 启动增量构建的测试版(浏览器)。start.ps1 -NoRebuild 会选中最新 debug/release 产物;
+/// 图形启动器只负责打开新的控制台窗口,生命周期由 start.ps1 自己管理。
+fn launch_incremental_test(root: &Path) -> bool {
+    let script = root.join("start.ps1");
+    if !script.is_file() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script.to_str().unwrap_or_default(),
+                "-NoRebuild",
+            ])
+            .current_dir(root)
+            .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script.to_str().unwrap_or_default(),
+                "-NoRebuild",
+            ])
+            .current_dir(root)
+            .spawn()
+            .is_ok()
+    }
+}
+
 // ---------------------------------------------------------------- 启动
 
 fn main() {
+    // 单实例守卫:第二份启动器直接退出,避免双击/连点叠出两个检测弹窗。
+    if !acquire_single_instance() {
+        return;
+    }
+
     let root = match locate_root() {
         Some(r) => r,
         None => fail(
@@ -630,47 +716,6 @@ fn main() {
         Err(_) => fail(&format!("端口配置非法:{port}")),
     };
 
-    // 先看端口,再谈启动:被别的程序占着的话,启动多少次都是白屏
-    match probe_port(addr) {
-        PortState::KedaiRunning => {
-            // 端口上已有 Kedai 服务:绝大多数情况是上次未正常退出的旧实例
-            // (直接跑过 kedai-server.exe、或旧桌面版未回收内嵌后端)。它占着端口,
-            // 新版根本起不来,用户看到的始终是旧界面——误以为「修复没生效」。
-            // 这里提供一键结束旧实例并继续启动(对齐 start.ps1 的交互;不再只报错劝退)。
-            if confirm(&format!(
-                "端口 {port} 上已有 Kedai 服务在运行。\n\n\
-                 这通常是上一次未正常退出的旧实例,它占着端口会让新版本无法启动\n\
-                 (你看到的会一直是旧界面)。\n\n\
-                 是否结束该旧实例,并启动最新版?"
-            )) {
-                terminate_port_owner(port);
-                if !wait_port_free(addr, Duration::from_secs(5)) {
-                    fail(&format!(
-                        "已尝试结束旧实例,但端口 {port} 仍被占用。\n\n\
-                         请在任务管理器中结束 kedai-server.exe / Kedai.exe 后重试,\n\
-                         或把 .env 里的 PORT 改成别的端口(如 3002)。"
-                    ));
-                }
-            } else {
-                fail(&format!(
-                    "已取消启动:端口 {port} 仍被旧 Kedai 实例占用,新版本不会启动。\n\n\
-                     你看到的仍是旧界面。如需使用新版,请先结束旧实例后重新双击本启动器。"
-                ));
-            }
-        }
-        PortState::Occupied => fail(&format!(
-            "端口 {port} 已被其它程序占用,Kedai 无法启动。\n\n\
-             该端口上有程序在响应,但它不是 Kedai 服务。\n\n\
-             解决办法(任选其一):\n\
-             1. 关掉占用该端口的程序;\n\
-             2. 在项目根目录的 .env 中改用别的端口,例如 PORT=3002\n\
-                (没有 .env 就复制 .env.example 为 .env)。\n\n\
-             查占用者:在 PowerShell 执行\n\
-             Get-Process -Id (Get-NetTCPConnection -LocalPort {port}).OwningProcess",
-        )),
-        PortState::Free => {}
-    }
-
     let art = find_artifacts(&root);
 
     let desktop = match art.desktop {
@@ -692,55 +737,120 @@ fn main() {
         }
     };
 
-    // 触发重建的两类原因:① 源码比产物新(mtime);② 两版构建指纹不一致(sidecar)。
-    // 保证双击启动器拿到的始终是最新且与测试版同步的版本
+    // 端口只探测不提问:端口接管与构建决策合并到同一个弹窗,一次启动最多问一次。
+    // 被别的程序占着的话,启动多少次都是白屏,直接报错(单一弹窗)。
+    let port_state = probe_port(addr);
+    if port_state == PortState::Occupied {
+        fail(&format!(
+            "端口 {port} 已被其它程序占用,Kedai 无法启动。\n\n\
+             该端口上有程序在响应,但它不是 Kedai 服务。\n\n\
+             解决办法(任选其一):\n\
+             1. 关掉占用该端口的程序;\n\
+             2. 在项目根目录的 .env 中改用别的端口,例如 PORT=3002\n\
+                (没有 .env 就复制 .env.example 为 .env)。\n\n\
+             查占用者:在 PowerShell 执行\n\
+             Get-Process -Id (Get-NetTCPConnection -LocalPort {port}).OwningProcess",
+        ));
+    }
+    let port_busy = port_state == PortState::HealthyResponse;
+
+    // 触发重建的三类原因:① 源码比产物新(mtime);② 两版构建指纹不一致(sidecar);
+    // ③ 源码更新已由增量构建(debug + web/dist)覆盖——此时不强迫全量重建,而是让用户
+    // 选择「启动增量测试版 / 重建便携版 / 直接启动当前便携版」。
     // (与 start.ps1 的自动重建语义一致;直接双击 dist 内 exe 无此保障)。
     let drifted = versions_drifted(&root, &desktop);
-    if drifted || artifact_stale(&root, &desktop) {
-        let prompt = if drifted {
-            "检测到测试版与便携版的构建指纹不一致(两版曾分开构建)。\n\n\
-             是否现在自动重建并同步两版?(前端 + Rust 编译,首次或全量需数分钟)\n\n\
-             选「是」开始重建并自动启动新版;选「否」直接启动当前便携版。"
+    let stale = artifact_stale(&root, &desktop);
+    let mut launch_test = false;
+    let mut decision_shown = false;
+    let rebuild = if drifted || stale {
+        let note = port_takeover_note(port, port_busy);
+        let incremental = !drifted && stale && incremental_build_fresh(&root);
+        decision_shown = true;
+        if incremental {
+            let choice = msgbox(
+                &format!(
+                    "检测到源码更新已通过本地增量编译(debug 后端 + web/dist 已是最新)。\n\n\
+                     是否直接启动测试版(浏览器)?\n\n\
+                     选「是」:启动增量构建的测试版(数据目录与桌面版一致)\n\
+                     选「否」:重建便携版(前端 + Rust,数分钟)\n\
+                     选「取消」:直接启动当前便携版{note}"
+                ),
+                "Kedai",
+                MB_YESNOCANCEL | MB_ICONINFO,
+            );
+            launch_test = choice == IDYES;
+            choice == IDNO
         } else {
-            "检测到源码比当前程序新。\n\n\
-             是否现在自动重建?(前端 + Rust 编译,首次或全量需数分钟)\n\n\
-             选「是」开始重建并自动启动新版;选「否」直接启动当前版本。"
-        };
-        if confirm(prompt) {
-            // build.ps1 默认双端同步产出(测试版 + 便携版),重建即对齐指纹
-            let script = root.join("build.ps1");
-            #[cfg(windows)]
-            let status = {
-                use std::os::windows::process::CommandExt;
-                // 新控制台窗口呈现构建进度(启动器自身无控制台)
-                Command::new("powershell")
-                    .args([
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        script.to_str().unwrap_or_default(),
-                    ])
-                    .current_dir(&root)
-                    .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
-                    .status()
+            let prompt = if drifted {
+                "检测到测试版与便携版的构建指纹不一致(两版曾分开构建)。\n\n\
+                 是否现在自动重建并同步两版?(前端 + Rust 编译,首次或全量需数分钟)\n\n\
+                 选「是」开始重建并自动启动新版;选「否」直接启动当前便携版。"
+            } else {
+                "检测到源码比当前程序新。\n\n\
+                 是否现在自动重建?(前端 + Rust 编译,首次或全量需数分钟)\n\n\
+                 选「是」开始重建并自动启动新版;选「否」直接启动当前版本。"
             };
-            #[cfg(not(windows))]
-            let status = Command::new("powershell")
-                .arg(script.to_str().unwrap_or_default())
-                .current_dir(&root)
-                .status();
-            match status {
-                Ok(s) if s.success() => {}
-                Ok(s) => fail(&format!(
-                    "自动重建失败(退出码 {:?}),请在上面的构建窗口中查看错误。\n\
-                     修复后重新双击本启动器,或手动执行 .\\build.ps1。",
-                    s.code()
-                )),
-                Err(e) => fail(&format!("无法启动构建脚本:{e}\n请手动执行 .\\build.ps1。")),
-            }
-            // 重建后产物路径不变(build.ps1 原地更新 dist\Kedai-portable\Kedai.exe)
+            confirm(&format!("{prompt}{note}"))
         }
+    } else {
+        false
+    };
+
+    if rebuild {
+        // build.ps1 默认双端同步产出(测试版 + 便携版),重建即对齐指纹
+        let script = root.join("build.ps1");
+        #[cfg(windows)]
+        let status = {
+            use std::os::windows::process::CommandExt;
+            // 新控制台窗口呈现构建进度(启动器自身无控制台)
+            Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    script.to_str().unwrap_or_default(),
+                ])
+                .current_dir(&root)
+                .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
+                .status()
+        };
+        #[cfg(not(windows))]
+        let status = Command::new("powershell")
+            .arg(script.to_str().unwrap_or_default())
+            .current_dir(&root)
+            .status();
+        match status {
+            Ok(s) if s.success() => {}
+            Ok(s) => fail(&format!(
+                "自动重建失败(退出码 {:?}),请在上面的构建窗口中查看错误。\n\
+                 修复后重新双击本启动器,或手动执行 .\\build.ps1。",
+                s.code()
+            )),
+            Err(e) => fail(&format!("无法启动构建脚本:{e}\n请手动执行 .\\build.ps1。")),
+        }
+        // 重建后产物路径不变(build.ps1 原地更新 dist\Kedai-portable\Kedai.exe)
+    }
+
+    // 增量浏览器版不接管其他实例；正式版由壳按最终 AppConfig 核验并接管。
+    if launch_test && probe_port(addr) != PortState::Free {
+        fail(&format!(
+            "端口 {port} 已有实例运行，请先关闭它，再启动增量测试版；未结束任何现有进程。"
+        ));
+    }
+    if needs_port_confirmation(port_busy, decision_shown)
+        && !confirm(&format!(
+            "端口 {port} 已有服务响应。\n\n正式版将核对完整程序路径和数据目录，只有属于同一安装和数据目录的旧 Kedai 实例才会被接管。\n\n是否继续启动正式版？"
+        ))
+    {
+        fail("已取消启动，现有进程保持运行。");
+    }
+
+    if launch_test {
+        if !launch_incremental_test(&root) {
+            fail("无法启动测试版:请检查项目根 start.ps1 是否存在、是否可执行。");
+        }
+        return;
     }
 
     // 数据迁移必须发生在启动之前:服务一旦起来就会在空目录里建库并写入,
@@ -784,7 +894,9 @@ fn main() {
             Err(_) => break,
         }
 
-        if probe_port(addr) == PortState::KedaiRunning {
+        if child_service_ready(addr, child.id())
+            .unwrap_or_else(|error| fail(&format!("核对已启动实例的 TCP 归属失败：{error}")))
+        {
             service_ready = true;
             break;
         }
@@ -839,6 +951,87 @@ mod tests {
             extract_json_string(r#"{"dist_hash":123}"#, "dist_hash"),
             None
         );
+    }
+
+    /// 双击/连点会起两份启动器:第二份必须被互斥体挡掉,否则检测弹窗会叠两份。
+    #[cfg(windows)]
+    #[test]
+    fn single_instance_guard_rejects_second_holder() {
+        let name = format!(r"Local\Kedai-Launcher-Test-{}", std::process::id());
+        assert!(acquire_named_instance(&name), "首份启动器应能取得互斥体");
+        assert!(
+            !acquire_named_instance(&name),
+            "同名互斥体已存在时第二份必须判定为重复实例"
+        );
+    }
+
+    /// 端口被旧实例占用时不再单独弹窗:接管说明并入构建/启动决策弹窗。
+    #[test]
+    fn port_prompt_merges_into_build_decision() {
+        assert!(
+            needs_port_confirmation(true, false),
+            "没有构建决策时仍需单独征询端口接管"
+        );
+        assert!(
+            !needs_port_confirmation(true, true),
+            "已展示启动决策后不得再弹第二个窗口征询端口"
+        );
+        assert!(!needs_port_confirmation(false, false));
+        assert!(!needs_port_confirmation(false, true));
+    }
+
+    /// 接管说明区分正式版核验接管与增量版要求端口空闲。
+    #[test]
+    fn takeover_note_mentions_port_only_when_busy() {
+        assert!(port_takeover_note(3001, false).is_empty());
+        let note = port_takeover_note(3001, true);
+        assert!(note.contains("3001"));
+        assert!(note.contains("核对程序路径与数据目录"));
+        assert!(note.contains("增量测试版要求先手动关闭"));
+    }
+
+    #[test]
+    fn incremental_build_fresh_tracks_debug_and_web_dist() {
+        let root = tmpdir("incremental");
+        std::fs::create_dir_all(root.join("server-rs/src")).unwrap();
+        std::fs::create_dir_all(root.join("web/src")).unwrap();
+        std::fs::create_dir_all(root.join("server-rs/target/debug")).unwrap();
+        std::fs::create_dir_all(root.join("web/dist")).unwrap();
+        std::fs::write(root.join("server-rs/src/lib.rs"), b"fn main() {}").unwrap();
+        std::fs::write(root.join("web/src/App.vue"), b"<template />").unwrap();
+
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(
+            root.join("server-rs/target/debug/kedai-server.exe"),
+            b"debug",
+        )
+        .unwrap();
+        std::fs::write(root.join("web/dist/index.html"), b"<html />").unwrap();
+        assert!(
+            incremental_build_fresh_within(&root, Duration::ZERO),
+            "产物比源码新时增量构建应判定为已覆盖"
+        );
+
+        // 再改源码(超过 0 容忍)→ 增量产物不再是当前源码的编译结果
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(
+            root.join("web/src/App.vue"),
+            b"<template>changed</template>",
+        )
+        .unwrap();
+        assert!(
+            !incremental_build_fresh_within(&root, Duration::ZERO),
+            "web 源码更新后 web/dist 必须重编"
+        );
+
+        // 缺少任一端产物都视为未覆盖
+        std::fs::remove_file(root.join("web/dist/index.html")).unwrap();
+        assert!(!incremental_build_fresh_within(
+            &root,
+            Duration::from_secs(120)
+        ));
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -978,14 +1171,29 @@ mod tests {
         std::fs::remove_dir_all(&dst).ok();
     }
 
-    /// 端口空闲时不得误报为被占用(否则启动器会拒绝启动)
+    /// 端口空闲时不得误报为被占用(否则启动器会拒绝启动)。
+    ///
+    /// **不能写成「bind(:0) 拿到端口 → drop → 断言 Free」**:drop 之后端口立即回到
+    /// 系统临时端口池,本文件另两个 probe 用例并发的 `bind(:0)` 可能马上拿回同一个
+    /// 端口,probe 便连上那个监听者判成 Occupied。实测(本机 4 个测试线程,对齐 CI
+    /// 4 vCPU runner):200 轮红 2 次,失败点恒为本用例;32 线程下 20 轮红 1 次。
+    /// CI run 41309317403 的 launcher 段(2.6s 内判红)即此,不是产品缺陷。
+    ///
+    /// 改为**换端口重试**:每次取一个新的临时端口,只有连续多次采样都被占用才判失败
+    /// ——真回归(probe 的 Free 分支失效)会全红,不会因重试而蒙混过关。
     #[test]
     fn probe_reports_free_for_closed_port() {
-        // 绑定后立即释放,得到一个大概率空闲的端口
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
-        assert!(matches!(probe_port(addr), PortState::Free));
+        let mut occupied = Vec::new();
+        for _ in 0..8 {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            drop(listener);
+            if matches!(probe_port(addr), PortState::Free) {
+                return;
+            }
+            occupied.push(addr);
+        }
+        panic!("连续 8 个已释放的临时端口都被判为被占用,probe_port 的 Free 分支可能已失效:{occupied:?}");
     }
 
     /// 端口上是非 Kedai 程序时必须判为 Occupied,而不是 Free
@@ -1023,6 +1231,47 @@ mod tests {
             }
         });
         std::thread::sleep(Duration::from_millis(100));
-        assert!(matches!(probe_port(addr), PortState::KedaiRunning));
+        assert!(matches!(probe_port(addr), PortState::HealthyResponse));
+    }
+
+    #[test]
+    fn startup_paths_do_not_kill_unowned_processes() {
+        let launcher = include_str!("main.rs");
+        let desktop = include_str!("../../src-tauri/src/lib.rs");
+        let startup = include_str!("../../start.ps1");
+        assert!(!launcher[..launcher.find("#[cfg(test)]").unwrap()].contains("taskkill"));
+        let exit = desktop
+            .split("fn exit_now(app: &tauri::AppHandle)")
+            .nth(1)
+            .unwrap()
+            .split("/// Android")
+            .next()
+            .unwrap();
+        assert!(!exit.contains("process_owner"));
+        assert!(!exit.contains("terminate"));
+        assert!(!startup.contains("Get-Process -Name"));
+        assert!(startup.contains("$proc.Kill()"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn healthy_response_from_another_pid_does_not_confirm_child_startup() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 512];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
+                .unwrap();
+            drop(stream);
+            // 保持监听到归属查询结束；只持有本测试自己创建的端口。
+            wait.recv().unwrap();
+        });
+        assert!(!child_service_ready(addr, std::process::id() + 1).unwrap());
+        release.send(()).unwrap();
+        worker.join().unwrap();
     }
 }

@@ -20,6 +20,8 @@ pub mod cache_diagnostics;
 pub(crate) mod character_data;
 pub mod character_service;
 pub mod contract_changelog_service;
+// 数据位置(盘符选择,2026-11):状态汇总/目录创建/旧数据迁移/指针写入
+pub mod data_location_service;
 // 电脑操作(computer use)运行期治理(CU-1,2026-10-06):急停开关 + 操作审计(cu_audit)。
 // 当前消费点:既有 screenshot 工具(读屏通道);GUI 工具族随 CU 提交 3/4 引入。
 pub mod computer_use;
@@ -42,6 +44,7 @@ pub mod memory_service;
 // Android 原生能力桥接(外链/分享/前台服务保活),仅 android 目标编译
 #[cfg(target_os = "android")]
 pub mod native_bridge_android;
+pub mod pov;
 pub mod prompt_inject_service;
 pub mod prompt_kit;
 pub mod quick_reply_service;
@@ -49,6 +52,7 @@ pub mod quick_reply_service;
 pub mod regex_service;
 pub mod runtime_prompt_service;
 pub mod secret_store;
+pub mod session_fork;
 pub mod session_service;
 pub mod settings_service;
 pub mod skill_service;
@@ -65,6 +69,7 @@ pub mod script_authorization_service;
 pub mod screen_capture_android;
 // 任务文件变更台账(2026-09-30 批次 4,PRODCAP-4):任务改了什么、能否看 diff、能否回滚
 pub mod task_change_service;
+pub mod task_context;
 // 回退快照(批次 6.1「undo」):写工具执行前逆操作负载落 undo_snapshots 表
 pub mod undo_service;
 pub mod user_persona_service;

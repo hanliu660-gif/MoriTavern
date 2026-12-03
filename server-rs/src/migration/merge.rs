@@ -15,13 +15,17 @@ use super::conflict::{
 use super::ddl::{
     ensure_agent_subtasks_finished_at_column, ensure_characters_derived_json_column,
     ensure_cu_audit_table, ensure_llm_requests_usage_columns, ensure_memory_entries_pinned_column,
-    ensure_skills_progressive_columns, ensure_task_events_table, ensure_task_file_changes_table,
+    ensure_skills_progressive_columns, ensure_task_attachments_table,
+    ensure_task_context_packs_table, ensure_task_events_table, ensure_task_file_changes_table,
     ensure_task_llm_calls_finish_reason_column, ensure_task_messages_table,
-    ensure_task_scan_marks_table, ensure_task_subtasks_finished_at_column,
-    ensure_tasks_executor_id_column, ensure_tasks_flow_columns, ensure_tasks_task_mode_column,
-    CONTRACT_CHANGELOG_DDL, KALEIDO_STATE_DDL, LLM_REQUESTS_DDL, MEMORY_ENTRIES_DDL,
-    MEMORY_ENTRIES_FTS_DDL, SCOPE_VARIABLES_DDL, SESSION_COMPACTIONS_DDL, USER_SCRIPTS_DDL,
+    ensure_task_scan_marks_table, ensure_task_subtasks_finished_at_column, ensure_task_trace_table,
+    ensure_tasks_executor_id_column, ensure_tasks_flow_columns, ensure_tasks_runtime_issues_column,
+    ensure_tasks_task_mode_column, ensure_tool_calls_snapshot_id_column,
+    ensure_undo_snapshots_restore_columns, CONTRACT_CHANGELOG_DDL, KALEIDO_STATE_DDL,
+    LLM_REQUESTS_DDL, MEMORY_ENTRIES_DDL, MEMORY_ENTRIES_FTS_DDL, SCOPE_VARIABLES_DDL,
+    SESSION_COMPACTIONS_DDL, USER_SCRIPTS_DDL,
 };
+use super::ddl_task_authorization::ensure_tasks_tool_authorization_column;
 use super::{DATABASE_FILE, SKIPPED_SIDECARS};
 use crate::models::db::SCHEMA_VERSION;
 
@@ -56,6 +60,43 @@ pub(super) struct ForeignKey {
     pub(super) from: String,
     pub(super) parent_table: String,
     pub(super) to: String,
+}
+
+/// 非外键的**逻辑引用**(UNDOFIX2-L2):列值指向另一表主键,但 schema 刻意不声明
+/// `REFERENCES`(undo_snapshots 要能容纳没有 sessions 行的 `task:*` 虚拟会话,
+/// 故不能加外键)。合并时它们与真实外键一样必须重映射,否则分叉副本的旧 id 会挂到
+/// 基线同名行上,或快照主键被换掉后 `tool_calls.snapshot_id` 指向不存在的快照。
+///
+/// 元组语义:`(子表, 子表列, 父表, 父表主键列)`。父表必须先于子表合并
+/// (见 [`dependency_order`]),否则 `id_maps` 里还没有父表的重映射结果。
+pub(super) const LOGICAL_REFERENCES: &[(&str, &str, &str, &str)] = &[
+    ("undo_snapshots", "session_id", "sessions", "id"),
+    ("tool_calls", "snapshot_id", "undo_snapshots", "id"),
+];
+
+/// 该表的逻辑父表(合并顺序约束用)。
+fn logical_parents(table: &str) -> Vec<&'static str> {
+    LOGICAL_REFERENCES
+        .iter()
+        .filter(|(child, ..)| *child == table)
+        .map(|(_, _, parent, _)| *parent)
+        .collect()
+}
+
+/// 该表的真实外键 + 逻辑引用(一并交给 `remap_foreign_keys` 重映射)。
+fn references_for(table: &str, foreign_keys: &[ForeignKey]) -> Vec<ForeignKey> {
+    let mut refs = foreign_keys.to_vec();
+    for (child, column, parent_table, parent_column) in LOGICAL_REFERENCES {
+        if *child != table {
+            continue;
+        }
+        refs.push(ForeignKey {
+            from: column.to_string(),
+            parent_table: parent_table.to_string(),
+            to: parent_column.to_string(),
+        });
+    }
+    refs
 }
 
 pub fn merge_data_dirs(
@@ -203,6 +244,12 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
         .map_err(|e| format!("补齐基线库 tasks executor_id 列失败: {e}"))?;
     // tasks flow_id/flow_snapshot 列(二维批次 5a 任务绑定流程):旧库 ALTER 补齐
     ensure_tasks_flow_columns(&conn).map_err(|e| format!("补齐基线库 tasks flow 列失败: {e}"))?;
+    // tasks runtime_issues 列(SKY-9-L1):旧库 ALTER 补齐,保证两侧 schema 一致
+    ensure_tasks_runtime_issues_column(&conn)
+        .map_err(|e| format!("补齐基线库 tasks runtime_issues 列失败: {e}"))?;
+    // tasks tool_authorization 列(2026-11-06 三档授权):旧库 ALTER 补齐
+    ensure_tasks_tool_authorization_column(&conn)
+        .map_err(|e| format!("补齐基线库 tasks tool_authorization 列失败: {e}"))?;
     // task_llm_calls finish_reason 列(可观测性问题①):旧库 ALTER 补齐
     ensure_task_llm_calls_finish_reason_column(&conn)
         .map_err(|e| format!("补齐基线库 task_llm_calls finish_reason 列失败: {e}"))?;
@@ -234,12 +281,26 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
         .map_err(|e| format!("补齐基线库 task_scan_marks 表失败: {e}"))?;
     // 任务事件表(PRODCAP-1):与上两条同款,两侧各建一次(漏一侧即报「缺少表」)
     ensure_task_events_table(&conn).map_err(|e| format!("补齐基线库 task_events 表失败: {e}"))?;
+    // 任务轨迹表(TMSHOW-1):与上一条同款,两侧各建一次
+    ensure_task_trace_table(&conn).map_err(|e| format!("补齐基线库 task_trace 表失败: {e}"))?;
+    ensure_task_context_packs_table(&conn)
+        .map_err(|e| format!("补齐基线库 task_context_packs 表失败: {e}"))?;
     // 电脑操作审计表(CU-1):与上两条同款,两侧各建一次
     ensure_cu_audit_table(&conn).map_err(|e| format!("补齐基线库 cu_audit 表失败: {e}"))?;
     // characters derived_json 列(P-11 派生列):旧库 ALTER 补齐,保证两侧 schema 一致;
     // merge_table 按「源表全列」取数,该列缺席会让合并报「基线缺少列」
     ensure_characters_derived_json_column(&conn)
         .map_err(|e| format!("补齐基线库 characters derived_json 列失败: {e}"))?;
+    // 回退快照恢复列 + 工具调用快照绑定列(codex 复审 P1-4):旧库合并时两侧都要
+    // 先补齐,否则 schema_map 比对报「schema 冲突」或产物缺列(启动迁移覆盖不到
+    // merge 直接开 SQLite 的路径);排序索引在第一条 ensure 内一并创建。
+    ensure_undo_snapshots_restore_columns(&conn)
+        .map_err(|e| format!("补齐基线库 undo_snapshots 恢复列失败: {e}"))?;
+    ensure_tool_calls_snapshot_id_column(&conn)
+        .map_err(|e| format!("补齐基线库 tool_calls snapshot_id 列失败: {e}"))?;
+    // 任务附件表(ATTACH-1):与 task_trace 同款,两侧各建一次(漏一侧即报缺少表)
+    ensure_task_attachments_table(&conn)
+        .map_err(|e| format!("补齐基线库 task_attachments 表失败: {e}"))?;
     align_schema_version(&conn, "工作库")?;
     // 预补 DDL 完成后把工作库标到当前 schema 版本:合并把两侧结构对齐到当前形态,
     // 版本号必须同步(否则合并产物带着旧版本号,「库比代码新」检测与升级判断失真)。
@@ -269,6 +330,12 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
     // tasks flow_id/flow_snapshot 列(二维批次 5a):源快照侧同样补齐(与基线侧成对)
     ensure_tasks_flow_columns(&source_conn)
         .map_err(|e| format!("补齐源快照 tasks flow 列失败: {e}"))?;
+    // tasks runtime_issues 列(SKY-9-L1):源快照侧同样补齐(与基线侧成对)
+    ensure_tasks_runtime_issues_column(&source_conn)
+        .map_err(|e| format!("补齐源快照 tasks runtime_issues 列失败: {e}"))?;
+    // tasks tool_authorization 列(2026-11-06 三档授权):源快照侧同样补齐
+    ensure_tasks_tool_authorization_column(&source_conn)
+        .map_err(|e| format!("补齐源快照 tasks tool_authorization 列失败: {e}"))?;
     ensure_task_llm_calls_finish_reason_column(&source_conn)
         .map_err(|e| format!("补齐源快照 task_llm_calls finish_reason 列失败: {e}"))?;
     ensure_agent_subtasks_finished_at_column(&source_conn)
@@ -300,11 +367,24 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
     // 任务事件表(PRODCAP-1):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少表)
     ensure_task_events_table(&source_conn)
         .map_err(|e| format!("补齐源快照 task_events 表失败: {e}"))?;
+    // 任务轨迹表(TMSHOW-1):源快照侧同样补齐(与基线侧成对)
+    ensure_task_context_packs_table(&source_conn)
+        .map_err(|e| format!("补齐源库 task_context_packs 表失败: {e}"))?;
+    ensure_task_trace_table(&source_conn)
+        .map_err(|e| format!("补齐源快照 task_trace 表失败: {e}"))?;
     // 电脑操作审计表(CU-1):源快照侧同样补齐(与基线侧成对)
     ensure_cu_audit_table(&source_conn).map_err(|e| format!("补齐源快照 cu_audit 表失败: {e}"))?;
     // characters derived_json 列(P-11):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少列)
     ensure_characters_derived_json_column(&source_conn)
         .map_err(|e| format!("补齐源快照 characters derived_json 列失败: {e}"))?;
+    // 回退快照恢复列 + 工具调用快照绑定列(codex 复审 P1-4):源快照侧同样补齐(与基线成对)
+    ensure_undo_snapshots_restore_columns(&source_conn)
+        .map_err(|e| format!("补齐源快照 undo_snapshots 恢复列失败: {e}"))?;
+    ensure_tool_calls_snapshot_id_column(&source_conn)
+        .map_err(|e| format!("补齐源快照 tool_calls snapshot_id 列失败: {e}"))?;
+    // 任务附件表(ATTACH-1):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少表)
+    ensure_task_attachments_table(&source_conn)
+        .map_err(|e| format!("补齐源快照 task_attachments 表失败: {e}"))?;
     // 源快照同样对齐版本(两侧结构一致才允许合并;版本号也随之一致)
     align_schema_version(&source_conn, "源快照")?;
     drop(source_conn);
@@ -339,14 +419,61 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
     for table in order {
         merge_table(&tx, &table, &mut id_maps, &mut report)?;
     }
+    // UNDOFIX2-L2:两侧 `seq` 各自从 1 开始,原样搬入会让同会话出现并列值,
+    // 令「回退到此处」按 `seq >= target` 界定范围时行为不确定。合并事务内按
+    // (会话, created_at, 原 seq, id) 重排为全局唯一递增序列——保留相对顺序,
+    // 同时保持「seq 是全局单调序号」这一写入侧不变式。
+    renumber_undo_snapshot_seq(&tx)?;
     tx.commit().map_err(|e| format!("提交合并事务失败: {e}"))?;
     conn.execute_batch("DETACH DATABASE src; PRAGMA foreign_keys=ON;")
         .map_err(|e| format!("结束数据库合并失败: {e}"))?;
     Ok(report)
 }
 
-/// 把库的 `PRAGMA user_version` 对齐到 `SCHEMA_VERSION`。
-/// 合并前两侧都会补跑预补 DDL(schema 对齐到当前形态),版本号必须同步;否则合并
+/// 合并后按会话重排 `undo_snapshots.seq`(UNDOFIX2-L2)。
+///
+/// 两侧各自从 1 开始分配 seq,合并后同一会话会出现两个 seq=1、两个 seq=2……
+/// `load_restore_batch` 用 `COALESCE(seq, rowid) >= target_seq` 界定「目标及其后续」,
+/// 并列值会让回退范围多撤或少撤。这里在合并事务内一次性重排:
+/// - 排序键 `(session_id, created_at, 原 seq, id)`:同会话内保持原有相对顺序,
+///   跨会话按会话聚合(seq 的语义是全局单调,不必与会话交错);
+/// - 重排后仍全局唯一递增,写入侧 `MAX(seq)+1` 的分配逻辑不受影响。
+///
+/// 表或 `seq` 列不存在(极旧库/该批之前的快照)时直接跳过。
+fn renumber_undo_snapshot_seq(tx: &Transaction<'_>) -> Result<(), String> {
+    let columns = table_columns(tx, "main", "undo_snapshots")?;
+    if columns.is_empty() || !columns.iter().any(|column| column.name == "seq") {
+        return Ok(());
+    }
+    let rows: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, session_id FROM main.undo_snapshots \
+                 ORDER BY session_id, created_at, COALESCE(seq, rowid), id",
+            )
+            .map_err(|e| format!("准备快照重排查询失败: {e}"))?;
+        let mapped = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("查询快照重排顺序失败: {e}"))?;
+        let mut out = Vec::new();
+        for row in mapped {
+            out.push(row.map_err(|e| format!("读取快照重排行失败: {e}"))?);
+        }
+        out
+    };
+    for (index, (id, _session_id)) in rows.iter().enumerate() {
+        tx.execute(
+            "UPDATE main.undo_snapshots SET seq = ?1 WHERE id = ?2",
+            rusqlite::params![(index + 1) as i64, id],
+        )
+        .map_err(|e| format!("重排快照序号失败: {e}"))?;
+    }
+    Ok(())
+}
+
+/// 把库的 `PRAGMA user_version` 对齐到 `SCHEMA_VERSION`。/// 合并前两侧都会补跑预补 DDL(schema 对齐到当前形态),版本号必须同步;否则合并
 /// 产物带着旧版本号,「库比代码新」检测与后续升级判断都会失真(L18 补齐路径)。
 /// 合并期只做对齐,不做降级拒绝——拒绝启动是 `Db::open` 启动路径的职责。
 fn align_schema_version(conn: &Connection, side: &str) -> Result<(), String> {
@@ -364,7 +491,8 @@ fn merge_table(
     if columns.is_empty() {
         return Ok(());
     }
-    let foreign_keys = foreign_keys(tx, "main", table)?;
+    // 真实外键 + 非外键逻辑引用一并重映射(UNDOFIX2-L2)
+    let references = references_for(table, &foreign_keys(tx, "main", table)?);
     let pk_indices: Vec<usize> = columns
         .iter()
         .enumerate()
@@ -395,7 +523,7 @@ fn merge_table(
     for source_row in source_rows {
         let original = source_row.map_err(|e| format!("读取源表 {table} 行失败: {e}"))?;
         let mut row = original.clone();
-        remap_foreign_keys(&mut row, &columns, &foreign_keys, id_maps);
+        remap_foreign_keys(&mut row, &columns, &references, id_maps);
 
         let existing = if pk_indices.is_empty() {
             None
@@ -535,7 +663,7 @@ fn dependency_order(conn: &Connection, tables: Vec<String>) -> Result<Vec<String
         let mut ready = remaining
             .iter()
             .filter(|table| {
-                foreign_keys(conn, "main", table)
+                let fk_ready = foreign_keys(conn, "main", table)
                     .map(|keys| {
                         keys.iter().all(|key| {
                             !table_set.contains(&key.parent_table)
@@ -543,7 +671,15 @@ fn dependency_order(conn: &Connection, tables: Vec<String>) -> Result<Vec<String
                                 || result.contains(&key.parent_table)
                         })
                     })
-                    .unwrap_or(false)
+                    .unwrap_or(false);
+                // 逻辑引用同样构成顺序约束(UNDOFIX2-L2):父表必须先合并,否则
+                // `id_maps` 里还没有它的重映射结果,子表引用会漏改。
+                let logical_ready = logical_parents(table).iter().all(|parent| {
+                    !table_set.contains(*parent)
+                        || *parent == table.as_str()
+                        || result.contains(&parent.to_string())
+                });
+                fk_ready && logical_ready
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -796,3 +932,9 @@ fn is_structured_config(name: &str) -> bool {
             | "user_persona.json"
     )
 }
+
+/// SDC 批(2026-10-31):合并逻辑引用重映射与 seq 重排的回归网。
+/// 声明在 merge 模块下(而非 mod.rs)是为了让 mod.rs 保持在体积基线以内。
+#[cfg(test)]
+#[path = "sdc_tests.rs"]
+mod sdc_tests;

@@ -7,35 +7,11 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
 use std::time::Duration;
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, test_lock, test_lock_read};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()
@@ -91,32 +67,13 @@ async fn read_event(body: &mut Body) -> Option<Value> {
     }
 }
 
-/// 收集指定任务的事件,直到出现终态 status(done/partial/error/ended)或超时。
-/// 返回按到达顺序排列的 (kind, status) 序列。
-async fn collect_until_terminal(body: &mut Body, task_id: &str) -> Vec<(String, Option<String>)> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    let mut seq: Vec<(String, Option<String>)> = Vec::new();
-    loop {
-        let got = tokio::time::timeout_at(deadline, read_event(body)).await;
-        match got {
-            Ok(Some(ev)) => {
-                if ev["type"].as_str() == Some("task") && ev["task_id"].as_str() == Some(task_id) {
-                    let kind = ev["kind"].as_str().unwrap_or("").to_string();
-                    let status = ev["status"].as_str().map(|s| s.to_string());
-                    let terminal = kind == "status"
-                        && matches!(
-                            status.as_deref(),
-                            Some("done") | Some("partial") | Some("error") | Some("ended")
-                        );
-                    seq.push((kind, status));
-                    if terminal {
-                        return seq;
-                    }
-                }
-            }
-            _ => panic!("等待任务 {task_id} 事件超时或流中断,已收: {seq:?}"),
-        }
-    }
+/// 收集指定任务的事件到终态(`collect_full_until_terminal` 的语义化别名)。
+///
+/// 两者是同一个实现,分开命名只是为了在调用点表达意图:需要 `detail`/`phase`
+/// 等完整字段的流式断言用它原名;需要「按 seq 与补拉合并」的丢帧容忍断言用本名。
+/// **不要各写一份实现**——两份采集器迟早会在超时预算或终态判据上漂移。
+async fn collect_frames_until_terminal(body: &mut Body, task_id: &str) -> Vec<Value> {
+    collect_full_until_terminal(body, task_id).await
 }
 
 /// 断言 expected 是 seq 的子序列(保序,中间允许多出其他事件)。
@@ -140,6 +97,7 @@ fn assert_subsequence(seq: &[(String, Option<String>)], expected: &[&str]) {
 /// 且全部事件 task_id 一致(中间多出 usage/subtask 等其他 kind 不算失败)。
 #[tokio::test]
 async fn task_events_emitted_on_run() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, content_type, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK, "事件流应 200");
@@ -155,9 +113,14 @@ async fn task_events_emitted_on_run() {
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 
-    let seq = collect_until_terminal(&mut body, &id).await;
+    let live = collect_frames_until_terminal(&mut body, &id).await;
+    // 判据 = 实时窗口 ∪ 补拉(按 seq 合并,实时帧优先)。5 个期望帧全部是**落库**
+    // 事件,补拉可靠补齐——只看实时窗口时其中任一帧被 Lagged 丢掉即概率性误红
+    // (7.3 同族;2026-10-31 实测过「回放首帧不是 created」的同型失败)。
+    // **不去重**:重复发射会在并集里多出一条,正是本用例要抓的缺陷。
+    let merged = frame_pairs(&merge_by_seq(&live, &pull_events_after(app, &id, 0).await));
     assert_subsequence(
-        &seq,
+        &merged,
         &[
             "created",
             "status:planning",
@@ -172,6 +135,7 @@ async fn task_events_emitted_on_run() {
 /// 删除任务后应收到 kind=deleted 且 task_id 一致。
 #[tokio::test]
 async fn task_events_include_usage_and_deleted() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -181,14 +145,17 @@ async fn task_events_include_usage_and_deleted() {
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 
-    let seq = collect_until_terminal(&mut body, &id).await;
+    let live = collect_frames_until_terminal(&mut body, &id).await;
+    // 判据 = 实时 ∪ 补拉:usage/subtask 都是落库事件,补拉能补齐被 Lagged 丢掉的那些
+    // (7.3 同族;只看实时窗口时「至少出现一次」类断言同样会概率性误红)。
+    let merged = merge_by_seq(&live, &pull_events_after(app, &id, 0).await);
     assert!(
-        seq.iter().any(|(kind, _)| kind == "usage"),
-        "执行过程应发射 kind=usage 事件,实际序列: {seq:?}"
+        merged.iter().any(|e| e["kind"].as_str() == Some("usage")),
+        "执行过程应发射 kind=usage 事件,实际序列: {merged:?}"
     );
     assert!(
-        seq.iter().any(|(kind, _)| kind == "subtask"),
-        "执行过程应发射 kind=subtask 事件,实际序列: {seq:?}"
+        merged.iter().any(|e| e["kind"].as_str() == Some("subtask")),
+        "执行过程应发射 kind=subtask 事件,实际序列: {merged:?}"
     );
 
     // 删除 → kind=deleted
@@ -219,6 +186,7 @@ async fn task_events_include_usage_and_deleted() {
 /// 同时验证该静态路由未被 /api/tasks/{id} 通配吃掉(否则将走详情逻辑返回 404 JSON)。
 #[tokio::test]
 async fn task_events_sse_endpoint_smoke() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, content_type, _body) = open_event_stream(app).await;
     assert_eq!(
@@ -261,22 +229,85 @@ async fn collect_full_until_terminal(body: &mut Body, task_id: &str) -> Vec<Valu
     }
 }
 
-/// 批次 R4 流式输出(generate_text 链路):legacy 三段式执行期间事件流应含
-/// kind=delta 暂态增量。断言:① planner/step/summarize 三阶段均有 delta 且
+/// REST 补拉(权威来源,PRODCAP-1):返回与 SSE 同形的任务帧数组(seq 升序,seq > after)。
+async fn pull_events_after(app: &axum::Router, task_id: &str, after: u64) -> Vec<Value> {
+    let (status, json) = send_json(
+        app,
+        "GET",
+        &format!("/api/tasks/{task_id}/events?after={after}&limit=1000"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "补拉应 200: {json}");
+    json["events"].as_array().cloned().unwrap_or_default()
+}
+
+/// 任务帧的 seq(补拉帧必带;SSE 任务帧同形)
+fn frame_seq(v: &Value) -> Option<u64> {
+    v["seq"].as_u64()
+}
+
+/// 判据集合 = SSE 实时帧 ∪ REST 补拉,按 seq 去重后按 seq 升序(WBC 批,2026-10-14):
+///
+/// SSE 实时窗口在并行负载下可能被 broadcast **Lagged 跳过**(设计内——`api/tasks.rs::events`
+/// 明确「任务事件允许丢,前端依 seq 缺口补拉恢复」),于是「某帧出现 / 恰好一次」类断言
+/// 只看实时窗口会概率性误红(本文件既有注释同样记载过该形态;WBC 批门禁并行负载下实测
+/// 同一用例 2/2 红、`--test-threads=1` 串行全绿)。改成并集后**判据强度不变**:
+/// 重复发射在补拉里同样会多出第 2 条,丢帧只削减实时窗口、不会削减补拉。
+fn merge_by_seq(sse: &[Value], pulled: &[Value]) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Value> = Vec::new();
+    for v in sse.iter().chain(pulled.iter()) {
+        if let Some(s) = frame_seq(v) {
+            if !seen.insert(s) {
+                continue;
+            }
+        }
+        out.push(v.clone());
+    }
+    // 无 seq 的帧(防御)排在末尾,不参与 seq 去重
+    out.sort_by_key(|v| frame_seq(v).unwrap_or(u64::MAX));
+    out
+}
+
+/// 帧 → (kind, status) 对,供 assert_subsequence 使用
+fn frame_pairs(frames: &[Value]) -> Vec<(String, Option<String>)> {
+    frames
+        .iter()
+        .map(|v| {
+            (
+                v["kind"].as_str().unwrap_or("").to_string(),
+                v["status"].as_str().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+/// 批次 R4 流式输出(generate_text 链路):legacy 三段式执行期间事件流应含/// kind=delta 暂态增量。断言:① planner/step/summarize 三阶段均有 delta 且
 /// phase 正确、step 的 delta 带 step_index=0(planner 不带);② 攒批生效——
 /// 步骤逐字流式输出约百字(每字一个 token),delta 条数远小于字符数;
 /// ③ 权威对齐——各阶段 delta 拼接 == task_llm_calls 对应行 response_summary
 /// (delta 暂态不落库,落库行为权威数据)。
+///
+/// 取**写锁**(独占)而非读锁:本用例断言的是瞬时 delta 帧的**完整到达**,
+/// 而同文件其余用例并发跑时会往同一个 broadcast 通道(容量 64)灌事件,
+/// 读端一旦 Lagged 就永久丢帧——delta 不落库,补拉也救不回来。实测 2026-10-30:
+/// 并行下 5 次红 1~2 次,串行 6/6 绿。改用写锁后独占事件通道,判据强度不变。
 #[tokio::test]
 async fn task_events_delta_streaming_on_run() {
+    let _guard = test_lock().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
 
     // 规划器走 [[reply_stream:]] 逐字流式钩子(批次 R4 新增,无 sleep);
     // 计划 JSON 不含连续 "]]",钩子取到行尾(与既有 [[reply:]] 测试同形态);
-    // goal 写长使计划 JSON 超过 80 字攒批字符阈值;步骤/汇总走 mock 默认分支逐字流式
-    let goal = "写一段关于秋天的长句,写落叶写黄昏写风声,反复铺陈细节直到足够长,再写远山与归鸟";
+    // goal 写长使计划 JSON 超过 80 字攒批字符阈值;步骤/汇总走 mock 默认分支逐字流式。
+    // goal 带慢流哨兵:步骤/汇总强制 8ms/字符,**给 SSE 读端留出消费 planner delta 的
+    // 时间**——测试构建默认零延时,整个任务在 1ms 内跑完,broadcast 通道会因读端跟不上
+    // 而丢帧(实测 5 次里 2 次观测不到 phase=planner 的 delta)。哨兵无括号,不影响
+    // reply_stream 的截断语义。
+    let goal = "写一段关于秋天的长句,写落叶写黄昏写风声,反复铺陈细节直到足够长,再写远山与归鸟__KEDAI_SLOW_STREAM__";
     let title = format!(r#"[[reply_stream:[{{"name":"步骤一","goal":"{goal}"}}] ]]"#);
     let id = create_task(app, &title).await;
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
@@ -378,6 +409,7 @@ async fn task_events_delta_streaming_on_run() {
 /// [[reply_stream:]] 逐字流式,断言攒批生效(事件数远小于字符数)且拼接完整。
 #[tokio::test]
 async fn task_events_delta_from_agent_sink() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -430,6 +462,7 @@ async fn task_events_delta_from_agent_sink() {
 /// 下发 ≠ 放行,受总开关与命令级硬门双重约束。
 #[tokio::test]
 async fn task_solo_offers_bash_tool() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -499,10 +532,50 @@ async fn wait_task_terminal(app: &axum::Router, task_id: &str) -> Value {
     }
 }
 
+/// 验收⓪(7.3 根因回归防线):**`created` 必须真的落库且 seq=1**。
+///
+/// 2026-10-31 CI(linux 档)实测过一次失败:`task_events_sse_replays_history_before_live`
+/// 的回放首帧成了 `status:planning` 且 **seq=1** —— 丢的不是帧而是**库里那一行**
+/// (实时窗口丢帧会留下 seq 空洞,这里 seq 从 1 连续开始)。说明 `create()` 的
+/// `emit_event(Created)` 曾整条落库失败,而当时的 `emit_event` 直接 return(不重试也不广播)。
+///
+/// 本用例把「任务一创建就必须能补拉到 created(seq=1)」钉死:不依赖实时流、不依赖时序,
+/// 只要落库丢行就红。
+#[tokio::test]
+async fn task_created_event_is_persisted_with_seq_one() {
+    let _guard = test_lock_read().await;
+    let app = test_app();
+    let id = create_task(app, "落库自检").await;
+
+    let (status, json) = send_json(
+        app,
+        "GET",
+        &format!("/api/tasks/{id}/events?after=0"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "补拉应 200: {json}");
+    let events = json["events"].as_array().expect("events 应为数组");
+    let first = events
+        .first()
+        .unwrap_or_else(|| panic!("刚建的任务应有事件: {json}"));
+    assert_eq!(
+        first["kind"].as_str(),
+        Some("created"),
+        "首条事件必须是 created(seq=1)——丢了说明落库被吞: {json}"
+    );
+    assert_eq!(
+        first["seq"].as_u64(),
+        Some(1),
+        "created 必须占 seq=1: {json}"
+    );
+}
+
 /// 验收②:补拉端点 —— `after` 之后按 seq 升序、帧与 SSE 同形(含 seq/at);
 /// `after` 超过最新 seq 返回空数组(**不是 404**);不存在的任务 404。
 #[tokio::test]
 async fn task_events_pull_returns_tail_and_empty_after_max() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     // mock 规划器 1 步(与既有用例同款 reply 钩子)
     let title = r#"[[reply:[{"name":"步骤一","goal":"写第一段"}] ]]"#;
@@ -592,6 +665,8 @@ async fn task_events_pull_returns_tail_and_empty_after_max() {
 /// 模拟一次窗口清理——比驱动 2000+ 次真实事件快,得到的状态与真实运行完全同形。
 #[tokio::test]
 async fn task_events_pull_reports_truncated_window() {
+    // 自开写连接绕过 Db::writer，必须独占共享测试库，避免其他事件事务升级写锁失败。
+    let _guard = test_lock().await;
     let app = test_app();
     let id = create_task(app, "窗口截断用例").await;
 
@@ -682,6 +757,7 @@ async fn task_events_pull_reports_truncated_window() {
 /// 且首帧即任务首事件;删除后的 `deleted` 帧经实时流到达(证明回放→实时已交接)。
 #[tokio::test]
 async fn task_events_sse_replays_history_before_live() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let title = r#"[[reply:[{"name":"步骤一","goal":"写第一段"}] ]]"#;
     let id = create_task(app, title).await;
@@ -768,6 +844,7 @@ async fn task_events_sse_replays_history_before_live() {
 ///      `KEDAI_TASK_SCRATCH_DIR` 同源)——这是「模型不再把数据目录当草稿纸」的前提。
 #[tokio::test]
 async fn workspace_less_task_binds_scratch_and_offers_fs_tools() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -830,6 +907,7 @@ async fn workspace_less_task_binds_scratch_and_offers_fs_tools() {
 /// 前端 TaskLlmCall 契约逐一对应。
 #[tokio::test]
 async fn task_llm_calls_tracked_on_run() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -839,10 +917,14 @@ async fn task_llm_calls_tracked_on_run() {
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 
-    let seq = collect_until_terminal(&mut body, &id).await;
+    let live = collect_frames_until_terminal(&mut body, &id).await;
+    // 判据 = 实时 ∪ 补拉(llm_call 落库,可补拉;同 7.3 同族口径)
+    let merged = merge_by_seq(&live, &pull_events_after(app, &id, 0).await);
     assert!(
-        seq.iter().any(|(kind, _)| kind == "llm_call"),
-        "执行过程应发射 kind=llm_call 事件,实际序列: {seq:?}"
+        merged
+            .iter()
+            .any(|e| e["kind"].as_str() == Some("llm_call")),
+        "执行过程应发射 kind=llm_call 事件,实际序列: {merged:?}"
     );
 
     let (status, calls) = send_json(app, "GET", &format!("/api/tasks/{id}/calls"), json!({})).await;
@@ -878,6 +960,7 @@ async fn task_llm_calls_tracked_on_run() {
 ///(不引入新事件类型),消息落库不产生独立事件(详情经 status 事件驱动重拉)。
 #[tokio::test]
 async fn task_followup_emits_status_events() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -898,8 +981,18 @@ async fn task_followup_emits_status_events() {
     let id = created["task"]["id"].as_str().unwrap().to_string();
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
-    let seq = collect_until_terminal(&mut body, &id).await;
-    assert_subsequence(&seq, &["created", "status:running", "status:done"]);
+    // 判据 = 实时帧 ∪ REST 补拉(见 merge_by_seq 注释;实时窗口允许 Lagged 丢帧)
+    let w1_frames = collect_full_until_terminal(&mut body, &id).await;
+    let w1_last = w1_frames
+        .iter()
+        .filter_map(frame_seq)
+        .max()
+        .expect("首轮应有带 seq 的帧");
+    let w1 = frame_pairs(&merge_by_seq(
+        &w1_frames,
+        &pull_events_after(app, &id, 0).await,
+    ));
+    assert_subsequence(&w1, &["created", "status:running", "status:done"]);
 
     // 追加:followup 产出确定文本([[reply:]] 钩子),事件 = status:running → status:done
     let (status, json) = send_json(
@@ -910,10 +1003,15 @@ async fn task_followup_emits_status_events() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "followup 应 200: {json}");
-    let seq = collect_until_terminal(&mut body, &id).await;
-    assert_subsequence(&seq, &["status:running", "status:done"]);
+    // 第二轮窗口 = 首轮终态 seq 之后:实时帧 ∪ 补拉(after=w1_last)
+    let w2_frames = collect_full_until_terminal(&mut body, &id).await;
+    let w2 = frame_pairs(&merge_by_seq(
+        &w2_frames,
+        &pull_events_after(app, &id, w1_last).await,
+    ));
+    assert_subsequence(&w2, &["status:running", "status:done"]);
     // 无新事件 kind:followup 生命周期只出现既有 kind(status/usage/llm_call/delta 等)
-    for (kind, _) in &seq {
+    for (kind, _) in &w2 {
         assert!(
             matches!(
                 kind.as_str(),
@@ -928,7 +1026,7 @@ async fn task_followup_emits_status_events() {
                     | "approval_required"
                     | "delta"
             ),
-            "followup 不得引入新事件 kind,实际: {seq:?}"
+            "followup 不得引入新事件 kind,实际: {w2:?}"
         );
     }
 }
@@ -937,6 +1035,7 @@ async fn task_followup_emits_status_events() {
 /// 驱动前端刷新批准区计划与对话记录;任务保持 planned(无终态事件)。
 #[tokio::test]
 async fn task_plan_chat_reemits_plan_and_approval_events() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -964,9 +1063,13 @@ async fn task_plan_chat_reemits_plan_and_approval_events() {
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 
-    // 等首轮 approval_required(planned 待批准;plan 模式无终态 status,手动收集)
+    // 等首轮 approval_required(planned 待批准;plan 模式无终态 status,手动收集)。
+    // **判据 = 实时窗口 ∪ 补拉**(见 merge_by_seq 注释):并行负载下 broadcast 允许
+    // Lagged 丢帧,只看实时窗口会让「等某帧出现」类断言概率性误红(7.3 同族)。
+    // approval_required 是**落库**事件,补拉可靠补齐;实时窗口超时后用它兜住。
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let mut seq: Vec<(String, Option<String>)> = Vec::new();
+    let mut live_frames: Vec<Value> = Vec::new();
     loop {
         let got = tokio::time::timeout_at(deadline, read_event(&mut body)).await;
         match got {
@@ -977,13 +1080,21 @@ async fn task_plan_chat_reemits_plan_and_approval_events() {
                     let kind = ev["kind"].as_str().unwrap_or("").to_string();
                     let status = ev["status"].as_str().map(|s| s.to_string());
                     let hit = kind == "approval_required";
+                    live_frames.push(ev);
                     seq.push((kind, status));
                     if hit {
                         break;
                     }
                 }
             }
-            _ => panic!("等待首轮 approval_required 超时,已收: {seq:?}"),
+            // 实时窗口没等到 → 走补拉(权威来源),不直接判失败
+            _ => {
+                seq = frame_pairs(&merge_by_seq(
+                    &live_frames,
+                    &pull_events_after(app, &id, 0).await,
+                ));
+                break;
+            }
         }
     }
     assert_subsequence(&seq, &["plan", "approval_required"]);
@@ -998,9 +1109,11 @@ async fn task_plan_chat_reemits_plan_and_approval_events() {
     .await;
     assert_eq!(status, StatusCode::OK, "plan-chat 应 200: {json}");
 
-    // 修订后应重发 plan → approval_required 保序子序列(中间可夹 status/usage/llm_call)
+    // 修订后应重发 plan → approval_required 保序子序列(中间可夹 status/usage/llm_call)。
+    // 同首轮:实时窗口等不到就走补拉并集,不因 Lagged 丢帧误红。
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut seq2: Vec<(String, Option<String>)> = Vec::new();
+    let mut live2: Vec<Value> = Vec::new();
     loop {
         let got = tokio::time::timeout_at(deadline, read_event(&mut body)).await;
         match got {
@@ -1011,13 +1124,17 @@ async fn task_plan_chat_reemits_plan_and_approval_events() {
                     let kind = ev["kind"].as_str().unwrap_or("").to_string();
                     let status = ev["status"].as_str().map(|s| s.to_string());
                     let hit = kind == "approval_required";
+                    live2.push(ev);
                     seq2.push((kind, status));
                     if hit {
                         break;
                     }
                 }
             }
-            _ => panic!("等待修订后 approval_required 超时,已收: {seq2:?}"),
+            _ => {
+                seq2 = frame_pairs(&merge_by_seq(&live2, &pull_events_after(app, &id, 0).await));
+                break;
+            }
         }
     }
     assert_subsequence(&seq2, &["plan", "approval_required"]);
@@ -1043,6 +1160,7 @@ async fn task_plan_chat_reemits_plan_and_approval_events() {
 /// 若出现 2 条即证明链路上有重复发射(需修);出现 1 条即证明链路干净。
 #[tokio::test]
 async fn task_tool_events_are_not_duplicated() {
+    let _guard = test_lock_read().await;
     let app = test_app();
     let (status, _, mut body) = open_event_stream(app).await;
     assert_eq!(status, StatusCode::OK);
@@ -1066,8 +1184,12 @@ async fn task_tool_events_are_not_duplicated() {
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 
-    let seq = collect_full_until_terminal(&mut body, &id).await;
-    let details: Vec<&str> = seq
+    let sse = collect_full_until_terminal(&mut body, &id).await;
+    // 判据取「实时帧 ∪ REST 补拉」按 seq 去重的并集(见 merge_by_seq 注释):
+    // 只看实时窗口时,并行负载下 Lagged 丢帧会让本断言概率性误红(WBC 批门禁 2/2 实测);
+    // 并集口径下丢帧不影响判据,重复发射仍在补拉里多出第 2 条——检查强度不变。
+    let merged = merge_by_seq(&sse, &pull_events_after(app, &id, 0).await);
+    let details: Vec<&str> = merged
         .iter()
         .filter(|e| e["kind"].as_str() == Some("agent_status"))
         .filter_map(|e| e["detail"].as_str())

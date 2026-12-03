@@ -5,9 +5,9 @@
 // `build_test_app()` 的 `DATA_DIR`（`%TEMP%\kedai-test-<pid>`）与 `OnceLock` 单例 app 随
 // 文件独立，原先「同一进程内共享 settings.json / 流程库」的顺序耦合由此消失。**别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点，与本次拆分的用意相悖。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：`build_test_app()`（mock 连接器 + 临时数据目录 + 免鉴权）；mock 钩子 `[[reply:内容]]`
 // 让规划器返回 JSON 计划、子智能体返回指定结果，实现确定性端到端。
@@ -15,34 +15,10 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, wait_terminal};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()
@@ -59,20 +35,6 @@ async fn create_task(app: &axum::Router, title: &str) -> String {
     let (status, json) = send_json(app, "POST", "/api/tasks", json!({ "title": title })).await;
     assert_eq!(status, StatusCode::CREATED, "创建任务应返回 201: {json}");
     json["task"]["id"].as_str().unwrap().to_string()
-}
-
-/// 轮询任务详情直到终态(done/partial/error/ended)或超时;返回最终 status 与详情
-async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {
-    for _ in 0..50 {
-        let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        let st = json["task"]["status"].as_str().unwrap_or("").to_string();
-        if st == "done" || st == "partial" || st == "error" || st == "ended" {
-            return (st, json);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("任务 {id} 未在超时内到达终态");
 }
 
 /// 上传四段人设字段各带唯一标记的角色卡(R3a 测试夹具),返回角色 id。
@@ -224,7 +186,8 @@ async fn task_run_to_done() {
     // title 内嵌 [[reply:...]] 让 mock 规划器直接返回 JSON 计划(2 步,goal 为普通文本);
     // 步骤 goal 无特殊标记,mock 子智能体返回默认非空回复。
     // 注意:mock reply 钩子在首个 "]]" 截断,故数组闭合 "]" 与标记闭合 "]]" 之间须留空格。
-    let title = r#"[[reply:[{"name":"步骤一","goal":"写第一段__KEDAI_SLOW_STREAM__"},{"name":"步骤二","goal":"写第二段__KEDAI_SLOW_STREAM__"}] ]]"#;
+    let title =
+        r#"[[reply:[{"name":"步骤一","goal":"写第一段"},{"name":"步骤二","goal":"写第二段"}] ]]"#;
     let id = create_task(app, title).await;
 
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
@@ -342,7 +305,8 @@ async fn task_partial_when_step_fails() {
 async fn task_usage_recorded_and_aggregated() {
     let app = test_app();
 
-    let title = r#"[[reply:[{"name":"步骤一","goal":"写第一段__KEDAI_SLOW_STREAM__"},{"name":"步骤二","goal":"写第二段__KEDAI_SLOW_STREAM__"}] ]]"#;
+    let title =
+        r#"[[reply:[{"name":"步骤一","goal":"写第一段"},{"name":"步骤二","goal":"写第二段"}] ]]"#;
     let id = create_task(app, title).await;
     let (status, _) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -473,8 +437,9 @@ async fn task_summary_failure_without_step_outputs_stays_error() {
 /// 停止运行中任务(WP6):任务进入 running 且首个子任务执行中时 stop →
 /// 任务终态 ended;执行中子任务一并 ended,不得残留 running/pending。
 /// (task_stop_pending 仅覆盖 pending 态,本测试覆盖 running 态。)
-/// 时序依据:步骤 goal 无钩子,mock 走逐字流式默认回复(约 8ms/字符,单步 1s+),
-/// 为「轮询观测 running 子任务 → stop」留出充足时间窗。
+/// 时序依据:步骤 goal 带慢流哨兵 `__KEDAI_SLOW_STREAM__`,mock 对该轮强制
+/// 8ms/字符(单步 1s+),为「轮询观测 running 子任务 → stop」留出窗口。
+/// 测试构建默认零延时,不显式申请就观测不到 running 态。
 #[tokio::test]
 async fn task_stop_running() {
     let app = test_app();
@@ -531,13 +496,14 @@ async fn task_stop_running() {
 async fn task_stop_running_keeps_done_step_output() {
     let app = test_app();
 
-    let title = r#"[[reply:[{"name":"步骤一","goal":"写第一段__KEDAI_SLOW_STREAM__"},{"name":"步骤二","goal":"写第二段__KEDAI_SLOW_STREAM__"},{"name":"步骤三","goal":"写第三段__KEDAI_SLOW_STREAM__"}] ]]"#;
+    let title = r#"[[reply:[{"name":"步骤一","goal":"写第一段"},{"name":"步骤二","goal":"写第二段__KEDAI_SLOW_STREAM__"},{"name":"步骤三","goal":"写第三段__KEDAI_SLOW_STREAM__"}] ]]"#;
     let id = create_task(app, title).await;
     let (status, json) = send_json(app, "POST", &format!("/api/tasks/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 
-    // 轮询直到首步 done(legacy 每步完成即回写 plan);步骤 goal 无钩子,mock 走逐字
-    // 流式默认回复(约 8ms/字符 ≈ 1s/步),后续两步各留一个窗口,足够在第二步执行中 stop。
+    // 轮询直到首步 done(legacy 每步完成即回写 plan);首步不带哨兵 → 零延时立刻完成,
+    // 后续两步带哨兵走 8ms/字符(≈1s/步),各自留出窗口,足够在第二步执行中 stop。
+    // 只给后两步带哨兵是刻意的:首步必须**做完**,本用例断言的正是「已完成步骤的产出不丢」。
     let mut first_done = false;
     for _ in 0..200 {
         let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
@@ -951,7 +917,7 @@ async fn executor_temperature_reaches_agent_and_step_generation() {
         "solo 主 agent 应使用执行者建议温度(且无 f32 拓宽噪声): {detail}"
     );
 
-    // ② 无执行者:solo 沿用任务缺省温度(TM-SET-1 起为 0.3)
+    // ② 无执行者:solo 沿用任务缺省温度(TPROF-2 起为 1.0)
     let id2 = create_task_with_mode(app, "[[echo_temp]] 无执行者温度目标", "solo").await;
     let (status, _) = send_json(app, "POST", &format!("/api/tasks/{id2}/run"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -961,8 +927,8 @@ async fn executor_temperature_reaches_agent_and_step_generation() {
         detail["task"]["result"]
             .as_str()
             .unwrap_or("")
-            .contains("温度=0.3"),
-        "无执行者应沿用任务缺省温度 0.3(TM-SET-1): {detail}"
+            .contains("温度=1"),
+        "无执行者应沿用任务缺省温度 1.0(TPROF-2): {detail}"
     );
 
     // ③ legacy 步骤生成(经 generate_step):同解析式命中执行者温度
@@ -1065,7 +1031,7 @@ async fn executor_tool_discipline_injected_only_for_tool_executors() {
         "回显应含执行者内置指令(控制项,否则本断言无意义): {result}"
     );
     assert!(
-        result.contains("自测通过即收尾"),
+        result.contains("按验收证据收尾"),
         "有工具的执行者必须拿到工具纪律段: {result}"
     );
 
@@ -1084,7 +1050,21 @@ async fn executor_tool_discipline_injected_only_for_tool_executors() {
         "legacy 步骤回显应含执行者内置指令(控制项): {step_result}"
     );
     assert!(
-        !step_result.contains("自测通过即收尾"),
+        !step_result.contains("按验收证据收尾"),
         "legacy 步骤没有工具,不得注入工具纪律段: {step_result}"
+    );
+}
+
+/// TMR-6:未绑定工作区的任务不做文件交付校验,详情顶层 `delivery` 为 null
+/// (与 workspace_profile 同款可选语义;旧前端/旧服务端按 optional 容错)。
+#[tokio::test]
+async fn task_detail_delivery_is_null_without_workspace() {
+    let app = test_app();
+    let id = create_task(app, "无工作区交付摘要").await;
+    let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        json["delivery"].is_null(),
+        "未绑定工作区时 delivery 应为 null: {json}"
     );
 }

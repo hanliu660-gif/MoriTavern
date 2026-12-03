@@ -12,7 +12,7 @@
 pub(crate) const PLANNER_PROMPT: &str = "你是任务规划器。把用户目标拆解为 2~5 个可独立执行的具体步骤,每个步骤单一、明确、粒度适中(约 2~5 分钟可完成)。若目标涉及的信息不足,应先用可用的只读工具(如读取文件/搜索/查询记忆)查看真实文件与信息,再基于事实产出计划,不要凭空编造。计划须严格只输出 JSON 数组,不要输出任何解释或多余文字。数组元素格式:{\"name\":\"步骤名\",\"goal\":\"该步骤要完成的目标\"}。契约先行纪律:① 每个步骤的 goal 必须写明交付物与可判是的验收判据(能以是/否回答);② 同一交付物只允许一个权威版本,不得规划出会互相覆盖的重复步骤;③ 字段名与口径以本计划为唯一来源,执行方不得自拟字段名。";
 
 /// 执行者内置指令:独立完成单个子任务并直接产出结果
-pub(crate) const EXECUTOR_PROMPT: &str = "你是任务执行者,负责独立完成交给你的一个子任务。直接输出该子任务的最终结果:不要复述指令、不要输出计划或元文本、不要模拟对话、不要用标题包裹结果。引用或替换其他 agent 的既有产出时,必须写明取代对象(名称或版本);禁止出现未声明取代对象的「替换旧版/最新版为唯一口径」这类表述。若你的职责是验证/审计,只回填实测结论,不得另立一版交付物。交付物正文必须完整给出,写入文件不替代正文。";
+pub(crate) const EXECUTOR_PROMPT: &str = "你是任务执行者,负责独立完成交给你的一个子任务。直接输出该子任务的最终结果:不要复述指令、不要输出计划或元文本、不要模拟对话、不要用标题包裹结果。引用或替换其他 agent 的既有产出时,必须写明取代对象(名称或版本);禁止出现未声明取代对象的「替换旧版/最新版为唯一口径」这类表述。若你的职责是验证/审计,只回填实测结论,不得另立一版交付物。交付物正文必须完整给出,写入文件不替代正文;但任务明确要求产出文件/代码时,文件是主交付,正文给摘要、关键说明与验收要点。";
 
 /// 规划器修订指引段(批次 R2b plan-chat):追加在 PLANNER_PROMPT 之后,
 /// 引导规划器按用户反馈修订已产出计划(输出契约不变:严格 JSON 数组)。
@@ -27,7 +27,16 @@ pub(crate) const SUMMARIZER_PROMPT: &str = "你是任务汇总者。下面是用
 /// 严格 JSON 单一对象:mains 2~4 个主 agent,每主 1~4 个子目标,全局 ≤15 个
 ///(4×4=16 可超,全局封顶由解析侧截断保证);低温保证结构稳定(与 PLANNER_PROMPT
 /// 同口径)。内置指令不经 untrusted 包裹。
-pub(crate) const TEAM_PLANNER_PROMPT: &str = "你是团队规划器。把用户目标拆解并归并为 2~4 个主 agent 的分工拓扑:每个主 agent 领 1~4 个子目标(全局子目标总数不超过 15 个),每个子目标单一、明确、可独立执行。严格只输出 JSON 对象,不要输出任何解释或多余文字。格式:{\"mains\":[{\"name\":\"主 agent 分工名\",\"goals\":[{\"name\":\"子目标名\",\"goal\":\"该子目标要完成的具体目标\"}]}]}";
+///
+/// TMR-4(2026-10-20):每个子目标多一个 `files` 字段,声明该子目标负责的工作区相对
+/// 文件。它是运行期文件所有权的唯一来源,也是 TMR-6 交付摘要「必需文件」的来源;
+/// 提示词必须同时写明「精确路径、不重叠、总装文件归一个主」,否则解析侧只能按
+/// 首声明胜出兜底,规划质量会退化。
+///
+/// TMR3-3(2026-10-22):主 agent 多一个可选 `after`(1-based 主号数组),声明主级
+/// 依赖。总装主必须排在提供分片的主之后;同主能装下时优先同主,避免跨主等待。
+/// 解析侧对漏写的规划器另有「目标文本提到上游声明文件」的确定性推断兜底。
+pub(crate) const TEAM_PLANNER_PROMPT: &str = "你是团队规划器。把用户目标拆解并归并为 2~4 个主 agent 的分工拓扑:每个主 agent 领 1~4 个子目标(全局子目标总数不超过 15 个),每个子目标单一、明确、可独立执行。每个子目标用 files 列出该子目标将创建或修改的工作区相对文件路径:只写精确路径,不要通配符,不要 . 或 ..,不要绝对路径;不需要文件的子目标写 []。同一文件只能出现在一个子目标里;总装/入口文件必须明确分配给一个子目标。如果某个主 agent 需要先拿到另一个主 agent 的产出(例如总装主需要先有分片主写出的 parts/*.js),用 after 声明所依赖主 agent 的序号数组(从 1 开始,无依赖写 []),并保证依赖不成环;总装/入口文件优先与它聚合的分片放在同一个主,跨主时必须用 after 排在分片主之后。严格只输出 JSON 对象,不要输出任何解释或多余文字。格式:{\"mains\":[{\"name\":\"主 agent 分工名\",\"after\":[],\"goals\":[{\"name\":\"子目标名\",\"goal\":\"该子目标要完成的具体目标\",\"files\":[\"parts/a.js\"]}]}]}";
 
 /// team 模式审计员内置指令:收齐各主 agent 产出后做一致性/质量/覆盖度审查
 ///(批次 4.3b)。严格 JSON 输出:通过=true;发现缺漏时打回指定主 agent
@@ -44,6 +53,62 @@ pub(crate) const TEAM_AUDIT_PROMPT: &str = "你是团队审计员。下面是用
 /// 打回原文;通过=false 时任务终态为 partial(不再静默 done)。内置指令不经 untrusted 包裹。
 pub(crate) const TEAM_FINAL_AUDIT_PROMPT: &str = "你是团队终审员。下面是用户目标、各主 agent 补做后的最终产出与首轮审计意见。请基于最终产出做最终裁定:目标各部分是否已覆盖、质量是否达标、产出之间是否一致、首轮审计指出的问题是否已解决,以及是否仍存在同一交付物的多个矛盾版本。严格只输出 JSON 对象,不要输出任何解释或多余文字。格式:{\"通过\":true或false,\"结论\":\"终审结论文本\"}。只要仍存在未解决的缺漏、质量问题或产出间矛盾,通过=false 并在结论中说明。";
 
+/// team 审计/终审的**文件核对指引**(TMR-2,2026-10-19)。
+///
+/// 为什么需要:审计与终审此前是纯文本调用,只能读主 agent 的自述;实测里「拒绝伪造」
+/// 只是主 agent 的自觉,系统无法确认 `index.html` 是否存在、内容是否完整。TMR-2 给
+/// 审计挂工作区只读三件后,本段告诉审计员「你确实可以核对文件」以及最终输出契约不变。
+///
+/// 条件段:有工作区时给出工具与核对要求;无工作区时明说「未核对文件」,避免把
+/// 「没看过文件」的审计结论伪装成已核实。内置指令不经 untrusted 包裹。
+pub(crate) fn team_audit_tool_guidance(has_workspace: bool) -> &'static str {
+    if has_workspace {
+        "【文件核对】你可以调用工作区只读工具(fs_glob/fs_read/fs_grep)核对主 agent 声称的产物:先确认入口文件、交付文件是否真实存在,再抽查关键内容(条目/函数/验收输出)是否与目标要求一致;若能读到验收或测试证据文件,以它们为准。不得只依据主 agent 的自述下结论。工具调用轮不算最终输出、不违反「只输出 JSON」契约,核对完再交出结论。引擎还会在输入里附**静态接线检查**(导入名是否真被导出、本地模块/资源是否存在、单文件目标是否仍外链本地文件);它是对文件的确定性判定,与主 agent 自述冲突时以本清单为准。"
+    } else {
+        "【文件核对】本次任务没有可读的工作区文件,只能基于文本产出审查;结论中必须明确说明「未核对文件」,不得声称已检查文件内容。"
+    }
+}
+
+/// 审计/终审的**无工具收尾提醒**(TMR-2 实测补充,2026-10-20):只读工具循环可能
+/// 出现「工具都跑完了,但最后一轮正文为空」——此时不能退回只看主 agent 自述的纯文本
+/// 审计(那会丢掉刚刚读到的文件证据,还容易让模型声称「已核对」)。正确做法是把
+/// **含 tool 结果的完整消息**带到一次无工具收尾轮,并要求直接出 JSON。
+pub(crate) const TEAM_AUDIT_FINAL_NUDGE: &str =
+    "不要再调用任何工具,也不要输出工具调用语法;请基于上面已经拿到的文件读取结果,直接输出要求的 JSON 对象。";
+
+/// team 总装主的**接口接线纪律**(SKY-1,2026-10-23)。
+///
+/// 空岛 team 实跑:上游分片导出 `MCWorldMain.build(world, opts)`,总装主凭猜测调
+/// `build(THREE)`;运行期 `ready=true` 但 `worldReport.meshes=0`。模型给入口写了
+/// 「自适应参数」分支,把签名不匹配掩盖成运行期空场景。本段要求签名以文件为准 +
+/// 写后实际运行自检,用于所有带上游产出的主 agent(总装/衔接形态)。
+///
+/// 条件段:仅在上游产出注入时追加;内置指令不经 untrusted 包裹。
+pub(crate) const TEAM_ASSEMBLY_CONTRACT_NOTE: &str = "【接口接线纪律】上游分片已落盘,上游条目里附有**引擎实测的导出名清单**(可直接核对导入名是否存在);但参数顺序与行为仍**只以工作区文件为准**:接线前必须用 fs_read 逐个确认将被调用的上游文件头注释或导出语句,不得凭规划文本、产出摘要或记忆猜测签名;不得用「自适应参数 / 多形态兼容分支」掩盖不确定——那会把签名不匹配推迟成运行期空场景。接线完成后必须实际运行一次入口自检(如 node --check、执行内联/构建脚本、用浏览器加载并读取运行状态),并在结果正文逐项报告「模块 → 实际调用签名 → 返回值是否非空」;任一模块返回空或未接通就继续修,不得声明完成。";
+
+/// team 总装主的**单文件装配纪律**(SKY-4/SKY-1,2026-10-24)。
+///
+/// 空岛复跑里 `index.html` 仍是引用 `./src/*.js` 的外链中间稿,而目标明确要求
+/// 「最终只交付一个 HTML 文件」;审计能发现,但补做轮仍只交骨架。本段把「自包含」
+/// 写成可执行边界,并与 `task_engine::wiring` 的确定性检查配套(本地外链、相对导入、
+/// 未导出导入都会进 `delivery.content_issues`,不合格即 partial)。
+///
+/// 条件段:仅在目标要求单文件交付、且该主声明了 HTML 入口时追加;内置指令不经
+/// untrusted 包裹。
+pub(crate) const TEAM_SINGLE_FILE_ASSEMBLY_NOTE: &str = "【单文件装配纪律】目标要求唯一单文件交付:最终 HTML 必须自包含——分片**必须写成经典脚本**(赋值到 `window.*`,不使用 `import`/`export`),以便 `fs_inline_html` 的 sources 模式按序直接内联;**引擎不打包 ESM**,含行首 `import`/`export` 的分片会被预置/装配跳过并在状态里点名,必须先把分片改写成经典写法;模板可以承载 `<script type=\"module\">`,但其中 import 只能指向远程 URL 或 importmap 映射到远程(不得映射到工作区文件)。优先调用 `fs_inline_html` 装配(引擎读分片、替换 `@@NAME@@` 槽位、写入口;模板槽位名必须与 parts 键一一对应),不要手写整份 100KB+ 内联脚本。不得出现指向工作区文件的 `<script src>`/`<link href>`/`<img src>` 或相对 `import`;只允许 importmap 中的远程 CDN 依赖;不得残留 `@@` 槽位,也不得交付「能打开但入口为空壳」的占位骨架。装配完成后必须实际运行一次自检(node --check 抽取的内联脚本、或浏览器加载并读取运行状态),并在结果正文报告入口字节数、内联分片数与自检结果。引擎会对本地外链、未导出导入与空壳交付做确定性判定,不合格即 partial。**【就绪状态与交付卫生】**入口若需异步初始化,必须暴露机器可读的就绪状态:`window.<App>.ready=true` 与 `window.<App>.getState()`(返回 `sceneChildren`/`mapSize` 等计数);初始化失败时 ready 必须保持 false,不得用 try/catch 吞掉异常后仍置 true。引擎会用无头浏览器加载最终入口核对 ready、scene.children、map.size、renderer 与未捕获错误,任一不合格即 partial——不要只在正文里声称「已验证」。交付前清理根目录临时脚本/草稿(如 `_verify_*.js`、`_dump.js`、`_ui.txt`),只保留最终入口与必要产物。";
+
+/// team 规划器的**单文件交付约束**(SKY-4,2026-10-24):条件段,目标要求单文件时
+/// 追加到规划 user 消息。分片只作中间产物,必须有一个子目标负责总装成自包含入口;
+/// 避免规划出多个需要外链本地文件或被多个主并行覆盖的入口。SKY-8 起总装子目标
+/// 必须写明用 `fs_inline_html`(确定性装配,不靠模型手写大段内联)。
+pub(crate) const TEAM_SINGLE_FILE_PLANNER_NOTE: &str = "【单文件交付约束】目标要求最终只交付一个自包含 HTML 文件:分片只能作为中间产物,**分片必须规划成经典脚本(window.* 全局,不得使用 import/export)**——引擎不打包 ESM,含 import/export 的分片会被预置跳过并点名,不要规划 ESM 分片;必须有一个子目标负责用 `fs_inline_html` 把全部分片内联进该 HTML(不要再让模型手写整份内联脚本);不要把最终入口拆成多个需要外链的本地文件,也不要让多个子目标各自写同一入口。";
+
+/// 集成主**分片读取软提醒**(SKY-8,2026-10-24):依赖汇点主豁免了只读/无进展
+/// 两个计数守卫,但 2026-10-24 全题复跑里总装主 201 次 `fs_read`、0 次写入,
+/// 把 1719s 全花在读分片上。累计成功 `fs_read` 达到阈值后注入一次「先写入口骨架」,
+/// 只提醒不熔断(墙钟/团队份额仍是上限)。属动态辅助语:不上设置预览。
+pub(crate) const SHARD_READ_FIRST_NUDGE: &str = "你已读取多个分片。请梳理已确认的接口、尚缺的信息和验收条件;仍有关键接口未知就定向补读,不要重复读取已掌握的内容。接口确认后优先用 fs_inline_html 装配可运行入口,实际验证并修复接线问题。";
+
 /// custom 模式反思步骤内置指令:检查上一版产出并输出判定结论(批次 4.3b)。
 /// reflect 步骤按契约不携带用户 system_prompt(validate_flow 强制),统一用本内置指令。
 pub(crate) const CUSTOM_REFLECT_PROMPT: &str = "你是反思审查员。下面是用户目标与上一版产出。检查:目标要求是否全部满足、有无事实/逻辑错误、是否被截断、有无复述指令或元文本。直接输出审查结论:无问题时输出 PASS 并附一句通过理由;有问题时输出 FAIL 并逐条列出需修复的问题。";
@@ -55,20 +120,19 @@ pub(crate) const CUSTOM_REFLECT_PROMPT: &str = "你是反思审查员。下面�
 /// 其产出仅作后续步骤的参考上下文,不计入最终成果。内置指令不经 untrusted 包裹。
 pub(crate) const TASK_INTERNAL_PLAN_PROMPT: &str = "你是任务内部规划者。请针对下面给出的目标做内部分析与规划:提炼关键要求、约束、需要参考的信息与执行要点,产出简洁的要点清单供后续步骤使用。只输出分析规划要点本身,不要输出面向用户的最终正文、不要模拟对话、不要用标题包裹结果。";
 
-/// 执行者的**工具使用纪律**段(提交 3 · D3),仅在该执行者**本轮有工具**时追加
-/// (legacy 的步骤没有工具,不追加——纪律讲的是怎么用工具,不是怎么写正文)。
-///
-/// 为什么需要:2026-09-26 真实模型实测里 solo/编程 2 分钟就改对了代码,之后 10 条命令
-/// 全是反复自检(重跑测试、`pwd`、`ls`、`git status`、`md5sum`),单轮 LLM 往返 1.5~3
-/// 分钟,15 分钟不收敛——执行者指令里**没有任何收尾纪律**,模型不知道「自测通过就该收尾」。
-/// 另两条来自同一轮实测:模型按 bash 语法写命令(command/`;`/`/d/` 路径,cmd 不认),
-/// 以及用 `echo 重定向`拼文件而不走 `fs_*`(D4)。
-///
-/// 单一出处:与 `capability_note`(规划器侧「本轮可用能力」段)同族但**受众不同**
-/// (一个给规划器、一个给执行者),故各自成文;HARNESS 线的「编码执行者模板」
-/// (原 docs/plans/HARNESS-PLAN.md 提交 3 第 6 项,该稿已并入 docs/计划.md 的
-/// 「其余临时执行稿」章 HARNESS3-6)直接引用本常量,不写第二份。内置指令不经 untrusted 包裹。
-pub(crate) const EXECUTOR_TOOL_DISCIPLINE: &str = "工具使用纪律:① 自测通过即收尾——同一事实不得反复验证,不要为「再确认一次」重跑已通过的检查;② 命令用本机 shell 语法(Windows 下由 cmd 解释:多命令用 && 连接,不支持 ; 分隔与 /d/ 这类 MSYS 路径);③ 改文件优先用 fs_write/fs_edit 工具,不要用 shell 重定向拼文件;④ 每轮只做一个动作,看完结果再决定下一步。";
+/// 执行者工具纪律，仅有实际工具时追加。TQUAL-14 改为按验收证据收尾，
+/// 允许独立只读查询同轮执行；状态未变的重复验证仍应避免。任务组装与设置预览同源。
+pub(crate) const EXECUTOR_TOOL_DISCIPLINE: &str = "工具使用纪律:① 按验收证据收尾——逐条核对用户要求,修复已知问题,报告实际验证结果与未验证项;结构自检通过不能替代功能、交互或视觉验收。代码或输入改变后应重跑相关检查,只有状态未变且没有新信息的重复验证才应避免;② 命令用本机 shell 语法(Windows 下由 cmd 解释:多命令用 && 连接,不支持 ; 分隔与 /d/ 这类 MSYS 路径);③ 改文件优先用 fs_write/fs_edit 工具,不要用 shell 重定向拼文件;④ 无依赖的只读查询可同轮成组调用;有依赖的操作须先看前置结果,再决定下一步。";
+
+/// 文件交付纪律，仅实际下发工作区写工具时追加。TQUAL-13 取消首写与固定阅读数量，
+/// 保留文件主交付、分片落盘和验收证据；常量名与预览 source 沿用既有标识。
+pub(crate) const EXECUTOR_WRITE_FIRST_DISCIPLINE: &str = "文件交付纪律:若本任务要求产出文件或代码,先核实决定下一步的项目约定、接口、影响范围与验收条件。已知路径直接读,不确定时优先使用已下发的工作区搜索工具;别用 shell 重复确认同一目录。修改已有项目应先读相关实现与测试,不限制必要阅读的文件数。只补新文件或只改指定文件时,要求保留的文件维持原内容,不为样式或测试顺手改。条件明确后,按依赖顺序分片落盘:先完成一个可独立核对的最小完整切片（一个模块或行为）,再接线、运行、补齐其余要求。尺寸、区间、单位等硬规格逐项对照原要求,不要把一个模块的尺寸或参数套给另一个。中间产物不必已能运行完整入口,但不能是占位骨架。文件是主交付,正文只给摘要、关键说明与验收证据;只有任务明确不要求文件时,才以正文为交付。";
+
+/// 首次实质改动前，新文件回执只给下一轮作输入，不要求没读完的任务提前写。
+pub(crate) const FOCUSED_ACTION_NEXT_NOTE: &str = "【引擎：当前一轮】已收到新的工作区文件事实。若还缺决定改动的关键资料，直接读取对应文件；若已经明确，下一步只落盘一个可独立核对的实现单元（如先完成一个被依赖的模块或单个行为），不必让完整入口在这一步就能启动。不要先推演其余文件的代码或输出总方案。后续仍须补齐其余实现，并按原要求验收。";
+
+/// 推理独占输出时的单次执行提示，不把未完成的推理当成事实回灌。
+pub(crate) const FOCUSED_ACTION_RETRY_NOTE: &str = "【引擎：继续实施】上一轮的输出额度已用完，没有产出可执行动作。沿用已核实的事实：已明确就用工具完成一个可独立核对的实现单元，缺关键资料就定向读取。完整入口可在后续接线；现在不要推演其余文件、重做总体规划或写占位骨架。用户目标、授权与最终验收要求不变。";
 
 /// 视觉验证纪律(视觉能力包 D4,2026-10-02;修复批次扩充到「任一图像工具」):
 /// 仅当本轮工具面含图像工具(`tool_sets::is_image_tool`:视觉三件 ∪ 截图)时追加——
@@ -87,6 +151,12 @@ pub(crate) const VISION_VERIFY_DISCIPLINE: &str = "视觉验证纪律:通过图�
 /// 属动态重试辅助语:不上设置预览(与 `planner_scout_guidance` 的登记口径一致)。
 pub(crate) const EXECUTOR_FINAL_NUDGE: &str =
     "请基于以上进展直接输出最终成果(不要再调用工具;不要复述过程,只给结果)。";
+
+/// 连续无新信息的只读调用首次提醒；TQUAL-15 不再把正常阅读数量当作空转。
+pub(crate) const READONLY_FIRST_NUDGE: &str = "近期只读调用没有带来新的有效信息。请依据已掌握的事实推进实现或验收;若仍缺关键事实,改用能回答该问题的定向查询,不要重复读取相同内容。任务只需调研时,检查要求是否已有证据覆盖后再给结论。";
+
+/// 连续无本主文件实质变更、也无新读取/验证事实时提醒；门限仍由工具预算决定。
+pub(crate) const NO_PROGRESS_FIRST_NUDGE: &str = "近期既没有本主交付文件的实质变更,也没有新的读取或验证事实。请定位当前阻碍并调整方法:必要时定向补读、修复具体失败并复测;不要用同内容重写、临时文件或重复检查制造进展。无法继续时说明未完成项及原因,不要把未满足验收的结果声明为完成。";
 
 /// 规划器**收尾提醒**(TM-EMPTY-1,2026-10-01):侦察终轮(未下发工具)仍返回
 /// tool_calls 且正文为空时,追加的一次无工具调用的 user 提醒——把「工具调用轮不算输出、
@@ -166,8 +236,8 @@ pub(crate) fn capability_note(
         StepCapability::NoTools => {
             s.push_str(
                 "\n执行者没有任何文件或命令工具:不能读写文件、不能执行命令。每一步的产出都必须是\
-                 正文文本,禁止把交付物规划成文件(如 constraints.md / draft.md / 大纲.md)——\
-                 没有工具去创建它,那一步只会空转或失败。步骤 goal 请写清「产出哪段正文、\
+                 文本内容,禁止把交付物规划成文件(如 constraints.md / report.md / config.md)——\
+                 没有工具去创建它,那一步只会空转或失败。步骤 goal 请写清「产出哪段内容、\
                  以什么判据验收」。",
             );
         }
@@ -177,7 +247,7 @@ pub(crate) fn capability_note(
                 .any(|n| n == crate::tools::agent_tools_fs::READ_TOOL);
             let has_shell = allowed.iter().any(|n| n == crate::tools::bash::TOOL_NAME);
             if has_fs {
-                let names = [
+                let mut names = [
                     crate::tools::agent_tools_fs::READ_TOOL,
                     crate::tools::agent_tools_fs::WRITE_TOOL,
                     crate::tools::agent_tools_fs::EDIT_TOOL,
@@ -185,13 +255,30 @@ pub(crate) fn capability_note(
                     crate::tools::agent_tools_fs::GREP_TOOL,
                 ]
                 .join("/");
+                // SKY-8:确定性单文件装配工具存在时让规划器知道可以把它写进总装 goal。
+                if allowed
+                    .iter()
+                    .any(|n| n == crate::tools::agent_tools_fs_inline::INLINE_TOOL)
+                {
+                    names.push_str("/fs_inline_html");
+                }
                 s.push_str(&format!("\n执行者可以读写文件(工具 {names})。"));
                 match workspace {
-                    Some(w) => s.push_str(&format!(
-                        "文件根目录:{}(相对路径都按此根解析,越出根会被拒绝)。",
-                        w.display()
-                    )),
-                    None => s.push_str("但本轮未绑定文件根,步骤不得依赖文件读写。"),
+                    Some(w) => {
+                        s.push_str(&format!(
+                            "文件根目录:{}(相对路径都按此根解析,越出根会被拒绝)。",
+                            w.display()
+                        ));
+                        // TMR-1:有文件根时,规划器不能再把「文件」当过程物——执行侧会
+                        // 先落盘、正文给摘要;步骤 goal 的验收判据应按文件内容来写。
+                        s.push_str(
+                            "若步骤要求产出文件/代码,执行者会先把文件落盘,正文给摘要与验收要点;\
+                             若步骤只要求正文,交付物正文必须完整给出。",
+                        );
+                    }
+                    None => {
+                        s.push_str("但本轮未绑定文件根,步骤不得依赖文件读写;交付物必须写成正文。")
+                    }
                 }
             } else {
                 s.push_str("\n执行者没有文件工具:不能读写文件,交付物必须写成正文。");
@@ -215,7 +302,6 @@ pub(crate) fn capability_note(
                      涉及图像判断的步骤应据此核实而不是靠猜。",
                 );
             }
-            s.push_str("交付物正文必须由执行者直接产出:文件只是过程物,不得只把成果留在文件里。");
         }
     }
     s
@@ -266,7 +352,14 @@ mod tests {
         );
         assert!(tools.contains("C:/scratch/t1"), "应给出文件根:{tools}");
         assert!(tools.contains("cmd"), "应说明 shell 实为 cmd:{tools}");
-        assert!(tools.contains("不得只把成果留在文件里"), "{tools}");
+        assert!(
+            tools.contains("若步骤要求产出文件/代码,执行者会先把文件落盘"),
+            "有文件根时应说明文件是主交付、正文给摘要:{tools}"
+        );
+        assert!(
+            !tools.contains("文件只是过程物"),
+            "旧的「文件只是过程物」口径不得残留(会把模型推向只留正文):{tools}"
+        );
 
         // 无文件工具但有 shell(策略收窄的极端情形):不得声称能读写文件
         let shell_only = capability_note(
@@ -276,17 +369,59 @@ mod tests {
         );
         assert!(shell_only.contains("没有文件工具"), "{shell_only}");
         assert!(!shell_only.contains("可以读写文件"), "{shell_only}");
+        assert!(
+            shell_only.contains("交付物必须写成正文"),
+            "无文件根时仍要求正文交付:{shell_only}"
+        );
     }
 
-    /// 工具纪律段(提交 3 · D3-c):三条实测教训各留一句钉子。
-    /// 文案是防回退断言——这些句子一旦被后续改动抹平,D3 会原样复发:
-    /// ① 「自测通过即收尾」(10 条反复自检);② cmd 语法边界(D4);③ 优先 fs_* 而非重定向。
+    /// TQUAL-14：按验收证据收尾，同时保留本机 shell 与文件工具纪律。
     #[test]
     fn executor_tool_discipline_covers_the_three_lessons() {
-        for needle in ["自测通过即收尾", "cmd", "fs_write", "每轮只做一个动作"] {
+        for needle in ["按验收证据收尾", "cmd", "fs_write", "只读查询可同轮"] {
             assert!(
                 EXECUTOR_TOOL_DISCIPLINE.contains(needle),
                 "工具纪律段应含「{needle}」: {EXECUTOR_TOOL_DISCIPLINE}"
+            );
+        }
+    }
+
+    /// TQUAL-13：必要侦察与实际文件交付同时成立，不恢复固定阅读配额。
+    #[test]
+    fn executor_write_first_discipline_covers_the_lessons() {
+        for needle in [
+            "文件交付纪律",
+            "最小完整切片",
+            "不限制必要阅读的文件数",
+            "分片落盘",
+            "文件是主交付",
+        ] {
+            assert!(
+                EXECUTOR_WRITE_FIRST_DISCIPLINE.contains(needle),
+                "写盘优先段应含「{needle}」: {EXECUTOR_WRITE_FIRST_DISCIPLINE}"
+            );
+        }
+        // 旧的绝对句必须被收窄,否则「文件是主交付」会被上一句抵消
+        assert!(
+            EXECUTOR_PROMPT.contains("任务明确要求产出文件/代码时,文件是主交付"),
+            "执行者指令必须给文件类任务留出主交付口径: {EXECUTOR_PROMPT}"
+        );
+    }
+
+    /// TMR-4:规划器必须被要求输出 `files` 声明,且写清「相对路径/不重叠/总装归属」。
+    /// 这三句是运行期文件所有权的输入;提示词退化成只输出 name/goal 时,所有权只剩
+    /// 「首写者认领」,跨主覆盖会重新出现。
+    #[test]
+    fn team_planner_prompt_declares_files_and_ownership_rules() {
+        for needle in [
+            "\"files\"",
+            "工作区相对文件路径",
+            "同一文件只能出现在一个子目标里",
+            "总装/入口文件必须明确分配给一个子目标",
+        ] {
+            assert!(
+                TEAM_PLANNER_PROMPT.contains(needle),
+                "团队规划器提示词应含「{needle}」: {TEAM_PLANNER_PROMPT}"
             );
         }
     }
@@ -344,6 +479,123 @@ mod tests {
             !PLANNER_PROMPT.contains("可先调用可用的只读工具"),
             "旧的软约束措辞不得残留: {PLANNER_PROMPT}"
         );
+    }
+
+    /// 只读空转提醒(TMR-5):既要给「先落盘」的可操作动作,也要给纯调研任务的出口,
+    /// 否则会把合法的资料检索任务逼成乱写文件。
+    #[test]
+    fn readonly_nudge_offers_both_actions() {
+        for needle in ["新的有效信息", "定向查询", "只需调研", "证据覆盖"] {
+            assert!(
+                READONLY_FIRST_NUDGE.contains(needle),
+                "只读提醒应含「{needle}」: {READONLY_FIRST_NUDGE}"
+            );
+        }
+    }
+
+    /// 审计文件核对指引(TMR-2):有工作区时四要素齐备(只读工具、核对存在性、
+    /// 工具轮不违约、仍输出 JSON);无工作区时必须声明「未核对文件」,不得伪装已核实。
+    #[test]
+    fn team_audit_tool_guidance_covers_both_shapes() {
+        let with_ws = team_audit_tool_guidance(true);
+        for needle in [
+            "fs_read",
+            "fs_glob",
+            "fs_grep",
+            "不得只依据主 agent 的自述",
+            "静态接线检查",
+            "只输出 JSON",
+        ] {
+            assert!(
+                with_ws.contains(needle),
+                "有工作区指引应含「{needle}」: {with_ws}"
+            );
+        }
+        let no_ws = team_audit_tool_guidance(false);
+        assert!(no_ws.contains("未核对文件"), "{no_ws}");
+        assert!(!no_ws.contains("你可以调用"), "{no_ws}");
+        // 收尾轮必须明确「不再调用工具 + 直接出 JSON」,否则模型会在空轮后继续发工具调用
+        for needle in ["不要再调用任何工具", "JSON"] {
+            assert!(
+                TEAM_AUDIT_FINAL_NUDGE.contains(needle),
+                "审计收尾提醒应含「{needle}」: {TEAM_AUDIT_FINAL_NUDGE}"
+            );
+        }
+    }
+
+    /// SKY-1:总装主按上游真实签名接线 + 写后运行自检,不得用自适应参数掩盖不匹配。
+    #[test]
+    fn team_assembly_contract_note_pins_signature_source_and_self_check() {
+        for needle in [
+            "fs_read",
+            "只以工作区文件为准",
+            "不得凭规划文本",
+            "不得用「自适应参数",
+            "入口自检",
+            "返回值是否非空",
+        ] {
+            assert!(
+                TEAM_ASSEMBLY_CONTRACT_NOTE.contains(needle),
+                "总装接线纪律应含「{needle}」: {TEAM_ASSEMBLY_CONTRACT_NOTE}"
+            );
+        }
+    }
+
+    /// SKY-4/SKY-1:单文件目标必须在装配期为「自包含」、规划期为「唯一入口」,
+    /// 且把确定性判定项(本地外链/相对导入/槽位)说清。
+    #[test]
+    fn team_single_file_notes_pin_self_contained_delivery() {
+        for needle in [
+            "自包含",
+            "经典脚本",
+            "window.*",
+            "fs_inline_html",
+            "槽位名必须与 parts 键一一对应",
+            "不得出现指向工作区文件的",
+            "相对 `import`",
+            "不得残留 `@@` 槽位",
+            "空壳",
+            "确定性判定",
+            // SKY-9(2026-10-25):运行期闸门依赖入口自报就绪状态,交付目录要干净。
+            "就绪状态",
+            "getState()",
+            "无头浏览器",
+            "临时脚本",
+            // SKY-10(2026-10-26):ESM 硬边界——引擎不打包,跳过必须点名。
+            "引擎不打包 ESM",
+            "跳过",
+            "点名",
+        ] {
+            assert!(
+                TEAM_SINGLE_FILE_ASSEMBLY_NOTE.contains(needle),
+                "单文件装配纪律应含「{needle}」: {TEAM_SINGLE_FILE_ASSEMBLY_NOTE}"
+            );
+        }
+        for needle in [
+            "一个自包含",
+            "经典脚本",
+            "fs_inline_html",
+            "内联",
+            "不要",
+            "外链",
+            "不要规划 ESM 分片",
+        ] {
+            assert!(
+                TEAM_SINGLE_FILE_PLANNER_NOTE.contains(needle),
+                "单文件规划约束应含「{needle}」: {TEAM_SINGLE_FILE_PLANNER_NOTE}"
+            );
+        }
+    }
+
+    /// SKY-8:集成主软提醒必须同时指向「先写入口骨架」与确定性装配工具。
+    #[test]
+    fn shard_read_nudge_pins_interfaces_and_inline_tool() {
+        for needle in ["可运行入口", "关键接口", "fs_inline_html", "验收条件"] {
+            assert!(
+                SHARD_READ_FIRST_NUDGE.contains(needle),
+                "分片读取提醒应含「{needle}」: {SHARD_READ_FIRST_NUDGE}"
+            );
+        }
     }
 
     /// 空产出错误文案(提交 3 · D6):三类可操作事实必须齐备。

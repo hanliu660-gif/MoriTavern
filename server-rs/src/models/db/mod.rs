@@ -10,7 +10,7 @@ pub use schema::{create_tables_sql, SCHEMA_VERSION};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
 
 /// 只读连接池 / 池化只读连接类型别名(简化调用点签名)
 pub type ReadPool = r2d2::Pool<SqliteConnectionManager>;
@@ -39,6 +39,8 @@ pub fn register_sqlite_vec() {
 }
 
 pub struct Db {
+    /// 同一数据根的请求与后台操作共用迁移活动域。
+    pub data_activity: Arc<crate::models::data_activity::DataActivity>,
     /// 唯一写连接:所有写 SQL 经此串行执行(沿用既有单连接语义)
     writer: Mutex<Connection>,
     /// 只读连接池:WAL 模式下读与写互不阻塞;池大小 = CPU 核数
@@ -124,7 +126,7 @@ impl Db {
                 schema::SCHEMA_VERSION
             ));
         }
-        // 升级链事务化(known-limitations L21):建表批 + 14 个 ensure_* 包在同一个
+        // 升级链事务化(known-limitations L21):建表批 + 全部 ensure_* 包在同一个
         // 事务里(另有 2 个重量级回填函数有意留在提交之后,见本函数末尾注释)。
         // SQLite 的 DDL 是事务性的,任一步失败整链回滚,不留「部分升级态」。
         // 回滚必须落在 `?`/早退之前:否则连接停在打开的事务里,后续 Db::write 撞锁。
@@ -168,6 +170,14 @@ impl Db {
                 //(可空无 DEFAULT,零回填——NULL = 未绑定工作区)
                 crate::migration::ensure_tasks_workspace_column(&conn)
                     .map_err(|e| format!("升级 tasks workspace 列失败: {e}"))?;
+                // 幂等 schema 升级(SKY-9-L1):旧库 tasks 补 runtime_issues 列
+                //(NOT NULL DEFAULT '[]',旧行零回填)
+                crate::migration::ensure_tasks_runtime_issues_column(&conn)
+                    .map_err(|e| format!("升级 tasks runtime_issues 列失败: {e}"))?;
+                // 幂等 schema 升级(2026-11-06 三档授权):旧库 tasks 补 tool_authorization 列
+                //(可空无 DEFAULT,零回填——NULL = 旧行为)
+                crate::migration::ensure_tasks_tool_authorization_column(&conn)
+                    .map_err(|e| format!("升级 tasks tool_authorization 列失败: {e}"))?;
                 // 幂等 schema 升级(可观测性问题①):旧库 task_llm_calls 补 finish_reason 列
                 crate::migration::ensure_task_llm_calls_finish_reason_column(&conn)
                     .map_err(|e| format!("升级 task_llm_calls finish_reason 列失败: {e}"))?;
@@ -197,6 +207,16 @@ impl Db {
                 // 幂等 schema 升级(PRODCAP-1):旧库补建 task_events 事件表(补拉与回放的地基)
                 crate::migration::ensure_task_events_table(&conn)
                     .map_err(|e| format!("升级 task_events 表失败: {e}"))?;
+                // 幂等 schema 升级(TMSHOW-1):旧库补建 task_trace 轨迹表
+                // (任务模式中间过程:思考正文 / 工具入出参 / 节点产出)
+                crate::migration::ensure_task_trace_table(&conn)
+                    .map_err(|e| format!("升级 task_trace 表失败: {e}"))?;
+                // 幂等 schema 升级(ATTACH-1):旧库补建 task_attachments 附件元数据表
+                crate::migration::ensure_task_attachments_table(&conn)
+                    .map_err(|e| format!("升级 task_attachments 表失败: {e}"))?;
+                // 先建归档表再启动工具循环；旧库与新库共用同一回读能力。
+                crate::migration::ensure_task_context_packs_table(&conn)
+                    .map_err(|e| format!("升级 task_context_packs 表失败: {e}"))?;
                 // 幂等 schema 升级(CU-1):旧库补建 cu_audit 电脑操作审计表
                 crate::migration::ensure_cu_audit_table(&conn)
                     .map_err(|e| format!("升级 cu_audit 表失败: {e}"))?;
@@ -207,6 +227,12 @@ impl Db {
                 // 让列表接口零 JSON 解析(列是缓存,空/非法时读取侧回退解析 data_raw)
                 crate::migration::ensure_characters_derived_json_column(&conn)
                     .map_err(|e| format!("升级 characters derived_json 列失败: {e}"))?;
+                // 幂等 schema 升级(审查修复批 D,2026-10-16):回退快照补排序/身份列,
+                // 工具调用表补快照绑定列(旧行 seq 按 rowid 回填,身份列保持 NULL 不伪造)
+                crate::migration::ensure_undo_snapshots_restore_columns(&conn)
+                    .map_err(|e| format!("升级 undo_snapshots 恢复列失败: {e}"))?;
+                crate::migration::ensure_tool_calls_snapshot_id_column(&conn)
+                    .map_err(|e| format!("升级 tool_calls snapshot_id 列失败: {e}"))?;
                 Ok(())
             })();
             let failure: String = match body {
@@ -275,6 +301,7 @@ impl Db {
             .build(manager)
             .map_err(|e| format!("创建只读连接池失败: {e}"))?;
         Ok(Db {
+            data_activity: Arc::default(),
             writer: Mutex::new(conn),
             readers,
         })

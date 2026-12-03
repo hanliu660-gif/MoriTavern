@@ -4,6 +4,8 @@
 use crate::models::types::{ToolContext, ToolDefinition};
 use crate::tools::action_class::ToolOrigin;
 use crate::tools::permissions::{PermissionDecision, ToolPermissionManager};
+pub use crate::tools::tool_meta::render_kind_for;
+use crate::tools::tool_meta::tool_when;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -32,6 +34,17 @@ pub struct RegisteredTool {
     pub origin: ToolOrigin,
 }
 
+/// 工具执行的完整结果(批 D-1):`output` 为工具业务输出(逐字节原形状,不变);
+/// `snapshot_id` 为本次执行**成功落库的回退快照 id**(仅写工具且快照开关开时 Some)
+/// ——引擎把它并进工具结果事件与 `tool_calls` 绑定列,前端据此精确匹配「回退到此处」,
+/// 不再凭工具名与锚点启发式猜测。
+#[derive(Debug, Clone)]
+pub struct ToolExecOutcome {
+    pub output: String,
+    pub snapshot_id: Option<String>,
+}
+
+/// 工具注册表(与 Node 版 tools/registry.ts 对齐)
 pub struct ToolRegistry {
     tools: Mutex<HashMap<String, RegisteredTool>>,
     permissions: ToolPermissionManager,
@@ -281,7 +294,10 @@ impl ToolRegistry {
                 decision.reason
             ));
         }
-        self.run_tool(tool, args_json, ctx).await
+        // 无调用身份的路径(反射/侦察等):快照不绑定工具调用,行为与旧版一致
+        self.run_tool(tool, args_json, ctx, None)
+            .await
+            .map(|o| o.output)
     }
 
     /// 已裁决执行:跳过权限裁决,直接按给定 decision 语义执行(仍查工具存在性)。
@@ -294,6 +310,23 @@ impl ToolRegistry {
         ctx: ToolContext,
         decision: &PermissionDecision,
     ) -> Result<String, String> {
+        self.execute_with_decision_meta(name, args_json, ctx, decision, None)
+            .await
+            .map(|o| o.output)
+    }
+
+    /// 已裁决执行(携带执行元数据,批 D-1):与 `execute_with_decision` 同一实现体,
+    /// 额外返回本次执行**成功落库的回退快照 id**;`identity` 为调用身份(run_id/call_id,
+    /// 由引擎执行侧提供,随快照落库供前端精确绑定「回退到此处」)。
+    /// 仅引擎主执行路径(executor.rs)需要元数据,其余调用方走上面的薄封装。
+    pub async fn execute_with_decision_meta(
+        &self,
+        name: &str,
+        args_json: &str,
+        ctx: ToolContext,
+        decision: &PermissionDecision,
+        identity: Option<crate::services::undo_service::ToolCallIdentity>,
+    ) -> Result<ToolExecOutcome, String> {
         if !decision.allowed {
             return Err(format!(
                 "工具 \"{name}\" 未执行:{}。下一步:检查步骤白名单配置,或改用白名单内的工具",
@@ -303,7 +336,7 @@ impl ToolRegistry {
         let tool = self
             .get(name)
             .ok_or_else(|| format!("未注册的工具:{name}。请先用 todo 工具查看可用能力,或改用已注册的工具名(区分大小写)"))?;
-        self.run_tool(tool, args_json, ctx).await
+        self.run_tool(tool, args_json, ctx, identity).await
     }
 
     /// 参数解析 + 带超时执行 + 结果截断
@@ -312,26 +345,24 @@ impl ToolRegistry {
         tool: RegisteredTool,
         args_json: &str,
         ctx: ToolContext,
-    ) -> Result<String, String> {
+        identity: Option<crate::services::undo_service::ToolCallIdentity>,
+    ) -> Result<ToolExecOutcome, String> {
         let name = tool.definition.name.clone();
         // 补回 serde 原错(含行列位置):模型给出的坏 JSON 常是截断/多余逗号,
         // 位置信息是判断「预算不足」还是「语法错误」的关键
         let args: Value = serde_json::from_str(args_json).map_err(|e| {
             format!("工具 \"{name}\" 参数解析失败({e}):{args_json}。下一步:改为合法 JSON 对象,键名与类型对照工具定义的 parameters")
         })?;
-        // 批次 6.1 回退快照(两段式):写工具执行前取逆操作负载暂存;执行成功 commit
-        // 落库,失败 discard 丢弃。快照构建含角色文件区文件读取与同步 DB 查询,
-        // 经 spawn_blocking 挪出 tokio worker(B-1:消除 async 热路径同步 IO);
-        // 构建失败/任务取消返回 None——快照 best-effort,绝不挡工具执行。
-        // undo_enabled 开关在 UndoService 内读取(全局开关,直接读基础值)。
+        // 批次 6.1 回退快照(两段式):写工具执行前取快照暂存,成功 commit,失败 discard。
         let stager = match self.undo.get() {
             Some(undo) => {
                 let undo = undo.clone();
                 let snap_name = name.clone();
                 let snap_args = args.clone();
                 let snap_ctx = ctx.clone();
-                tokio::task::spawn_blocking(move || {
-                    undo.snapshot_before(&snap_name, &snap_args, &snap_ctx)
+                let snap_identity = identity.clone();
+                crate::models::data_activity::spawn_blocking(move || {
+                    undo.snapshot_before(&snap_name, &snap_args, &snap_ctx, snap_identity.as_ref())
                 })
                 .await
                 .ok()
@@ -360,16 +391,24 @@ impl ToolRegistry {
                 ));
             }
         };
-        // 执行成功:补记执行后信息并落库(须在下方截断之前,截断后输出不再是合法 JSON)
-        if let Some(s) = stager {
-            s.commit(&output);
-        }
-        // 超长结果截断(保留字节计数元数据,调用方按字符串回填模型/前端)
+        let snapshot_id = match stager {
+            Some(s) => s.commit(&output),
+            None => None,
+        };
+        // 剥离仅供 UndoService 消费的内部 _undo 元数据,避免旧正文泄露进 LLM/SSE
+        let output = if name == "worldbook_update" {
+            serde_json::from_str::<Value>(&output)
+                .ok()
+                .and_then(|mut v| {
+                    v.as_object_mut()?.remove("_undo");
+                    Some(v.to_string())
+                })
+                .unwrap_or(output)
+        } else {
+            output
+        };
         if output.len() > MAX_TOOL_OUTPUT_BYTES {
-            // **保头 + 保尾**(批次 2 HARNESS3-4):工具结果的结论在尾部(构建日志、错误清单)。
-            // 这一层与 exec 层的 32K **字符**预算是两层:CJK 下内层结果可达 ~98KB > 本层 64KB,
-            // 若本层仍只保前缀,内层辛苦留下的尾部会在这里被二次切掉
-            // (对照用例:`services/exec/mod.rs::truncate_budget_under_multibyte_worst_case`)。
+            // 保头 + 保尾截断(64KB 上限,兼容 CJK 多字节边界)
             let tail_bytes = MAX_TOOL_OUTPUT_BYTES / 4;
             let head_bytes = MAX_TOOL_OUTPUT_BYTES - tail_bytes;
             let mut head_cut = head_bytes;
@@ -391,9 +430,15 @@ impl ToolRegistry {
                 tail_kept
             ));
             truncated.push_str(&output[tail_cut..]);
-            return Ok(truncated);
+            return Ok(ToolExecOutcome {
+                output: truncated,
+                snapshot_id,
+            });
         }
-        Ok(output)
+        Ok(ToolExecOutcome {
+            output,
+            snapshot_id,
+        })
     }
 }
 
@@ -404,66 +449,6 @@ impl Default for ToolRegistry {
 }
 
 /// 各内置工具的「何时调用」说明(注入系统提示词用);未知名(脚本插件工具)回退 description。
-fn tool_when(name: &str) -> String {
-    let s = match name {
-        "read" => "需要读取世界书条目/角色提示词/技能库/角色文件/子任务结果时调用。",
-        "role" => "需要随机数或掷骰(决定走向、概率事件、生成随机值)时调用。",
-        "write" => "需要把内容写入当前对话气泡或角色文件区文件时调用。",
-        "replace" => "需要修改对话气泡或角色文件区的已有内容(追加/插入/替换/删除)时调用。",
-        "create" => "需要在角色文件区新建文件夹或文件时调用。",
-        "search" => "需要联网查询最新信息、资料或实时内容时调用。",
-        "todo" => "需要查看当前执行计划、子智能体任务状态或最近工具调用历史时调用。",
-        "agentgo" => "需要把可并行的子任务(如多段资料整理、分头起草)交给子智能体后台执行时调用,返回 task_id 供后续 read/todo 轮询。",
-        "agentend" => "需要取消或结束已派出的子智能体任务时调用(传入 task_ids)。",
-        "sleep" => "需要等待子任务或外部过程完成时调用(毫秒,上限 60000)。",
-        "calculator" => "需要进行四则运算或数值计算时调用。",
-        "censor_text" => "需要把文本中的禁词替换为更得体表达时调用。",
-        "memory_read" => "需要读取本会话长期记忆中的既有记录时调用。",
-        "memory_write" => "需要把值得长期记住的信息写入本会话记忆时调用。",
-        "update_variables" => "需要更新当前会话的 stat_data 变量树时调用。",
-        "submit" => "需要把最终产物作为文件交付给用户时调用(写入设备下载位置,返回落盘路径)。",
-        "run_flow" => "需要整套预置流程(而非单个工具)来完成一个子目标时调用;可用流程由本任务名单决定,成果作为本次调用结果返回。",
-        // 工作区文件工具族(编码通道批次;仅任务绑定工作区时下发)
-        "fs_read" => "需要读取本任务工作区里的文件内容时调用(带行号、可分页);改文件前先用它读一遍。",
-        "fs_write" => "需要新建或整体重写工作区里的文件时调用;覆盖已有文件前必须先 fs_read(防盲写)。",
-        "fs_edit" => "需要定点修改工作区文件里的一段文本时调用(比 fs_write 省 token);先 fs_read,且原文需能唯一匹配。",
-        "fs_glob" => "需要按通配模式(如 **/*.rs)列出工作区里的文件、确认路径拼写时调用。",
-        "fs_grep" => "需要按正则在工作区里检索文本、定位到具体文件与行号时调用。",
-        "fs_patch" => "需要一次改动多个文件(批量重构 / 重命名 / 跨文件同步)时调用;以 *** Update File 等分块的结构化补丁给出,每段旧内容需在文件中唯一匹配,改前先 fs_read。",
-        // 视觉工具族(视觉能力包 D4;仅工作区任务且连接开启「视觉输入」时下发)
-        "view_image" => "需要真的「看」工作区里的图像(截图/设计稿/照片)内容时调用;直接把图像交给模型查看,返回图像本身与尺寸信息。",
-        "zoom_image" => "需要放大查看图像局部细节(小字/图标/某块区域)时调用;给出原图像素坐标裁剪并放大,看不清细节先用它。",
-        "image_diff" => "需要对比两张图像(改版前后截图等)的差异时调用;返回差异像素统计与可视化差异图。",
-        // 截图工具(视觉能力包 D5;仅「视觉与截图」开关开启时下发)
-        "screenshot" => "需要查看当前屏幕画面时调用(全屏 / 指定显示器 / 区域 / 窗口标题);用于读屏视觉验证(UI 检查、改版前后对比)。",
-        // 急停工具(CU-1;始终下发)
-        "stop_computer_control" => "用户要求你停止查看/操作其电脑,或你察觉当前屏幕读取并非用户所愿时调用;置位后电脑操作类工具(当前含截图)在用户恢复前一律拒绝执行。",
-        _ => return String::new(),
-    };
-    s.to_string()
-}
-
-/// 内置工具的展示意图(render intent),供 SSE ToolCall/ToolResult 透传、前端分派渲染。
-/// 取值:read(读文件/条目,代码块展示)、search(搜索结果,列表化)、image(视觉工具,
-/// 缩略图渲染)、generic(其余通用)。未知名(脚本插件工具)返回 None,前端回退 JSON 直出。
-pub fn render_kind_for(name: &str) -> Option<&'static str> {
-    match name {
-        "read" | "fs_read" | "fs_grep" => Some("read"),
-        "search" => Some("search"),
-        // 视觉工具族(视觉能力包 D4):前端按 image 分派渲染缩略图(输出含 images 引用);
-        // 截图工具(D5)同款
-        "view_image" | "zoom_image" | "image_diff" | "screenshot" => Some("image"),
-        "calculator" | "role" | "write" | "replace" | "create" | "todo" | "agentgo"
-        | "agentend" | "sleep" | "censor_text" | "memory_read" | "memory_write"
-        | "update_variables" | "get_state" | "apply_patch" | "submit" | "run_flow"
-        // 工作区写/列族(编码通道批次)走通用渲染
-        | "fs_write" | "fs_edit" | "fs_glob" | "fs_patch"
-        // 急停工具(CU-1)走通用渲染
-        | "stop_computer_control" => Some("generic"),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,6 +759,7 @@ mod tests {
             allowed: true,
             risk: crate::tools::permissions::ToolRisk::Dangerous,
             reason: "步骤白名单工具,自动放行".into(),
+            code: None,
         };
         let out = reg
             .execute_with_decision("write", "{}", ctx(), &decision)
@@ -797,6 +783,7 @@ mod tests {
             allowed: false,
             risk: crate::tools::permissions::ToolRisk::Safe,
             reason: "测试拒绝".into(),
+            code: None,
         };
         let error = reg
             .execute_with_decision("calculator", "{}", ctx(), &denied)

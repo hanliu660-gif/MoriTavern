@@ -15,14 +15,11 @@ use tauri::Manager;
 use tauri::Emitter;
 
 mod native_bridge;
+#[cfg(desktop)]
+pub mod process_owner;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const READY_INTERVAL: Duration = Duration::from_millis(250);
-
-/// 实际使用的服务端口(setup 时从 config 解析并托管),退出时据此清理端口残留。
-/// 仅桌面读取(Android 无端口清理流程),故标注 desktop 以消除移动端 dead_code 警告。
-#[cfg(desktop)]
-struct ResolvedPort(u16);
 
 /// 关闭确认的二次关闭兜底标记(2026-09-16 批次 5)。
 ///
@@ -50,118 +47,12 @@ fn reset_close_request(flag: &std::sync::atomic::AtomicBool) {
     flag.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Windows 子进程创建标志:有控制台但**无可见控制台窗口**。
-/// 与 server-rs/src/utils/win.rs 的同名常量同值(壳不依赖后端 utils 的公共面,故各自声明)。
-#[cfg(all(desktop, windows))]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// 派生控制台程序(netstat / taskkill)的壳侧标准姿势。
-///
-/// 本进程为 GUI 子系统(无控制台,见 main.rs 的 windows_subsystem),不设该标志时
-/// 每次派生都会新开一个可见黑窗(2026-09-18,与后端 exec/desktop.rs 同源修复)。
-/// 非 Windows 桌面(cfg(desktop) 也涵盖 Linux/macOS 桌面)保持原行为。
-#[cfg(desktop)]
-fn hidden_command(program: &str) -> std::process::Command {
-    let mut c = std::process::Command::new(program);
-    #[cfg(all(desktop, windows))]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
-    c
-}
-
-/// 判定指定 PID 是否为 Kedai 相关进程(kedai-server / kedai-desktop / Kedai.exe)。
-/// 防误杀:用户若通过环境变量将端口改到其它本地服务占用的端口,退出时绝不能强杀非 Kedai 进程。
-#[cfg(all(desktop, windows))]
-fn is_kedai_process(pid: u32) -> bool {
-    let filter = format!("PID eq {pid}");
-    let Ok(out) = hidden_command("tasklist")
-        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
-        .output()
-    else {
-        return false;
-    };
-    let line = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-    line.contains("kedai")
-}
-
-/// 结束占用指定端口的**其它 Kedai** 进程(排除自身):关闭 Kedai 时一并清理可能存在的
-/// 独立后端残留(例如上次直接运行 dist\kedai-server.exe 未退出、或旧桌面版未回收)。
-/// 桌面版的内嵌后端与本进程同 PID,会被排除,不影响正常退出路径。
-#[cfg(all(desktop, windows))]
-fn terminate_other_port_owners(port: u16) {
-    let self_pid = std::process::id();
-    let out = match hidden_command("netstat").arg("-ano").output() {
-        Ok(o) => o,
-        Err(_) => return,
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port}");
-    for line in text.lines() {
-        // TCP    127.0.0.1:3001    0.0.0.0:0    LISTENING    8748
-        if !line.contains("LISTENING") {
-            continue;
-        }
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 4 || !cols[1].ends_with(&needle) {
-            continue;
-        }
-        let pid = match cols[cols.len() - 1].parse::<u32>() {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        if pid == self_pid || !is_kedai_process(pid) {
-            continue;
-        }
-        let _ = hidden_command("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output();
-    }
-}
-
-/// 非 Windows 桌面:不依赖 netstat/taskkill,内嵌后端随本进程退出自然回收。
-#[cfg(all(desktop, not(windows)))]
-fn terminate_other_port_owners(_port: u16) {}
-
 /// app_data_dir() 失败时的回退目录。
-/// - Windows 桌面:%APPDATA%\com.kedai.app(环境变量为空时明确报错,不落当前工作目录);
-/// - Linux/macOS 桌面:XDG_DATA_HOME 或 HOME 标准应用目录;
-/// - Android:无环境变量兜底,返回错误由启动流程记录并退出。
-#[cfg(all(desktop, windows))]
+/// - 桌面:沿用历史行为 %APPDATA%\com.kedai.app;
+/// - Android:无 %APPDATA%,返回错误由启动流程记录并退出(宁可明确报错也不写错位置)。
+#[cfg(desktop)]
 fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    let appdata = std::env::var("APPDATA")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(|| "无法解析应用数据目录(app_data_dir 与 APPDATA 均不可用)".to_string())?;
-    Ok(PathBuf::from(appdata).join("com.kedai.app"))
-}
-
-#[cfg(all(desktop, not(windows)))]
-fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.trim().is_empty() {
-            return Ok(PathBuf::from(xdg).join("com.kedai.app"));
-        }
-    }
-    let home = std::env::var("HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(|| "无法解析应用数据目录(app_data_dir 与 HOME 均不可用)".to_string())?;
-    #[cfg(target_os = "macos")]
-    {
-        Ok(PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("com.kedai.app"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("com.kedai.app"))
-    }
+    Ok(PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("com.kedai.app"))
 }
 
 #[cfg(mobile)]
@@ -201,6 +92,10 @@ pub unsafe extern "C" fn JNI_OnLoad(
 /// 语义与桌面版一致:后端与壳同进程,退出即整体结束,无残留服务。
 const EXIT_APP_EVENT: &str = "kedai://exit-app";
 
+/// 前端→壳:数据位置切换后重启应用。数据根在服务启动期绑定,运行期无法热切换;
+/// 重启让新的 `KEDAI_DATA_ROOT` 生效(浏览器/独立 server 无壳,前端提示手动重启)。
+const RESTART_APP_EVENT: &str = "kedai://restart-app";
+
 /// 壳→前端下发「用户点了窗口关闭,请弹退出确认」(仅桌面)。
 ///
 /// 为什么走事件而不是原生对话框:关闭确认要出前端至上主义样式,而 Tauri 的
@@ -215,20 +110,40 @@ const CLOSE_REQUESTED_EVENT: &str = "kedai://close-requested";
 #[cfg(desktop)]
 const CLOSE_CANCELLED_EVENT: &str = "kedai://close-cancelled";
 
-/// 退出应用:先清理端口上的其它 Kedai 残留(独立后端/旧实例),再结束本进程。
-/// 关闭确认与前端退出事件共用此出口,保证「退出 = 全部结束」。
+/// 内嵌后端与壳同属一个进程，退出只结束本实例。
 #[cfg(desktop)]
 fn exit_now(app: &tauri::AppHandle) {
-    // 先清理端口上的其它 Kedai 残留(独立后端等),再退出本进程
-    if let Some(port) = app.try_state::<ResolvedPort>() {
-        terminate_other_port_owners(port.0);
-    }
     app.exit(0);
 }
 
-/// Android:无端口残留清理流程(无 netstat/taskkill,且系统 launcher 保证单实例),
+/// Android 进程退出必须绕过 `std::process::exit`。
+///
+/// Tauri/tao 在事件循环结束时调用 `std::process::exit`,该调用会执行 C++ 静态析构;
+/// 退出时 hwui 的 `WebViewFunctorManager`(真机 Trichrome WebView)或 EGL display
+/// (模拟器)析构会去锁一个已经被 WebView 销毁的互斥量,Android 14/15 的 FORTIFY
+/// 直接 SIGABRT(`pthread_mutex_lock called on a destroyed mutex`)。
+///
+/// `_exit` 是内核级立即退出:不跑 atexit、不跑静态析构,也就不存在「WebView 已销毁
+/// 但静态析构还没走完」的窗口。代价是不做 Rust/日志缓冲的收尾,因此调用前必须把
+/// 需要留痕的错误同步写入文件(见 `write_start_error`)。
+#[cfg(target_os = "android")]
+fn hard_exit(code: i32) -> ! {
+    // SAFETY:`_exit` 只接受退出码,不访问 Rust 内存;调用即终止本进程。
+    unsafe { libc::_exit(code) }
+}
+
+/// Android:由原生退出桥收尾,系统 launcher 保证单实例,
 /// 后端与壳同进程,退出即整体结束。
-#[cfg(mobile)]
+///
+/// 不能走 `AppHandle::exit`:它会触发 tao 的 `std::process::exit`,退出时静态析构
+/// 撞上仍存活的 WebView(FORTIFY abort)。`hard_exit` 直接调用内核 `_exit`。
+#[cfg(target_os = "android")]
+fn exit_now(_app: &tauri::AppHandle) {
+    hard_exit(0);
+}
+
+/// 其它移动端(iOS):保持 Tauri 原生退出语义。
+#[cfg(all(mobile, not(target_os = "android")))]
 fn exit_now(app: &tauri::AppHandle) {
     app.exit(0);
 }
@@ -252,10 +167,33 @@ pub fn run() {
                 let handle = app.handle().clone();
                 app.listen(EXIT_APP_EVENT, move |_| {
                     tracing::info!("收到前端退出请求,结束进程");
-                    // 走统一退出出口:清理端口残留后再退(此前事件路径漏了清理,
-                    // 只有原生对话框回调清理,留下「点退出后 kedai-server 还在跑」的缺口)
+                    // 统一退出本实例；内嵌后端随进程结束，不扫描或终止其它端口占用者。
                     exit_now(&handle);
                 });
+
+                // 数据位置切换后重启:让新的 KEDAI_DATA_ROOT/DATA_DIR 在启动期生效。
+                {
+                    let handle = app.handle().clone();
+                    app.listen(RESTART_APP_EVENT, move |_| {
+                        tracing::info!("收到重启请求,应用即将重启以切换数据位置");
+                        #[cfg(target_os = "android")]
+                        {
+                            let _ = &handle;
+                            // 原生 PendingIntent 重启:先安排 launcher Intent,再立即结束进程。
+                            // 不能走 AppHandle::restart/Tauri process::restart —— 后者最终
+                            // std::process::exit,在 WebView 存活时触发同一 FORTIFY abort。
+                            match native_bridge::restart_app() {
+                                Ok(()) => hard_exit(0),
+                                Err(e) => {
+                                    tracing::error!(error = e, "原生重启失败,改为直接退出");
+                                    hard_exit(0);
+                                }
+                            }
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        handle.restart();
+                    });
+                }
 
                 // 前端取消退出:复位二次关闭兜底标记,让下一次关闭仍走确认框。
                 #[cfg(desktop)]
@@ -315,6 +253,12 @@ pub fn run() {
                         tracing::warn!(error = e, "请求 Shizuku 授权失败");
                     }
                 });
+                // 数据位置(Android):默认根在公共 Download 目录,需要「所有文件访问」权限。
+                app.listen(native_bridge::ALL_FILES_ACCESS_EVENT, |_| {
+                    if let Err(e) = native_bridge::request_all_files_access() {
+                        tracing::warn!(error = e, "请求所有文件访问权限失败");
+                    }
+                });
             }
 
             // 数据目录:Android 上 app_data_dir() 映射到应用私有目录(/data/data/<pkg>/files),
@@ -327,17 +271,83 @@ pub fn run() {
             let log_dir = app_data.join("logs");
 
             std::fs::create_dir_all(&log_dir)?;
-            // 便携版数据迁移仅桌面存在:靠 exe 同级向上找 data/,APK 内无此目录布局
-            #[cfg(desktop)]
-            if let Some(project_data) = find_project_data_dir() {
-                if let Err(error) = migrate_data_if_needed(&project_data, &data_dir) {
-                    write_start_error(&log_dir, &format!("旧数据迁移失败: {error}"));
+            // Android 没有 %APPDATA%:指针路径默认解析为 None,选择结果无法持久化。
+            // 壳把指针放到应用私有目录(服务端 `data_location::pointer_path` 优先读该环境变量)。
+            #[cfg(target_os = "android")]
+            std::env::set_var(
+                "KEDAI_DATA_LOCATION_POINTER",
+                app_data.join("data-location.json"),
+            );
+
+            // 数据位置(2026-11 盘符选择):指针存在且 `<root>/data` 可用时以用户选择的根为准;
+            // 缺失/不可用则沿用旧逻辑(`%APPDATA%/data`),由前端教程第二步/强制弹窗接管。
+            // 旧版「项目 data → APPDATA」迁移只在未选择根时执行:选择根后数据已由服务端迁移。
+            let chosen_root = kedai_server::data_location::read_pointer()
+                .filter(|pointer| kedai_server::data_location::pointer_usable(&pointer.root))
+                .map(|pointer| pointer.root);
+            // Android 分支会写入 selected_root(默认公共根);桌面只读。
+            #[cfg(target_os = "android")]
+            let mut selected_root = chosen_root;
+            #[cfg(not(target_os = "android"))]
+            let selected_root = chosen_root;
+            // Android 默认数据根(2026-11-06):无指针时应落到公共 Download/Kedai-Data。
+            // 应用私有目录为空(全新安装/清过数据)且默认根可写 → 直接采用,不弹引导;
+            // 已有私有数据 → 交给前端强制弹窗确认迁移(不会静默丢弃旧目录)。
+            #[cfg(target_os = "android")]
+            if selected_root.is_none() {
+                if let Some(default_root) = kedai_server::data_location::suggested_root() {
+                    let writable = kedai_server::data_location::probe_writable(&default_root);
+                    let private_has_data = kedai_server::config::dir_has_user_data(&data_dir);
+                    if writable && !private_has_data {
+                        match kedai_server::data_location::ensure_root_layout(&default_root) {
+                            Err(error) => {
+                                eprintln!("[警告] 创建 Android 默认数据根失败: {error}");
+                                std::env::set_var(
+                                    "KEDAI_DATA_LOCATION_ERROR",
+                                    format!("Android 默认数据根不可用: {error}"),
+                                );
+                            }
+                            Ok(()) => {
+                                // 公共目录「能写文件」不等于 SQLite 能用:scoped storage 下
+                                // 隐藏探针可能成功、真实 kedai.db 却建不出来。用真实库路径
+                                // 探针验证,失败则回退私有目录并按 pending 引导用户。
+                                if let Err(error) = kedai_server::services::data_location_service::probe_sqlite_support(
+                                    &default_root.join(kedai_server::data_location::DATA_DIR_NAME),
+                                ) {
+                                    eprintln!(
+                                        "[警告] Android 默认数据根不能承载 SQLite: {error};回退应用私有目录"
+                                    );
+                                    std::env::set_var(
+                                        "KEDAI_DATA_LOCATION_ERROR",
+                                        format!("Android 默认数据根不可用于 SQLite: {error}"),
+                                    );
+                                } else {
+                                    selected_root = Some(default_root);
+                                }
+                            }
+                        }
+                    }
                 }
             }
-
-            std::env::set_var("DATA_DIR", &data_dir);
+            if let Some(root) = selected_root {
+                std::env::set_var("KEDAI_DATA_ROOT", &root);
+                eprintln!("[信息] KEDAI_DATA_ROOT={}", root.display());
+            } else {
+                // 便携版数据迁移仅桌面存在:靠 exe 同级向上找 data/,APK 内无此目录布局
+                #[cfg(desktop)]
+                if let Some(project_data) = find_project_data_dir() {
+                    if let Err(error) = migrate_data_if_needed(&project_data, &data_dir) {
+                        write_start_error(&log_dir, &format!("旧数据迁移失败: {error}"));
+                    }
+                }
+                std::env::set_var("DATA_DIR", &data_dir);
+                // Android:私有目录只是回退,数据位置仍待用户确认(默认 Download/Kedai-Data)。
+                // 显式 DATA_DIR 在桌面/bench 表示「不要弹引导」,故用独立标记表达这一差异。
+                #[cfg(target_os = "android")]
+                std::env::set_var("KEDAI_DATA_LOCATION_PENDING", "1");
+                eprintln!("[信息] DATA_DIR={}", data_dir.display());
+            }
             std::env::set_var("LOG_DIR", &log_dir);
-            eprintln!("[信息] DATA_DIR={}", data_dir.display());
 
             // Android UI 迭代加速(仅 debug 构建):前端 dist 默认编译期内嵌进二进制
             // (server-rs/api/static_files.rs 的 include_dir),每次改样式都要重编 Rust。
@@ -362,9 +372,6 @@ pub fn run() {
             }
 
             let config = kedai_server::config::AppConfig::from_env();
-            // 托管端口供退出清理使用(见 terminate_other_port_owners);仅桌面消费该状态
-            #[cfg(desktop)]
-            app.manage(ResolvedPort(config.port));
             // 关闭确认的二次关闭兜底标记(仅桌面有 CloseRequested 事件)
             #[cfg(desktop)]
             app.manage(ExitGuard::default());
@@ -375,6 +382,19 @@ pub fn run() {
                 {
                     write_start_error(&log_dir, &error);
                     eprintln!("[错误] {error}");
+                    // Android 绝不能走 AppHandle::exit:它最终调用 std::process::exit,
+                    // 在 WebView 仍存活时触发 hwui 的 destroyed mutex(FORTIFY abort)。
+                    // 改为原生对话框展示失败原因;用户点「退出」时由 Kotlin 直接
+                    // Process.killProcess(同样不跑静态析构)。
+                    #[cfg(target_os = "android")]
+                    {
+                        let _ = &app_handle;
+                        if let Err(e) = native_bridge::show_startup_error(&error) {
+                            tracing::error!(error = e, "显示启动失败对话框失败,直接退出");
+                            hard_exit(1);
+                        }
+                    }
+                    #[cfg(not(target_os = "android"))]
                     app_handle.exit(1);
                 }
             });
@@ -384,7 +404,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("构建 Kedai 应用失败")
         .run(|app_handle, event| {
-            // Android 不使用 app_handle(退出无需清理端口),显式忽略以避免未使用告警
+            // Android 使用原生退出桥，无需 app_handle。
             #[cfg(mobile)]
             let _ = &app_handle;
             // 关闭确认(实跑问题 8):拦截窗口关闭,下发事件让前端弹「确定退出」确认框;
@@ -411,31 +431,42 @@ pub fn run() {
                     .unwrap_or(false);
                 if force {
                     tracing::warn!("前端未响应关闭确认,第二次关闭直接退出");
-                    exit_now(&app_handle);
+                    exit_now(app_handle);
                 } else if let Err(e) = app_handle.emit(CLOSE_REQUESTED_EVENT, ()) {
                     // 事件下发失败(无 webview 等)意味着确认框不可能出现:
                     // 用户点了关闭就必须关得掉,直接退出比挂住强。
                     tracing::warn!(error = e.to_string(), "关闭确认事件下发失败,直接退出");
-                    exit_now(&app_handle);
+                    exit_now(app_handle);
                 }
             }
 
-            // Android:进程级退出前的收尾(返回键退出/系统回收)——
-            // 后端与壳同进程,无需单独 kill;此处仅留观测点便于真机排查。
-            #[cfg(mobile)]
+            // Android:任何 Tauri 退出请求都在这里收口,直接走 `_exit`,不给
+            // `std::process::exit` 执行 WebView/EGL 静态析构的机会。
+            // 这是最后一道安全网:即使某个第三方插件调用 AppHandle::exit,也不会崩。
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                tracing::info!(code = ?code, "Kedai Android 进程退出请求");
+                api.prevent_exit();
+                if code == Some(tauri::RESTART_EXIT_CODE) {
+                    if let Err(e) = native_bridge::restart_app() {
+                        tracing::error!(error = e, "原生重启失败,改为直接退出");
+                    }
+                }
+                hard_exit(code.unwrap_or(0));
+            }
+
+            // 其它移动端(iOS):保留观测点。
+            #[cfg(all(mobile, not(target_os = "android")))]
             if let tauri::RunEvent::ExitRequested { .. } = event {
-                tracing::info!("Kedai Android 进程退出请求");
+                tracing::info!("Kedai 进程退出请求");
             }
         });
 }
 
-/// 端口当前是否可绑定(用于确认旧实例已真正释放端口)。
+/// 端口当前是否可绑定(用于确认旧实例已真正释放端口/端口是否被占用)。
 /// 直接试绑一次:成功即空闲;失败说明仍被占用。
-/// 仅桌面使用(Android 无「接管旧实例」流程)。
-#[cfg(desktop)]
 async fn port_bindable(config: &kedai_server::config::AppConfig) -> bool {
-    let addr = format!("{}:{}", config.host, config.port);
-    match tokio::net::TcpListener::bind(&addr).await {
+    match tokio::net::TcpListener::bind((config.host.as_str(), config.port)).await {
         Ok(listener) => {
             drop(listener);
             true
@@ -449,37 +480,50 @@ async fn start_and_wait_ready(
     app: tauri::AppHandle,
     log_dir: PathBuf,
 ) -> Result<(), String> {
+    // Android:端口被非 Kedai 进程占用时改用系统分配的空闲端口。
+    // 不能让「端口冲突」变成启动失败 → 退出:Android 上退出会触发 WebView 析构
+    // (FORTIFY abort)。桌面端的接管逻辑在下方单独处理。
+    #[cfg(target_os = "android")]
+    let config = {
+        let mut config = config;
+        if !port_bindable(&config).await && !health_ok(&config).await {
+            let listener = tokio::net::TcpListener::bind((config.host.as_str(), 0))
+                .await
+                .map_err(|e| format!("无法分配空闲端口: {e}"))?;
+            let port = listener
+                .local_addr()
+                .map_err(|e| format!("读取空闲端口失败: {e}"))?
+                .port();
+            drop(listener);
+            tracing::warn!(from = config.port, to = port, "端口被占用,改用空闲端口");
+            eprintln!("[警告] 端口 {} 被占用,改用 {}", config.port, port);
+            config.port = port;
+        }
+        config
+    };
     let service_url = service_url(&config);
 
-    // 桌面版必须使用本进程内、指向统一 AppData 的后端。端口若已被另一个 Kedai 实例
-    // 占用(最常见:上次未正常退出的旧后端/旧桌面版残留),不能让用户对着旧界面以为
-    //「新版本没生效」——先结束占用者(仅限端口上健康响应为 Kedai 的进程)再接管。
-    //
-    // 平台差异:清理手段是 netstat/taskkill,Android 不可用;且 Android 由系统 launcher
-    // 保证单实例 + 应用私有目录,不存在跨实例争抢同一端口的场景,故整段仅桌面编译。
-    // Android 若端口被占(极少见),走到下方启动逻辑后由绑定错误明确报出。
-    #[cfg(desktop)]
-    if health_ok(&config).await {
-        eprintln!(
-            "[信息] 端口 {} 已有旧 Kedai 实例,正在结束它以启动当前版本",
-            config.port
-        );
-        terminate_other_port_owners(config.port);
-        // 等端口释放(TCP 表更新有延迟);给 6 秒窗口
+    // 只有同安装目录、同数据目录的 TCP 实例可以接管；退出不再扫描其他进程。
+    #[cfg(windows)]
+    if !port_bindable(&config).await {
+        let process = verified_other_instance(&config).await?;
+        process
+            .terminate()
+            .map_err(|error| format!("结束已核验的旧实例失败：{error}"))?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
-        while tokio::time::Instant::now() < deadline {
-            if !health_ok(&config).await && port_bindable(&config).await {
-                break;
+        while !port_bindable(&config).await {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!("旧实例已结束，但端口 {} 未释放", config.port));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        if health_ok(&config).await {
-            return Err(format!(
-                "端口 {} 仍被其它 Kedai 实例占用,且无法自动结束。\n\
-                 请用任务管理器结束 kedai-server.exe / Kedai.exe 后重启桌面版。",
-                config.port
-            ));
-        }
+    }
+    #[cfg(all(desktop, not(windows)))]
+    if !port_bindable(&config).await {
+        return Err(format!(
+            "端口 {} 已被占用，请先关闭旧实例后启动",
+            config.port
+        ));
     }
 
     let (server_error_tx, mut server_error_rx) = tokio::sync::oneshot::channel();
@@ -493,28 +537,9 @@ async fn start_and_wait_ready(
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
         if let Ok(error) = server_error_rx.try_recv() {
-            // 双启动竞态(TOCTOU):health_ok 通过后另一实例抢先绑定端口,本进程 run_server
-            // 绑定失败(os error 10048)但服务实际健康 → 复用已有实例照常显示窗口,不退出。
-            if health_ok(&config).await {
-                // 复用前校验数据目录:运行中的实例若指向另一套库(如浏览器版用的项目目录),
-                // 静默复用会把桌面版挂到错误的库上——一边写的聊天另一边不可见。
-                // 旧版服务无 data_dir 字段时无法校验,维持复用(竞态的另一方几乎必为桌面版自身)。
-                // 该比较按 Windows 路径规则(大小写/分隔符)归一,故仅桌面启用;
-                // Android 单应用单实例,复用者必为本进程自身,无需路径比对。
-                #[cfg(desktop)]
-                if let Some(dir) = health_data_dir(&config).await {
-                    if !same_data_dir(&dir, &config.data_dir) {
-                        return Err(format!(
-                            "已在运行的 Kedai 实例数据目录与桌面版不一致:\n运行中实例: {dir}\n桌面版: {}\n请先关闭该实例再启动桌面版,否则聊天记录会写到另一套数据库",
-                            config.data_dir.display()
-                        ));
-                    }
-                }
-                tracing::info!(
-                    bind_error = error.as_str(),
-                    "检测到已有 Kedai 实例,直接复用"
-                );
-                eprintln!("[信息] 检测到已有 Kedai 实例,直接复用");
+            // 双启动时只复用完整路径和数据目录都已核验的实例。
+            #[cfg(windows)]
+            if verified_other_instance(&config).await.is_ok() {
                 show_main_window(&app, &service_url)?;
                 clear_start_error(&log_dir);
                 return Ok(());
@@ -522,6 +547,13 @@ async fn start_and_wait_ready(
             return Err(format!("Kedai 后端启动失败: {error}"));
         }
         if health_ok(&config).await {
+            #[cfg(windows)]
+            if !process_owner::listener_owned_by(service_endpoint(&config)?, std::process::id())
+                .map_err(|error| format!("核对当前实例监听进程失败：{error}"))?
+            {
+                tokio::time::sleep(READY_INTERVAL).await;
+                continue;
+            }
             show_main_window(&app, &service_url)?;
             // 启动成功:清掉历史失败留下的陈旧错误日志,避免误导排查
             clear_start_error(&log_dir);
@@ -558,7 +590,8 @@ fn clear_start_error(log_dir: &Path) {
 
 fn service_url(config: &kedai_server::config::AppConfig) -> String {
     let host = match config.host.as_str() {
-        "0.0.0.0" | "::" => "127.0.0.1",
+        "0.0.0.0" => "127.0.0.1",
+        "::" => "[::1]",
         host => host,
     };
     format!("http://{host}:{}/", config.port)
@@ -582,24 +615,88 @@ async fn health_ok(config: &kedai_server::config::AppConfig) -> bool {
     }
 }
 
-/// 取运行中实例的数据目录(健康响应的 data_dir 字段;旧版服务无此字段返回 None)
-/// 仅桌面使用:配合同实例数据目录一致性校验。
-#[cfg(desktop)]
-async fn health_data_dir(config: &kedai_server::config::AppConfig) -> Option<String> {
-    let url = format!("{}api/health", service_url(config));
+/// 将健康请求指向的地址解析成一个 TCP 端点，进程核验与 HTTP 必须看同一地址。
+#[cfg(windows)]
+fn service_endpoint(
+    config: &kedai_server::config::AppConfig,
+) -> Result<std::net::SocketAddr, String> {
+    use std::net::ToSocketAddrs;
+    let host = match config.host.as_str() {
+        "0.0.0.0" => "127.0.0.1",
+        "::" => "::1",
+        host => host,
+    };
+    (host, config.port)
+        .to_socket_addrs()
+        .map_err(|error| format!("解析服务地址失败：{error}"))?
+        .next()
+        .ok_or_else(|| "服务地址没有对应的 TCP 端点".to_string())
+}
+
+/// 打开并持有候选进程，再核对健康响应的数据目录及监听归属；只有全部一致才返回可接管句柄。
+#[cfg(windows)]
+async fn verified_other_instance(
+    config: &kedai_server::config::AppConfig,
+) -> Result<process_owner::VerifiedProcess, String> {
+    let endpoint = service_endpoint(config)?;
+    let owners = process_owner::listening_pids(endpoint)
+        .map_err(|error| format!("读取端口监听进程失败：{error}"))?;
+    let [pid] = owners.as_slice() else {
+        return Err(format!(
+            "端口 {} 的监听归属不唯一或已变化，请先关闭占用者",
+            config.port
+        ));
+    };
+    if *pid == std::process::id() {
+        return Err("当前实例已持有服务端口，不接管自身".into());
+    }
+    let executable =
+        std::env::current_exe().map_err(|error| format!("读取当前程序路径失败：{error}"))?;
+    let process =
+        process_owner::VerifiedProcess::open(*pid, &process_owner::trusted_images(&executable))
+            .map_err(|error| format!("端口 {} 的进程身份核验失败：{error}", config.port))?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(1200))
         .build()
-        .ok()?;
-    let body: serde_json::Value = client.get(url).send().await.ok()?.json().await.ok()?;
-    body.get("data_dir")?.as_str().map(|s| s.to_string())
+        .map_err(|error| format!("创建实例核验请求失败：{error}"))?;
+    let response = client
+        .get(format!("http://{endpoint}/api/health"))
+        .send()
+        .await
+        .map_err(|error| format!("读取旧实例健康信息失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "旧实例健康检查返回 {}，未执行接管",
+            response.status()
+        ));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("旧实例健康信息格式错误：{error}"))?;
+    verify_instance_data_dir(&body, &config.data_dir)?;
+    if !process_owner::listener_owned_by(endpoint, process.pid)
+        .map_err(|error| format!("再次核对监听归属失败：{error}"))?
+    {
+        return Err("实例核验期间端口归属已变化，未执行接管".into());
+    }
+    Ok(process)
 }
 
-/// Windows 路径宽松比较:忽略大小写与正反斜杠、尾部分隔符差异
-#[cfg(desktop)]
-fn same_data_dir(a: &str, b: &Path) -> bool {
-    let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    norm(a) == norm(&b.to_string_lossy())
+/// 健康字段必须完整，且指向当前准备启动的同一数据目录。
+#[cfg(windows)]
+fn verify_instance_data_dir(body: &serde_json::Value, expected: &Path) -> Result<(), String> {
+    let directory = body
+        .get("data_dir")
+        .and_then(serde_json::Value::as_str)
+        .filter(|_| body.get("ok").and_then(serde_json::Value::as_bool) == Some(true))
+        .ok_or_else(|| "旧实例缺少有效健康状态或数据目录，未执行接管".to_string())?;
+    if !process_owner::same_path(Path::new(directory), expected)
+        .map_err(|error| format!("核对旧实例数据目录失败：{error}"))?
+    {
+        return Err("运行中实例使用另一数据目录，请先关闭该实例或更换端口；未执行接管".into());
+    }
+    Ok(())
 }
 
 /// 以下便携版数据迁移一组函数仅桌面存在:
@@ -843,5 +940,23 @@ mod tests {
             "取消退出后应回到确认流程,而不是下一次点击就退出"
         );
         assert!(flag.load(Ordering::SeqCst), "复位后应被本次请求重新置位");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn takeover_requires_same_data_directory_and_explicit_health() {
+        let expected = std::env::current_dir().unwrap();
+        let valid = serde_json::json!({"ok": true, "data_dir": expected.join(".")});
+        assert!(verify_instance_data_dir(&valid, &expected).is_ok());
+        let other = serde_json::json!({"ok": true, "data_dir": expected.parent().unwrap()});
+        assert!(verify_instance_data_dir(&other, &expected)
+            .unwrap_err()
+            .contains("另一数据目录"));
+        assert!(verify_instance_data_dir(&serde_json::json!({"ok": true}), &expected).is_err());
+        assert!(verify_instance_data_dir(
+            &serde_json::json!({"ok": false, "data_dir": expected}),
+            &expected
+        )
+        .is_err());
     }
 }

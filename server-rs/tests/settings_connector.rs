@@ -1,49 +1,12 @@
 // 连接器切换测试(独立进程/独立 app 实例,不影响 api_integration.rs 的共享 mock app):
 // mock 连接器下保存 API 设置(Base URL / Key)→ 自动切换到 openai-compatible,用户配置立即生效。
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+use axum::http::StatusCode;
 use kedai_server::services::settings_service::{
     default_literary_reflect_prompt, default_reflect_prompt,
 };
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
-use tower::ServiceExt;
-
-/// 本文件所有用例共享同一个 app 实例(进程级 settings),且多数用例会 PUT
-/// /api/settings(其中 Base URL/Key 会切换连接器)。此前无串行化,cargo test 默认
-/// 并行下互相踩踏:实测 `mock_auto_switches_to_openai_on_save` 断言的「初始必须是
-/// mock 连接器」会被并发用例保存 base_url 抢先切走而偶发失败(单跑恒过)。
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
-}
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, test_lock};
 
 #[tokio::test]
 async fn mock_auto_switches_to_openai_on_save() {
@@ -89,9 +52,47 @@ async fn mock_auto_switches_to_openai_on_save() {
     assert_eq!(status, StatusCode::OK, "更新设置失败: {r}");
     assert_eq!(r["settings"]["default_top_p"], json!(0.7));
     assert_eq!(r["settings"]["max_context_tokens"], json!(65536));
-    // 非法 top_p 被忽略
-    let (_, r3) = send_json(app, "PUT", "/api/settings", json!({ "default_top_p": 5.0 })).await;
-    assert_eq!(r3["settings"]["default_top_p"], json!(0.7));
+    // 非法值统一 400:此前 default_top_p / default_temperature / 枚举字段是静默忽略,
+    // 前端收到 200 会误以为设置已生效;现与严格字段同口径(整批拒绝、不半提交)。
+    let invalid_cases = [
+        (json!({ "default_top_p": 5.0 }), "default_top_p"),
+        (json!({ "default_temperature": 3.0 }), "default_temperature"),
+        (json!({ "mvu_vars_position": "bogus" }), "mvu_vars_position"),
+        (json!({ "preset_tail_role": "system" }), "preset_tail_role"),
+        (
+            json!({ "reflect_advice_role": "system" }),
+            "reflect_advice_role",
+        ),
+        // C-2B 收口:此前「静默忽略仍返回 200」的 6 个字段,现与其它严格字段同口径
+        (json!({ "compaction_mode": "always" }), "compaction_mode"),
+        (
+            json!({ "compaction_keep_recent": 1 }),
+            "compaction_keep_recent",
+        ),
+        (
+            json!({ "compaction_snip_bytes": 1_048_577 }),
+            "compaction_snip_bytes",
+        ),
+        (json!({ "memory_inject_limit": 51 }), "memory_inject_limit"),
+        (
+            json!({ "memory_inject_char_budget": 20_001 }),
+            "memory_inject_char_budget",
+        ),
+        (
+            json!({ "memory_max_entries": 10_001 }),
+            "memory_max_entries",
+        ),
+    ];
+    for (body, field) in invalid_cases {
+        let (status, r) = send_json(app, "PUT", "/api/settings", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field} 非法值应 400: {r}");
+        assert!(
+            r["error"].as_str().unwrap_or_default().contains(field),
+            "{field} 错误文案应点名字段: {r}"
+        );
+    }
+    let (_, after_invalid_values) = send_json(app, "GET", "/api/settings", json!({})).await;
+    assert_eq!(after_invalid_values["default_top_p"], json!(0.7));
 
     // 任一严格字段非法时整批拒绝,前面的合法字段也不得半提交。
     let (invalid_status, invalid) = send_json(
@@ -108,6 +109,39 @@ async fn mock_auto_switches_to_openai_on_save() {
         .contains("max_tool_rounds"));
     let (_, after_invalid) = send_json(app, "GET", "/api/settings", json!({})).await;
     assert_eq!(after_invalid["default_top_p"], json!(0.7));
+
+    // 本次 5 个字段自身也参与整批原子性:合法 default_top_p 不得随非法枚举半提交
+    // (上面的混合批用的是 max_tool_rounds,不能直接证明这 5 个字段的校验发生在落盘前)。
+    let (invalid_status, invalid) = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({ "default_top_p": 0.4, "preset_tail_role": "system" }),
+    )
+    .await;
+    assert_eq!(invalid_status, StatusCode::BAD_REQUEST);
+    assert!(invalid["error"]
+        .as_str()
+        .unwrap()
+        .contains("preset_tail_role"));
+    let (_, after_invalid_enum) = send_json(app, "GET", "/api/settings", json!({})).await;
+    assert_eq!(after_invalid_enum["default_top_p"], json!(0.7));
+
+    // C-2B 收口的字段同样发生在落盘前:合法 default_top_p 不得随越界记忆上限半提交
+    let (invalid_status, invalid) = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({ "default_top_p": 0.4, "memory_inject_limit": 51 }),
+    )
+    .await;
+    assert_eq!(invalid_status, StatusCode::BAD_REQUEST);
+    assert!(invalid["error"]
+        .as_str()
+        .unwrap()
+        .contains("memory_inject_limit"));
+    let (_, after_invalid_memory) = send_json(app, "GET", "/api/settings", json!({})).await;
+    assert_eq!(after_invalid_memory["default_top_p"], json!(0.7));
 
     // 保存 API 地址 + Key + 模型 → 自动切换到 openai-compatible,配置生效
     let (status, r) = send_json(
@@ -269,7 +303,8 @@ async fn prompt_preview_follows_mode() {
         ("task_planner_prompt", "你是任务规划器"),
         ("task_executor_prompt", "你是任务执行者"),
         ("task_summarizer_prompt", "你是任务汇总者"),
-        ("task_executor_tool_discipline", "自测通过即收尾"),
+        ("task_executor_tool_discipline", "按验收证据收尾"),
+        ("task_executor_write_first_discipline", "文件交付纪律"),
     ] {
         let hit = layers.iter().any(|l| {
             l["source"].as_str() == Some(src)
@@ -321,13 +356,17 @@ async fn prompt_preview_warns_when_template_lacks_world_info() {
         "缺 {{{{world_info}}}} 的自定义模板必须告警"
     );
 
-    // 2) 写了占位符 → 无告警(空数组仍在)
+    // 2) 写了占位符 → 无 world_info 告警(步骤指令运行时追加告警可能存在,与本用例无关)
     let (status, r) = put_prompt("你是{{char}}:\n{{world_info}}\n按设定回答。").await;
     assert_eq!(status, StatusCode::OK, "写模板失败:{r}");
-    assert_eq!(
-        preview_warnings("/api/settings/prompt-preview").await,
-        json!([]),
-        "写了 {{{{world_info}}}} 不应告警"
+    let warnings = preview_warnings("/api/settings/prompt-preview").await;
+    assert!(
+        !warnings
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| *w == json!("template_missing_world_info")),
+        "写了 {{{{world_info}}}} 不应告警:{warnings}"
     );
 
     // 3) task 模式不适用:同样的缺占位符模板,任务侧世界书走引擎拼装
@@ -502,8 +541,8 @@ async fn task_generation_defaults_visible_in_task_view() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         t["default_temperature"],
-        json!(0.3),
-        "任务缺省温度 0.3(不沿用扁平值): {t}"
+        json!(1.0),
+        "任务缺省温度 1.0(不沿用扁平值): {t}"
     );
     assert_eq!(
         t["default_top_p"],
@@ -512,8 +551,8 @@ async fn task_generation_defaults_visible_in_task_view() {
     );
     assert_eq!(
         t["default_max_tokens"].as_u64(),
-        Some(flat_max.max(8192)),
-        "任务输出上限 = max(扁平值, 8192)(只抬不压)"
+        Some(flat_max.max(65536)),
+        "任务输出上限 = max(扁平值, 65536)(只抬不压)"
     );
 
     // 显式写任务覆盖值 → task 视图切换、扁平(roleplay 视图)不变
@@ -539,7 +578,7 @@ async fn task_generation_defaults_visible_in_task_view() {
         app,
         "PUT",
         "/api/settings?mode=task",
-        json!({ "default_temperature": 0.3 }),
+        json!({ "default_temperature": 1.0 }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -853,6 +892,189 @@ async fn prompt_preview_shows_literary_layers_when_enabled() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// POV-1:预览必须展示人称锚定层,且顺序在文学尾段之后(与真实 build 同序);
+/// 未知视角值给结构化告警 `perspective_unknown`,前端据此提示三档取值。
+#[tokio::test]
+async fn prompt_preview_shows_pov_anchor_and_unknown_warning() {
+    let _guard = test_lock().await;
+    let app = test_app();
+
+    // 现场值(共享 app;净零复位目标)
+    let (_, before_settings) =
+        send_json(app, "GET", "/api/settings?mode=roleplay", json!({})).await;
+    let literary_before = before_settings["literary_bundle_enabled"].clone();
+    let (_, before_inject) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    let inject_before = before_inject["config"].clone();
+
+    // 开文学包,确保「锚定在文学尾段之后」可判别
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/settings?mode=roleplay",
+        json!({ "literary_bundle_enabled": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // ① 第一人称:层存在、role/layer 正确、与 build 同源
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/prompt-inject",
+        json!({
+            "config": {
+                "mode": "simple",
+                "simple": { "perspective_enabled": true, "perspective": "第一人称" },
+                "floors": []
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, preview) = send_json(app, "GET", "/api/settings/prompt-preview", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let layers = preview["layers"].as_array().cloned().unwrap_or_default();
+    let idx = |src: &str| {
+        layers
+            .iter()
+            .position(|l| l["source"] == json!(src))
+            .unwrap_or_else(|| panic!("缺 {src} 层:{preview}"))
+    };
+    let pov_idx = idx("pov_anchor");
+    let pov = &layers[pov_idx];
+    assert_eq!(pov["role"], "system");
+    assert_eq!(pov["layer"], 4);
+    assert!(
+        pov["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("【本轮人称锚定：第一人称】"),
+        "锚定层内容应来自同源 helper:{pov}"
+    );
+    assert!(
+        idx("simple_inject") < pov_idx,
+        "锚定应在注入层之后:{preview}"
+    );
+    assert!(
+        idx("literary_enhancement") < pov_idx,
+        "锚定应在文学尾段之后:{preview}"
+    );
+
+    // ② 未知视角:兜底锚定 + 结构化告警
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/prompt-inject",
+        json!({
+            "config": {
+                "mode": "simple",
+                "simple": { "perspective_enabled": true, "perspective": "旁白" },
+                "floors": []
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, preview) = send_json(app, "GET", "/api/settings/prompt-preview", json!({})).await;
+    let layers = preview["layers"].as_array().cloned().unwrap_or_default();
+    assert!(
+        layers
+            .iter()
+            .find(|l| l["source"] == json!("pov_anchor"))
+            .and_then(|l| l["content"].as_str())
+            .unwrap_or("")
+            .contains("【本轮人称锚定（默认）】"),
+        "未知视角应回退兜底锚定:{preview}"
+    );
+    assert!(
+        preview["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| *w == json!("perspective_unknown")),
+        "未知视角必须给结构化告警:{preview}"
+    );
+
+    // task 模式不得含锚定层(角色扮演侧专属)
+    let (_, task_preview) = send_json(
+        app,
+        "GET",
+        "/api/settings/prompt-preview?mode=task",
+        json!({}),
+    )
+    .await;
+    assert!(
+        !task_preview["layers"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .any(|l| l["source"] == json!("pov_anchor")),
+        "task 预览不得含人称锚定:{task_preview}"
+    );
+
+    // 卫生复位
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/settings?mode=roleplay",
+        json!({ "literary_bundle_enabled": literary_before }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/prompt-inject",
+        json!({ "config": inject_before }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// CARD-1:角色卡层必须是 metadata(不再冒充 system 层);步骤指令不再作为主层展示。
+#[tokio::test]
+async fn prompt_preview_card_layer_is_metadata_and_step_instruction_hidden() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (_, chars) = send_json(app, "GET", "/api/characters", json!({})).await;
+    let list = chars
+        .as_array()
+        .cloned()
+        .or_else(|| chars["characters"].as_array().cloned())
+        .unwrap_or_default();
+    let cid = list
+        .first()
+        .and_then(|c| c["id"].as_str())
+        .expect("测试 app 应播种默认角色")
+        .to_string();
+    let (status, preview) = send_json(
+        app,
+        "GET",
+        &format!("/api/settings/prompt-preview?character_id={cid}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "预览失败:{preview}");
+    let layers = preview["layers"].as_array().cloned().unwrap_or_default();
+    let card = layers
+        .iter()
+        .find(|l| l["source"] == json!("character_card_metadata"))
+        .unwrap_or_else(|| panic!("缺角色卡 metadata 层:{preview}"));
+    assert_eq!(card["role"], "metadata", "角色卡层不得再冒充 system:{card}");
+    assert!(
+        card["content"].as_str().unwrap_or("").contains("角色名"),
+        "metadata 应展示角色名/描述:{card}"
+    );
+    assert!(
+        !layers.iter().any(|l| l["source"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("step_instruction")),
+        "步骤指令不得作为主层展示:{preview}"
+    );
 }
 
 /// 文学包选择型字段(LIT-6/LIT-7):未知取值 400(不静默回退、不落库);合法值往返;

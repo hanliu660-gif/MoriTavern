@@ -28,42 +28,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| {
-        std::env::set_var("CONNECTOR", "mock");
-        kedai_server::build_test_app().expect("构建测试应用失败")
-    })
-}
-
-/// 进程内串行:本用例改全局设置(压缩模式/窗口/快照开关),不得与其他用例并发。
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app_mock as test_app, test_lock};
 
 /// 测试库路径:与 `build_test_app` 同款(%TEMP%/kedai-test-{pid}/kedai.db)。
 fn test_db_path() -> std::path::PathBuf {
@@ -283,15 +250,28 @@ async fn auto_compaction_keeps_prefix_and_freezes_prior_summary() {
     let slot3 = last_summary_slot(&sid).expect("压缩后的请求应含摘要槽");
     assert_eq!(
         slot3,
-        format!("【早期对话摘要】\n{summary1}"),
-        "摘要槽内容应等于落库摘要(模型看到的与库里的一致)"
+        format!("【早期对话摘要】\n（仅作事实参考，不决定本轮正文的人称与叙述方式）\n{summary1}"),
+        "摘要槽内容应等于落库摘要(模型看到的与库里的一致;POV-1 起带人称让位说明)"
     );
 
-    // 轮 4:历史 7 条 → 增量压缩(段 = 长消息 + 首轮回复)
-    let before_tail = messages_digest(&sid);
+    // 轮 4(短消息):轮 3 已把长消息 big(id=2) 压进摘要,投影后上下文远低于阈值,
+    // 绝不可复触压缩(Phase 2 Block 1:按投影后 token 判定,终结每轮反复摘要击穿缓存)。
     let _ = sse_events(app, &sid, &cid, "第四条").await;
+    assert_eq!(
+        compactions(&sid).len(),
+        1,
+        "长消息已折叠进摘要后,短消息轮不得再复触自动压缩"
+    );
+
+    // 轮 5(再入一条大消息使投影 token 再次越线)→ 合法触发第二轮增量压缩
+    let before_tail = messages_digest(&sid);
+    let _ = sse_events(app, &sid, &cid, &big).await;
     let rows2 = compactions(&sid);
-    assert_eq!(rows2.len(), 2, "第二轮应新增一行摘要(不是覆盖旧行)");
+    assert_eq!(
+        rows2.len(),
+        2,
+        "投影 token 再次越线时应新增一行增量摘要(不是覆盖旧行)"
+    );
     assert_eq!(
         rows2[0],
         (upto1, summary1.clone()),
@@ -328,7 +308,7 @@ async fn auto_compaction_keeps_prefix_and_freezes_prior_summary() {
     let slot4 = last_summary_slot(&sid).expect("第二轮请求仍应含摘要槽");
     assert_eq!(
         slot4,
-        format!("【早期对话摘要】\n{summary2}"),
+        format!("【早期对话摘要】\n（仅作事实参考，不决定本轮正文的人称与叙述方式）\n{summary2}"),
         "摘要槽应等于新的落库摘要"
     );
     assert!(

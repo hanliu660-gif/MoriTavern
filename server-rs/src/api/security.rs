@@ -221,7 +221,11 @@ fn secure_headers(mut response: Response<Body>) -> Response<Body> {
         "permissions-policy",
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
-    headers.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https:; media-src 'self' https: http:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*"));
+    // img-src 放行 http(2026-11-06 实机取证):角色卡插图常见 http 图床,
+    // 旧策略只剩 https 时整张图被 CSP 拦掉(消息里表现为破图图标 + alt,视觉上就是
+    // 「插图消失」)。图片不是可执行内容:script-src 仍仅 'self',http 图无法读取
+    // 宿主 DOM / cookie;Android 侧另需 network_security_config 同步放行明文。
+    headers.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https: http:; media-src 'self' https: http:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*"));
     response
 }
 
@@ -337,17 +341,6 @@ fn resource_frame_headers(mut response: Response<Body>) -> Response<Body> {
             // (立绘/文本/音频)经 URL.createObjectURL 生成本地 blob: URL 加载,
             // CSP 不含 blob: 会全部拦截,表现为开场消息/立绘/数值丢失。
             // blob: 只能由该文档自身的 opaque origin 创建,不放宽跨源边界。
-            //
-            // script-src 放行 https:(2026-10-29 整页脚本卡):酒馆「前端渲染」卡的装配
-            // 脚本多为 ES module,顶部 `import 'https://testingcf.jsdelivr.net/…'` 引
-            // MVU / pinia / Vue 运行时。缺 https: 时这些 import 全被 CSP 拒绝,表现为
-            // `ReferenceError: Vue is not defined`、界面只剩空壳。
-            // 安全边界不变:该文档是无 allow-same-origin 的 opaque origin,脚本拿不到宿主
-            // DOM/localStorage/token,与「作者给的 HTML 在新窗口打开」等价;作者内联脚本本就
-            // 可执行任意代码,放行远程脚本只多了「作者可事后改代码」的供应链面。
-            // 需要更严时收紧这一处即可(整页脚本卡退回静态渲染,不崩)。
-            // 'self' 用于加载本机内置的 Vue 全局运行时(/vendor/vue.global.prod.js):
-            // 作者脚本按 ST 习惯读全局 Vue,离线时不能指望 CDN。
             "default-src 'self'; script-src 'self' 'unsafe-inline' https:; connect-src https: http: blob:; \
              img-src https: http: data: blob:; style-src 'self' 'unsafe-inline' https: http:; \
              font-src 'self' https: http: data: blob:; media-src https: http: blob:; \

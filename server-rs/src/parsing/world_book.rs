@@ -31,7 +31,10 @@ fn regex_cache() -> &'static RegexCache {
 /// 按 (pattern, 大小写敏感) 取编译后的正则;编译失败返回 None 并缓存该结果
 /// (与既有「编译失败跳过该 pattern、不拖垮整条目」容错语义一致;失败也缓存,
 /// 避免每轮对同一坏模式重复尝试编译)。
-fn compile_regex_cached(pattern: &str, case_sensitive: bool) -> Option<Arc<regex::Regex>> {
+pub(crate) fn compile_regex_cached(
+    pattern: &str,
+    case_sensitive: bool,
+) -> Option<Arc<regex::Regex>> {
     let key = (pattern.to_string(), case_sensitive);
     let cache = regex_cache();
     if let Ok(guard) = cache.lock() {
@@ -115,6 +118,9 @@ pub struct WorldEntry {
     /// 未识别的装饰器也保留在此(兼容层不丢信息)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
+    /// ST 扩展匹配与递归控制标记(selective / selective_logic / match_whole_words / recursion)
+    #[serde(flatten, default)]
+    pub st: super::world_book_match::WorldStFlags,
 }
 
 fn default_depth() -> i64 {
@@ -424,6 +430,7 @@ fn normalize_entry(v: &Value) -> Option<WorldEntry> {
         .unwrap_or(false);
     // 注入角色(system / user / assistant;缺省 None = 按位置语义决定)
     let role = read_role(v);
+    let st = super::world_book_match::read_st_flags(v);
     Some(WorldEntry {
         id,
         comment,
@@ -445,26 +452,13 @@ fn normalize_entry(v: &Value) -> Option<WorldEntry> {
         use_probability,
         role,
         decorators,
+        st,
     })
 }
 
-/// 读取 position:数字 0-4,或 ST originalData 导出的字符串
-/// (0=before_char, 1=top, 2=normal, 3=bottom, 4=after_char;数字字符串直接转)
+/// 读取 position:优先顶层数字,其次 extensions.position(ST V2/V3 真实位 0..=4),最后兜底顶层字符串
 fn read_position(v: &Value) -> i64 {
-    if let Some(n) = v.get("position").and_then(|p| p.as_i64()) {
-        return n;
-    }
-    if let Some(s) = v.get("position").and_then(|p| p.as_str()) {
-        return match s.trim() {
-            "before_char" | "0" => 0,
-            "top" | "1" => 1,
-            "normal" | "2" => 2,
-            "bottom" | "3" => 3,
-            "after_char" | "4" => 4,
-            other => other.parse().unwrap_or(0),
-        };
-    }
-    0
+    super::world_book_convert::read_entry_position(v)
 }
 
 /// 读取注入角色:接受字符串 system/user/assistant,或 ST 数字 0/1/2
@@ -539,64 +533,31 @@ pub fn scan_window_len(e: &WorldEntry, texts_len: usize, fallback: i64) -> usize
 ///   编译失败的模式跳过(不拖垮整条目);case_sensitive=false 时大小写不敏感
 /// - use_regex=false:keys + 副关键词子串命中,大小写敏感按条目设置
 pub fn entry_matches_texts(e: &WorldEntry, texts: &[String]) -> bool {
-    if texts.is_empty() {
+    entry_matches_texts_prepared(e, texts, None)
+}
+
+/// 与 [`entry_matches_texts`] 同语义,但允许调用方复用**已小写化**的文本池。
+///
+/// `lowered` 为 `None` 时按需现算(既有调用方);`Some` 时必须与 `texts` 等长且逐条
+/// 对应——由 [`WorldScanPool`](crate::services::prompt_kit::WorldScanPool) 每轮构建一次,
+/// 避免「每个大小写不敏感条目都把整段历史重新小写化」的 O(条目数×历史) 开销。
+pub(crate) fn entry_matches_texts_prepared(
+    e: &WorldEntry,
+    texts: &[String],
+    lowered: Option<&[String]>,
+) -> bool {
+    super::world_book_match::entry_matches_texts_st(e, texts, lowered)
+}
+
+/// 该条目在子串分支是否可能消费小写池(ALGO-6,2026-11-05)。
+pub(crate) fn entry_needs_lowered(e: &WorldEntry) -> bool {
+    if e.use_regex || e.case_sensitive {
         return false;
     }
-    if e.use_regex {
-        let mut patterns: Vec<&str> = Vec::new();
-        if let Some(r) = e.regex.as_deref() {
-            if !r.is_empty() {
-                patterns.push(r);
-            }
-        }
-        // ST 语义:无独立 regex 字段时 keys 即正则模式(吸血鬼卡 system log 条目等)
-        if patterns.is_empty() {
-            for k in e.keys.iter().chain(e.keys_secondary.iter()) {
-                let t = k.trim();
-                if !t.is_empty() {
-                    patterns.push(t);
-                }
-            }
-        }
-        // 编译结果走进程级缓存(2026-09-14):此前每轮每 pattern 现场编译,
-        // 实测 9.293 ms/轮 → 缓存后 0.026 ms/轮(99.7% 的时间是重复编译)
-        return patterns.iter().any(|pat| {
-            compile_regex_cached(pat, e.case_sensitive)
-                .is_some_and(|re| texts.iter().any(|m| re.is_match(m)))
-        });
-    }
-    // (needle, 是否大小写敏感);keys + 副关键词并列命中,大小写敏感按条目设置
-    let mut needles: Vec<(String, bool)> = Vec::new();
-    for k in e.keys.iter().chain(e.keys_secondary.iter()) {
-        let t = k.trim();
-        if t.is_empty() {
-            continue;
-        }
-        if e.case_sensitive {
-            needles.push((t.to_string(), true));
-        } else {
-            needles.push((t.to_lowercase(), false));
-        }
-    }
-    if needles.is_empty() {
-        return false;
-    }
-    let needs_lowered = needles.iter().any(|(_, sensitive)| !*sensitive);
-    // 大小写不敏感的消息侧只小写化**一次**(2026-09-14 修复):
-    // 此前在 needle 内层循环里对每条消息反复 to_lowercase(),
-    // 同一消息被小写化「needle 数」遍。实测 0.406 ms → 0.051 ms。
-    let lowered: Vec<String> = if needs_lowered {
-        texts.iter().map(|m| m.to_lowercase()).collect()
-    } else {
-        Vec::new()
-    };
-    needles.iter().any(|(needle, sensitive)| {
-        if *sensitive {
-            texts.iter().any(|m| m.contains(needle.as_str()))
-        } else {
-            lowered.iter().any(|m| m.contains(needle.as_str()))
-        }
-    })
+    e.keys
+        .iter()
+        .chain(e.keys_secondary.iter())
+        .any(|k| !k.trim().is_empty())
 }
 
 /// 命中后的概率闸(use_probability + probability%;0 永不过,100 恒过)
@@ -707,54 +668,131 @@ fn overlay_view(original: Option<&Value>, view_json: Value) -> Value {
     Value::Object(base)
 }
 
-/// 写回条目数组:entries 为对象 map 时按 uid 替换/追加并**删除已移除的条目**,
-/// 数组时整组替换(维持 id 稳定排序)。
+/// 写回条目容器:PUT 的语义是「**叠加视图 + 显式 removed 删除**」。
 ///
-/// 更新是**字段叠加**而非整体替换:视图未承载的原始字段(角色卡 `extensions` 里的
-/// depth/scan_depth/role、作者自定义键等)原样保留。整体替换会静默抹掉 `extensions`,
-/// 让 depth/scan_depth 退回缺省值,世界书触发行为随之改变。
+/// - 不在视图内、也不在 `removed` 里的条目**一律保留**——前端打开编辑器时取的是快照,
+///   保存前窗口期内模型/卡脚本的写入不得被「全量回写」静默删除;
+/// - 只有 `removed` 显式列出的 uid 才删除;
+/// - 视图命中的条目做**字段叠加**(保留 extensions/作者自定义键);
+/// - 未命中的视图条目追加为新条目。
+///
+/// 数组形态与对象形态同口径:此前数组是整组替换,角色卡内嵌书(常为数组)同样会
+/// 在窗口期删除他人写入。
 pub fn merge_entries_into(
     entries_value: &mut Value,
     views: &[crate::models::types::WorldBookEntryView],
+    removed: &[i64],
 ) {
+    let removed: std::collections::HashSet<i64> = removed.iter().copied().collect();
     if let Some(map) = entries_value.as_object_mut() {
-        // 视图中的 uid 集合:仅这些条目保留/更新,其余条目(已在前端删除)一律移除
-        let view_uids: std::collections::HashSet<String> =
-            views.iter().map(|v| v.id.to_string()).collect();
-        let keep: serde_json::Map<String, Value> = map
-            .iter()
-            .filter(|(k, _)| {
-                // 非条目字段(如 name)保留;数字键仅在仍属于视图集合时保留
-                k.parse::<i64>().is_err() || view_uids.contains(k.as_str())
-            })
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let mut new_map = keep;
+        let mut new_map: serde_json::Map<String, Value> = serde_json::Map::new();
+        // 保留非条目字段与未删除的条目
+        for (k, v) in map.iter() {
+            let key_uid = k.parse::<i64>().ok();
+            let val_uid = value_uid(v);
+            if key_uid.is_some_and(|u| removed.contains(&u))
+                || val_uid.is_some_and(|u| removed.contains(&u))
+            {
+                continue;
+            }
+            new_map.insert(k.clone(), v.clone());
+        }
         for v in views {
-            // 叠加到原始条目对象(命中原始 map 时按 uid,其次按 id 键)
-            let key = v.id.to_string();
-            let original = new_map
-                .get(&key)
-                .cloned()
-                .or_else(|| map.get(&key).cloned());
-            let merged = overlay_view(original.as_ref(), view_to_value(v));
-            new_map.insert(key, merged);
+            // removed 优先于视图:同一 uid 同时出现在两处时按删除处理
+            if removed.contains(&v.id) {
+                continue;
+            }
+            let key = new_map.iter().find_map(|(k, val)| {
+                let key_uid = k.parse::<i64>().ok();
+                (key_uid == Some(v.id) || value_uid(val) == Some(v.id)).then(|| k.clone())
+            });
+            match key {
+                Some(key) => {
+                    let original = new_map.get(&key).cloned();
+                    new_map.insert(key, overlay_view(original.as_ref(), view_to_value(v)));
+                }
+                None => {
+                    new_map.insert(v.id.to_string(), view_to_value(v));
+                }
+            }
         }
         *map = new_map;
+    } else if let Some(arr) = entries_value.as_array_mut() {
+        let mut merged: Vec<Value> = Vec::with_capacity(arr.len().max(views.len()));
+        let mut matched: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        for original in arr.iter() {
+            let uid = value_uid(original);
+            if uid.is_some_and(|u| removed.contains(&u)) {
+                continue;
+            }
+            match uid.and_then(|uid| views.iter().find(|v| v.id == uid)) {
+                Some(view) => {
+                    merged.push(overlay_view(Some(original), view_to_value(view)));
+                    matched.insert(view.id);
+                }
+                None => merged.push(original.clone()),
+            }
+        }
+        for view in views {
+            if removed.contains(&view.id) || matched.contains(&view.id) {
+                continue;
+            }
+            merged.push(overlay_view(None, view_to_value(view)));
+        }
+        *arr = merged;
     } else {
-        // 数组形态:按 uid 在原数组内叠加,保留原条目的未知字段
-        let originals: Vec<Value> = entries_value
-            .as_array()
-            .map(|a| a.to_vec())
-            .unwrap_or_default();
-        let merged: Vec<Value> = views
-            .iter()
-            .map(|v| {
-                let original = originals.iter().find(|o| value_uid(o) == Some(v.id));
-                overlay_view(original, view_to_value(v))
-            })
-            .collect();
-        *entries_value = Value::Array(merged);
+        // 非对象/数组容器(异常形态):退化为仅保存视图,避免把标量写坏
+        *entries_value = Value::Array(views.iter().map(view_to_value).collect());
+    }
+}
+
+/// 条目容器内现有最大 uid:**计入未归一化条目**(空条目等),对象形态同时计入数字键。
+/// 只按归一化条目取 max 会让新 uid 与「隐性」条目撞车(对象形态直接覆盖旧条目)。
+pub fn max_entry_uid(entries_value: &Value) -> Option<i64> {
+    let mut max: Option<i64> = None;
+    let mut bump = |u: Option<i64>| {
+        if let Some(u) = u {
+            max = Some(max.map_or(u, |m| m.max(u)));
+        }
+    };
+    match entries_value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                bump(k.parse::<i64>().ok());
+                bump(value_uid(v));
+            }
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                bump(value_uid(v));
+            }
+        }
+        _ => {}
+    }
+    max
+}
+
+/// 为客户端显式标记的新行分配 uid(**只看 `added` 集合,不靠「uid 是否已存在」推断**)。
+///
+/// 为什么需要显式信号:用户打开编辑器时本地新增行的 id 是草稿 max+1,窗口期内模型
+/// 创建条目也从同一个 max 出发——两者撞号时,若服务端按「uid 已存在 = 更新」处理,
+/// 就会把模型新条目覆盖掉。`added` 由前端用「当前草稿 id − 打开时基线 id」算出,
+/// 服务端对其中每个 id **无条件**重分配(锁内当前 max+1),从根上消除这种误判。
+pub fn assign_added_uids(
+    entries_value: &Value,
+    views: &mut [crate::models::types::WorldBookEntryView],
+    added: &[i64],
+) {
+    if added.is_empty() {
+        return;
+    }
+    let added: std::collections::HashSet<i64> = added.iter().copied().collect();
+    let mut next = max_entry_uid(entries_value).unwrap_or(0);
+    for v in views.iter_mut() {
+        if added.contains(&v.id) {
+            next += 1;
+            v.id = next;
+        }
     }
 }
 
@@ -814,6 +852,35 @@ fn strip_image_ext(name: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 测试用条目视图:只关心 id/comment/content,其余取缺省值
+    fn test_view(
+        id: i64,
+        comment: &str,
+        content: &str,
+    ) -> crate::models::types::WorldBookEntryView {
+        crate::models::types::WorldBookEntryView {
+            id,
+            comment: comment.into(),
+            keys: vec![comment.into()],
+            keys_secondary: vec![],
+            regex: None,
+            use_regex: false,
+            constant: false,
+            enabled: true,
+            content: content.into(),
+            position: 0,
+            depth: 4,
+            scan_depth: None,
+            order: 100,
+            case_sensitive: false,
+            sticky: 0,
+            cooldown: 0,
+            probability: 100,
+            use_probability: false,
+            role: None,
+        }
+    }
 
     /// 独立世界书 ST 导出格式(对象 entries + originalData)
     #[test]
@@ -1053,6 +1120,7 @@ mod tests {
             use_probability: false,
             role: None,
             decorators: Vec::new(),
+            st: Default::default(),
         };
         // 重复调用应稳定命中(走缓存路径后语义不变)
         for _ in 0..5 {
@@ -1089,6 +1157,7 @@ mod tests {
             use_probability: false,
             role: None,
             decorators: Vec::new(),
+            st: Default::default(),
         };
         // 关键词大小写与消息大小写任意组合都应命中
         assert!(entry_matches_texts(&e, &["xx keyword yy".into()]));
@@ -1208,6 +1277,7 @@ mod tests {
             use_probability: false,
             role: None,
             decorators: Vec::new(),
+            st: Default::default(),
         };
         // 未声明:用调用方兜底(此处 0 = 全部)
         assert_eq!(scan_window_len(&e, 7, 0), 7);
@@ -1367,7 +1437,7 @@ mod tests {
         let mut stale = declared.clone();
         stale.scan_depth = None;
         let mut entries_value = raw["entries"].clone();
-        merge_entries_into(&mut entries_value, &[stale]);
+        merge_entries_into(&mut entries_value, &[stale], &[]);
         let after = collect_entries(&json!({ "entries": entries_value }));
         assert_eq!(
             after[0].scan_depth,
@@ -1380,68 +1450,87 @@ mod tests {
         assert_eq!(re[0].scan_depth, Some(5));
     }
 
-    /// 回归:对象 map 格式合并后必须删除已移除的条目(前端删除条目后 PUT 保存,
-    /// 原实现只插入/覆盖,删除的条目留在 data_raw 里,下次 GET 复活)
+    /// 显式 removed 才删除:对象 map 形态,未列出条目一律保留
     #[test]
-    fn merge_entries_into_removes_deleted_entries() {
+    fn merge_entries_into_removes_only_explicit_uids() {
         let mut entries_value = json!({
             "name": "小兔子",
             "0": { "uid": 0, "comment": "保留", "keys": ["a"], "content": "A", "constant": false },
             "1": { "uid": 1, "comment": "删除", "keys": ["b"], "content": "B", "constant": false },
             "2": { "uid": 2, "comment": "替换", "keys": ["c"], "content": "旧C", "constant": false }
         });
-        let views = vec![
-            crate::models::types::WorldBookEntryView {
-                id: 0,
-                comment: "保留".into(),
-                keys: vec!["a".into()],
-                keys_secondary: vec![],
-                regex: None,
-                use_regex: false,
-                constant: false,
-                enabled: true,
-                content: "A".into(),
-                position: 0,
-                depth: 4,
-                scan_depth: None,
-                order: 100,
-                case_sensitive: false,
-                sticky: 0,
-                cooldown: 0,
-                probability: 100,
-                use_probability: false,
-                role: None,
-            },
-            crate::models::types::WorldBookEntryView {
-                id: 2,
-                comment: "替换".into(),
-                keys: vec!["c".into()],
-                keys_secondary: vec![],
-                regex: None,
-                use_regex: false,
-                constant: false,
-                enabled: true,
-                content: "新C".into(),
-                position: 0,
-                depth: 4,
-                scan_depth: None,
-                order: 100,
-                case_sensitive: false,
-                sticky: 0,
-                cooldown: 0,
-                probability: 100,
-                use_probability: false,
-                role: None,
-            },
-        ];
-        merge_entries_into(&mut entries_value, &views);
+        let views = vec![test_view(0, "保留", "A"), test_view(2, "替换", "新C")];
+        merge_entries_into(&mut entries_value, &views, &[1]);
         let map = entries_value.as_object().unwrap();
         assert!(map.contains_key("name"), "非条目字段 name 必须保留");
         assert!(map.contains_key("0"), "仍在视图中的条目必须保留");
-        assert!(!map.contains_key("1"), "已移除的条目必须删除");
+        assert!(!map.contains_key("1"), "removed 中的条目必须删除");
         assert!(map.contains_key("2"), "仍在视图中的条目必须保留");
         assert_eq!(map["2"]["content"], json!("新C"), "条目内容必须更新");
         assert_eq!(map.len(), 3, "仅剩 name + 2 条条目");
+    }
+
+    /// 窗口期并发写入:不在视图、也不在 removed 的条目必须保留(核心行为变更)
+    #[test]
+    fn merge_entries_into_keeps_entries_outside_view() {
+        let mut entries_value = json!({
+            "0": { "uid": 0, "comment": "用户打开编辑器时已有", "keys": ["a"], "content": "A" },
+            "1": { "uid": 1, "comment": "窗口期模型写入", "keys": ["b"], "content": "B" },
+            "2": { "uid": 2, "comment": "用户改过", "keys": ["c"], "content": "旧C" }
+        });
+        merge_entries_into(&mut entries_value, &[test_view(2, "用户改过", "新C")], &[]);
+        let map = entries_value.as_object().unwrap();
+        assert!(map.contains_key("0"), "未列出条目必须保留");
+        assert!(map.contains_key("1"), "窗口期新增条目不得被旧快照删除");
+        assert_eq!(map["2"]["content"], json!("新C"));
+        assert_eq!(map.len(), 3);
+    }
+
+    /// 数组形态(角色卡内嵌书常见)同样只删 removed,未列出条目保留且未知字段不丢
+    #[test]
+    fn merge_entries_into_array_keeps_unlisted_entries() {
+        let mut entries_value = json!([
+            { "uid": 0, "comment": "保留", "keys": ["a"], "content": "A", "extensions": { "depth": 3 } },
+            { "uid": 1, "comment": "改", "keys": ["b"], "content": "旧B" },
+            { "uid": 2, "comment": "删", "keys": ["c"], "content": "C" }
+        ]);
+        merge_entries_into(&mut entries_value, &[test_view(1, "改", "新B")], &[2]);
+        let arr = entries_value.as_array().unwrap();
+        assert_eq!(arr.len(), 2, "数组形态只删 removed");
+        let kept = arr.iter().find(|e| e["uid"] == json!(0)).unwrap();
+        assert_eq!(kept["content"], json!("A"), "未列出条目保留");
+        assert_eq!(
+            kept["extensions"]["depth"],
+            json!(3),
+            "视图未承载的 extensions 必须保留"
+        );
+        let edited = arr.iter().find(|e| e["uid"] == json!(1)).unwrap();
+        assert_eq!(edited["content"], json!("新B"));
+        assert!(
+            !arr.iter().any(|e| e["uid"] == json!(2)),
+            "removed 必须删除"
+        );
+    }
+
+    /// added 撞车:本地新增 id 与窗口期模型条目同号时,服务端无条件重分配,两者都存活
+    #[test]
+    fn assign_added_uids_avoids_collision_with_concurrent_entry() {
+        let mut entries_value = json!({
+            "5": { "uid": 5, "comment": "旧条目", "keys": ["a"], "content": "A" },
+            "6": { "uid": 6, "comment": "窗口期模型新建", "keys": ["b"], "content": "B" }
+        });
+        let mut views = vec![test_view(6, "本地新增", "本地内容")];
+        assign_added_uids(&entries_value, &mut views, &[6]);
+        assert_eq!(views[0].id, 7, "撞号的 added 行必须重分配到 max+1");
+        merge_entries_into(&mut entries_value, &views, &[]);
+        let map = entries_value.as_object().unwrap();
+        assert_eq!(
+            map["6"]["content"],
+            json!("B"),
+            "窗口期模型条目不得被本地新增行覆盖"
+        );
+        assert_eq!(map["7"]["content"], json!("本地内容"));
+        assert_eq!(map.len(), 3);
     }
 
     // ============ ST-Prompt-Template 装饰器解析 ============
@@ -1540,6 +1629,7 @@ mod tests {
                 "@@if variables.affection > 50".into(),
                 "@@var emotion".into(),
             ],
+            st: Default::default(),
         };
         let d = parse_entry_decorators(&e);
         assert!(d.has("@@if"));
@@ -1585,6 +1675,7 @@ mod tests {
             use_probability: false,
             role: None,
             decorators: vec![],
+            st: Default::default(),
         };
         let d = parse_entry_decorators(&e);
         assert!(!d.has("@@if"));

@@ -179,8 +179,8 @@ pub(super) fn register_agentgo(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
                     let scope = ctx.scope.clone();
                     // 任务侧预算载体随子 agent 继承(PRODCAP-2):子循环据此套用任务侧
                     // 收紧的语义熔断三值;聊天路径 ctx.budget 恒 None(行为不变)
-                    let budget = ctx.budget;
-                    tokio::spawn(async move {
+                    let budget = ctx.budget.clone();
+                    crate::models::data_activity::spawn(async move {
                         run_subtask(
                             deps2,
                             task_id,
@@ -310,6 +310,11 @@ async fn run_subtask(
             )
             .await;
         }
+        None if budget.is_some() => {
+            let _ = deps
+                .subtasks
+                .set_error(&task_id, "任务子 agent 的引擎未就绪，无法继承连接与工具面");
+        }
         None => {
             // 回退路径:引擎未就绪(单测/早期构造)——保持原纯生成行为
             run_subtask_plain(&deps, &task_id, &messages, max_tokens, cancel, budget).await;
@@ -321,6 +326,21 @@ async fn run_subtask(
 /// 子 agent 工具化路径:run_tool_loop + tool_sets::SUBAGENT 白名单(经 ToolGate::listed)。
 /// 事件出口:任务模式经任务事件桥(sink)发 agent_status;聊天路径丢弃
 ///(子任务原本不产生用户可见事件;drain 必须持续消费,rx 关闭会让引擎置 abort)。
+#[allow(clippy::too_many_arguments)]
+/// 子 agent 工具循环的轮次上限(TMR-5,2026-10-19):任务路径继承「不限轮次」,
+/// 聊天路径沿用 `settings.max_tool_rounds`。
+///
+/// 判据是父调用是否携带任务侧预算(`ToolContext.budget`):任务侧装配恒填、聊天侧恒
+/// `None`(PRODCAP-2 的既有不变量),不按 `task:` 前缀嗅探。子 agent 的工具白名单
+/// 只有只读/低风险工具,轮次墙取消后仍受父层步骤墙钟与父循环轮末闸门兜底。
+fn resolve_subagent_max_rounds(is_task_path: bool, configured: u32) -> Option<u32> {
+    if is_task_path {
+        Some(0)
+    } else {
+        Some(configured)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_subtask_with_tools(
     deps: &Arc<ToolDeps>,
@@ -337,34 +357,55 @@ async fn run_subtask_with_tools(
     scope: Option<std::sync::Arc<crate::models::types::ExecScope>>,
     budget: Option<ToolBudget>,
 ) {
-    use crate::agents::engine::executor::run_tool_loop;
+    use crate::agents::engine::executor::{run_tool_loop, ToolLoopRequest};
     use crate::agents::engine::AbortFlag;
     use crate::agents::state_machine::StateMachine;
 
-    // 白名单 ∩ 已注册工具(防御插件卸载等运行期变化);
-    // 白名单常量单一出处见 tools::tool_sets::SUBAGENT
-    let whitelist: Vec<String> = crate::tools::tool_sets::SUBAGENT
-        .iter()
-        .map(|s| s.to_string())
+    let execution = budget.as_ref().and_then(|b| b.execution.as_ref());
+    let connection_id = execution.and_then(|e| e.connection_id.clone());
+    let model = match engine.resolve_connector(connection_id.as_deref()).await {
+        Ok((_, model)) => model,
+        Err(error) => {
+            let _ = deps.subtasks.set_error(task_id, &error);
+            return;
+        }
+    };
+    // 子任务的只读能力与父循环实际工具面取交，不能从注册表重新扩权。
+    let tools: Vec<ToolDefinition> = engine
+        .tool_definitions()
+        .into_iter()
+        .filter(|tool| {
+            let readonly = crate::tools::tool_sets::SUBAGENT.contains(&tool.name.as_str())
+                || (scope.is_some()
+                    && (crate::tools::tool_sets::WORKSPACE_READONLY_TOOLS
+                        .contains(&tool.name.as_str())
+                        || matches!(
+                            tool.name.as_str(),
+                            "view_image" | "zoom_image" | "image_diff"
+                        )));
+            match execution {
+                Some(e) => readonly && e.allowed_tools.contains(&tool.name),
+                None => crate::tools::tool_sets::SUBAGENT.contains(&tool.name.as_str()),
+            }
+        })
         .collect();
-    let tools: Vec<ToolDefinition> = crate::tools::tool_sets::filter_by_const(
-        engine.tool_definitions(),
-        crate::tools::tool_sets::SUBAGENT,
-    );
+    let whitelist: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
     // 子 agent 恒自动放行白名单工具(名单内视为已授权,与改造前一致);
     // 名单外(模型臆造调用)立即拒绝——子 agent 无 UI 授权上下文。
     let gate = crate::agents::engine::executor::ToolGate::listed(&whitelist);
-    // 设置快照:不留锁跨 await
-    let max_rounds = deps.settings_snapshot().max_tool_rounds;
+    // 设置快照:不留锁跨 await。任务路径(父 budget 存在)继承不限轮次;
+    // 聊天路径保持用户配置的硬上限(TMR-5 修正:此前任务子 agent 仍被 32 轮墙限制)。
+    let max_rounds =
+        resolve_subagent_max_rounds(budget.is_some(), deps.settings_snapshot().max_tool_rounds);
     let params = GenerationParams {
         temperature: 0.7,
         top_p: 0.9,
         max_tokens,
         stop: None,
         tools,
-        max_tool_rounds: Some(max_rounds),
+        max_tool_rounds: max_rounds,
         tool_choice: crate::models::types::ToolChoice::Auto,
-        connection_id: None,
+        connection_id,
         parallel_tool_calls: None,
         // 子 agent 工具循环(agentgo)不套任务侧**墙钟**预算:本路径是聊天 AGENT 模式
         // 与任务 multi/team 的**共用**实现,墙钟在父循环一轮之内由父层轮末闸门兜底;
@@ -372,8 +413,9 @@ async fn run_subtask_with_tools(
         step_budget: None,
         // 语义熔断三值(PRODCAP-2):任务路径经父 `ToolContext.budget` 透传(已过
         // clamp_for_task,不重复钳制);聊天路径恒 None → 引擎用扁平设置,行为逐字节不变。
-        semantic_guard: budget.and_then(|b| b.semantic_guard),
+        semantic_guard: budget.as_ref().and_then(|b| b.semantic_guard),
         response_format: None,
+        focused_action: false,
     };
 
     // 运行身份:任务模式用派生虚拟 id(task: 前缀,llm_requests 跳过守卫同源);
@@ -407,63 +449,70 @@ async fn run_subtask_with_tools(
         _ => spawn_discard_sink(),
     };
     let mut total_usage = crate::models::types::TokenUsage::default();
+    // TMR3-2:截断自愈留痕由调用方持有,失败路径也能补落(不再随 Err 丢弃)
+    let mut self_heals = Vec::new();
     let started = std::time::Instant::now();
-    let result = run_tool_loop(
+    let result = run_tool_loop(ToolLoopRequest {
         engine,
-        &mut state_machine,
-        None, // 子 agent 不建 agent_sessions 行(聊天/任务路径一致)
-        &sub_session,
-        messages,
-        &params,
-        &tool_ctx,
-        &tx,
-        &cancel,
-        &flag,
-        &mut total_usage,
-        &run_id,
+        state_machine: &mut state_machine,
+        agent_session: None, // 子 agent 不建 agent_sessions 行(聊天/任务路径一致)
+        session_id: &sub_session,
+        llm_messages: messages,
+        params: &params,
+        tool_ctx: &tool_ctx,
+        tx: &tx,
+        abort: &cancel,
+        flag: &flag,
+        total_usage: &mut total_usage,
+        self_heals: &mut self_heals,
+        run_id: &run_id,
         gate,
         // 单次调用超时覆盖(A 批 A1):子 agent 无节点级配置,恒走宿主既有判定
-        None,
-        true,
-    )
+        call_timeout: None,
+        emit_tokens: true,
+        // 子 agent 也是任务侧链路(TMSHOW-1):思考正文落轨迹,前端按 phase 归组
+        emit_reasoning: true,
+    })
     .await;
     drop(tx);
     let _ = drain.await;
 
     // 任务模式:调用追踪 + usage 落库统一出口(phase=subagent,与 legacy 按调用计口径一致)
     if let (Some(svc), Some(tid)) = (&svc, &task_ref) {
-        let model = engine.model();
         // 截断自愈留痕落库(问题①,与 solo.rs run_agent_loop 同口径):
-        // 被截断的那次调用补落一行 status=error,再落最终行
-        if let Ok(res) = &result {
-            for heal in &res.self_heals {
-                let heal_out = crate::services::task_service::TaskGenOutput {
-                    text: String::new(),
-                    finish_reason: heal.finish_reason.clone(),
-                    prompt_tokens: heal.prompt_tokens,
-                    completion_tokens: heal.completion_tokens,
-                    reasoning_tokens: 0,
-                    reasoning_chars: 0,
-                    tool_calls: Vec::new(),
-                    dropped_tool_calls: 0,
-                };
-                svc.record_llm_call(
-                    tid,
-                    "subagent",
-                    None,
-                    &model,
-                    messages,
-                    &format!(
-                        "(截断自愈){},输出上限翻倍至 {} 重发",
-                        heal.note, heal.retried_max_tokens
-                    ),
-                    Some(&heal_out),
-                    std::time::Duration::ZERO,
-                    "error",
-                );
-                // 补落被截断那次调用的 usage(2026-09-10 实测修复,口径同 solo.rs)
-                svc.record_usage(tid, "subagent", None, &heal_out);
-            }
+        // 被截断的那次调用补落一行 status=error,再落最终行。
+        // TMR3-2:失败路径同样补落(以前只看 Ok 分支,失败循环的自愈 token 直接丢)。
+        let heal_records = match &result {
+            Ok(res) => res.self_heals.as_slice(),
+            Err(_) => self_heals.as_slice(),
+        };
+        for heal in heal_records {
+            let heal_out = crate::services::task_service::TaskGenOutput {
+                text: String::new(),
+                finish_reason: heal.finish_reason.clone(),
+                prompt_tokens: heal.prompt_tokens,
+                completion_tokens: heal.completion_tokens,
+                reasoning_tokens: 0,
+                reasoning_chars: 0,
+                tool_calls: Vec::new(),
+                dropped_tool_calls: 0,
+            };
+            svc.record_llm_call(
+                tid,
+                "subagent",
+                None,
+                &model,
+                messages,
+                &format!(
+                    "(截断自愈){},输出上限翻倍至 {} 重发",
+                    heal.note, heal.retried_max_tokens
+                ),
+                Some(&heal_out),
+                std::time::Duration::ZERO,
+                "error",
+            );
+            // 补落被截断那次调用的 usage(2026-09-10 实测修复,口径同 solo.rs)
+            svc.record_usage(tid, "subagent", None, &heal_out);
         }
         let (response, out, status) = match &result {
             Ok(res) if !res.interrupted => {
@@ -482,9 +531,37 @@ async fn run_subtask_with_tools(
                 };
                 (text, Some(out), status)
             }
-            Ok(_) => ("(已中断)".to_string(), None, "error"),
+            // 中断/失败:错误行也带已累计 token,并同步落 usage_total(TMR3-2:
+            // 子 agent 失败循环此前只落调用行、token 记为 0,消耗完全不可见)。
+            Ok(_) => (
+                "(已中断)".to_string(),
+                Some(crate::services::task_service::TaskGenOutput {
+                    text: String::new(),
+                    finish_reason: None,
+                    prompt_tokens: total_usage.prompt_tokens,
+                    completion_tokens: total_usage.completion_tokens,
+                    reasoning_tokens: 0,
+                    reasoning_chars: 0,
+                    tool_calls: Vec::new(),
+                    dropped_tool_calls: 0,
+                }),
+                "error",
+            ),
             // 子任务追踪是字符串契约,分类在此落回文案
-            Err(e) => (e.message().to_string(), None, "error"),
+            Err(e) => (
+                e.message().to_string(),
+                Some(crate::services::task_service::TaskGenOutput {
+                    text: String::new(),
+                    finish_reason: None,
+                    prompt_tokens: total_usage.prompt_tokens,
+                    completion_tokens: total_usage.completion_tokens,
+                    reasoning_tokens: 0,
+                    reasoning_chars: 0,
+                    tool_calls: Vec::new(),
+                    dropped_tool_calls: 0,
+                }),
+                "error",
+            ),
         };
         svc.record_llm_call(
             tid,
@@ -497,7 +574,7 @@ async fn run_subtask_with_tools(
             started.elapsed(),
             status,
         );
-        // usage 仅成功调用落库(对齐 legacy:失败/中断不记 task_usage 行)
+        // usage 与调用行同口径:成功/失败/中断都落 task_usage(失败也有已累计消耗)
         if let Some(out) = &out {
             svc.record_usage(tid, "subagent", None, out);
         }
@@ -601,8 +678,9 @@ async fn run_subtask_plain(
         parallel_tool_calls: None,
         step_budget: None,
         // 本路径无工具循环,语义熔断无消费点;透传为「任务路径不静默丢预算」的一致性
-        semantic_guard: budget.and_then(|b| b.semantic_guard),
+        semantic_guard: budget.as_ref().and_then(|b| b.semantic_guard),
         response_format: None,
+        focused_action: false,
     };
 
     let connector = deps.connector.read().await.clone();
@@ -641,7 +719,8 @@ async fn run_subtask_plain(
 /// send_event 置 abort 中断整轮,与 sink.rs 的 drain 语义一致)。
 fn spawn_discard_sink() -> (mpsc::Sender<SseEvent>, tokio::task::JoinHandle<()>) {
     let (tx, mut rx) = mpsc::channel::<SseEvent>(64);
-    let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let drain =
+        crate::models::data_activity::spawn(async move { while rx.recv().await.is_some() {} });
     (tx, drain)
 }
 
@@ -829,9 +908,15 @@ pub(super) fn register_todo(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
                 }
             }),
         },
-        Arc::new(move |_args: Value, ctx: ToolContext| {
+        Arc::new(move |args: Value, ctx: ToolContext| {
             let deps = deps.clone();
             Box::pin(async move {
+                // 参数此前声明了却从未读取(`_args`),导致传 false 也会返回子任务清单
+                // (2026-11-06 修正):调用方按需关闭,可省掉一段可能很长的清单。
+                let include_subtasks = args
+                    .get("include_subtasks")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
                 let mut out = json!({ "ok": true });
                 if let Some(agent_session) = deps.agent_sessions.find_by_session(&ctx.session_id) {
                     out["plan"] = json!(agent_session.plan);
@@ -863,7 +948,8 @@ pub(super) fn register_todo(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
                 // 使同任务的 :main:/:sub: 派生 session 也能看到全部兄弟子任务(跨 agent
                 // 证据可见,构成「交接登记表」);聊天路径退回精确 session。复用既有内存
                 // 覆盖层(list_by_session_prefix),不新增存储。
-                let tasks: Vec<Value> = subtask_candidates(&deps, &ctx.session_id)
+                let tasks: Vec<Value> = if include_subtasks {
+                    subtask_candidates(&deps, &ctx.session_id)
                     .iter()
                     .map(|t| {
                         json!({
@@ -878,10 +964,30 @@ pub(super) fn register_todo(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
                             "finished_at": t.finished_at,
                         })
                     })
-                    .collect();
+                    .collect()
+                } else {
+                    // 显式关闭时给空数组而不是省略键:形状稳定,消费方不必区分
+                    // 「键缺失」与「没有子任务」两种空。
+                    Vec::new()
+                };
                 out["subtasks"] = json!(tasks);
                 Ok(out.to_string())
             })
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_subagent_max_rounds;
+
+    /// TMR-5:任务子 agent 继承「不限轮次」(Some(0) 哨兵),聊天子 agent 仍用设置值。
+    /// 两个方向都钉住,防止只改一侧导致聊天侧失去 32 轮兜底。
+    #[test]
+    fn subagent_rounds_follow_task_path() {
+        assert_eq!(resolve_subagent_max_rounds(true, 32), Some(0));
+        assert_eq!(resolve_subagent_max_rounds(true, 5), Some(0));
+        assert_eq!(resolve_subagent_max_rounds(false, 32), Some(32));
+        assert_eq!(resolve_subagent_max_rounds(false, 5), Some(5));
+    }
 }

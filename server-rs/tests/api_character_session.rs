@@ -7,43 +7,21 @@
 // settings.json / 设置覆盖层 / 流程库」的顺序耦合由此消失（既有 flake `TEST-ISO-1` 正是这一土壤）。
 // **别再把它们合回一个文件。**
 //
-// 测试辅助函数按「谁用谁带」复制（仓库既有体例：40 个测试文件里 36 个各自持有 `test_app`），
-// 刻意不建 `tests/common` 共享层：那会让 count-tests 的集成文件数口径虚高，也会给多会话并行
-// 改测试制造新的争用点。`test_lock()` 是**本二进制内**的串行锁，随文件带走即可。
+// 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
+// `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
+// 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
 //
 // 共用前提：与 Node 版 `server/tests/api.test.ts` 对齐；mock 连接器 + 临时数据目录 + 免鉴权。
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app};
+#[path = "common/allocation_counter.rs"]
+mod allocation_counter;
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()
@@ -79,6 +57,150 @@ async fn upload_character(app: &axum::Router, name: &str) -> (StatusCode, Value)
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, json)
+}
+
+async fn history_fixture(app: &axum::Router, name: &str, messages: Value) -> String {
+    let (status, character) = upload_character(app, name).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, session) = send_json(
+        app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "character_id": character["id"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let sid = session["id"].as_str().unwrap().to_string();
+    let (status, _) = send_json(
+        app,
+        "POST",
+        "/api/import/chat",
+        json!({ "session_id": sid, "messages": messages }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    sid
+}
+
+#[tokio::test]
+async fn history_display_uses_raw_exclusive_prefix_in_message_order() {
+    let app = test_app();
+    let first =
+        "首={{firstMessage}};前={{lastMessage}};用={{lastUserMessage}};角={{lastCharMessage}}";
+    let assistant = "{{char}}:{{lastMessage}}/{{lastUserMessage}}/{{lastCharMessage}}";
+    let messages = json!([
+        { "role": "system", "content": first, "extra": { "kind": "memory" } },
+        { "role": "user", "content": "中文🐟" },
+        { "role": "assistant", "content": assistant },
+        { "role": "system", "content": "系统插入" },
+        { "role": "user", "content": first }
+    ]);
+    // 空会话与仅首条同时覆盖；没有对应角色时必须为空，不能看到当前项或未来项。
+    for count in [0, 1, 5] {
+        let input = Value::Array(messages.as_array().unwrap()[..count].to_vec());
+        let sid = history_fixture(app, &format!("历史前缀-{count}.json"), input.clone()).await;
+        let (status, body) = send_json(
+            app,
+            "GET",
+            &format!("/api/chat/history?session_id={sid}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let actual = body["messages"].as_array().unwrap();
+        assert_eq!(actual.len(), count);
+        let expected = [
+            "首=;前=;用=;角=".to_string(),
+            "中文🐟".to_string(),
+            "测试角色:中文🐟/中文🐟/".to_string(),
+            "系统插入".to_string(),
+            format!("首={first};前=系统插入;用=中文🐟;角={assistant}"),
+        ];
+        for (i, message) in actual.iter().enumerate() {
+            assert_eq!(
+                message["content"], input[i]["content"],
+                "原文不能被显示覆盖"
+            );
+            assert_eq!(message["role"], input[i]["role"]);
+            assert_eq!(message["content_display"], expected[i]);
+            assert!(message["id"].is_number());
+            assert!(message["created_at"].is_string());
+        }
+        assert!(actual
+            .windows(2)
+            .all(|pair| pair[0]["id"].as_i64() < pair[1]["id"].as_i64()));
+        if let Some(message) = actual.first() {
+            assert_eq!(message["extra"]["kind"], "memory");
+        }
+    }
+}
+
+#[tokio::test]
+async fn history_display_replays_variables_without_persisting_them() {
+    let app = test_app();
+    let sid = history_fixture(app, "历史显示变量.json", json!([
+        { "role": "user", "content": "{{getvar::轨迹}}{{setvar::轨迹::甲}}{{addvar::轨迹::乙}}{{getvar::轨迹}}" },
+        { "role": "assistant", "content": "{{getvar::轨迹}}{{addvar::轨迹::丙}}|{{getvar::轨迹}}|{{getvar::stat_data.好感}}{{setvar::stat_data.好感::99}}" }
+    ])).await;
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        &format!("/api/chat/sessions/{sid}/assistant-vars"),
+        json!({ "stat_data": { "好感": 7 } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for _ in 0..2 {
+        let (status, body) = send_json(
+            app,
+            "GET",
+            &format!("/api/chat/history?session_id={sid}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["messages"][0]["content_display"], "甲乙");
+        assert_eq!(body["messages"][1]["content_display"], "甲乙|甲乙丙|7");
+        let (status, vars) = send_json(
+            app,
+            "GET",
+            &format!("/api/variables?session_id={sid}&scope=chat"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(vars["data"], json!({ "好感": 7 }), "显示态写入不得落库");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn history_render_allocations_do_not_include_quadratic_prefix_copies() {
+    let app = test_app();
+    let count = 128;
+    let messages: Vec<Value> = (0..count)
+        .map(|i| json!({ "role": if i % 2 == 0 { "user" } else { "assistant" }, "content": "x".repeat(1024) }))
+        .collect();
+    let sid = history_fixture(app, "历史分配量.json", json!(messages)).await;
+    let path = format!("/api/chat/history?session_id={sid}");
+    // 先预热路由；只计当前线程中的渲染与响应，不把 DB 阻塞线程和其他用例算进来。
+    let (status, _) = send_json(app, "GET", &path, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+    let counter = allocation_counter::AllocationCount::start();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let allocated = counter.bytes();
+    drop(counter);
+    eprintln!("历史渲染累计申请：{allocated} B（{count} 条 × 1024 B）");
+    assert_eq!(response.status(), StatusCode::OK);
+    // 每条留 32 KiB 给元组、宏、JSON 和序列化；旧实现仅正文前缀就申请约 8 MiB。
+    // 这是累计申请量而非峰值或耗时门槛，故不随磁盘/CPU 调度快慢浮动。
+    assert!(
+        allocated < count * 32 * 1024,
+        "历史渲染累计申请 {allocated} B，疑似重复复制前缀"
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().len(), count);
 }
 
 #[tokio::test]
@@ -465,5 +587,166 @@ async fn multi_greeting_seed_and_switch() {
     assert!(
         cleared.get("alternate_greetings").is_none(),
         "空数组应清空备用开场: {cleared}"
+    );
+}
+
+// ==================== KEDAI-01:导入原子性(审查修复批 A)====================
+
+/// 建角色 + 会话并返回 (cid, sid, 开场白消息 id)。开场白由建会话自动播种,是会话首条消息。
+async fn session_with_greeting(app: &axum::Router, name: &str) -> (String, String, i64) {
+    let (_, char) = upload_character(app, name).await;
+    let cid = char["id"].as_str().unwrap().to_string();
+    let (_, session) = send_json(
+        app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "character_id": cid }),
+    )
+    .await;
+    let sid = session["id"].as_str().unwrap().to_string();
+    let (_, history) = send_json(
+        app,
+        "GET",
+        &format!("/api/chat/history?session_id={sid}"),
+        json!({}),
+    )
+    .await;
+    let mid = history["messages"].as_array().unwrap()[0]["id"]
+        .as_i64()
+        .unwrap();
+    (cid, sid, mid)
+}
+
+async fn history_of(app: &axum::Router, sid: &str) -> Vec<Value> {
+    let (_, history) = send_json(
+        app,
+        "GET",
+        &format!("/api/chat/history?session_id={sid}"),
+        json!({}),
+    )
+    .await;
+    history["messages"].as_array().unwrap().clone()
+}
+
+/// KEDAI-01:导入失败必须**整体不生效**——旧消息与 message 作用域变量原样保留。
+/// 修复前:import_chat 先清空再逐条校验后写入,第二条 role 非法时
+/// 旧记录已被删、只剩半截新消息(2026-10-15 隔离实例端到端复现)。
+#[tokio::test]
+async fn import_failure_is_atomic_for_messages_and_vars() {
+    let app = test_app();
+    let (_cid, sid, mid) = session_with_greeting(app, "导入原子性.json").await;
+
+    // 给开场白挂 message 作用域变量(scope_variables 镜像):失败导入必须不动它
+    let (status, res) = send_json(
+        app,
+        "PUT",
+        "/api/variables",
+        json!({
+            "session_id": sid, "scope": "message", "scope_id": mid.to_string(),
+            "data": { "hp": 7 },
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "写 message 作用域变量应 200: {res}");
+
+    // 失败导入:第二条 role 非法
+    let (status, err) = send_json(
+        app,
+        "POST",
+        "/api/import/chat",
+        json!({ "session_id": sid, "messages": [
+            { "role": "user", "content": "新消息一" },
+            { "role": "invalid-role", "content": "新消息二" },
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "非法 role 应 400: {err}");
+
+    // 消息原样:仍是开场白一条(修复前此处只剩「新消息一」)
+    let msgs = history_of(app, &sid).await;
+    assert_eq!(msgs.len(), 1, "失败导入不得改变原消息: {msgs:?}");
+    assert_eq!(msgs[0]["content"], json!("你好,我是测试角色"));
+    assert_eq!(msgs[0]["id"], json!(mid), "原消息应连 id 一起保留");
+
+    // 变量原样(修复前该行被 clear 的变量清理一并删掉)
+    let (status, vars) = send_json(
+        app,
+        "GET",
+        &format!("/api/variables?session_id={sid}&scope=message&scope_id={mid}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(vars["scope"], json!("message"));
+    assert_eq!(vars["scope_id"], json!(mid.to_string()));
+    assert_eq!(
+        vars["data"]["hp"],
+        json!(7),
+        "失败导入不得清掉旧消息的作用域变量: {vars}"
+    );
+}
+
+/// KEDAI-01:中间消息正文为空同样**整体拒绝**,不残留任何新消息(旧数据不动)。
+#[tokio::test]
+async fn import_failure_on_empty_content_keeps_old_messages() {
+    let app = test_app();
+    let (_cid, sid, mid) = session_with_greeting(app, "导入空正文.json").await;
+
+    let (status, err) = send_json(
+        app,
+        "POST",
+        "/api/import/chat",
+        json!({ "session_id": sid, "messages": [
+            { "role": "user", "content": "有效一条" },
+            { "role": "assistant", "content": "" },
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "空正文应 400: {err}");
+
+    let msgs = history_of(app, &sid).await;
+    assert_eq!(msgs.len(), 1, "不得残留任何新消息: {msgs:?}");
+    assert_eq!(msgs[0]["id"], json!(mid));
+}
+
+/// KEDAI-01:成功导入照旧替换(条数/归一化/extra 保留);空数组 = 清空——
+/// 这是**现有契约**,修复只加原子性、不顺手改变它(显式锁定)。
+#[tokio::test]
+async fn import_success_and_empty_array_semantics() {
+    let app = test_app();
+    let (_cid, sid, _mid) = session_with_greeting(app, "导入成功.json").await;
+
+    let (status, imp) = send_json(
+        app,
+        "POST",
+        "/api/import/chat",
+        json!({ "session_id": sid, "messages": [
+            { "role": "User", "content": "a" },
+            { "role": "assistant", "content": "b", "extra": { "kind": "memory" } },
+        ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(imp["imported"], json!(2));
+
+    let msgs = history_of(app, &sid).await;
+    assert_eq!(msgs.len(), 2, "成功导入应完整替换: {msgs:?}");
+    assert_eq!(msgs[0]["role"], json!("user"), "role 应归一化为小写");
+    assert_eq!(msgs[1]["extra"]["kind"], json!("memory"), "extra 应保留");
+
+    // 空数组 = 清空(imported=0)
+    let (status, imp0) = send_json(
+        app,
+        "POST",
+        "/api/import/chat",
+        json!({ "session_id": sid, "messages": [] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(imp0["imported"], json!(0));
+    assert_eq!(
+        history_of(app, &sid).await.len(),
+        0,
+        "空数组 = 清空(现有语义,不得改变)"
     );
 }

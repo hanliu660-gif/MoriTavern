@@ -5,6 +5,7 @@
 // 纪律: 零上层依赖;新增表/列必须配幂等迁移(见 migration/)。
 // 详见 docs/契约-架构与数据.md §2.2。
 //
+pub mod data_activity;
 pub mod db;
 /// 上游/传输错误分类词汇（错误码 + 可重试语义 + HTTP 状态/传输形态纯映射）。
 ///
@@ -12,9 +13,18 @@ pub mod db;
 /// 分类）与 L2 的 `agents/engine`（消费分类决定 SSE 错误终态）共同引用。
 /// 下沉理由与边界见该模块头注释及 `docs/契约-架构与数据.md` §2.2。
 pub mod llm_error;
+/// 任务工作区文件所有权（TMR-4）：规划器声明 + 运行期首写者认领。
+///
+/// **L1 契约层**：被 `models::types::ExecScope`（同层）、`tools`（写工具拦截）
+/// 与 `services::task_engine::team`（声明构造）共同引用；纯数据结构 + 纯函数，
+/// 不碰文件系统、不依赖上层。
+pub mod ownership;
 /// 工具策略领域词汇（授权档位 / 工具风险 / 命令风险）。
 ///
 /// **L1 契约层**：被 L2 的 `services/`（设置、任务工具策略、审计）与 L3 的 `tools/`
 /// 共同引用。下沉理由与边界见本文件头部注释及 `docs/契约-架构与数据.md` §2.2。
 pub mod tool_policy;
 pub mod types;
+// 核心类型的 serde 快照用例(自 types.rs 整体搬出,2026-11-06;守住 file-size ratchet)
+#[cfg(test)]
+mod types_tests;

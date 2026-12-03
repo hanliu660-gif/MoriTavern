@@ -3,50 +3,10 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::build_test_app;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    // 测试进程级:运行时主提示词目录指向空目录,避免真实项目根 AGENTS_RUNTIME.md 混入断言。
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        // uuid 唯一名(避免多测试二进制并发共用同名目录);守卫随本闭包析构即回收。
-        // 目录是否存在不影响语义:with_dir 关闭内置默认回退,读不到文件即视为「无提示词」,
-        // 与「指向一个空目录」等价(全仓无测试写该文件)。
-        let dir = kedai_server::utils::test_support::TempDataDir::new("test-runtime-prompt-empty");
-        std::env::set_var("KEDAI_RUNTIME_PROMPT_DIR", dir.path());
-    });
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-/// 串行化全局共享状态(注入配置)的测试
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 
 async fn upload_character(app: &axum::Router, name: &str) -> (StatusCode, Value) {
     let body = format!(
@@ -231,7 +191,7 @@ async fn simple_mode_injects_all_four_items_into_system() {
         "缺字数注入:\n{reply}"
     );
     assert!(
-        reply.contains("请以转述的方式复述内容"),
+        reply.contains("请以概括转述的方式承接用户输入"),
         "缺转述注入:\n{reply}"
     );
     assert!(reply.contains("请只以对话形式回复"), "缺对话注入:\n{reply}");
@@ -388,6 +348,11 @@ async fn session_vars_persist_across_rounds() {
 
 // ===== 酒馆预设导入 =====
 
+/// 夹具说明(STIMP-L1):`a1` 在 `prompts[]` 与 `prompt_order[]` 两处都写 `enabled=false`。
+/// 早先夹具是「prompts=false / order=true」的矛盾形态,而 ST 的真实语义是**以
+/// `prompt_order[].enabled` 为准**(SillyTavern `PromptManager.getPromptCollection` 只读
+/// order 项的 `enabled`,`prompts[].enabled` 不参与激活判定)。解析器改为 order 优先后,
+/// 矛盾的夹具会让本用例的「禁用条目保留 enabled=false」断言失真,故把两处对齐。
 const ST_PRESET: &str = r#"{
     "name": "测试预设",
     "prompts": [
@@ -399,7 +364,7 @@ const ST_PRESET: &str = r#"{
         { "character_id": 100001, "order": [
             { "enabled": true, "identifier": "b1" },
             { "enabled": true, "identifier": "sys" },
-            { "enabled": true, "identifier": "a1" }
+            { "enabled": false, "identifier": "a1" }
         ] }
     ]
 }"#;
@@ -485,6 +450,43 @@ async fn import_preset_replaces_floors() {
     let got_floors = got["config"]["floors"].as_array().unwrap();
     assert_eq!(got_floors.len(), 3);
     assert_eq!(got_floors[0]["id"], "b1");
+}
+
+/// STIMP-L1:两处 `enabled` 冲突时以 `prompt_order[]` 为准(ST 的真实语义,
+/// 见 `PromptManager.getPromptCollection`)。这条锁的是「导入后的开关状态与用户在 ST
+/// 里看到的一致」——只读 `prompts[]` 会把这里两个方向都读反。
+#[tokio::test]
+async fn import_preset_prefers_prompt_order_enabled() {
+    let _guard = test_lock().await;
+    let app = test_app();
+
+    let preset = r#"{
+        "name": "冲突启用位",
+        "prompts": [
+            { "identifier": "off_to_on", "name": "关→开", "content": "x", "role": "user", "enabled": false },
+            { "identifier": "on_to_off", "name": "开→关", "content": "y", "role": "user", "enabled": true }
+        ],
+        "prompt_order": [
+            { "character_id": 1, "order": [
+                { "enabled": true, "identifier": "off_to_on" },
+                { "enabled": false, "identifier": "on_to_off" }
+            ] }
+        ]
+    }"#;
+    let (status, resp) = import_preset(app, preset).await;
+    assert_eq!(status, StatusCode::OK, "resp: {resp}");
+    let floors = resp["config"]["floors"].as_array().unwrap();
+    let by_id = |id: &str| floors.iter().find(|f| f["id"] == id).unwrap();
+    assert_eq!(
+        by_id("off_to_on")["enabled"],
+        true,
+        "prompt_order 说开即为开(即使 prompts[] 写的是 false)"
+    );
+    assert_eq!(
+        by_id("on_to_off")["enabled"],
+        false,
+        "prompt_order 说关即为关(即使 prompts[] 写的是 true)"
+    );
 }
 
 #[tokio::test]

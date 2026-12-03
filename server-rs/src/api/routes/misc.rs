@@ -2,15 +2,20 @@
 // (自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    audio, characters, computer_use, exec, import_export, macros, mcp, plugins, resource, screen,
-    skills, slash_commands, tasks, user_scripts, workspace,
+    audio, characters, computer_use, data_location, exec, import_export, imports, macros, mcp,
+    plugins, resource, screen, skills, slash_commands, tasks, user_scripts, workspace,
 };
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use std::sync::Arc;
 
 pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // 数据位置(盘符选择):状态查询 + 选择/迁移(2026-11)
+        .route(
+            "/api/data-location",
+            get(data_location::get).put(data_location::put),
+        )
         // 命令执行审计与执行器状态(阶段 B/E)
         .route("/api/exec/tier", get(exec::tier))
         .route(
@@ -42,6 +47,8 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/import/chat", post(import_export::import_chat))
         // 综合导出(IMPHUB bundle v1):一次取回当前模式可用的全部段(下载件 = 综合导入的输入)
         .route("/api/export/bundle", get(import_export::export_bundle))
+        // 综合导入原始文件归档(<root>/imports/;前端解析成功后回调,留档不参与解析)
+        .route("/api/imports/archive", post(imports::archive))
         // 插件(自定义工具)
         .route("/api/plugins/tools", get(plugins::list_tools))
         .route("/api/plugins/tools/reload", post(plugins::reload_tools))
@@ -93,6 +100,16 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         // 任务事件补拉(PRODCAP-1):`after`/`limit` + `truncated` 标记,与 SSE 帧同形;
         // SSE 端点的 `?task_id=&after=` 回放见 tasks::events
         .route("/api/tasks/{id}/events", get(tasks::list_events))
+        // 任务执行轨迹(TMSHOW-1):思考 / 工具入出参 / 节点产出的结构化读取
+        // (`after`/`limit` + `truncated`,与事件补拉同形)
+        .route("/api/tasks/{id}/trace", get(tasks::list_trace))
+        // 任务待确认工具调用快照(2026-11-06 三档授权):断线/刷新后的权威恢复源。
+        // 待授权事件是瞬态的(不落库),重放旧请求会让用户对已超时的调用点头,
+        // 故补拉走这个内存快照端点。决议仍走 /api/agent/tool-permissions/resolve。
+        .route(
+            "/api/tasks/{id}/tool-authorizations",
+            get(tasks::list_tool_authorizations),
+        )
         // 任务文件变更台账(2026-09-30 批次 4,PRODCAP-4「交付可审计」):
         // 清单 / 单文件 diff / 单文件回滚。回滚是 POST(有副作用),diff 与清单只读。
         .route("/api/tasks/{id}/changes", get(tasks::file_changes))
@@ -117,6 +134,18 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route(
             "/api/tasks/{id}/artifacts/download",
             get(tasks::task_artifact_download),
+        )
+        // 任务附件(ATTACH-1,2026-11-03):用户随任务提供的任意文件。
+        // 上传走 multipart(复用 characters 的解析器,支持多文件);清单只读;删除幂等。
+        // 落点在任务 fs 作用域内(`<workspace>/.kedai/attachments/` 或 scratch 子目录),
+        // 故模型可直接用 fs_read / view_image 按 rel_path 读取。
+        .route(
+            "/api/tasks/{id}/attachments",
+            get(tasks::attachment_list).post(tasks::attachment_upload),
+        )
+        .route(
+            "/api/tasks/{id}/attachments/{att_id}",
+            delete(tasks::attachment_delete),
         )
         // 工作区画像(CODE-4,2026-09-30):创建表单在任务存在之前就要显示「这是什么项目」,
         // 故探测必须有独立只读端点(与任务详情顶层的 workspace_profile 同一把尺)

@@ -12,10 +12,10 @@
 // TaskService::complete_followup_run(守门与取消清理语义与 complete_mode_run 一致)。
 // **永不返回 Err**。
 use super::context::TaskRunContext;
-use super::executor::{usage_as_output, ModeExecutor};
+use super::executor::{terminal_status, usage_as_output, ModeExecutor};
 use super::solo::{run_agent_loop, AgentLoopCall};
 use crate::agents::engine::AgentEngine;
-use crate::models::types::{TaskFollowupMode, TaskStatus, TokenUsage};
+use crate::models::types::{TaskFollowupMode, TokenUsage};
 use crate::services::task_core::{TaskBackend, TaskTerminal};
 use futures::future::BoxFuture;
 use std::sync::Arc;
@@ -69,6 +69,7 @@ impl ModeExecutor for FollowupExecutor {
             };
 
             let call = AgentLoopCall {
+                handoff: Vec::new(),
                 task_id: ctx.task_id.clone(),
                 session_id: format!("task:{}", ctx.task_id),
                 goal: ctx.goal.clone(),
@@ -84,12 +85,29 @@ impl ModeExecutor for FollowupExecutor {
                 scope: ctx.scope.clone(),
                 // 任务级总预算(PRODCAP-2):续跑同受本轮截止期约束
                 deadline: ctx.deadline,
+                // 终态续跑常见「先通读既有产物再修」,关闭连续只读守卫
+                // (8 次只读即提醒/熔断会误伤总装;见 AgentLoopCall 字段注释)
+                readonly_guard: false,
+                // 无进展守卫按声明文件计数;followup 的 scope 通常没有声明文件,
+                // 保持默认开启(有声明时仍应约束「只说不写」)。
+                no_progress_guard: true,
+                // followup 不是 team 集成主:无分片读取软提醒。
+                shard_read_nudge_after: None,
+                // 三档授权(2026-11-06):终态追加指令沿用任务创建期的档位
+                task_authorization: ctx.tool_authorization,
             };
             let result =
                 run_agent_loop(svc.clone(), self.engine.clone(), call, cancel.clone()).await;
 
             match result {
-                Ok((text, usage)) => {
+                Ok(out) => {
+                    let super::solo::AgentLoopOutput {
+                        text,
+                        usage,
+                        guard_stopped,
+                        // followup 只看守卫截断；预算收尾仍按既有语义收尾（SKY-8）。
+                        budget_stopped: _,
+                    } = out;
                     svc.record_usage(task_id, "agent", None, &usage_as_output(&usage));
                     // 取消优先于写结果:stop 后产出不再落库(与 legacy 同口径)
                     if *cancel.borrow() {
@@ -102,12 +120,19 @@ impl ModeExecutor for FollowupExecutor {
                     } else {
                         brief
                     };
-                    let section = if self.params.mode == TaskFollowupMode::Replace {
+                    let mut section = if self.params.mode == TaskFollowupMode::Replace {
                         // replace:整体替换,段标「修订 N」,旧 result 不再保留
                         format!("**修订 {}:**{brief}\n\n{text}", self.params.followup_no)
                     } else {
                         format!("**追加 {}:**{brief}\n\n{text}", self.params.followup_no)
                     };
+                    // SKY-6 第 2 项:追加指令被守卫截断时,在可见结果里留痕;
+                    // 终态同时降 partial(prev_partial 也保持 partial,既有语义不变)。
+                    if let Some(reason) = &guard_stopped {
+                        section.push_str(&format!(
+                            "\n\n> 本次追加指令被守卫截断({reason}),成果可能不完整。"
+                        ));
+                    }
                     let new_result = if self.params.mode == TaskFollowupMode::Replace {
                         section
                     } else {
@@ -120,11 +145,19 @@ impl ModeExecutor for FollowupExecutor {
                             format!("{prev}\n\n---\n\n{section}")
                         }
                     };
-                    let status = if self.params.prev_partial {
-                        TaskStatus::Partial
-                    } else {
-                        TaskStatus::Done
-                    };
+                    // 仅当历史计划里仍有未完成/失败步骤时保留 partial(对齐既有契约);
+                    // 若是 solo/multi 等无失败步骤的任务(因守卫截断或未改文件落入 partial),
+                    // 本轮追问干净完成后应恢复为 done,不再永久锁死在 partial。
+                    let has_failed_step = task.plan.iter().any(|s| {
+                        matches!(
+                            s.status,
+                            crate::models::types::TaskStepStatus::Error
+                                | crate::models::types::TaskStepStatus::Partial
+                        )
+                    });
+                    let keep_partial =
+                        (self.params.prev_partial && has_failed_step) || guard_stopped.is_some();
+                    let (status, _) = terminal_status(keep_partial, None);
                     // 终态值:msg_text 落 kind=followup 消息,new_result 写 result
                     //(引擎 finalize_terminal 转调 complete_followup_run,守门一致)
                     Ok((
@@ -132,6 +165,7 @@ impl ModeExecutor for FollowupExecutor {
                             msg_text: text.to_string(),
                             new_result,
                             status,
+                            error: None,
                         },
                         usage,
                     ))

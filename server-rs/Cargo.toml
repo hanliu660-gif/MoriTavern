@@ -1,6 +1,6 @@
 [package]
 name = "kedai-server"
-version = "0.4.2+st.1"
+version = "0.4.5"
 edition = "2021"
 description = "Kedai 后端:Rust + axum + SQLite + SSE + Agent 引擎"
 license = "MIT"
@@ -20,7 +20,7 @@ axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.40", features = ["bundled", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # sqlite-vec 0.1.9:向量检索虚拟表扩展(记忆库语义召回)。
 # 走静态链接 + sqlite3_auto_extension 注册(build.rs 仅用 cc 编一个 C 文件,
 # 与既有 libsqlite3-sys/rquickjs-sys 同路径),产物仍为单 exe,无需分发 dll。
@@ -37,6 +37,7 @@ tiktoken-rs = "0.12"
 # 全仓无任何 png:: API 调用(grep `png::`/`use png` 无命中),属冗余依赖;无需升级到 0.18
 tower-http = { version = "0.6", features = ["cors", "fs", "set-header"] }
 futures = "0.3"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 dotenvy = "0.15"
@@ -50,20 +51,28 @@ async-stream = "0.3"
 regex = "1.13"
 # rquickjs 按目标平台分离声明(见文件末尾 target 依赖块):
 # Android 无预生成绑定,必须启用 bindgen(需 libclang);桌面沿用内置绑定,不引入 bindgen 依赖。
-# r2d2_sqlite 0.35 依赖 rusqlite ^0.40,两者必须同代升级
+# r2d2_sqlite 0.36 依赖 rusqlite ^0.41,两者必须同代升级
 r2d2 = "0.8.10"
-r2d2_sqlite = "0.35.0"
+r2d2_sqlite = "0.36.0"
 # 资源页代理按 charset 解码(GBK 等中文编码的作者页面,from_utf8_lossy 会乱码)
 encoding_rs = "0.8"
 # D-4:日志迁移到 tracing 生态——热路径不再持全局锁,文件/stdout 双写走 non-blocking channel;
 # json 特性保留(结构化输出能力),实际行格式由自定义 PinoFormat 保证与旧 logger 逐字段一致
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+# registry: 6.2 运行时调级(无需重启)——双写两层的 EnvFilter 经 reload::Layer 热替换;
+# reload 模块由 registry 特性开启(0.3 无独立的 reload feature),不新增外部 crate
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "registry"] }
 tracing-appender = "0.2"
 # sha2:角色卡脚本授权台账的内容哈希(known-limitations L12 后端授权门)。
 # 已在依赖树中(经 rustls/native-tls 的 ring 生态传入),此处直接声明为显式依赖,
 # 版本与 src-tauri/Cargo.lock 既有条目对齐(0.10.9),不引入新体量。
 sha2 = "0.10"
+# flate2:PNG 角色卡 iTXt 压缩块解压(P0-4)。已在双锁依赖树中(经 image/png 传入,1.1.10),
+# 显式声明不引入新 crate、双锁零漂移。
+flate2 = "1"
+# fancy-regex:世界书 JS 前瞻正则 (?=...) / (?!...) 回退支持(C7)。
+# 已在双锁依赖树中(经 tiktoken-rs 传入,0.17.0),显式声明零新依赖、双锁零漂移。
+fancy-regex = "0.17"
 
 # Windows DPAPI:API Key 静态加密(CryptProtectData / CryptUnprotectData)
 # Windows Job Object:命令执行的进程树清理(services/exec/desktop.rs,HARNESS3-1)
@@ -118,68 +127,47 @@ tokio = { version = "1", features = ["test-util"] }
 # 集成测试需要 utils::test_support::TempDataDir,而 cfg(test) 不作用于独立 crate 的 tests/**。
 kedai-server = { path = ".", features = ["test-support"] }
 
-
-# [KB-PERF] 2026-10-31:debug 只保留行号表,砍掉局部变量/类型全量符号。
-# 实测 debug/deps 里 92 个 .pdb 占 19 GB(默认 debug=2)。
-# 保留:panic 栈的文件名:行号(仍可定位);
-# 失去:调试器里看局部变量。若需完整调试,临时改回 debug = 2。
+# 开发档调试信息降到 line-tables-only(2026-10-31 编译效率批,实测矩阵见
+# D:\kedai-bench-run\compeff-evidence\01-profile-matrix.md)。
+#
+# 改前用默认 debug=2(完整 DWARF):单文件增量 15.6s、libkedai_server rlib 912MB、
+# 272 个测试二进制的 PDB 合计 53GB(target 曾胀到 82GB,D 盘只剩 13GB)。
+# 改后实测:单文件增量 13.3s、rlib 294MB、PDB 505MB。
+#
+# 选 1 而非 0:0 会连 panic 行号一起丢掉(`panicked at src/...:123` 退化成函数名),
+# 而本仓排障高度依赖行号(见 docs/经验.md 多条「先看行号再定位」的处置模板);
+# 1 保留行号表、去掉局部变量/类型信息,日常排障够用,体积仍降七成。
+#
+# 注意 profile.dev **不**作用于 `cargo test`——它走 profile.test。测试二进制的
+# PDB 因此不受上面这一行影响:门禁跑完一轮后实测 89 个测试 PDB 合计 11GB
+# (单个约 131MB),是清理后 target 回升到 37GB 的唯一原因。故下方单独设 test 档。
 [profile.dev]
-debug = "line-tables-only"
+debug = 1
 
-# [KB-PERF] 依赖 crate 不产生调试符号(它们本来也不需要单步调试)。
-[profile.dev.package."*"]
-debug = false
-
-# [KB-PERF] 2026-10-31:测试档调试信息取 0（对齐上游 #64 的实测结论）。
+# 测试档取 0 而不是 1 —— 这条是实测反直觉的一点,别按「dev 用 1 那 test 也用 1」类推:
 #
-# ⚠️ **这条是实测反直觉的一点，别按「dev 用 1 那 test 也用 1」类推**：
-#   `[profile.dev]` **不作用于 `cargo test`** —— 测试走 `profile.test`。
-#   而 `debug = 1`（line-tables-only）对**测试 PDB 几乎无瘦身**
-#   （131MB vs 完整档 127MB —— 行号表本身占绝大部分）。
+#   test 档        PDB 总量    测试二进制编译
+#   debug = 1      11 GB       91 s
+#   debug = 0      3.2 GB      66 s
 #
-# 上游实测矩阵（本机口径可参考）：
-#   test 档        PDB 总量     测试二进制编译
-#   debug = 1      11 GB        91 s
-#   debug = 0      3.2 GB       66 s   ← 快 28%
-#
-# 为什么 test 档丢行号可以接受：libtest 直接打印 `tests/xxx.rs:123` 与断言消息，
-# **不依赖 PDB 符号化**；需要调试测试时临时改回 1 即可。
+# line-tables-only 对本仓的测试二进制几乎没有瘦身效果(单个 PDB 131MB vs 完整档的
+# 127MB,行号表本身就占绝大部分),而 0 档同时省 7.8GB 且**编译快 28%**。
+# 测试档丢掉的「行号」在本仓也不是刚需:失败断言由 libtest 直接打印
+# `tests/xxx.rs:123` 与断言消息,不依赖 PDB 栈符号化;真需要行号时单跑
+# `cargo test` 加 `RUSTFLAGS=-Cdebuginfo=1` 临时覆盖即可,不必让每次门禁都背这个体积。
 [profile.test]
 debug = 0
 
-# [PROFILE-SPLIT 2026-11-03] 日常档与发布档分离,取代原先用进程级
-# RUSTFLAGS="-C lto=off" 切档的做法。
-#
-# 为什么要换:RUSTFLAGS 是 cargo 编译指纹的一部分。用它切档会让同一 crate 在
-# 同一 target 下留下 2~3 份 rlib(现场实测 .fingerprint 里 660 条带 lto=off、
-# 201 条为空),于是「日常构建 ↔ 发布构建」每切换一次就要把 314 个 crate 全量重编
-# (实测 206s)。改用 profile 后,两档各有独立且稳定的 target 子目录
-# (target/release 与 target/dist),来回切换零成本,且不再污染 cargo run / 门禁。
-#
-# 日常档:不 LTO。单 crate 链接 2~4s,改一行代码的整体构建稳定在 20s 量级。
-# 代价:跨 crate 内联弱一些,热路径慢几个百分点——对一个 IO/网络密集的桌面端
-# (主要耗时在等 LLM 流)无感知。
 [profile.release]
 lto = false
 codegen-units = 16
 strip = true
-
-# [KB-PERF] 2026-10-31:开启 release 增量编译。
-# release 默认 incremental=false ⇒ 每次改动都要对全部 CGU 重跑 opt-level=3 代码生成。
-# 代价:多占约 3~5 GB;收益:改少量代码或只改前端嵌资源时可复用未变模块。
-# ⚠️ 前提:必须同时删掉 build.ps1 / build-portable.ps1 里的 cargo clean -p kedai-server,
-#    否则每次构建都会把本目录增量缓存连根删光(incremental 白配)。
 incremental = true
 
-# 发布档:薄 LTO,产物更小、热路径更快。
-# 入口:.\build.ps1 -Dist(或 .\tools\pack-7z.ps1 -Build,后者已自动带 -Dist)。
-# 原 release 档的取舍(2026-10-26):fat LTO 会把 314 个 crate 的 bitcode 收拢成
-# 单线程全局优化,链接慢;thin 仍做跨 crate 内联,但可按 CGU 并行。
-# codegen-units 保持 16(与发布前的口径一致):设成 1 只省约 0.5~1MB,却让 314 个
-# crate 的 codegen 全部串行——实测代价是发布构建慢数倍,不划算。
 [profile.dist]
 inherits = "release"
 lto = "thin"
 incremental = false
+
 [lints.rust]
 linker_messages = "allow"

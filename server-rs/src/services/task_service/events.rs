@@ -98,93 +98,114 @@ impl TaskService {
     /// (`after + 1 < 现存最小 seq`)——那意味着「窗口外的更早事件确实存在过但已被清理」,
     /// 与「本来就没有事件」必须区分,故显式标记而不是假装空。`after` 已达/超过最新 seq
     /// 则返回空列表 + `truncated=false`(调用方据此回空数组,**不是 404**)。
+    ///
+    /// **失败返回 `Err`**:连接/查询/坏行错误一律向上传播——读失败或跳过坏行后
+    /// 返回「空/不完整」会让客户端把缺失当权威(2026-10-25 审计 P1)。
     pub(crate) fn scan_events(
         conn: &Connection,
         task_id: &str,
         after: u64,
         limit: usize,
-    ) -> (Vec<SseEvent>, bool) {
-        // 窗口边界先读:同时决定 truncated 与「无新行」短路
-        let bounds: Option<(i64, i64)> = conn
+    ) -> Result<(Vec<SseEvent>, bool), String> {
+        // 窗口边界先读:同时决定 truncated 与「无新行」短路。
+        // 聚合查询恒返回一行(NULL 表示无事件),真正的 SQL 错误必须向上抛。
+        let (min_seq, max_seq): (Option<i64>, Option<i64>) = conn
             .query_row(
                 "SELECT MIN(seq), MAX(seq) FROM task_events WHERE task_id = ?1",
                 params![task_id],
                 |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)),
             )
-            .ok()
-            .and_then(|(min, max)| min.zip(max));
-        let Some((min_seq, max_seq)) = bounds else {
-            return (Vec::new(), false);
+            .map_err(|e| format!("读取任务事件窗口失败: {e}"))?;
+        let Some((min_seq, max_seq)) = min_seq.zip(max_seq) else {
+            return Ok((Vec::new(), false));
         };
         // u64 → i64 用饱和转换:`after > i64::MAX` 的入参(如 u64::MAX)直接回绕成负数会把
         // 「超过最新 seq」误判成「窗口前起点」——饱和到 i64::MAX 后按超界处理(回空 + 不标截断)
         let after = i64::try_from(after).unwrap_or(i64::MAX);
         if after >= max_seq {
-            return (Vec::new(), false);
+            return Ok((Vec::new(), false));
         }
         let truncated = after + 1 < min_seq;
-        let mut stmt = match conn.prepare_cached(
-            "SELECT seq, kind, title, status, detail, finish_reason, phase, step_index, created_at \
-             FROM task_events WHERE task_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
-        ) {
-            Ok(s) => s,
-            Err(e) => return (log_query_failure("任务事件补拉 prepare", e), truncated),
-        };
-        let query = stmt.query_map(params![task_id, after, limit as i64], |row| {
-            let kind_wire: String = row.get(1)?;
-            let kind = TaskEventKind::from_wire(&kind_wire);
-            if kind.is_none() {
-                // 只有本进程写入过的 kind 才会进表;读不出枚举 = 数据被外部改动或版本回退,
-                // 属真实异常而非噪声(照仓内「绝不静默放过」纪律留痕),该帧仍原样下发。
-                tracing::warn!(
-                    task_id = task_id,
-                    kind = kind_wire,
-                    "任务事件分类无法识别,按未知分类下发"
-                );
-            }
-            let status_wire: Option<String> = row.get(3)?;
-            Ok(SseEvent::Task {
-                task_id: task_id.to_string(),
-                kind,
-                title: row.get(2)?,
-                status: status_wire.as_deref().map(TaskStatus::from_str_lossy),
-                detail: row.get(4)?,
-                finish_reason: row.get(5)?,
-                phase: row.get(6)?,
-                step_index: row.get::<_, Option<i64>>(7)?.map(|i| i as usize),
-                seq: Some(row.get::<_, i64>(0)? as u64),
-                at: Some(row.get(8)?),
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT seq, kind, title, status, detail, finish_reason, phase, step_index, created_at \
+                 FROM task_events WHERE task_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
+            )
+            .map_err(|e| format!("准备任务事件补拉查询失败: {e}"))?;
+        let rows = stmt
+            .query_map(params![task_id, after, limit as i64], |row| {
+                let kind_wire: String = row.get(1)?;
+                let kind = TaskEventKind::from_wire(&kind_wire);
+                if kind.is_none() {
+                    // 只有本进程写入过的 kind 才会进表;读不出枚举 = 数据被外部改动或版本回退,
+                    // 属真实异常而非噪声(照仓内「绝不静默放过」纪律留痕),该帧仍原样下发。
+                    tracing::warn!(
+                        task_id = task_id,
+                        kind = kind_wire,
+                        "任务事件分类无法识别,按未知分类下发"
+                    );
+                }
+                let status_wire: Option<String> = row.get(3)?;
+                Ok(SseEvent::Task {
+                    task_id: task_id.to_string(),
+                    kind,
+                    title: row.get(2)?,
+                    status: status_wire.as_deref().map(TaskStatus::from_str_lossy),
+                    detail: row.get(4)?,
+                    finish_reason: row.get(5)?,
+                    phase: row.get(6)?,
+                    step_index: row.get::<_, Option<i64>>(7)?.map(|i| i as usize),
+                    seq: Some(row.get::<_, i64>(0)? as u64),
+                    at: Some(row.get(8)?),
+                    // 补拉帧不带轨迹载荷:轨迹有独立端点(`/trace`),事件表不存正文。
+                    // 前端补拉事件只为对齐刷新,内容一律取自各自端点。
+                    trace: None,
+                    // 待确认事件是瞬态广播,永不落库;补拉帧恒不带载荷
+                    // (断线恢复走 `/tool-authorizations` 的 pending 快照)。
+                    tool_authorization: None,
+                    tool_authorization_decision: None,
+                })
             })
-        });
-        // query_map 结果先绑定局部变量再 match(与 list_llm_calls 同口径,防 E0597)
-        match query {
-            Ok(rows) => (rows.filter_map(|r| r.ok()).collect(), truncated),
-            Err(e) => (log_query_failure("任务事件补拉 query_map", e), truncated),
+            .map_err(|e| format!("执行任务事件补拉查询失败: {e}"))?;
+        let mut events = Vec::new();
+        for row in rows {
+            match row {
+                Ok(event) => events.push(event),
+                // 坏行不得静默跳过:跳过会让客户端拿到「看似完整」的尾部而漏帧。
+                Err(e) => return Err(format!("读取任务事件行失败: {e}")),
+            }
         }
+        Ok((events, truncated))
     }
 
     /// 任务事件补拉(端点用;只读池):`GET /api/tasks/{id}/events` 的数据源,
-    /// 语义见 `scan_events`。
+    /// 语义见 `scan_events`。连接获取失败也返回 `Err`(不再回退空列表)。
     pub(crate) fn list_events(
         &self,
         task_id: &str,
         after: u64,
         limit: usize,
-    ) -> (Vec<SseEvent>, bool) {
-        let Some(conn) = read_or_log(&self.db, "任务事件 read") else {
-            return (Vec::new(), false);
-        };
+    ) -> Result<(Vec<SseEvent>, bool), String> {
+        let conn = self
+            .db
+            .read()
+            .map_err(|e| format!("任务事件读取连接获取失败: {e}"))?;
         Self::scan_events(&conn, task_id, after, limit)
     }
 
     /// SSE 回放用的一次性历史读取:窗口内历史**全部**补发(`limit` = 保留上限),
     /// 与补拉端点的分页语义分开——回放要的是「一条流从断点接上」,不是翻页。
-    pub(crate) fn list_events_replay(&self, task_id: &str, after: u64) -> (Vec<SseEvent>, bool) {
+    pub(crate) fn list_events_replay(
+        &self,
+        task_id: &str,
+        after: u64,
+    ) -> Result<(Vec<SseEvent>, bool), String> {
         self.list_events(task_id, after, EVENTS_KEEP_PER_TASK as usize)
     }
 
     /// 任务行是否已不存在(persist 失败后判「瞬态广播」用;只读一次主键查询)。
-    fn task_row_missing(conn: &Connection, task_id: &str) -> bool {
+    /// `pub(super)`:轨迹落库(trace.rs)复用同一判定,两处口径必须一致。
+    pub(super) fn task_row_missing(conn: &Connection, task_id: &str) -> bool {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
             params![task_id],
@@ -202,6 +223,18 @@ impl TaskService {
             self.touch_activity(task_id);
         }
         let _ = self.events.send(event);
+    }
+
+    /// 执行事实写并区分「0 行变更」与「SQL 失败」:失败返回带上下文的 `Err`,
+    /// 由调用方回滚事务并留痕——**不得折叠成 false 后提交空事务**(2026-10-25 审计 P0)。
+    fn execute_fact(
+        tx: &rusqlite::Transaction<'_>,
+        sql: &str,
+        sql_params: &[&dyn rusqlite::ToSql],
+    ) -> Result<bool, String> {
+        tx.execute(sql, sql_params)
+            .map(|n| n > 0)
+            .map_err(|e| format!("任务事实写失败: {e}"))
     }
 
     /// 「事实写 + 事件落库**同事务** + 提交后广播」的统一出口(PRODCAP-1)。
@@ -232,7 +265,13 @@ impl TaskService {
                 return false;
             }
         };
-        let changed = tx.execute(sql, sql_params).map(|n| n > 0).unwrap_or(false);
+        let changed = match Self::execute_fact(&tx, sql, sql_params) {
+            Ok(changed) => changed,
+            Err(e) => {
+                tracing::error!(error = %e, "任务事实写失败,事实与事件一并回滚");
+                return false;
+            }
+        };
         let tid = match task_id.filter(|_| changed) {
             Some(tid) => tid,
             None => {
@@ -287,6 +326,61 @@ impl TaskService {
         true
     }
 
+    /// 落库型事件的实际写入(含**一次**重试)。
+    ///
+    /// 返回值:`Ok(Some((seq, at)))` = 已落库;`Ok(None)` = 任务行已不存在(按瞬态广播
+    /// 处理,不是故障);`Err(())` = 两次都失败(调用方记 error 且不广播)。
+    ///
+    /// **为什么重试一次**:分布式 CI(Linux/Win 双档)上实测过「`created` 没进
+    /// `task_events`,导致回放首帧成了 `planning seq=1`」——丢的不是帧而是**库里那一行**
+    /// (帧丢了会留 seq 空洞,这里 seq 连续从 1 开始)。单写连接下 `MAX(seq)+1` 与 INSERT
+    /// 同锁,故失败只可能来自瞬时写错误(锁/IO/事务),这类错误重试一次通常即成功。
+    /// 只重试一次:持续失败说明是真故障,继续重试只会拖慢任务且掩盖问题。
+    fn persist_event_with_retry(
+        &self,
+        kind: TaskEventKind,
+        task_id: &str,
+        title: Option<&str>,
+        status: Option<TaskStatus>,
+        detail: Option<&str>,
+    ) -> Result<Option<(u64, String)>, ()> {
+        let mut last_err = String::new();
+        for _attempt in 1..=2 {
+            let mut conn = self.db.write();
+            let tx = match conn.transaction() {
+                Ok(tx) => tx,
+                Err(e) => {
+                    last_err = format!("开启事务失败: {e}");
+                    continue;
+                }
+            };
+            match Self::persist_event(&tx, task_id, kind, title, status, detail, None, None, None) {
+                Ok(v) => {
+                    if let Err(e) = tx.commit() {
+                        last_err = format!("提交失败: {e}");
+                        continue;
+                    }
+                    return Ok(Some(v));
+                }
+                Err(e) => {
+                    // 任务行不存在不是故障:外键写不进去属预期
+                    if Self::task_row_missing(&tx, task_id) {
+                        tracing::warn!(task_id = task_id, "任务行已删除,事件按瞬态广播(不落库)");
+                        return Ok(None);
+                    }
+                    last_err = e;
+                }
+            }
+        }
+        tracing::error!(
+            task_id = task_id,
+            kind = kind.as_str(),
+            error = last_err,
+            "任务事件落库失败(已重试一次),放弃本帧且不广播"
+        );
+        Err(())
+    }
+
     /// 构造一条落库型任务事件的广播载荷(seq/at 来自 `persist_event` 的返回值)。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn task_event_payload(
@@ -312,7 +406,51 @@ impl TaskService {
             step_index,
             seq,
             at,
+            trace: None,
+            tool_authorization: None,
+            tool_authorization_decision: None,
         }
+    }
+
+    /// 落一条执行轨迹并广播 kind=trace 事件(TMSHOW-1)。
+    ///
+    /// **单一出口**:执行侧(引擎事件桥、纯生成旁路)只调本函数,不直接碰
+    /// `record_trace` + `broadcast_event` —— 两者分离过就会有人只写库不广播(前端要等
+    /// 下一次全量刷新)或只广播不写库(补拉对不上账)。
+    ///
+    /// 落库失败或空正文:静默返回 `None`(轨迹是**增量可见性**而非正确性依赖,
+    /// 失败不该打断正在跑的任务;`record_trace` 内部已 error 留痕)。
+    pub(crate) fn emit_trace(
+        &self,
+        task_id: &str,
+        phase: &str,
+        step_index: Option<usize>,
+        kind: crate::models::types::TaskTraceKind,
+        name: Option<&str>,
+        content: &str,
+    ) -> Option<i64> {
+        let seq = self.record_trace(task_id, phase, step_index, kind, name, content)?;
+        // 广播载荷取库里的**权威形态**(截断后的正文 + truncated 标记):若在此用入参
+        // 构造,同一条轨迹在「实时」与「刷新后补拉」会显示成两种长度。
+        let record = self.trace_by_seq(task_id, seq)?;
+        self.broadcast_event(SseEvent::Task {
+            task_id: task_id.to_string(),
+            kind: Some(TaskEventKind::Trace),
+            title: None,
+            status: None,
+            detail: Some(format!("轨迹 · {}", kind.as_str())),
+            finish_reason: None,
+            phase: Some(phase.to_string()),
+            step_index,
+            seq: None,
+            at: Some(record.created_at.clone()),
+            // Box 化的理由见 `SseEvent::Task.trace` 的字段注释(clippy::large_enum_variant)
+            trace: Some(Box::new(record)),
+            // 待确认事件是独立的两条 kind(瞬态,不落库),轨迹帧恒不带载荷。
+            tool_authorization: None,
+            tool_authorization_decision: None,
+        });
+        Some(seq)
     }
 
     /// 发射任务事件(不持有写连接的调用点用:引擎桥 / 执行器 / 计划批准等)。
@@ -321,8 +459,9 @@ impl TaskService {
     /// 持锁调用点**不要**用本函数(会自死锁),改用 `persist_event` + `broadcast_event`。
     /// 落库失败:`tracing::error!` 留痕、**不广播**(不静默丢事件),调用方语义不变。
     ///
-    /// **两类事件按瞬态广播(不落库,`seq=None`)**:
+    /// **三类事件按瞬态广播(不落库,`seq=None`)**:
     /// - `delta`(流式增量,唯一发射点是 DeltaBatcher::flush);
+    /// - `delta_reset`(TMR3-L2:重试前的流式缓冲重置,同样由 DeltaBatcher 发射);
     /// - `deleted`——任务行删除即**级联清空**该任务的事件史(`ON DELETE CASCADE`),
     ///   先把 `deleted` 落库再删任务等于刚写就被级联删掉;反过来先删任务则外键失败。
     ///   故「删除」本身只能是瞬态通知,前端靠列表刷新兜底(既有行为不变)。
@@ -334,62 +473,33 @@ impl TaskService {
         status: Option<TaskStatus>,
         detail: Option<String>,
     ) {
-        if kind == TaskEventKind::Delta || kind == TaskEventKind::Deleted {
+        if matches!(
+            kind,
+            TaskEventKind::Delta | TaskEventKind::DeltaReset | TaskEventKind::Deleted
+        ) {
             self.broadcast_event(Self::task_event_payload(
                 task_id, kind, title, status, detail, None, None, None, None, None,
             ));
             return;
         }
-        let (seq, at) = {
-            let mut conn = self.db.write();
-            let tx = match conn.transaction() {
-                Ok(tx) => tx,
-                Err(e) => {
-                    tracing::error!(
-                        task_id = task_id,
-                        error = e.to_string(),
-                        "任务事件事务开启失败,事件未落库"
-                    );
-                    return;
-                }
-            };
-            let persisted = Self::persist_event(
-                &tx,
-                task_id,
-                kind,
-                title.as_deref(),
-                status,
-                detail.as_deref(),
-                None,
-                None,
-                None,
-            );
-            let seq_at = match persisted {
-                Ok(v) => v,
-                Err(e) => {
-                    if Self::task_row_missing(&tx, task_id) {
-                        // 任务行已不存在(用户删除运行中任务后引擎补发的少量事件):
-                        // 事件行有 tasks(id) 外键,写不进去;按瞬态广播,不当故障。
-                        tracing::warn!(task_id = task_id, "任务行已删除,事件按瞬态广播(不落库)");
-                        drop(tx);
-                        self.broadcast_event(Self::task_event_payload(
-                            task_id, kind, title, status, detail, None, None, None, None, None,
-                        ));
-                        return;
-                    }
-                    tracing::error!(task_id = task_id, error = e, "任务事件落库失败,已放弃广播");
-                    return;
-                }
-            };
-            if let Err(e) = tx.commit() {
-                tracing::error!(
-                    task_id = task_id,
-                    error = e.to_string(),
-                    "任务事件事务提交失败,事件未落库"
-                );
+        let (seq, at) = match self.persist_event_with_retry(
+            kind,
+            task_id,
+            title.as_deref(),
+            status,
+            detail.as_deref(),
+        ) {
+            Ok(Some(v)) => v,
+            // 任务行已删除:按瞬态广播(不落库),不是故障
+            Ok(None) => {
+                self.broadcast_event(Self::task_event_payload(
+                    task_id, kind, title, status, detail, None, None, None, None, None,
+                ));
                 return;
             }
-            seq_at
+            // 落库最终失败:记 error 且**不广播**(宁可无广播,也不要「有广播无落库」
+            // 让前端补拉对不上账——撤回一条已显示的进展比从未显示更糟)。
+            Err(()) => return,
         };
         self.broadcast_event(Self::task_event_payload(
             task_id,
@@ -498,9 +608,41 @@ mod tests {
         assert_eq!(step_index, None, "非步骤类阶段不携带 step_index");
     }
 
+    /// TMR3-L2:重试前 reset 丢弃未发缓冲并发 delta_reset(暂态,带调用归属);
+    /// 后续新尝试的增量不再与首次尝试拼接。
+    #[test]
+    fn delta_batcher_reset_discards_buffer_and_announces() {
+        let (mut b, mut rx) = batcher("agent", None);
+        b.push("首次尝试的部分正文");
+        b.reset();
+        let Ok(SseEvent::Task {
+            kind,
+            detail,
+            phase,
+            seq,
+            at,
+            ..
+        }) = rx.try_recv()
+        else {
+            panic!("reset 应发出 delta_reset");
+        };
+        assert_eq!(kind, Some(TaskEventKind::DeltaReset));
+        assert_eq!(detail, None, "reset 不带正文");
+        assert_eq!(phase.as_deref(), Some("agent"), "必须携带调用归属");
+        assert_eq!(seq, None, "delta_reset 不落库 → 不携带 seq");
+        assert_eq!(at, None, "delta_reset 不落库 → 不携带 at");
+        // 未 flush 的残留被丢弃:再 flush 不应再发出首次尝试的正文
+        b.flush();
+        assert!(rx.try_recv().is_err(), "reset 后缓冲应为空");
+    }
+
     /// `TaskEventKind::as_str()` 与 serde 线格式逐变体一致(PRODCAP-1):
     /// 前者进 `task_events.kind`,后者进 SSE 载荷——漂移会让「补拉的行」与
     /// 「广播的帧」对不上账,故用测试钉死。新增变体须同时补两处(编译器兜住 as_str)。
+    ///
+    /// TMSHOW-4(2026-11-04)补:`Trace` 变体在 TMSHOW-1 引入时漏加进 `all`,
+    /// 于是本测试虽名为「逐变体」,对第 14 个取值实际是失效的。仅补一行不够——
+    /// 下次还会漏,故末尾加「`all` 长度必须等于枚举变体数」的自检。
     #[test]
     fn task_event_kind_as_str_matches_serde_wire() {
         let all = [
@@ -514,9 +656,38 @@ mod tests {
             TaskEventKind::AgentStatus,
             TaskEventKind::ApprovalRequired,
             TaskEventKind::Delta,
+            TaskEventKind::DeltaReset,
             TaskEventKind::FlowBound,
             TaskEventKind::FileChanged,
+            TaskEventKind::Trace,
+            TaskEventKind::ToolAuthorizationRequired,
+            TaskEventKind::ToolAuthorizationResolved,
         ];
+        // 变体数真值取自「逐个 from_wire 回读」之外的独立口径:枚举全部取值的线格式清单。
+        // 新增变体却忘了加进 `all` 时,这里立刻红,而不是静默漏检。
+        const ALL_WIRE_VALUES: [&str; 16] = [
+            "created",
+            "status",
+            "plan",
+            "subtask",
+            "usage",
+            "deleted",
+            "llm_call",
+            "agent_status",
+            "approval_required",
+            "delta",
+            "delta_reset",
+            "flow_bound",
+            "file_changed",
+            "trace",
+            "tool_authorization_required",
+            "tool_authorization_resolved",
+        ];
+        assert_eq!(
+            all.len(),
+            ALL_WIRE_VALUES.len(),
+            "`all` 少列了变体:新增 TaskEventKind 取值时必须同步本数组与 ALL_WIRE_VALUES"
+        );
         for kind in all {
             let wire = serde_json::to_value(kind).expect("TaskEventKind 应可序列化");
             assert_eq!(
@@ -690,7 +861,8 @@ mod tests {
         };
 
         // ① after=1 → 只要 2/3,升序,且帧与广播同形(含 seq/at 与逐字字段)
-        let (events, truncated) = TaskService::scan_events(&conn, "t1", 1, 100);
+        let (events, truncated) =
+            TaskService::scan_events(&conn, "t1", 1, 100).expect("扫描应成功");
         assert!(!truncated, "起点在窗口内不应标截断");
         assert_eq!(
             seqs_of(&events),
@@ -713,17 +885,20 @@ mod tests {
         assert!(at.as_deref().is_some_and(|s| !s.is_empty()), "at 应非空");
 
         // ② limit 生效(夹取在端点层,扫描层按调用方给定值截断)
-        let (events, _) = TaskService::scan_events(&conn, "t1", 0, 1);
+        let (events, _) = TaskService::scan_events(&conn, "t1", 0, 1).expect("扫描应成功");
         assert_eq!(events.len(), 1);
 
         // ③ after 已达/超过最新 seq → 空 + 不标截断(端点据此回空数组,不是 404)
-        let (events, truncated) = TaskService::scan_events(&conn, "t1", 3, 100);
+        let (events, truncated) =
+            TaskService::scan_events(&conn, "t1", 3, 100).expect("扫描应成功");
         assert!(events.is_empty() && !truncated);
-        let (events, truncated) = TaskService::scan_events(&conn, "t1", 99, 100);
+        let (events, truncated) =
+            TaskService::scan_events(&conn, "t1", 99, 100).expect("扫描应成功");
         assert!(events.is_empty() && !truncated);
         // u64 超界(如 ?after=18446744073709551615)按「超过最新 seq」处理:
         // 回绕成负数会把「超界」误判成「窗口前起点」(返回全量 + 误标 truncated),故饱和转换
-        let (events, truncated) = TaskService::scan_events(&conn, "t1", u64::MAX, 100);
+        let (events, truncated) =
+            TaskService::scan_events(&conn, "t1", u64::MAX, 100).expect("扫描应成功");
         assert!(
             events.is_empty() && !truncated,
             "u64 超界入参应回空且不标截断(不得回绕为负数)"
@@ -745,7 +920,8 @@ mod tests {
             .expect("落库");
         }
         let (events, truncated) =
-            TaskService::scan_events(&conn, "t1", 0, EVENTS_KEEP_PER_TASK as usize);
+            TaskService::scan_events(&conn, "t1", 0, EVENTS_KEEP_PER_TASK as usize)
+                .expect("扫描应成功");
         assert!(
             truncated,
             "起点早于保留窗口应显式标记(不得假装「没有更多」)"
@@ -758,8 +934,59 @@ mod tests {
         );
 
         // ⑤ 恰在窗口边缘(after+1 == 最小 seq)= 无缺口,不标截断
-        let (events, truncated) = TaskService::scan_events(&conn, "t1", 1, 10);
+        let (events, truncated) = TaskService::scan_events(&conn, "t1", 1, 10).expect("扫描应成功");
         assert!(!truncated, "after+1 == 最小 seq 时没有丢行");
         assert_eq!(seqs_of(&events).first(), Some(&2));
+    }
+
+    /// P0(2026-10-25 审计):事实写的 SQL 错误必须返回 `Err`,不得折叠成 false
+    /// 后继续提交空事务。用非法 SQL 做故障注入,断言错误上下文带「任务事实写失败」。
+    #[test]
+    fn execute_fact_surfaces_sql_errors() {
+        let conn = rusqlite::Connection::open_in_memory().expect("内存库");
+        let tx = conn.unchecked_transaction().expect("开启事务");
+        let no_params: &[&dyn rusqlite::ToSql] = &[];
+        let err = TaskService::execute_fact(&tx, "UPDATE no_such_table SET x = 1", no_params)
+            .expect_err("SQL 错误不得折叠成 false");
+        assert!(err.contains("任务事实写失败"), "错误应带上下文: {err}");
+    }
+
+    /// P1(2026-10-25 审计):读取失败必须返回 `Err`,不得伪装成「本来就没有事件」。
+    /// 未建表的内存库会让窗口边界查询直接失败。
+    #[test]
+    fn scan_events_surfaces_query_failure() {
+        let conn = rusqlite::Connection::open_in_memory().expect("内存库");
+        let err =
+            TaskService::scan_events(&conn, "t1", 0, 100).expect_err("缺表应返回 Err,而不是空列表");
+        assert!(
+            err.contains("读取任务事件窗口失败"),
+            "错误应指明读取阶段: {err}"
+        );
+    }
+
+    /// P1(2026-10-25 审计):坏行不得被 `filter_map` 静默跳过——跳过会让客户端
+    /// 拿到「看似完整」的尾部而漏帧。这里把 status 写成 BLOB 制造类型错误。
+    #[test]
+    fn scan_events_rejects_malformed_rows() {
+        let conn = rusqlite::Connection::open_in_memory().expect("内存库");
+        conn.execute_batch(crate::models::db::create_tables_sql())
+            .expect("建表");
+        conn.execute(
+            "INSERT INTO tasks (id, title, created_at, updated_at) VALUES ('t1', 't', '2026-10-05T00:00:00Z', '2026-10-05T00:00:00Z')",
+            [],
+        )
+        .expect("建任务行");
+        conn.execute(
+            "INSERT INTO task_events (task_id, seq, kind, status, detail, created_at) \
+             VALUES ('t1', 1, 'status', x'00', '坏行', '2026-10-05T00:00:00Z')",
+            [],
+        )
+        .expect("插入坏行");
+        let err =
+            TaskService::scan_events(&conn, "t1", 0, 100).expect_err("坏行应返回 Err,不得静默跳过");
+        assert!(
+            err.contains("读取任务事件行失败"),
+            "错误应指明坏行阶段: {err}"
+        );
     }
 }

@@ -15,44 +15,10 @@
 // input 传给它」要求 input 里带内层标记(含 `]]`)。故所有标记参数一律经 `args_text`
 // 序列化——把 `]` 写成 `\u005d`,serde 解析时解回原字符,被调流程节点看到的输入文本
 // 与手写完全一致,而外层标记不会被内层的 `]]` 提前截断。
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use kedai_server::build_test_app;
+use axum::http::StatusCode;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use tokio::sync::{Mutex, MutexGuard};
-use tower::ServiceExt;
-
-fn test_app() -> &'static axum::Router {
-    static APP: OnceLock<axum::Router> = OnceLock::new();
-    APP.get_or_init(|| build_test_app().expect("构建测试应用失败"))
-}
-
-/// 串行化全局共享状态(流程库 + current_flow_id)的用例
-async fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().await
-}
-
-async fn send_json(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    (status, json)
-}
+mod common;
+use common::{send_json, test_app, test_lock};
 
 /// 保存流程并返回 id(**取自 PUT 响应的 `config.id`**,不按名字回查)。
 ///
@@ -164,17 +130,9 @@ async fn run_task(app: &axum::Router, id: &str) {
     assert_eq!(status, StatusCode::OK, "run 应 200: {json}");
 }
 
+/// 任务终态轮询:沿用本文件历史的 80 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {
-    for _ in 0..80 {
-        let (status, json) = send_json(app, "GET", &format!("/api/tasks/{id}"), json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        let st = json["task"]["status"].as_str().unwrap_or("").to_string();
-        if matches!(st.as_str(), "done" | "partial" | "error" | "ended") {
-            return (st, json);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("任务 {id} 未在超时内到达终态");
+    common::wait_terminal_with_attempts(app, id, 80).await
 }
 
 async fn calls_of(app: &axum::Router, id: &str) -> Value {
@@ -345,53 +303,70 @@ async fn compare_blocks_cycle_across_dynamic_layers() {
     assert_usage_invariant(&detail, &calls);
 }
 
-/// 动态嵌套深度:甲→乙→丙→丁 四层,第三层动态调用被 `MAX_FLOW_CALL_DEPTH` 拦下
-/// (每层都会把 token 消耗成倍放大)。路径命名同时被锁定:`call.d1` / `call.d1.d2`。
+/// 动态嵌套深度:甲→乙→丙→丁→戊→己→庚 七层,第六层动态调用被 `MAX_FLOW_CALL_DEPTH = 5`
+/// 拦下(每层都会把 token 消耗成倍放大)。路径命名同时被锁定:
+/// `call.d1` / `call.d1.d2` / … / `call.d1.d2.d3.d4.d5`。
 #[tokio::test]
-async fn compare_depth_guard_blocks_third_level() {
+async fn compare_depth_guard_blocks_sixth_level() {
     let _guard = test_lock().await;
     let app = test_app();
 
-    let d = save_flow(app, "丁流程", plain_node_flow("丁本步")).await;
+    // 此例的六层转义驱动串本身超过 64K token，独立提高夹具预算，只验证调用深度。
+    let (_, before) = send_json(app, "GET", "/api/settings?mode=task", json!({})).await;
+    send_json(
+        app,
+        "PUT",
+        "/api/settings?mode=task",
+        json!({"max_context_tokens":262144,"tool_history_budget_tokens":0}),
+    )
+    .await;
+    let g = save_flow(app, "庚流程", plain_node_flow("庚本步")).await;
+    let f = save_flow(app, "己流程", loose_node_flow("己本步")).await;
+    let e = save_flow(app, "戊流程", loose_node_flow("戊本步")).await;
+    let d = save_flow(app, "丁流程", loose_node_flow("丁本步")).await;
     let c = save_flow(app, "丙流程", loose_node_flow("丙本步")).await;
     let b = save_flow(app, "乙流程", loose_node_flow("乙本步")).await;
     let a = save_flow(app, "甲流程", loose_node_flow("甲本步")).await;
 
-    // 逐层拼装:丙的节点调丁;乙的节点调丙(把它作为 input 传给丙);甲的节点调乙
-    let call_d = echo_marker(&run_flow_args(&d, None));
+    // 逐层拼装:每一层把下一层的调用串作为 input 传下去(loose 节点回显 input 触发 run_flow)
+    let call_g = echo_marker(&run_flow_args(&g, None));
+    let call_f = echo_marker(&run_flow_args(&f, Some(&call_g)));
+    let call_e = echo_marker(&run_flow_args(&e, Some(&call_f)));
+    let call_d = echo_marker(&run_flow_args(&d, Some(&call_e)));
     let call_c = echo_marker(&run_flow_args(&c, Some(&call_d)));
     let call_b = echo_marker(&run_flow_args(&b, Some(&call_c)));
     let title = format!("{call_b} 深度守卫用例");
-    let id = create_ok(app, &title, Some(&a), Some(&[b, c, d])).await;
+    let id = create_ok(app, &title, Some(&a), Some(&[b, c, d, e, f, g])).await;
     run_task(app, &id).await;
     let (st, detail) = wait_terminal(app, &id).await;
     assert_eq!(st, "done", "深度被拦后任务仍应完成: {detail}");
 
     let calls = calls_of(app, &id).await;
     let rows = dynamic_rows(&calls);
-    assert!(!rows.is_empty(), "前两层应正常执行: {calls}");
+    assert!(!rows.is_empty(), "前五层应正常执行: {calls}");
     assert!(
-        rows.iter().all(|p| dynamic_depth(p) <= 2),
-        "最深只到两层动态路径(call.d1 / call.d1.d2),不得出现第三层: {rows:?}"
+        rows.iter().all(|p| dynamic_depth(p) <= 5),
+        "最深只到五层动态路径(call.d1 … call.d1.d2.d3.d4.d5),不得出现第六层: {rows:?}"
     );
     assert!(
-        rows.iter().any(|p| p == "call.d1.d2"),
-        "第二层路径应为 call.d1.d2(嵌套命名口径): {rows:?}"
+        rows.iter().any(|p| p == "call.d1.d2.d3.d4.d5"),
+        "第五层路径应为 call.d1.d2.d3.d4.d5(嵌套命名口径): {rows:?}"
     );
     let res = result_of(&detail);
     assert!(
-        res.contains("嵌套超过 2 层"),
+        res.contains("嵌套超过 5 层"),
         "回灌文本应说明深度被拦: {res}"
     );
     assert_usage_invariant(&detail, &calls);
+    send_json(app,"PUT","/api/settings?mode=task",json!({"max_context_tokens":before["max_context_tokens"],"tool_history_budget_tokens":before["tool_history_budget_tokens"]})).await;
 }
 
-/// 每任务调用预算:模型串行地反复调用同一套流程时,第 9 次起拒绝(深度与环都拦不住
-/// 这种形态)。断言动态调用行恰好 8 条。
+/// 每任务调用预算:模型串行地反复调用同一套流程时,第 65 次起拒绝(深度与环都拦不住
+/// 这种形态)。断言动态调用行恰好 64 条。
 ///
 /// **本用例显式关闭语义熔断**(`loop_guard_semantic_min_calls: 0`):它要造的是
-/// 「同一套调用重复 10 轮」的形态,而提交 3 起任务侧的语义熔断被钳到
-/// 「>4 次同工具 + 输出实质无变化即熔断」——同一流程同一输入 10 次,工具结果当然逐字相同,
+/// 「同一套调用重复 66 轮」的形态,而提交 3 起任务侧的语义熔断被钳到
+/// 「>4 次同工具 + 输出实质无变化即熔断」——同一流程同一输入 66 次,工具结果当然逐字相同,
 /// 会在第 4 轮就先把循环收掉,测不到预算闸。两者是**不同维度**的守卫(次数预算 vs 输出空转),
 /// 故此处的正确做法是关掉无关的那一个(与 api_integration 的 token 预算用例同款),
 /// 而不是放宽钳制。语义熔断自身的任务侧行为由 `tests/task_loop_budget.rs` 覆盖。
@@ -415,7 +390,7 @@ async fn compare_call_budget_halts_further_calls() {
     // 参数里的 input 用 reply_if 钩子(被调流程节点因此产出确定内容),
     // 且每轮 `_mock_round` 注入使指纹互不相同 → 走的是预算闸而不是重复调用熔断
     let args = run_flow_args(&b, Some(&reply_if("乙本步", "乙成果")));
-    let title = format!("{} 预算用例", loop_marker(10, &args));
+    let title = format!("{} 预算用例", loop_marker(66, &args));
     let id = create_ok(app, &title, Some(&a), Some(&[b])).await;
     run_task(app, &id).await;
     let (st, detail) = wait_terminal(app, &id).await;
@@ -428,8 +403,8 @@ async fn compare_call_budget_halts_further_calls() {
     let rows = dynamic_rows(&calls);
     assert_eq!(
         rows.len(),
-        8,
-        "每任务预算 8 次:第 9、10 次调用应在任何模型调用之前被拒: {rows:?}"
+        64,
+        "每任务预算 64 次:第 65、66 次调用应在任何模型调用之前被拒: {rows:?}"
     );
     assert_usage_invariant(&detail, &calls);
 

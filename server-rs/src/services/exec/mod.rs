@@ -66,6 +66,8 @@ pub struct ExecRequest {
     pub cwd: Option<String>,
     /// 超时毫秒(调用方已夹取上限;None = 默认)
     pub timeout_ms: Option<u64>,
+    /// 调用方按任务/会话创建的完整日志；只暴露 opaque handle，不把磁盘路径发给模型。
+    pub evidence: Option<evidence::ExecEvidence>,
 }
 
 /// 一次执行结果。
@@ -78,6 +80,19 @@ pub struct ExecResult {
     pub tier: ShellTier,
     /// 是否因超时被强杀
     pub timed_out: bool,
+    /// stdout 或 stderr 是否被 exec 层的 32K 字符窗口截断(2026-11-06)。
+    ///
+    /// 只表示**本层**截断;`tools/registry` 另有 64KB 字节截断,两层各自如实报告。
+    /// 有 evidence 时模型取带行号的诊断/首尾窗口，完整内容经 log_handle 回读；
+    /// 此标记仍描述底层采集预览是否截断，不能把短预览误称为完整日志。
+    pub truncated: bool,
+    pub log_handle: Option<String>,
+}
+
+/// 平台已知命令超时时，输出收尾失败是独立的诊断，不能覆盖超时状态。
+struct PlatformOutput {
+    result: ExecResult,
+    drain_issue: Option<String>,
 }
 
 /// 输出保留上限(字符):超出部分截断并附省略说明。
@@ -87,9 +102,10 @@ pub const MAX_OUTPUT_CHARS: usize = 32_768;
 /// 尾部保留份额(批次 2 HARNESS3-4):构建/测试类命令的**失败摘要在尾部**
 /// (`error[E...]`、`test result:` 那几行),只保头会把「哪一步失败」整段切掉。
 /// 头:尾 = 3:1——头部留上下文(命令回显与前段进度),尾部留结论。
-const TAIL_KEEP_CHARS: usize = MAX_OUTPUT_CHARS / 4;
+/// 桌面的有界管道捕获(`desktop::PipeCapture`)按同一窗口配置保留,两个截断层口径一致。
+pub const TAIL_KEEP_CHARS: usize = MAX_OUTPUT_CHARS / 4;
 /// 头部保留份额(= 总额 - 尾部,保证两者之和恰为 `MAX_OUTPUT_CHARS`)。
-const HEAD_KEEP_CHARS: usize = MAX_OUTPUT_CHARS - TAIL_KEEP_CHARS;
+pub const HEAD_KEEP_CHARS: usize = MAX_OUTPUT_CHARS - TAIL_KEEP_CHARS;
 
 /// 默认与上限超时(毫秒)。上限防止模型给出超大值导致挂起。
 /// **1800s(批次 2 HARNESS3-4)**:编码类任务的自测闭环要能跑完 `cargo test` 级校验
@@ -106,7 +122,21 @@ pub fn clamp_timeout(ms: Option<u64>) -> u64 {
         .clamp(1_000, MAX_TIMEOUT_MS)
 }
 
+/// 截断说明文案(**单处维护**):字符截断(`truncate_output`)与桌面的有界管道捕获
+/// (`desktop::PipeCapture`)共用同一措辞,避免两条路径漂移。
+///
+/// 诚实边界(2026-10-15 审查修复批 B):此前文案尾句是「完整内容见审计日志」,但审计表
+/// 经 `audit::summarize` 只存摘要、并不存在完整副本——该句为失实表述,随本批移除。
+pub fn truncation_marker(omitted: usize) -> String {
+    format!(
+        "…(输出超 {MAX_OUTPUT_CHARS} 字符已截断:保留头 {HEAD_KEEP_CHARS} + 尾 {TAIL_KEEP_CHARS} 字符,中间省略 {omitted} 字符)"
+    )
+}
+
 /// 截断输出并附省略说明(按字符,避免切坏多字节);**保头 + 保尾**。
+///
+/// 现由 Android 桥(`android.rs`)等「整串在手」的路径使用;桌面执行器已改为
+/// `desktop::PipeCapture` 的**边读边截**版本(内存有界),渲染文案与本函数同源。
 pub fn truncate_output(s: &str) -> String {
     let count = s.chars().count();
     if count <= MAX_OUTPUT_CHARS {
@@ -115,30 +145,183 @@ pub fn truncate_output(s: &str) -> String {
     let head: String = s.chars().take(HEAD_KEEP_CHARS).collect();
     let tail: String = s.chars().skip(count - TAIL_KEEP_CHARS).collect();
     let omitted = count - HEAD_KEEP_CHARS - TAIL_KEEP_CHARS;
-    format!(
-        "{head}\n…(输出超 {MAX_OUTPUT_CHARS} 字符已截断:保留头 {HEAD_KEEP_CHARS} + 尾 {TAIL_KEEP_CHARS} 字符,中间省略 {omitted} 字符,完整内容见审计日志)\n{tail}"
-    )
+    format!("{head}\n{}\n{tail}", truncation_marker(omitted))
+}
+
+/// ANSI 转义序列过滤器(流式状态机,2026-11-06)。
+///
+/// **为什么需要它**:`cargo test` / `npm test` 的输出带 ANSI 色彩与光标控制
+/// (`\x1b[32m✓\x1b[0m`),原样回灌模型与前端会污染可读性,也白占 32K 字符预算。
+///
+/// **为什么放在读取侧而不是拼接侧**:截断是「保头 + 保尾」的字符窗口,序列若恰好被
+/// 窗口切开,事后按整串清洗会把后半截的可见文本一起吃掉。在 `PipeCapture` 之前过滤,
+/// 转义序列根本不进预算,也不存在切半问题。
+///
+/// 覆盖范围:CSI(`ESC [` … 0x40–0x7E)、OSC(`ESC ]` … BEL 或 `ESC \`)、单字符 ESC
+/// 序列。**不**处理 `\r` 与退格——那是光标语义,不属于转义序列。
+#[derive(Debug, Default)]
+pub struct AnsiFilter {
+    state: AnsiState,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum AnsiState {
+    /// 正常文本
+    #[default]
+    Ground,
+    /// 已读到 ESC
+    Esc,
+    /// 已读到 ESC [
+    Csi,
+    /// 已读到 ESC ](OSC)
+    Osc,
+    /// OSC 内读到 ESC(可能是 `ESC \` 终止符)
+    OscEsc,
+}
+
+impl AnsiFilter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 喂入一段原始字节,把可见文本追加到 `out`。
+    ///
+    /// 按 `u8` 处理:UTF-8 多字节序列的每个字节都 ≥ 0x80,与任何状态机的 ASCII
+    /// 边界字符不冲突,故这里可以逐字节扫描而不破坏中文。
+    pub fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) {
+        for &b in input {
+            match self.state {
+                AnsiState::Ground => {
+                    if b == 0x1b {
+                        self.state = AnsiState::Esc;
+                    } else {
+                        out.push(b);
+                    }
+                }
+                AnsiState::Esc => match b {
+                    b'[' => self.state = AnsiState::Csi,
+                    b']' => self.state = AnsiState::Osc,
+                    // 单字符 ESC 序列(如 ESC c):吃掉该字符即回到正常
+                    _ => self.state = AnsiState::Ground,
+                },
+                AnsiState::Csi => {
+                    // 0x40..=0x7E 是 CSI 的终止字节
+                    if (0x40..=0x7e).contains(&b) {
+                        self.state = AnsiState::Ground;
+                    }
+                }
+                AnsiState::Osc => match b {
+                    0x07 => self.state = AnsiState::Ground,
+                    0x1b => self.state = AnsiState::OscEsc,
+                    _ => {}
+                },
+                AnsiState::OscEsc => match b {
+                    b'\\' => self.state = AnsiState::Ground,
+                    0x1b => {} // 连续 ESC 仍等终止符
+                    _ => self.state = AnsiState::Osc,
+                },
+            }
+        }
+    }
+
+    /// 收尾:丢弃未终止的序列(它们没有可见文本),状态复位。
+    pub fn finish(&mut self) {
+        self.state = AnsiState::Ground;
+    }
+
+    /// 当前是否停在正常文本态(测试用)。
+    #[cfg(test)]
+    pub fn is_ground(&self) -> bool {
+        self.state == AnsiState::Ground
+    }
+}
+
+/// 整串便捷入口(Android 桥等「一次拿到全部输出」的路径用)。
+pub fn strip_ansi(s: &str) -> String {
+    let mut filter = AnsiFilter::new();
+    let mut out = Vec::with_capacity(s.len());
+    filter.feed(s.as_bytes(), &mut out);
+    filter.finish();
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// 命令执行的单一入口:按当前可用等级执行。
 /// 平台实现见 desktop.rs / android.rs;本函数只做等级分派与结果归一。
 pub async fn execute(req: ExecRequest, allowed_tiers: &[ShellTier]) -> Result<ExecResult, String> {
+    let mut run = evidence::EvidenceRun(req.evidence.clone());
     // 「等级可见 + 可关闭」的落点:探测到的等级必须被用户显式放行。
     // 桌面端恒为 Sandbox,由 bash 工具的 exec_enabled 总开关把关,此处一并生效。
     let tier = detect_tier();
-    if !allowed_tiers.contains(&tier) {
-        return Err(format!(
+    let result = if !allowed_tiers.contains(&tier) {
+        Err(format!(
             "当前执行器等级「{}」未在设置中开启;请在「设置 → 授权管理 → 命令执行」放行该等级。",
             tier.label()
-        ));
-    }
-    #[cfg(target_os = "android")]
-    {
-        return android::execute(req).await;
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        desktop::execute(req).await
+        ))
+    } else {
+        #[cfg(target_os = "android")]
+        {
+            android::execute(req).await.map(|result| PlatformOutput {
+                result,
+                drain_issue: None,
+            })
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            desktop::execute(req).await
+        }
+    };
+    let log = run.0.take();
+    match result {
+        Ok(PlatformOutput {
+            result: mut out,
+            drain_issue,
+        }) => {
+            if let Some(log) = &log {
+                log.finish(
+                    if out.timed_out {
+                        evidence::LogState::TimedOut
+                    } else {
+                        evidence::LogState::Completed
+                    },
+                    (!out.timed_out).then_some(out.exit_code),
+                    drain_issue.as_deref().unwrap_or_default(),
+                )?;
+                out.log_handle = Some(log.handle.clone());
+                for (stream, preview) in [
+                    (evidence::LogStream::Stdout, &mut out.stdout),
+                    (evidence::LogStream::Stderr, &mut out.stderr),
+                ] {
+                    *preview = log.model_preview(stream, preview, out.truncated)?;
+                }
+            }
+            if out.timed_out {
+                let meta = serde_json::json!({ "exit_code": serde_json::Value::Null, "timed_out": true,
+                    "truncated": out.truncated, "log_handle": out.log_handle });
+                let hint = if log.is_some() {
+                    "；可用 exec_log_read 回读已保存的输出"
+                } else {
+                    ""
+                };
+                let detail = drain_issue.map_or_else(String::new, |issue| format!("\n{issue}"));
+                Err(format!(
+                    "命令超时{hint}。{detail}\n[stdout]\n{}\n[stderr]\n{}\n[exec-meta] {meta}",
+                    out.stdout, out.stderr
+                ))
+            } else {
+                Ok(out)
+            }
+        }
+        Err(error) => {
+            if let Some(log) = log {
+                log.finish(evidence::LogState::Failed, None, &error)?;
+                Err(format!(
+                    "{error}\n[exec-meta] {}",
+                    serde_json::json!({"exit_code": serde_json::Value::Null, "log_handle": log.handle})
+                ))
+            } else {
+                Err(error)
+            }
+        }
     }
 }
 
@@ -204,8 +387,19 @@ pub fn shizuku_granted() -> bool {
 
 pub mod audit;
 
+pub mod evidence;
+/// 跨端线格式(编码/解码纯函数,桌面与 Android 共用;T3 收口)。
+/// 单独成模块的理由见文件头:让桌面 `cargo test` 能覆盖 Android 桥的编解码。
+pub mod wire;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod logged_tests;
+
 #[cfg(not(target_os = "android"))]
 pub mod desktop;
+
+#[cfg(windows)]
+pub(crate) use desktop::JobTree;
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -301,5 +495,44 @@ mod tests {
                 assert_eq!(t.as_str(), s, "往返 {s}");
             }
         }
+    }
+    // ==================== ANSI 过滤(2026-11-06) ====================
+
+    #[test]
+    fn strip_ansi_removes_sgr_and_cursor_sequences() {
+        assert_eq!(strip_ansi("\x1b[31mred\x1b[0m"), "red");
+        assert_eq!(strip_ansi("\x1b[2K\x1b[1Gok"), "ok");
+        // OSC(终端标题)以 BEL 终止
+        assert_eq!(strip_ansi("\x1b]0;title\x07text"), "text");
+    }
+
+    #[test]
+    fn ansi_filter_handles_sequence_split_across_chunks() {
+        let mut f = AnsiFilter::new();
+        let mut out = Vec::new();
+        f.feed(b"a\x1b[3", &mut out);
+        f.feed(b"1mred", &mut out);
+        f.finish();
+        assert_eq!(String::from_utf8_lossy(&out), "ared");
+    }
+
+    #[test]
+    fn ansi_filter_preserves_utf8_and_newlines() {
+        let mut f = AnsiFilter::new();
+        let mut out = Vec::new();
+        f.feed("中文\n\x1b[32m绿\x1b[0m".as_bytes(), &mut out);
+        f.finish();
+        assert_eq!(String::from_utf8_lossy(&out), "中文\n绿");
+    }
+
+    #[test]
+    fn ansi_filter_drops_unterminated_tail() {
+        let mut f = AnsiFilter::new();
+        let mut out = Vec::new();
+        f.feed(b"ok\x1b[", &mut out);
+        assert!(!f.is_ground(), "未终止的 CSI 应停在序列态");
+        f.finish();
+        assert!(f.is_ground(), "finish 必须复位");
+        assert_eq!(String::from_utf8_lossy(&out), "ok");
     }
 }

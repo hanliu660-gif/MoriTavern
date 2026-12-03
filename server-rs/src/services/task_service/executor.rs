@@ -16,12 +16,9 @@ use crate::services::task_core::assemble_from_plan;
 impl TaskService {
     // ===== 执行 =====
 
-    /// 启动后台执行(按 task_mode 派发;legacy 路径行为逐字节不变)。
-    /// 重跑会清空旧 plan/result/error 并重新规划。
-    /// 每次 run 分配新 token 覆盖旧条目,旧后台任务退出时凭 token 判断自己是否仍是当前执行。
-    /// 全部六模式(含 legacy)统一经 TaskEngine 派发;收尾由执行器返回 TaskTerminal 值、
-    /// 引擎经 finalize_terminal 统一落库(批次 B 依赖倒置),此处不再分叉。
+    /// 原子认领并启动后台执行；重跑清空旧成果，六模式统一由 TaskEngine 派发。
     pub fn run(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         let task = self.get(id).ok_or("任务不存在")?;
         if task.status == TaskStatus::Running || task.status == TaskStatus::Planning {
             return Err("任务已在执行中".into());
@@ -30,7 +27,9 @@ impl TaskService {
         if task.status == TaskStatus::Planned {
             return Err("计划已产出待批准:请调用 approve 批准续跑,或 stop 放弃".into());
         }
-        self.reset_task(id);
+        if !self.reset_task(id) {
+            return Err("任务执行认领失败".into());
+        }
         let (cancel, token) = self.register_cancel(id);
         let backend: std::sync::Arc<dyn crate::services::task_core::TaskBackend> = self.clone();
         let engine = crate::services::task_engine::TaskEngine::new(backend, self.engine.clone());
@@ -53,6 +52,7 @@ impl TaskService {
         plan: Option<Vec<TaskStep>>,
         exec_mode: crate::models::types::TaskApproveExecMode,
     ) -> Result<(), String> {
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         let task = self.get(id).ok_or("任务不存在")?;
         if task.status != TaskStatus::Planned {
             return Err("仅待批准(planned)状态的任务可批准".into());
@@ -66,6 +66,9 @@ impl TaskService {
             self.resolve_task_flow(Some(&task))
                 .map_err(|e| format!("选择自定义流程执行前需先确认可用流程:{e}"))?;
         }
+        // SKY-9-L1:批准续跑是新的一轮交付,上一轮运行期自检结论已过期。
+        // 在 set_plan / set_status 发事件之前清空,避免前端收到事件后短暂读到旧结论。
+        let _ = self.clear_runtime_issues(id);
         let steps = match plan {
             Some(p) => {
                 if p.is_empty() {
@@ -81,7 +84,9 @@ impl TaskService {
                 task.plan.clone()
             }
         };
-        let _ = self.set_status(id, TaskStatus::Planning);
+        if !self.set_status(id, TaskStatus::Planning) {
+            return Err("任务执行认领失败".into());
+        }
         // 批准即让 planned 态的预览 result 失效(提交 2):那条 result 是「待批准的计划清单」,
         // 只在 planned 态有语义。留着它会让续跑的失败/取消兜底因「result 非空」而跳过
         // (salvage_partial_result 的判据),用户手里就只剩一份**计划**被当成「已完成部分的
@@ -122,24 +127,26 @@ impl TaskService {
         error: Option<&str>,
     ) {
         if self.is_current_run(task_id, token) {
-            let _ = self.set_result_with_error(task_id, result, status, error);
-            let text = result.trim();
-            if !text.is_empty() {
-                let _ = self.add_task_message(task_id, "assistant", "result", text);
+            // 终态落库是完成路径的唯一事实落点:失败时任务会停在 Running(前端永远转圈),
+            // 不能再继续写成果消息/收编子任务掩盖这个事实(2026-10-25 审计 P0)。
+            if self.set_result_with_error(task_id, result, status, error) {
+                let text = result.trim();
+                if !text.is_empty() {
+                    let _ = self.add_task_message(task_id, "assistant", "result", text);
+                }
+                // PRODCAP-3:终态收编未完成子任务(绝不置 done、result 原样;幂等)
+                self.end_unfinished_subtasks(
+                    task_id,
+                    &format!("任务已结束({}),该子任务未完成", status.as_str()),
+                );
+            } else {
+                tracing::error!(task_id, token, "任务终态落库失败(完成路径)");
             }
-            // PRODCAP-3:终态收编未完成子任务(绝不置 done、result 原样;幂等)
-            self.end_unfinished_subtasks(
-                task_id,
-                &format!("任务已结束({}),该子任务未完成", status.as_str()),
-            );
         }
         self.remove_cancel_if(task_id, token);
     }
 
-    /// followup 执行器(task_engine/followup.rs)的收尾:与 complete_mode_run 同款
-    /// 「旧执行让位 + 清理取消条目」守门,但落库形态不同——result 文本(new_result,
-    /// append/replace 拼接后)与落库消息文本(msg_text,本轮纯产出)分离,且消息
-    /// kind=followup(与首轮的 kind=result 区分,对话记录区据此渲染轮次)。
+    /// 续跑沿用执行 token 守门；合并成果与本轮 kind=followup 消息分开落库。
     pub(crate) fn complete_followup_run(
         &self,
         task_id: &str,
@@ -147,17 +154,20 @@ impl TaskService {
         msg_text: &str,
         new_result: &str,
         status: TaskStatus,
+        error: Option<&str>,
     ) {
         if self.is_current_run(task_id, token) {
-            // assistant 产出落库(WP4 纪律:消息不发射独立事件,详情经
-            // set_result 的 status 事件驱动前端重拉)
+            // 消息随终态事件驱动详情刷新，不另发事件。
             let _ = self.add_task_message(task_id, "assistant", "followup", msg_text);
-            let _ = self.set_result(task_id, new_result, status);
-            // PRODCAP-3:终态收编未完成子任务(与 complete_mode_run 同口径)
-            self.end_unfinished_subtasks(
-                task_id,
-                &format!("任务已结束({}),该子任务未完成", status.as_str()),
-            );
+            if self.set_result_with_error(task_id, new_result, status, error) {
+                // PRODCAP-3:终态收编未完成子任务(与 complete_mode_run 同口径)
+                self.end_unfinished_subtasks(
+                    task_id,
+                    &format!("任务已结束({}),该子任务未完成", status.as_str()),
+                );
+            } else {
+                tracing::error!(task_id, token, "任务终态落库失败(followup 路径)");
+            }
         }
         self.remove_cancel_if(task_id, token);
     }
@@ -173,24 +183,15 @@ impl TaskService {
         finalize_run(self, task_id, token, ended_by_cancel, error);
     }
 
-    /// 六模式(task_engine)后台执行到达 planned 终态(plan 模式计划产出轮)的收尾:
-    /// 计划清单文本落 result(批次 R1:planned 态 result 语义 = 待批准的计划清单,
-    /// 见 set_planned_result;仅自己仍是当前执行时写入,与 complete_mode_run 同款
-    /// 「旧执行让位」语义),随后按 token 清理取消条目;后续 approve 会经
-    /// register_cancel 开启新执行。
+    /// 当前 token 的计划清单落 result 并清理条目；approve 再登记新轮。
     pub(crate) fn planned_mode_run(&self, task_id: &str, token: u64, result: &str) {
-        if self.is_current_run(task_id, token) {
-            let _ = self.set_planned_result(task_id, result);
+        if self.is_current_run(task_id, token) && !self.set_planned_result(task_id, result) {
+            tracing::error!(task_id, token, "计划清单落库失败(planned 路径)");
         }
         self.remove_cancel_if(task_id, token);
     }
 
-    /// 任务执行终态统一收尾入口(批次 B 依赖倒置):执行器只返回 TaskTerminal 值,
-    /// 由本方法按变体分派到既有 5 种写入形态,语义逐字节不变。
-    ///
-    /// `ended_by_cancel` 由引擎侧在收尾点读取消通道求值后传入:它是取消判定的
-    /// **唯一来源**(TaskTerminal 不再携带该信息,避免两处求值不一致)。
-    /// Noop 等价于原 `finalize_run(error=None, 非取消)` 分支:仅清理取消条目。
+    /// 终态收尾与启动/停止串行化；取消优先，旧 token 仍只清理自身。
     pub(crate) fn finalize_terminal(
         &self,
         task_id: &str,
@@ -198,6 +199,12 @@ impl TaskService {
         terminal: TaskTerminal,
         ended_by_cancel: bool,
     ) {
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        // 自检 await 后取消优先；锁内重读通道，覆盖引擎读取取消值后 stop 的窄窗。
+        if ended_by_cancel || self.run_cancelled(task_id, token) {
+            self.finalize_mode_run(task_id, token, true, None);
+            return;
+        }
         match terminal {
             TaskTerminal::Complete {
                 result,
@@ -211,7 +218,15 @@ impl TaskService {
                 msg_text,
                 new_result,
                 status,
-            } => self.complete_followup_run(task_id, token, &msg_text, &new_result, status),
+                error,
+            } => self.complete_followup_run(
+                task_id,
+                token,
+                &msg_text,
+                &new_result,
+                status,
+                error.as_deref(),
+            ),
             TaskTerminal::Failed { error } => {
                 self.finalize_mode_run(task_id, token, ended_by_cancel, error.as_deref())
             }
@@ -227,13 +242,13 @@ impl TaskService {
     /// 「追加 N」段附加进 result,`mode=replace` 用产出整体替换 result(段标「修订 N」),
     /// 以支持「压缩 / 重写 / 改前面」类指令(实测 append 无法表达,压缩后原文仍在)。
     /// 取消/失败语义与 run 对齐:stop 可中断(ended),失败落 error 文本。
-    /// 不经 TaskEngine 派发:收尾语义不同(改写 result + 写消息)。
     pub fn followup(
         self: &Arc<Self>,
         id: &str,
         content: &str,
         mode: TaskFollowupMode,
     ) -> Result<(), String> {
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         let task = self.get(id).ok_or("任务不存在")?;
         if !matches!(
             task.status,
@@ -251,7 +266,8 @@ impl TaskService {
         // 用户指令先落库(第 N 次追加的 N 含本条:落库后计数即本轮序号)
         self.add_task_message(id, "user", "followup", content)?;
         let followup_no = self.followup_count(id);
-        // 续跑上下文:原目标 + 上轮结果 + 追加指令(沿用原人设/世界书,与 solo 同口径)。
+        // 续跑上下文:原目标 + 上轮结果 + 追加指令(沿用原执行者身份与世界书,与 solo 同口径;
+        // 人设档位已随 TM-SET-2 退役)。
         // replace 模式明确告知以本轮产出作为整体新版结果(旧结果仅作改写素材)。
         let mut goal = format!("用户目标:\n{}\n", task.title);
         if !task.result.trim().is_empty() {
@@ -272,12 +288,16 @@ impl TaskService {
         goal.push_str(&tail);
         let prev_partial = task.status == TaskStatus::Partial;
         let prev_result = task.result.clone();
-        // 先登记新执行再写 running(2026-09-03 并发实测竞态):stop 后旧后台任务
-        // 的收尾(finalize_run/complete_mode_run)可能晚到——若先写 running 后登记,
-        // 旧收尾凭旧 token 仍是 current 会把 ended 盖回 running;先登记则旧收尾
-        // is_current_run 让位不写,新执行的 running 不被覆盖。
+        // 认领临界区内登记新 token 后再写 running，旧轮收尾不能插入。
+        // SKY-9-L1:追加指令是新的一轮交付,上一轮运行期自检结论已过期。
+        // 在写 status 事件之前清空,避免前端收到事件后短暂读到旧结论;
+        // followup 不做文件交付门槛(可只回答文字),故本轮也不会重跑运行期自检。
+        let _ = self.clear_runtime_issues(id);
         let (cancel, token) = self.register_cancel(id);
-        let _ = self.set_status(id, TaskStatus::Running);
+        if !self.set_status(id, TaskStatus::Running) {
+            self.remove_cancel_if(id, token);
+            return Err("任务执行认领失败".into());
+        }
         // 经任务引擎派发 followup 执行器(统一派发点;收尾由执行器返回
         // TaskTerminal::Followup,引擎 finalize_terminal 转调 complete_followup_run)
         let backend: std::sync::Arc<dyn crate::services::task_core::TaskBackend> = self.clone();
@@ -298,38 +318,36 @@ impl TaskService {
         Ok(())
     }
 
-    /// 批准环节规划对话(批次 R2b plan-chat):仅 planned 态;用户反馈落
-    /// task_messages(kind=plan_chat)→ 规划器携带(原始目标 + 当前计划 JSON +
-    /// 全部 plan_chat 历史)同步修订产出新计划(register_cancel 登记,stop
-    /// 可中断;侦察/解析/分级重试与首轮规划同骨架)→ set_plan 替换 +
-    /// planned 态 result 计划清单文本同步刷新 + assistant 修订说明落库 →
-    /// 重发 approval_required 事件(plan 事件由 set_plan 发射);任务保持
-    /// planned,等待用户再次审阅。stop 竞态/新执行覆盖时不写库。
-    /// 返回修订后计划(供 API 响应携带,前端可即时刷新)。
+    /// planned 计划修订：await 前认领，await 后按 token 提交；两段均与批准/停止互斥。
+    /// LLM 调用不持 lifecycle 锁；停止或新轮接管后不覆盖计划。
     pub async fn plan_chat(
         self: &Arc<Self>,
         id: &str,
         message: &str,
     ) -> Result<Vec<TaskStep>, String> {
-        let task = self.get(id).ok_or("任务不存在")?;
-        if task.status != TaskStatus::Planned {
-            return Err(format!(
-                "仅待批准(planned)状态的任务可进行规划对话(当前:{})",
-                task.status.as_str()
-            ));
-        }
         let message = message.trim();
         if message.is_empty() {
             return Err("反馈内容不能为空".into());
         }
-        // 历史先于本轮落库读取(本轮反馈单独成段,不重复进历史段)
-        let history: Vec<TaskMessageRecord> = self
-            .list_task_messages(id)
-            .into_iter()
-            .filter(|m| m.kind == "plan_chat")
-            .collect();
-        self.add_task_message(id, "user", "plan_chat", message)?;
-        let (cancel, token) = self.register_cancel(id);
+        let (task, history, cancel, token) = {
+            let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            let task = self.get(id).ok_or("任务不存在")?;
+            if task.status != TaskStatus::Planned {
+                return Err(format!(
+                    "仅待批准(planned)状态的任务可进行规划对话(当前:{})",
+                    task.status.as_str()
+                ));
+            }
+            // 历史先于本轮落库读取(本轮反馈单独成段,不重复进历史段)
+            let history: Vec<TaskMessageRecord> = self
+                .list_task_messages(id)
+                .into_iter()
+                .filter(|m| m.kind == "plan_chat")
+                .collect();
+            self.add_task_message(id, "user", "plan_chat", message)?;
+            let (cancel, token) = self.register_cancel(id);
+            (task, history, cancel, token)
+        };
         // 侦察作用域(D1):与执行期同源解析(绑定工作区 → 该目录;未绑定 → 无)。
         // 修订是只读侦察,目录不可用时降级为「无作用域」而不是拒绝修订——口径同
         // plan_task 的「侦察失败不沉规划」。
@@ -356,8 +374,10 @@ impl TaskService {
         };
         let (steps, out) = revised;
         self.record_usage(id, "planner", None, &out);
-        // stop 竞态/新执行覆盖:不写库(任务状态由 stop 路径掌管)
-        if *cancel.borrow() || !self.is_current_run(id, token) {
+        // await 已结束；校验归属与提交计划必须处于同一个短锁区。
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        let cancelled = *cancel.borrow();
+        if cancelled || !self.is_current_run(id, token) {
             self.remove_cancel_if(id, token);
             return Err("任务已停止".into());
         }
@@ -411,6 +431,7 @@ impl TaskService {
     /// error,而这里语义是**正常收尾**(与 stop 同源),status 必须是 ended。
     /// `reason = None`(用户主动停止)不写 error 列——「用户停了」不需要解释。
     pub(super) fn finish_ended(&self, id: &str, reason: Option<&str>) -> bool {
+        let _claim = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         // 部分成果兜底(提交 2):先把已完成步骤的产出写进 result,再置 ended——
         // 终态一可见就已带成果,不出现「点了停止、成果还没落库」的空窗;
         // 执行器随后收尾时因 result 非空自动跳过(同一判据,幂等)。
@@ -547,11 +568,11 @@ impl TaskService {
             // 与下方 call 内的解析同源(A 批 B1 起可能是任务级连接,不再恒 None)
             connection_id: connection_id.map(str::to_string),
             parallel_tool_calls: None,
-            // 纯生成路径(规划/步骤生成/汇总/无工具的节点)没有工具循环,
-            // 步骤墙钟预算与语义熔断都无从生效:恒 None(与聊天路径同口径)。
+            // 规划、汇总等纯生成没有工具循环，不启用步骤预算或语义熔断。
             step_budget: None,
             semantic_guard: None,
             response_format: None,
+            focused_action: false,
         };
         // 工具是否下发(params 随后 move 进 generate_stream,先行记录):未下发而出现
         // ToolCall 块属上游/协议异常(保留既有 warn 语义);已下发则聚合进产出(规划器侦察轮)
@@ -588,6 +609,10 @@ impl TaskService {
             let (mut prompt_tokens, mut completion_tokens, mut reasoning_tokens) =
                 (0i64, 0i64, 0i64);
             let mut reasoning_chars = 0usize;
+            // 思考正文(TMSHOW-1):此前只数字符数、文本直接丢弃;轨迹落库需要正文。
+            // 本旁路无 SSE 事件通道,故在此就地累积,收尾时整轮写一条 task_trace
+            // (与事件桥「一轮一条」同粒度同口径)。
+            let mut reasoning_text = String::new();
             let mut tool_calls: Vec<ToolCallArgs> = Vec::new();
             // 未下发工具却到达的 ToolCall 块计数(TM-EMPTY-1):按既有纪律丢弃不入
             // `tool_calls`,但计数透给调用方——规划器侦察终轮据此识别「空文本 + tool_call」
@@ -599,7 +624,10 @@ impl TaskService {
                         batcher.push(&t);
                         content.push_str(&t);
                     }
-                    LlmStreamChunk::Reasoning(r) => reasoning_chars += r.chars().count(),
+                    LlmStreamChunk::Reasoning(r) => {
+                        reasoning_chars += r.chars().count();
+                        reasoning_text.push_str(&r);
+                    }
                     LlmStreamChunk::Usage {
                         prompt_tokens: p,
                         completion_tokens: ct,
@@ -646,6 +674,7 @@ impl TaskService {
                 completion_tokens,
                 reasoning_tokens,
                 reasoning_chars,
+                reasoning_text,
                 tool_calls,
                 dropped_tool_calls,
             )
@@ -659,6 +688,7 @@ impl TaskService {
                 completion_tokens,
                 reasoning_tokens,
                 reasoning_chars,
+                reasoning_text,
                 tool_calls,
                 dropped_tool_calls,
             ),
@@ -680,7 +710,18 @@ impl TaskService {
                     "模型调用超过 {}s 未完成(上游停滞或接口占用),已中止;可重新执行任务",
                     limit.as_secs()
                 );
-                // 超时发生在 connector 读锁获取前后,model 未知,记空串
+                // 超时发生在 connector 读锁获取前后,model 未知,记空串。
+                // TMR3-2:已收到的 Usage 分块仍要入账(此前失败行记 None,消耗不可见)。
+                let out = TaskGenOutput {
+                    text: String::new(),
+                    finish_reason: finish_reason.clone(),
+                    prompt_tokens,
+                    completion_tokens,
+                    reasoning_tokens,
+                    reasoning_chars,
+                    tool_calls: Vec::new(),
+                    dropped_tool_calls,
+                };
                 self.record_llm_call(
                     task_id,
                     phase,
@@ -688,10 +729,11 @@ impl TaskService {
                     "",
                     &messages,
                     &err,
-                    None,
+                    Some(&out),
                     started.elapsed(),
                     "error",
                 );
+                self.record_usage(task_id, phase, step_index, &out);
                 return Err(err);
             }
         };
@@ -699,6 +741,17 @@ impl TaskService {
             // 任务侧的调用追踪/步骤 result 是字符串契约(task_llm_calls 无分类列),
             // 故上游分类在 `call` 内即折算为文案(连接解析失败也走这一条),
             // 分类本身只服务聊天 SSE 的错误终态。
+            // TMR3-2:失败调用已收到的 Usage 分块照常入账(此前记 None)。
+            let out = TaskGenOutput {
+                text: String::new(),
+                finish_reason: finish_reason.clone(),
+                prompt_tokens,
+                completion_tokens,
+                reasoning_tokens,
+                reasoning_chars,
+                tool_calls: Vec::new(),
+                dropped_tool_calls,
+            };
             self.record_llm_call(
                 task_id,
                 phase,
@@ -706,10 +759,11 @@ impl TaskService {
                 &model,
                 &messages,
                 &msg,
-                None,
+                Some(&out),
                 started.elapsed(),
                 "error",
             );
+            self.record_usage(task_id, phase, step_index, &out);
             return Err(msg);
         }
         let out = TaskGenOutput {
@@ -725,6 +779,19 @@ impl TaskService {
         // 调用追踪落库先于日志字段构建:log_fields 会 move model,此处只借用。
         // 空内容判定须排除「带 tool_calls 的轮次」(问题②规划器侦察轮:模型请求
         // 工具时正文为空是正常形态,属有效产出;标 empty 会误导调用情况面板)
+        // TMSHOW-1:思考正文落轨迹(整轮一条)。放在 record_llm_call 之前:
+        // 轨迹 seq 与调用行 created_at 同序,前端按 seq 排出的时间线
+        // 与「调用情况」面板的行序一致,不会出现两条信息源互相矛盾。
+        if !reasoning_text.trim().is_empty() {
+            self.emit_trace(
+                task_id,
+                phase,
+                step_index,
+                crate::models::types::TaskTraceKind::Reasoning,
+                None,
+                &reasoning_text,
+            );
+        }
         let status = if out.text.trim().is_empty() && out.tool_calls.is_empty() {
             "empty"
         } else {
@@ -791,27 +858,30 @@ impl TaskService {
             &settings.task_tool_allowlist,
             &self.engine.tool_registry(),
             has_scope,
-            // 包专属工具随编码能力包开关(口径同 solo.rs;规划器被告知的工具面
-            // 必须与执行者实际拿到的同源)
+            // 规划与执行共用同一组能力开关，不能向规划器宣称执行者拿不到的工具。
             settings.task_coding_bundle_enabled,
-            // 视觉三件随生效连接的「视觉输入」能力位(口径单一出处;见 tool_policy::vision_gate)
             crate::services::settings_service::vision_enabled(&settings),
-            // 截图工具随「视觉与截图」总开关(默认关)
             settings.vision_screenshot_enabled,
+            settings.task_context_offload_enabled,
         )
         .allowed
     }
 
     /// 侦察轮的工具定义(白名单 ∩ 已注册;未注册的环境静默缺席,如裁剪版工具集)。
     /// `plan_scout_loop` 的装配与「侦察指引」的 defs 非空判据**共用同一来源**
-    /// (TM-SCOUT-1),防「指引说了有工具、循环却没下发」的漂移。
+    /// (TM-SCOUT-1),防「指引说了有工具、循环却没下发」的漂移。描述按模式分叉
+    /// (RTSPLIT-R3):侦察是纯任务侧路径,与 `tool_policy::compile` 同口径换任务向文案。
     fn scout_defs(&self, has_scope: bool) -> Vec<ToolDefinition> {
         let whitelist = crate::tools::tool_sets::scout_tools(has_scope);
-        self.engine
+        let defs = self
+            .engine
             .tool_definitions()
             .into_iter()
-            .filter(|d| whitelist.contains(&d.name.as_str()))
-            .collect()
+            .filter(|d| whitelist.contains(&d.name.as_str()));
+        crate::tools::tool_description::with_mode(
+            crate::services::settings_service::AppMode::Task,
+            defs.collect(),
+        )
     }
 
     /// 规划调用 system 组装(plan_task / plan_revise 共用同一构建,防两处文案漂移;
@@ -852,7 +922,7 @@ impl TaskService {
         if !world.is_empty() {
             sys.push_str(&format!(
                 "\n\n{}",
-                crate::services::prompt_kit::untrusted_boundary("world_book", &world)
+                crate::services::prompt_kit::untrusted_boundary_task("world_book", &world)
             ));
         }
         sys
@@ -869,7 +939,7 @@ impl TaskService {
         }
         format!(
             "【工作区侦察快照】以下为系统在工作区实时采集的真实信息(机器扫描,非模型推断)。\n{}",
-            crate::services::prompt_kit::untrusted_boundary("workspace_snapshot", &body)
+            crate::services::prompt_kit::untrusted_boundary_task("workspace_snapshot", &body)
         )
     }
 
@@ -1011,24 +1081,25 @@ impl TaskService {
         scope: Option<Arc<crate::models::types::ExecScope>>,
     ) -> Result<TaskGenOutput, String> {
         let settings = self.task_settings();
-        // 侦察白名单 ∩ 已注册工具(未注册的环境静默缺席,如裁剪版工具集);
-        // 有作用域时并入工作区只读三件(单一出处:tool_sets::scout_tools)
+        // 工具面与规划提示共享 scout_tools；有作用域才并入工作区只读工具。
         let scout_whitelist = crate::tools::tool_sets::scout_tools(scope.is_some());
-        // 与 `planner_system_prompt` 的侦察指引判据同源(TM-SCOUT-1:防「指引说有工具、
-        // 循环没下发」的两处漂移)
         let defs: Vec<ToolDefinition> = self.scout_defs(scope.is_some());
-        // 虚拟 session_id(task: 前缀,与 run_agent_loop 同口径;不建影子行)
         let tool_ctx = ToolContext {
             session_id: format!("task:{task_id}"),
             character_id: character_id.unwrap_or_default().to_string(),
             agent_depth: 0,
-            // 与白名单同源:有作用域才有工作区工具,无作用域时 scope 也必须为 None
-            // (否则工具会被闸门拒绝却仍出现在列表里,白烧侦察轮)
             scope: scope.clone(),
-            // 任务侧预算载体(PRODCAP-2):侦察白名单不含派发类工具,当前无消费点;
-            // 填真实值保持「任务侧 ctx 恒带预算」不变量(与 solo/custom 装配同源)。
+            // 侦察仍携带任务预算，但只读面不启用写入进度守卫。
             budget: Some(ToolBudget {
+                execution: None,
+                verification: None,
+                input_token_budget: 0, // 固定轮数的侦察不进入长任务工具循环。
                 semantic_guard: crate::services::task_engine::task_loop_limits(&settings).1,
+                readonly_streak_limit: None,
+                no_progress_limit: None,
+                shard_read_nudge_after: None,
+                // 授权档位从既有作用域透传。
+                task_authorization: scope.as_ref().and_then(|s| s.task_authorization()),
             }),
         };
         let mut scout_round = 0usize;
@@ -1171,7 +1242,8 @@ impl TaskService {
         }
     }
 
-    /// 执行单个步骤:注入执行者人设 + 世界书 + 提示词注入 + Agent 系统提示词。
+    /// 执行单个步骤:注入执行者指令 + 世界书 + 用户可编辑 Agent 提示词(提示词注入按
+    /// TM-SET-2 恒隔离——任务 system 不继承 `prompt_floors.json`)。
     /// 生成参数读任务模式设置;温度走执行者建议温度解析(TM-GEN-1,与
     /// `solo::run_agent_loop` 同一口径)。
     pub(crate) async fn generate_step(
@@ -1211,7 +1283,8 @@ impl TaskService {
         // 外部来源段落逐一 untrusted 包裹,内置指令不包裹(WP7)。
         // 执行者优先:executor_id 命中即独占身份段,character_id 仅为旧任务回退。
         // `has_tools = false`:本原语是 legacy 三段的纯文本步骤生成,恒不下发工具
-        // (tools 传空),故不追加工具纪律段(提交 3 · D3-c);无工具自然也无视觉工具。
+        // (tools 传空),故不追加工具纪律段(提交 3 · D3-c);无工具自然也无写盘优先
+        // 与视觉工具段(TMR-1 / 视觉能力包同口径)。
         let sys = self.assemble_executor_system_prompt(
             &settings,
             task.executor_id.as_deref(),
@@ -1219,10 +1292,12 @@ impl TaskService {
             &task.title,
             false,
             false,
+            false,
         );
+        let user = self.legacy_step_user_message(task, &step.goal);
         let messages = vec![
             LlmMessage::plain("system", &sys),
-            LlmMessage::plain("user", &step.goal),
+            LlmMessage::plain("user", &user),
         ];
         self.generate_text(
             &task.id,
@@ -1239,7 +1314,8 @@ impl TaskService {
         .await
     }
 
-    /// 汇总:综合各步骤结果产出最终成果。注入世界书 + 提示词注入 + Agent 系统提示词。
+    /// 汇总:综合各步骤结果产出最终成果。注入内置汇总指令 + 世界书 + Agent 提示词;
+    /// 提示词注入与步骤生成同口径恒隔离,不继承 `prompt_floors.json`。
     /// 生成参数读任务模式设置。
     pub(crate) async fn summarize_task(
         &self,
@@ -1279,7 +1355,7 @@ impl TaskService {
         if !world.is_empty() {
             sys.push_str(&format!(
                 "\n\n{}",
-                crate::services::prompt_kit::untrusted_boundary("world_book", &world)
+                crate::services::prompt_kit::untrusted_boundary_task("world_book", &world)
             ));
         }
         // 提示词注入**恒隔离**(TM-SET-2):原 task_prompt_inject_enabled 开关退役后,
@@ -1294,19 +1370,10 @@ impl TaskService {
             );
             sys.push_str(&format!(
                 "\n\n{}",
-                crate::services::prompt_kit::untrusted_boundary("agent_prompt", &rendered)
+                crate::services::prompt_kit::untrusted_boundary_task("agent_prompt", &rendered)
             ));
         }
-        let mut user = format!("用户目标:\n{}\n\n各步骤结果:\n", task.title);
-        for (i, s) in plan.iter().enumerate() {
-            user.push_str(&format!(
-                "{}. {}({}):\n{}\n",
-                i + 1,
-                s.name,
-                s.status.as_str(),
-                s.result
-            ));
-        }
+        let user = self.legacy_summary_user_message(task, plan);
         let messages = vec![
             LlmMessage::plain("system", &sys),
             LlmMessage::plain("user", &user),

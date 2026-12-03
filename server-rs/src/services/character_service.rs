@@ -512,19 +512,29 @@ impl CharacterService {
         changed.then_some(())
     }
 
-    /// 删除:删库记录 + 删原文件与头像文件,级联删会话/消息。
-    /// 若数据库记录的绝对路径因搬移 DATA_DIR / 跨平台迁移已失效,回退按文件名在当前
-    /// `data_dir/{characters,avatars}` 下定位清理,避免留下磁盘孤儿文件。
+    /// 删除:删库记录 + 删原文件与头像文件,级联删会话/消息
     pub fn delete(&self, id: &str) -> bool {
         let Some(rec) = self.get(id) else {
             return false;
         };
         let conn = self.db.write();
+        // UNDOFIX2-L1:undo_snapshots 刻意不带外键(恢复要按 payload 判语义),sessions 被
+        // `characters ON DELETE CASCADE` 删掉后快照会成为孤儿行。必须在删角色**之前**
+        // 按该角色全部会话 id 清一次——删完就查不到 session_id 了。
+        if let Err(e) = conn.execute(
+            "DELETE FROM undo_snapshots WHERE session_id IN (
+               SELECT id FROM sessions WHERE character_id = ?1
+             )",
+            params![id],
+        ) {
+            tracing::warn!(op = "undo_snapshots character prune", error = %e, "删除角色时清理回退快照失败");
+        }
         if conn
             .execute("DELETE FROM characters WHERE id = ?1", params![id])
             .map(|n| n > 0)
             .unwrap_or(false)
         {
+            drop(conn);
             remove_stored_or_relocated(&self.data_dir, "characters", &rec.file_path);
             if let Some(av) = &rec.avatar_path {
                 remove_stored_or_relocated(&self.data_dir, "avatars", av);
@@ -595,7 +605,6 @@ mod tests {
         std::fs::write(&card_file, r#"{"name":"阿绫"}"#).unwrap();
         std::fs::write(&avatar_file, b"png").unwrap();
 
-        // 模拟搬移前的旧盘符/跨平台路径
         db.write()
             .execute(
                 "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at) \

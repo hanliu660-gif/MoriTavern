@@ -9,6 +9,8 @@
 // [[tool:]] 在 mock 的「空列表=全放行」语义下无法区分步骤)。
 use crate::models::llm_error::{LlmError, LlmErrorKind};
 use crate::models::types::{GenerationParams, LlmMessage, LlmStreamChunk, ToolCallArgs};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use tokio::sync::watch;
 
 /// [[tool_raw:]] 钩子的截断预算门限:max_tokens 低于该值视为「输出预算不足」,
@@ -16,8 +18,10 @@ use tokio::sync::watch;
 /// 取值须落在任务侧首轮输出预算与自愈翻倍值之间,使首轮截断、重发充足
 /// ——与 `TRUNC_TEXT_MIN_BUDGET` 同款「夹在首轮与翻倍值之间」口径。
 /// 首轮预算随任务缺省演进:TM-GEN-1 前 1024(门限 2048)→ TM-GEN-1 起 4096(门限 8192)
-/// → TM-SET-1 起 8192(门限本值 16384,翻倍后 16384 充足)。
-const TOOL_RAW_MIN_BUDGET: u32 = 16_384;
+/// → TM-SET-1 起 8192(门限 16384)→ TPROF-1 起 32768(门限 49152)→ TPROF-2 起 65536(门限本值 98304,翻倍后 131072 充足)。
+/// **改任务缺省输出上限时必须同批改本值**:否则首轮直接达到门限,四个截断自愈用例会
+/// 静默失去「首轮截断」形态(见文件末的常量关系单测)。
+const TOOL_RAW_MIN_BUDGET: u32 = 98_304;
 
 /// [[trunc_text:]]/[[trunc_fail:]] 钩子的截断预算门限:max_tokens 低于该值视为
 /// 「输出预算不足」返回半截文本 + Finish{length};达到即视为「自愈翻倍后的重发」。
@@ -41,7 +45,7 @@ impl MockConnector {
         (true, "Mock 连接器就绪(演示模式)".to_string())
     }
 
-    /// 逐字流式输出固定回复;每字符 sleep 8ms;abort 时返回带分类的错误(取消由调用方按 abort 标志判定)
+    /// 逐字流式输出固定回复;每字符 sleep 一个定时器周期(默认 8ms);abort 时返回带分类的错误(取消由调用方按 abort 标志判定)
     pub async fn generate(
         &self,
         messages: &[LlmMessage],
@@ -70,13 +74,27 @@ impl MockConnector {
         });
         let tool_hooks_on = !non_mainline_step;
 
-        // 取最后一个 user 消息,截 60 字符
+        // 测试指令取用户目标；交接资料和运行环境证据不得变成驱动指令。
         let last_user = messages
             .iter()
             .rev()
+            .filter(|m| !m.content.starts_with("<UNTRUSTED_PROMPT_SOURCE "))
             .find(|m| m.role == "user")
             .map(|m| m.content.clone())
             .unwrap_or_default();
+        // [[fail_times:N 消息@分类]] 前 N 次失败后恢复，用于验证原地重试；[[fail:]] 则恒失败。
+        // 计数按 marker 全文存进程内 map:测试须使用唯一文案,避免并行用例互相影响。
+        if let Some((key, n, msg)) = extract_fail_times_marker(&last_user) {
+            let mut map = fail_times_remaining()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let left = map.entry(key).or_insert(n);
+            if *left > 0 {
+                *left -= 1;
+                let (msg, kind) = split_fail_kind(&msg);
+                return Err(LlmError::new(kind, msg));
+            }
+        }
         // 测试钩子:[[fail:消息]] → 模拟模型请求失败(顶层错误终态测试用;
         // 上游错误应产生 Error 事件而非「空内容 finish 伪装成功」)
         if let Some(msg) = extract_fail_marker(&last_user) {
@@ -118,10 +136,44 @@ impl MockConnector {
         // 需要模拟「模型原地打转」的病态场景时用 [[tool_loop_repeat:name|N args]],
         // 它保持参数逐字相同(供重复调用熔断的回归测试);
         // [[tool_loop_text:name|N args]] 同 plain,但每轮附带一句短正文(HB-1 用例)。
+        // [[tool_loop_any:name|N args]] / [[tool_loop_any_text:...]] 是跨提醒轮持久变体
+        // (TMR-5 连续只读提醒会追加 user 消息,普通标记届时按既有语义失效)。
         // 注入的判别字段会被工具忽略(read 等只读已知键),不影响工具行为。
-        if let Some((name, n, args, repeat, text)) =
-            gate_tool(tool_hooks_on, extract_tool_loop_marker(&last_user))
+        // 测试钩子:[[tool_loop_fail:name|N args]] → 前 N 轮返回 ToolCall,第 N+1 轮
+        // 返回上游错误。用于验证「失败/中止循环的已累计 usage 必须落账」：
+        // mock 的 [[fail:]] 在首轮就失败，构造不出「先跑 N 轮再失败」的形态。
+        if let Some((name, n, args, _, _)) =
+            gate_tool(tool_hooks_on, extract_tool_loop_fail_marker(&last_user))
         {
+            let executed = messages.iter().filter(|m| m.role == "tool").count();
+            if executed < n {
+                let arguments = vary_tool_args(&args, executed + 1);
+                chunks.push(LlmStreamChunk::ToolCall(ToolCallArgs {
+                    id: format!("mock-fail-call-{}", executed + 1),
+                    name,
+                    arguments,
+                }));
+                chunks.push(LlmStreamChunk::Usage {
+                    prompt_tokens: 5,
+                    completion_tokens: 3,
+                    total_tokens: 8,
+                    prompt_cache_hit_tokens: 0,
+                    prompt_cache_miss_tokens: 0,
+                    reasoning_tokens: 0,
+                });
+                chunks.push(tool_calls_finish());
+                return Ok(chunks);
+            }
+            return Err(LlmError::new(
+                LlmErrorKind::Upstream,
+                format!("模拟工具循环第 {} 轮后上游失败", n),
+            ));
+        }
+
+        if let Some((name, n, args, repeat, text)) = gate_tool(
+            tool_hooks_on,
+            extract_tool_loop_marker_from_messages(messages, &last_user),
+        ) {
             let executed = messages.iter().filter(|m| m.role == "tool").count();
             if executed < n {
                 let arguments = if repeat {
@@ -313,6 +365,37 @@ impl MockConnector {
             });
             chunks.push(tool_calls_finish());
             return Ok(chunks);
+        }
+
+        // 测试钩子:[[tool_raw_fail:name {"json"}]] → 首轮与 [[tool_raw:]] 同款截断
+        // (半截 arguments + Finish{length});预算充足的自愈重发轮直接返回上游错误。
+        // TMR3-2 失败循环自愈记账用例专用:构造「自愈发生过、最终仍失败」的形态。
+        if let Some((name, args)) =
+            gate_tool(tool_hooks_on, extract_tool_raw_fail_marker(&last_user))
+        {
+            if params.max_tokens < TOOL_RAW_MIN_BUDGET {
+                let half: String = args.chars().take(args.chars().count() / 2).collect();
+                chunks.push(LlmStreamChunk::ToolCall(ToolCallArgs {
+                    id: "mock-raw-fail-1".into(),
+                    name,
+                    arguments: half,
+                }));
+                chunks.push(LlmStreamChunk::Usage {
+                    prompt_tokens: 11,
+                    completion_tokens: 7,
+                    total_tokens: 18,
+                    prompt_cache_hit_tokens: 0,
+                    prompt_cache_miss_tokens: 0,
+                    reasoning_tokens: 0,
+                });
+                chunks.push(LlmStreamChunk::Finish {
+                    reason: "length".into(),
+                });
+                return Ok(chunks);
+            }
+            return Err(LlmError::upstream(
+                "模拟自愈重发失败(测试钩子 [[tool_raw_fail:]])",
+            ));
         }
 
         // 测试钩子:[[tool_raw:name {"json"}]] → 模拟「max_tokens 把 tool_call 参数
@@ -638,8 +721,7 @@ impl MockConnector {
         let prompt_tokens = (prompt_chars as f64 / 4.0).ceil() as i64;
         let completion_tokens = (reply.chars().count() as f64 / 4.0).ceil() as i64;
 
-        // 逐字延时:测试构建零延时,须跳过 sleep 本身(ZERO 在 Windows 仍耗 8ms);判据见 mock_timing.rs
-        let char_delay = crate::connectors::mock_timing::char_delay_for(messages);
+        let char_delay = char_delay_for(messages);
         for ch in reply.chars() {
             if *abort.borrow() {
                 return Err(LlmError::generation("生成已中断"));
@@ -694,6 +776,9 @@ fn text_reply_chunks(reply: String, messages: &[LlmMessage]) -> Vec<LlmStreamChu
         },
     ]
 }
+
+/// 慢流哨兵与逐字延时判据见 `mock_timing`(独立模块,理由见其文件头)。
+pub(crate) use super::mock_timing::char_delay_for;
 
 /// 提取 [[reply:内容...]] 标记;内容取到首个 "]]"(无 "]]" 则取到行尾)。
 fn extract_reply_marker(input: &str) -> Option<String> {
@@ -750,6 +835,17 @@ fn extract_retry_marker(input: &str) -> Option<(usize, usize, String)> {
 fn extract_tool_raw_marker(input: &str) -> Option<(String, String)> {
     let start = input.find("[[tool_raw:")?;
     let rest = &input[start + "[[tool_raw:".len()..];
+    let end = rest.find("]]")?;
+    let inner = &rest[..end];
+    let (name, args) = inner.split_once(' ')?;
+    Some((name.trim().to_string(), args.trim().to_string()))
+}
+
+/// 提取 [[tool_raw_fail:name {"json"}]] 标记(TMR3-2);返回 (name, 完整 args)。
+/// 与 [[tool_raw:]] 同解析,只是重发轮返回 Err 而非完整 ToolCall。
+fn extract_tool_raw_fail_marker(input: &str) -> Option<(String, String)> {
+    let start = input.find("[[tool_raw_fail:")?;
+    let rest = &input[start + "[[tool_raw_fail:".len()..];
     let end = rest.find("]]")?;
     let inner = &rest[..end];
     let (name, args) = inner.split_once(' ')?;
@@ -892,6 +988,29 @@ fn extract_tool_echo_marker(input: &str) -> Option<(String, String)> {
     Some((name.trim().to_string(), args.trim().to_string()))
 }
 
+/// 解析已定位的 tool_loop 标记(前缀长度/变体位由调用方给出)。
+fn parse_tool_loop_marker(
+    input: &str,
+    start: usize,
+    prefix_len: usize,
+    repeat: bool,
+    text: bool,
+) -> Option<(String, usize, String, bool, bool)> {
+    let rest = &input[start + prefix_len..];
+    let end = rest.find("]]")?;
+    let inner = &rest[..end];
+    let (name, tail) = inner.split_once('|')?;
+    let (n_str, args) = tail.split_once(' ')?;
+    let n: usize = n_str.trim().parse().ok()?;
+    Some((
+        name.trim().to_string(),
+        n,
+        args.trim().to_string(),
+        repeat,
+        text,
+    ))
+}
+
 /// 提取 [[tool_loop:name|N args...]](参数逐轮递变)或
 /// [[tool_loop_repeat:name|N args...]](参数逐字相同,模拟死循环)标记。
 /// 返回 (name, 轮数, arguments_json, repeat)。
@@ -911,19 +1030,47 @@ fn extract_tool_loop_marker(input: &str) -> Option<(String, usize, String, bool,
         let p = input.find(MARK)?;
         (p, MARK.len(), false, false)
     };
-    let rest = &input[start + prefix_len..];
-    let end = rest.find("]]")?;
-    let inner = &rest[..end];
-    let (name, tail) = inner.split_once('|')?;
-    let (n_str, args) = tail.split_once(' ')?;
-    let n: usize = n_str.trim().parse().ok()?;
-    Some((
-        name.trim().to_string(),
-        n,
-        args.trim().to_string(),
-        repeat,
-        text,
-    ))
+    parse_tool_loop_marker(input, start, prefix_len, repeat, text)
+}
+
+/// 提取 [[tool_loop_fail:name|N args...]] 标记(前 N 轮正常、随后上游失败)。
+fn extract_tool_loop_fail_marker(input: &str) -> Option<(String, usize, String, bool, bool)> {
+    const MARK: &str = "[[tool_loop_fail:";
+    let p = input.find(MARK)?;
+    parse_tool_loop_marker(input, p, MARK.len(), false, false)
+}
+
+/// 提取**跨提醒轮持久**的 [[tool_loop_any:...]] / [[tool_loop_any_text:...]] 标记。
+///
+/// TMR-5 的连续只读提醒会在工具轮之间追加一条 user 消息;普通 [[tool_loop:]]
+/// 标记只认末条 user,提醒后即失效(这是 planner 侦察提醒用例的有意语义,不要改)。
+/// 只读守卫用例需要「提醒后继续跑工具循环」,故单独提供 any 变体:标记从全量 user
+/// 消息中查找,且只认 `tool_loop_any` 前缀,不影响普通标记的既有失活行为。
+fn extract_tool_loop_any_marker(input: &str) -> Option<(String, usize, String, bool, bool)> {
+    const MARK_ANY_TEXT: &str = "[[tool_loop_any_text:";
+    const MARK_ANY: &str = "[[tool_loop_any:";
+    if let Some(p) = input.find(MARK_ANY_TEXT) {
+        return parse_tool_loop_marker(input, p, MARK_ANY_TEXT.len(), false, true);
+    }
+    let p = input.find(MARK_ANY)?;
+    parse_tool_loop_marker(input, p, MARK_ANY.len(), false, false)
+}
+
+/// TMR-5:工具循环的驱动标记优先看末条 user;末条 user 已被系统提醒(如连续只读
+/// 「先落盘」提醒)替换时,仅对显式的 `tool_loop_any` 变体回退到全量 user 消息。
+/// 普通 `tool_loop` 保持「末条 user 决定」的既有语义(planner 侦察提醒用例依赖它
+/// 在提醒轮失效)。
+fn extract_tool_loop_marker_from_messages(
+    messages: &[LlmMessage],
+    last_user: &str,
+) -> Option<(String, usize, String, bool, bool)> {
+    extract_tool_loop_marker(last_user).or_else(|| {
+        messages
+            .iter()
+            .rev()
+            .filter(|m| m.role == "user")
+            .find_map(|m| extract_tool_loop_any_marker(&m.content))
+    })
 }
 
 /// 给每轮的工具参数注入判别字段 `"_mock_round": k`,使各轮指纹互不相同
@@ -1068,8 +1215,60 @@ fn split_fail_kind(msg: &str) -> (String, LlmErrorKind) {
     (msg.to_string(), LlmErrorKind::Upstream)
 }
 
+/// [[fail_times:N 消息@分类]] 的进程内剩余次数(TMR3-1 测试钩子)。
+///
+/// 键用 marker 全文:测试各自写唯一文案即可并行;同一进程内不重置——计数用尽后
+/// 该 marker 永久恢复为成功分支,正好符合「前 N 次失败、之后成功」的用例语义。
+fn fail_times_remaining() -> &'static Mutex<HashMap<String, usize>> {
+    static REMAINING: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    REMAINING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 提取 [[fail_times:N 消息@分类]]:返回 (marker 全文, N, 消息)。
+/// 首个空白分隔次数与消息;次数非法/为 0/缺消息时不接管(回落其它钩子)。
+fn extract_fail_times_marker(input: &str) -> Option<(String, usize, String)> {
+    const MARK: &str = "[[fail_times:";
+    let start = input.find(MARK)?;
+    let rest = &input[start + MARK.len()..];
+    let end = rest.find("]]")?;
+    let body = rest[..end].trim().to_string();
+    let split = body.find(char::is_whitespace)?;
+    let (count, msg) = body.split_at(split);
+    let n = count.trim().parse::<usize>().ok()?;
+    let msg = msg.trim().to_string();
+    if n == 0 || msg.is_empty() {
+        return None;
+    }
+    Some((body, n, msg))
+}
+
 impl Default for MockConnector {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::settings_service::TASK_DEFAULT_OUTPUT_TOKENS;
+
+    /// 截断自愈钩子的预算门限必须严格落在「任务首轮输出预算」与「翻倍值」之间:
+    /// 首轮 < 门限(截断),翻倍值 ≥ 门限(成功)。改任务缺省输出上限时若忘了同步本值,
+    /// 四个 `[[tool_raw:]]`/`[[tool_raw_fail:]]` 用例会静默退化,故用本单测钉死关系。
+    /// 断言两侧都是编译期常量,clippy 的 `assertions_on_constants` 在此是误报:
+    /// 这正是要守护的常量不变量。
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn tool_raw_budget_threshold_sits_between_task_first_round_and_double() {
+        assert!(
+            TASK_DEFAULT_OUTPUT_TOKENS < TOOL_RAW_MIN_BUDGET,
+            "首轮 {TASK_DEFAULT_OUTPUT_TOKENS} 必须低于门限 {TOOL_RAW_MIN_BUDGET}"
+        );
+        assert!(
+            TOOL_RAW_MIN_BUDGET <= TASK_DEFAULT_OUTPUT_TOKENS.saturating_mul(2),
+            "门限 {TOOL_RAW_MIN_BUDGET} 不得超过首轮翻倍值 {}",
+            TASK_DEFAULT_OUTPUT_TOKENS.saturating_mul(2)
+        );
     }
 }

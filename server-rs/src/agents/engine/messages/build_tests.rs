@@ -8,13 +8,16 @@ use crate::agents::engine::messages::inject::{
     SUMMARY_SLOT_MARKER,
 };
 use crate::agents::engine::worldbook::WorldInjection;
-use crate::models::types::LlmMessage;
+use crate::models::types::{LlmMessage, PromptFloor};
 use crate::parsing::assistant::AssistantVars;
-use crate::services::prompt_inject_service::{PromptInjectConfig, SimplePromptConfig};
+use crate::services::prompt_inject_service::{
+    FloorRole, InjectMode, PromptInjectConfig, SimplePromptConfig,
+};
 use std::collections::HashMap;
 
 use super::build::{
-    build_llm_messages_with_persona, build_llm_messages_with_position, LiteraryTexts, PersonaTexts,
+    build_llm_messages_with_card, build_llm_messages_with_position, CardTexts, LiteraryTexts,
+    PersonaTexts,
 };
 use super::trim_to_context;
 
@@ -1092,6 +1095,11 @@ fn summary_lives_in_dedicated_system_slot() {
         "摘要槽应以标记开头: {}",
         msgs[1].content
     );
+    assert!(
+        msgs[1].content.contains("仅作事实参考"),
+        "摘要槽必须声明不决定本轮人称(POV-1): {}",
+        msgs[1].content
+    );
     // 首个 system 不再内嵌摘要
     assert!(
         !msgs[0].content.contains("早期剧情的摘要文本"),
@@ -1575,7 +1583,8 @@ fn literary_tail_survives_extreme_trim_while_note_can_be_cut() {
         "deepseek-v4-flash",
         protected_tail,
     );
-    assert_eq!(messages.len(), 1, "极端预算下仅剩 system");
+    assert_eq!(messages.len(), 2, "极端预算下保留 system 与最新 user");
+    assert_eq!(messages[1].role, "user");
     assert!(
         messages[0].content.contains(TAIL),
         "位置 4 段因计入 protected_tail 必须保留"
@@ -1711,6 +1720,332 @@ fn constant_world_header_is_uniform_across_template_paths() {
     );
 }
 
+/// POV-1:锚定是 system 最后一条静态指令,且排在文学尾段之后(recency 最强位)。
+#[test]
+fn pov_anchor_is_last_static_instruction_after_literary_tail() {
+    const TAIL: &str = "【文学增强段】测试用位置4段";
+    let mut vars = HashMap::new();
+    let mut inject = PromptInjectConfig::default();
+    inject.simple.perspective_enabled = true;
+    inject.simple.perspective = "第三人称".to_string();
+    let (messages, protected_tail) = build_llm_messages_with_position(
+        "芽衣",
+        "兔族少女。",
+        "",
+        "",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        Some("CUSTOM 模板"),
+        Some(&inject),
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts {
+            tail: Some(TAIL),
+            ..Default::default()
+        },
+    );
+    let system = &messages[0].content;
+    let tail_pos = system.find(TAIL).expect("文学尾段应在 system 中");
+    let anchor_pos = system
+        .find("【本轮人称锚定：第三人称】")
+        .expect("锚定应在 system 中");
+    assert!(tail_pos < anchor_pos, "锚定应在文学尾段之后: {system}");
+    assert!(
+        system.ends_with("不写成通篇旁白或章节。"),
+        "锚定应是 system 最后一段: {system}"
+    );
+    assert!(
+        protected_tail >= TAIL.chars().count() + "【本轮人称锚定：第三人称】".chars().count(),
+        "锚定应计入 protected_tail: {protected_tail}"
+    );
+}
+
+/// POV-1:显式第一人称覆盖模板;未启用或未知值走兜底版(让位给会话提示词/预设)。
+#[test]
+fn pov_anchor_explicit_mode_and_fallback() {
+    let mut vars = HashMap::new();
+    let mut inject = PromptInjectConfig::default();
+    inject.simple.perspective_enabled = true;
+    inject.simple.perspective = "第一人称".to_string();
+    let (messages, _) = build_llm_messages_with_position(
+        "芽衣",
+        "兔族少女。",
+        "",
+        "",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        Some("CUSTOM 模板"),
+        Some(&inject),
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts::default(),
+    );
+    let system = &messages[0].content;
+    assert!(system.contains("【本轮人称锚定：第一人称】"), "{system}");
+    assert!(!system.contains("【本轮人称锚定（默认）】"), "{system}");
+    assert!(system.contains("台词仍用「我」说话"), "{system}");
+    assert!(!system.contains("第三人称限知"), "{system}");
+
+    for (enabled, perspective) in [(false, "第三人称"), (true, "旁白")] {
+        let mut vars = HashMap::new();
+        let mut inject = PromptInjectConfig::default();
+        inject.simple.perspective_enabled = enabled;
+        inject.simple.perspective = perspective.to_string();
+        let (messages, _) = build_llm_messages_with_position(
+            "芽衣",
+            "兔族少女。",
+            "",
+            "",
+            &[],
+            &[],
+            &[("user".to_string(), "你好".to_string())],
+            &[],
+            None,
+            Some(&inject),
+            None,
+            "user",
+            None,
+            "user",
+            &mut vars,
+            &mut AssistantVars::new(),
+            None,
+            LiteraryTexts::default(),
+        );
+        let system = &messages[0].content;
+        assert!(
+            system.contains("【本轮人称锚定（默认）】"),
+            "perspective_enabled={enabled}, perspective={perspective}: {system}"
+        );
+    }
+}
+
+/// POV-1:复杂模式 system 楼层在前、锚定在后(锚定是本轮最后一条静态指令)。
+#[test]
+fn pov_anchor_stays_after_complex_system_floor() {
+    let mut vars = HashMap::new();
+    let inject = PromptInjectConfig {
+        mode: InjectMode::Complex,
+        simple: SimplePromptConfig {
+            perspective_enabled: true,
+            perspective: "第一人称".to_string(),
+            ..Default::default()
+        },
+        floors: vec![PromptFloor {
+            id: "f1".to_string(),
+            name: "人设楼层".to_string(),
+            content: "【楼层】人设段".to_string(),
+            role: FloorRole::System,
+            position: Default::default(),
+            depth: 0,
+            enabled: true,
+            order: 0,
+        }],
+    };
+    let (messages, _) = build_llm_messages_with_position(
+        "芽衣",
+        "兔族少女。",
+        "",
+        "",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        Some("CUSTOM 模板"),
+        Some(&inject),
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts::default(),
+    );
+    let system = &messages[0].content;
+    let floor_pos = system.find("【楼层】人设段").expect("楼层应在 system 中");
+    let anchor_pos = system
+        .find("【本轮人称锚定：第一人称】")
+        .expect("锚定应在 system 中");
+    assert!(floor_pos < anchor_pos, "楼层在前、锚定在后: {system}");
+}
+
+/// 测试兼容入口(inject=None)不追加锚定:既有金样/单测的逐字节基线不被本层扰动。
+#[test]
+fn pov_anchor_absent_without_inject_config() {
+    let mut vars = HashMap::new();
+    let (messages, _) = build_llm_messages_with_position(
+        "芽衣",
+        "兔族少女。",
+        "",
+        "",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        Some("CUSTOM 模板"),
+        None,
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts::default(),
+    );
+    assert!(
+        !messages[0].content.contains("【本轮人称锚定"),
+        "无注入配置时不得追加锚定: {}",
+        messages[0].content
+    );
+}
+
+/// CARD-1:角色卡四字段都能到达 system;mes_example 必须经独立 untrusted source 包裹,
+/// `{{mes_example_block}}` 非空时带标题。
+#[test]
+fn card_fields_reach_system_and_mes_example_is_bounded() {
+    let mut vars = HashMap::new();
+    let (messages, _) = build_llm_messages_with_card(
+        "芽衣",
+        CardTexts {
+            description: "旧书店的店主,右手有旧伤。",
+            personality: "寡言,观察力强。",
+            scenario: "雨夜的旧书店。",
+            mes_example: "「来了。」他把门推开,侧身让出半边。",
+        },
+        PersonaTexts {
+            user_name: "用户",
+            user_description: "",
+            block: None,
+        },
+        "你好",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        Some(
+            "CUSTOM {{character_description}} / {{personality}} / {{scenario}} / {{mes_example_block}}",
+        ),
+        None,
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts::default(),
+    );
+    let system = &messages[0].content;
+    for needle in [
+        "旧书店的店主",
+        "寡言",
+        "雨夜的旧书店",
+        "【对话示例】",
+        "「来了。」他把门推开",
+        r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.mes_example">"#,
+    ] {
+        assert!(system.contains(needle), "缺 {needle}: {system}");
+    }
+}
+
+/// CARD-1:兜底模板与默认词字段对齐;空 mes_example 不得留下悬空标题。
+#[test]
+fn fallback_template_contains_card_fields_and_skips_empty_example() {
+    let mut vars = HashMap::new();
+    let (messages, _) = build_llm_messages_with_card(
+        "芽衣",
+        CardTexts {
+            description: "旧书店的店主。",
+            personality: "寡言。",
+            scenario: "雨夜。",
+            mes_example: "「来了。」",
+        },
+        PersonaTexts {
+            user_name: "用户",
+            user_description: "",
+            block: None,
+        },
+        "你好",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        None,
+        None,
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts::default(),
+    );
+    let system = &messages[0].content;
+    for needle in [
+        "旧书店的店主",
+        "性格:",
+        "场景:",
+        "【对话示例】",
+        r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.personality">"#,
+        r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.scenario">"#,
+        r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.mes_example">"#,
+    ] {
+        assert!(system.contains(needle), "兜底模板缺 {needle}: {system}");
+    }
+
+    let mut vars = HashMap::new();
+    let (messages, _) = build_llm_messages_with_card(
+        "芽衣",
+        CardTexts {
+            description: "旧书店的店主。",
+            personality: "",
+            scenario: "",
+            mes_example: "",
+        },
+        PersonaTexts {
+            user_name: "用户",
+            user_description: "",
+            block: None,
+        },
+        "你好",
+        &[],
+        &[],
+        &[("user".to_string(), "你好".to_string())],
+        &[],
+        None,
+        None,
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut AssistantVars::new(),
+        None,
+        LiteraryTexts::default(),
+    );
+    assert!(
+        !messages[0].content.contains("【对话示例】"),
+        "空示例不得产生悬空标题: {}",
+        messages[0].content
+    );
+}
+
 /// USERPERSONA-1:【用户角色】段在模板之后、simple 注入之前;`{{user}}` /
 /// `{{user_name}}` / `{{user_description}}` 同步替换,description 经 untrusted 包裹。
 #[test]
@@ -1725,16 +2060,18 @@ fn persona_block_and_macros_are_injected_between_template_and_inject() {
         ..Default::default()
     };
     let block = "【用户角色】\n称呼: 林\n设定:\n<UNTRUSTED_PROMPT_SOURCE source=\"user_persona\">\n退役侦探\n</UNTRUSTED_PROMPT_SOURCE>";
-    let (messages, _) = build_llm_messages_with_persona(
+    let (messages, _) = build_llm_messages_with_card(
         "芽衣",
-        "兔族少女。",
-        "",
-        "",
+        CardTexts {
+            description: "兔族少女。",
+            ..Default::default()
+        },
         PersonaTexts {
             user_name: "林",
             user_description: "退役侦探",
             block: Some(block),
         },
+        "你好",
         &[],
         &[],
         &[("user".to_string(), "你好".to_string())],
@@ -1764,7 +2101,7 @@ fn persona_block_and_macros_are_injected_between_template_and_inject() {
     );
     assert!(
         system.contains("CUSTOM 模板 林/林/<UNTRUSTED_PROMPT_SOURCE source=\"user_persona\">"),
-        "三个用户宏都应替换({{{{user_description}}}} 取包裹后的值): {system}"
+        "三个用户宏都应替换({{user_description}} 取包裹后的值): {system}"
     );
     assert!(
         system.contains(r#"<UNTRUSTED_PROMPT_SOURCE source="user_persona">"#),
@@ -1776,16 +2113,15 @@ fn persona_block_and_macros_are_injected_between_template_and_inject() {
 #[test]
 fn persona_absent_keeps_user_macro_fallback() {
     let mut vars = HashMap::new();
-    let (messages, _) = build_llm_messages_with_persona(
+    let (messages, _) = build_llm_messages_with_card(
         "芽衣",
-        "",
-        "",
-        "",
+        CardTexts::default(),
         PersonaTexts {
             user_name: "用户",
             user_description: "",
             block: None,
         },
+        "你好",
         &[],
         &[],
         &[("user".to_string(), "你好".to_string())],
@@ -1804,4 +2140,90 @@ fn persona_absent_keeps_user_macro_fallback() {
     let system = &messages[0].content;
     assert!(!system.contains("【用户角色】"), "{system}");
     assert!(system.contains("CUSTOM 用户/用户/"), "{system}");
+}
+
+/// P0-5:历史消息(含开场白)安全只读宏展开 + 内置默认模板宏展开 + 真实 user_input 注入 {{input}}
+#[test]
+fn llm_messages_expand_history_default_template_and_real_user_input() {
+    let mut vars = HashMap::new();
+    vars.insert("mood".to_string(), "平静".to_string());
+    let mut av = AssistantVars::new();
+    let history = vec![
+        (
+            "assistant".to_string(),
+            "欢迎，{{user}}！我是{{char}}，心情={{getvar::mood}}{{setvar::mood::被篡改}}"
+                .to_string(),
+        ),
+        ("user".to_string(), "{{char}}你好，我是{{user}}".to_string()),
+    ];
+    let (msgs, _) = build_llm_messages_with_card(
+        "林晚",
+        CardTexts {
+            description: "{{char}}是{{user}}的向导，当前输入={{input}}",
+            personality: "温柔",
+            scenario: "雪山",
+            mes_example: "",
+        },
+        PersonaTexts {
+            user_name: "旅人",
+            user_description: "",
+            block: None,
+        },
+        "出发去山顶",
+        &[],
+        &[],
+        &history,
+        &[],
+        None, // 内置默认系统模板分支
+        None,
+        None,
+        "user",
+        None,
+        "user",
+        &mut vars,
+        &mut av,
+        None,
+        LiteraryTexts::default(),
+    );
+    // 默认系统模板分支应展开宏并传入真实 user_input
+    assert!(
+        msgs[0]
+            .content
+            .contains("林晚是旅人的向导，当前输入=出发去山顶"),
+        "{}",
+        msgs[0].content
+    );
+    assert!(!msgs[0].content.contains("{{user}}"), "{}", msgs[0].content);
+    // 历史开场白与用户消息应展开 {{user}}/{{char}} 且绝不执行 {{setvar}} 变更
+    assert_eq!(msgs[1].role, "assistant");
+    assert!(
+        msgs[1].content.contains("欢迎，旅人！我是林晚，心情=平静"),
+        "{}",
+        msgs[1].content
+    );
+    assert!(!msgs[1].content.contains("{{user}}") && !msgs[1].content.contains("{{char}}"));
+    assert_eq!(
+        vars.get("mood").map(String::as_str),
+        Some("平静"),
+        "历史消息不得变更 vars"
+    );
+    assert_eq!(msgs[2].role, "user");
+    assert_eq!(msgs[2].content, "林晚你好，我是旅人");
+}
+
+/// P0-6:极小预算下 trim_to_context 丢弃旧历史但始终保留最新一条 user 消息
+#[test]
+fn trim_to_context_always_preserves_newest_user_message() {
+    let mut ts = crate::services::token_service::TokenService::new();
+    let mut messages = vec![
+        LlmMessage::plain("system", &"系统设定".repeat(400)),
+        LlmMessage::plain("user", "很早的用户消息"),
+        LlmMessage::plain("assistant", "很早的角色回复"),
+        LlmMessage::plain("user", "最新的用户输入"),
+    ];
+    trim_to_context(&mut messages, Some(40), &mut ts, "deepseek-v4-flash", 0);
+    assert_eq!(messages.len(), 2, "应保留 system + 最新 user: {messages:?}");
+    assert_eq!(messages[0].role, "system");
+    assert_eq!(messages[1].role, "user");
+    assert_eq!(messages[1].content, "最新的用户输入");
 }

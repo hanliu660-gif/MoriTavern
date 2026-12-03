@@ -19,7 +19,7 @@ use super::params::{
 };
 use super::{
     is_valid_literary_recommend_preset, is_valid_literary_style_preset, RoleplayPromptConfig,
-    RuntimeSettings,
+    RuntimeSettings, TASK_TEAM_BUDGET_MAX_SECS, TASK_TEAM_BUDGET_MIN_SECS,
 };
 
 impl RuntimeSettings {
@@ -75,9 +75,9 @@ impl RuntimeSettings {
                 if s.search_endpoint.trim().is_empty() {
                     s.search_endpoint = DEFAULT_SEARCH_ENDPOINT.to_string();
                 }
-                // 旧版 settings.json 无 mvu_vars_position:回退 system
+                // 旧版 settings.json 无 mvu_vars_position:默认走 user_tail(前缀缓存友好;已显式保存 system 的用户不受影响)
                 if s.mvu_vars_position.trim().is_empty() {
-                    s.mvu_vars_position = "system".to_string();
+                    s.mvu_vars_position = "user_tail".to_string();
                 }
                 // 角色扮演 Agent 系统提示词为空时物化内置默认(对齐 search_endpoint 回退模式):
                 // 空串语义 = 使用内置默认模板(设置页文案与 docs/契约-协议与配置.md 同口径),
@@ -208,6 +208,17 @@ impl RuntimeSettings {
                     && !(1..=86_400).contains(&s.task_total_budget_secs)
                 {
                     s.task_total_budget_secs = default_task_total_budget_secs();
+                }
+                // 团队任务总预算(TMR3-4;2026-10-26 起 600..=1200,>1200 = 不限):
+                // 旧配置里的 1..599 是旧规则下的合法短预算,钳到新下限而不是回默认
+                // ——用户想要的仍是「短」,给最短合法值最接近原意;>1200 按新语义
+                // 归一为 0(不限),避免设置页显示一个已不存在的「有限大值」。
+                if s.task_team_budget_secs > TASK_TEAM_BUDGET_MAX_SECS {
+                    s.task_team_budget_secs = 0;
+                } else if s.task_team_budget_secs != 0
+                    && s.task_team_budget_secs < TASK_TEAM_BUDGET_MIN_SECS
+                {
+                    s.task_team_budget_secs = TASK_TEAM_BUDGET_MIN_SECS;
                 }
                 if s.task_idle_timeout_secs != 0
                     && !(task_idle_floor_secs()..=86_400).contains(&s.task_idle_timeout_secs)
@@ -846,6 +857,39 @@ mod tests {
             serde_json::to_string(&task.connections).unwrap(),
             serde_json::to_string(&roleplay.connections).unwrap(),
             "连接信息始终共享,不得按模式隔离"
+        );
+    }
+
+    /// 团队预算旧值迁移(2026-10-26):旧规则允许 1..=86400,新规则 600..=1200
+    /// 且 >1200 = 不限。加载旧配置时:低于下限钳到 600(保留「想要短」的意图),
+    /// 超过上限归一为 0(不限),合法值原样保留。
+    #[test]
+    fn team_budget_old_values_migrate_to_floor_or_unlimited() {
+        let dir = temp_dir("team-budget");
+        let write_with = |secs: u32| {
+            let mut base = RuntimeSettings::from_config(&test_config());
+            base.task_team_budget_secs = secs;
+            write_settings(&dir, &serde_json::to_string_pretty(&base).unwrap());
+        };
+
+        write_with(300);
+        assert_eq!(
+            RuntimeSettings::load(&dir, &test_config()).task_team_budget_secs,
+            TASK_TEAM_BUDGET_MIN_SECS
+        );
+
+        write_with(3600);
+        assert_eq!(
+            RuntimeSettings::load(&dir, &test_config()).task_team_budget_secs,
+            0,
+            ">1200 按无限处理"
+        );
+
+        write_with(900);
+        assert_eq!(
+            RuntimeSettings::load(&dir, &test_config()).task_team_budget_secs,
+            900,
+            "区间内旧值原样保留"
         );
     }
 }

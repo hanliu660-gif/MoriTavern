@@ -211,6 +211,43 @@ async fn run(
         v
     };
 
+    // TMR3-L6:bash 写文件也要过 team 的文件所有权(TMR-4 此前只拦 fs_*)。
+    // 平台层没有文件系统沙箱,只能在命令执行前做**静态**目标解析:重定向/tee/cp/mv/rm
+    // 等显式写形态能识别;内联脚本(node -e/python -c)识别不了,仍是登记边界。
+    // 解析不到或越出工作区的目标不在这里报错——bash 的既定边界是「命令文本里的绝对
+    // 路径不拦」,所有权只判能解析进工作区的路径(与 fs_* 的 reserve_write 同口径)。
+    if let Some(scope) = ctx.scope.as_deref() {
+        if scope.has_write_ownership() {
+            for raw in crate::tools::shell_write_targets::extract_write_targets(&command) {
+                // 相对目标按 shell 的 cwd 解析,但换算成**工作区相对路径**再交给
+                // safe_workspace_path:canonicalize 出来的绝对路径带 `\\?\` 前缀,
+                // 直接传会被它的 UNC 拒绝分支当成网络路径(否则所有权静默失效)。
+                let resolved = if std::path::Path::new(&raw).is_absolute() {
+                    if raw.starts_with(r"\\?\") {
+                        continue;
+                    }
+                    raw
+                } else {
+                    let cwd_path = std::path::Path::new(&cwd);
+                    let Ok(cwd_rel) = cwd_path.strip_prefix(scope.workspace()) else {
+                        // cwd 不在工作区内(聊天/非 jail):所有权不适用
+                        continue;
+                    };
+                    cwd_rel.join(&raw).to_string_lossy().into_owned()
+                };
+                if let Ok(path) = crate::tools::workspace_guard::safe_workspace_path(
+                    scope.workspace(),
+                    &resolved,
+                    Some(data_dir),
+                ) {
+                    if let Err(conflict) = scope.reserve_write(&path) {
+                        return Err(format!("bash 命令被文件所有权拒绝:{conflict}"));
+                    }
+                }
+            }
+        }
+    }
+
     // 批次 4b:前扫描(命令执行前的工作区快照,≤256KB 的文件按预算驻留正文)。
     // 只在「任务 + 绑定了工作区」时扫——聊天路径不记账(与 task_change_service 同口径);
     // 被总开关拒绝的命令在上方已 return,不会被扫到。
@@ -232,6 +269,11 @@ async fn run(
             command: command.clone(),
             cwd: Some(cwd.clone()),
             timeout_ms,
+            evidence: Some(exec::evidence::ExecEvidence::create(
+                data_dir,
+                &exec::evidence::owner_from_session(&ctx.session_id),
+                &command,
+            )?),
         },
         &allowed,
     )
@@ -313,8 +355,10 @@ async fn scan_pre_blocking(
     crate::tools::workspace_scan::ScanOutcome,
 ) {
     use crate::tools::workspace_scan as scan;
-    match tokio::task::spawn_blocking(move || scan::scan_pre(&root, &scan::ScanBudget::default()))
-        .await
+    match crate::models::data_activity::spawn_blocking(move || {
+        scan::scan_pre(&root, &scan::ScanBudget::default())
+    })
+    .await
     {
         Ok(result) => result,
         Err(e) => {
@@ -335,8 +379,10 @@ async fn scan_post_blocking(
     crate::tools::workspace_scan::ScanOutcome,
 ) {
     use crate::tools::workspace_scan as scan;
-    match tokio::task::spawn_blocking(move || scan::scan_post(&root, &scan::ScanBudget::default()))
-        .await
+    match crate::models::data_activity::spawn_blocking(move || {
+        scan::scan_post(&root, &scan::ScanBudget::default())
+    })
+    .await
     {
         Ok(result) => result,
         Err(e) => {
@@ -382,6 +428,26 @@ fn format_result(command: &str, cwd: &str, out: &exec::ExecResult) -> String {
             );
         }
     }
+    // 机读元数据行(2026-11-06):退出码此前只在中文结果头里,模型要靠正则从散文里
+    // 抠数字;截断/超时更是完全不可见。放在**末尾**是因为 exec 层 32K 字符与 registry
+    // 层 64KB 字节的截断都保尾,这一行不会被切掉。
+    //
+    // 它不是安全通道(命令输出可以伪造同名行),只是给模型与脚本的可读提示;
+    // 权威值仍是审计表里的 `exec_audit.exit_code`。
+    if out.log_handle.is_some() {
+        s.push_str("\n完整 stdout/stderr 已保存；用 exec_log_read(handle, stream, start_line, limit) 按行回读，省略 handle 可列出本任务最近命令证据。");
+    }
+    s.push_str(&format!(
+        "
+
+[exec-meta] {}",
+        json!({
+            "exit_code": out.exit_code,
+            "timed_out": out.timed_out,
+            "truncated": out.truncated,
+            "log_handle": out.log_handle,
+        })
+    ));
     s
 }
 
@@ -418,6 +484,8 @@ mod tests {
             stderr: String::new(),
             tier: exec::ShellTier::Sandbox,
             timed_out: false,
+            truncated: false,
+            log_handle: None,
         };
         let s = format_result("echo hello", "C:/ws/task", &out);
         assert!(s.contains("$ echo hello"));
@@ -438,6 +506,8 @@ mod tests {
             stderr: "boom".into(),
             tier: exec::ShellTier::Sandbox,
             timed_out: false,
+            truncated: false,
+            log_handle: None,
         };
         let s = format_result("false", "C:/ws/task", &out);
         assert!(s.contains("boom"));
@@ -458,8 +528,33 @@ mod tests {
             stderr: String::new(),
             tier: exec::ShellTier::Sandbox,
             timed_out: false,
+            truncated: false,
+            log_handle: None,
         };
         assert!(format_result("true", "C:/ws/task", &out).contains("无输出"));
+    }
+
+    /// exec-meta(2026-11-06):退出码/超时/截断必须以机读行回灌,且该行在**末尾**
+    /// (两层截断都保尾,放头部会被切掉)。
+    #[test]
+    fn exec_meta_line_is_machine_readable_and_last() {
+        let out = exec::ExecResult {
+            exit_code: 3,
+            stdout: "x".repeat(50),
+            stderr: String::new(),
+            tier: exec::ShellTier::Sandbox,
+            timed_out: false,
+            truncated: true,
+            log_handle: None,
+        };
+        let s = format_result("false", "C:/ws/task", &out);
+        let meta_at = s.find("[exec-meta]").expect("必须带机读元数据行");
+        assert!(meta_at > s.find("[stdout]").unwrap(), "meta 行应在输出之后");
+        let meta = &s[meta_at + "[exec-meta] ".len()..];
+        let v: serde_json::Value = serde_json::from_str(meta.trim()).expect("meta 应是合法 JSON");
+        assert_eq!(v["exit_code"], 3);
+        assert_eq!(v["timed_out"], false);
+        assert_eq!(v["truncated"], true);
     }
 
     #[test]

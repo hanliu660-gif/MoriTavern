@@ -18,6 +18,20 @@ use serde_json::json;
 use std::convert::Infallible;
 use std::sync::Arc;
 
+mod artifacts;
+mod attachments;
+mod detail;
+mod trace;
+// 任务待确认工具调用快照(2026-11-06 三档授权;拆出以守住本文件 file-size 基线)
+mod tool_authorizations;
+use detail::{TaskDetailResponse, TaskUsageTotalResponse};
+// 草稿产物与回收端点已搬进 `artifacts.rs`(ATTACH-1,纯代码移动):路由层仍按
+// `tasks::task_artifacts` 等旧名字引用,签名与线格式不变。
+pub use artifacts::{scratch_cleanup, task_artifact_download, task_artifacts};
+pub use attachments::{attachment_delete, attachment_list, attachment_upload};
+pub use tool_authorizations::list_tool_authorizations;
+pub use trace::list_trace;
+
 #[derive(Deserialize)]
 pub struct CreateTaskBody {
     pub title: String,
@@ -66,6 +80,10 @@ pub struct CreateTaskBody {
     /// (不许把工作区指进数据目录,也不许让数据目录落在工作区内)。
     #[serde(default)]
     pub workspace: Option<String>,
+    /// 任务模式工具授权档位(2026-11-06):`step`/`workspace`/`auto`;
+    /// 缺省 = None(旧行为 deny_dangerous),未知值 400。
+    #[serde(default)]
+    pub tool_authorization: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +154,15 @@ pub async fn create(
         Ok(w) => w,
         Err(e) => return validation(e),
     };
+    // 三档授权(2026-11-06):严格解析;缺省 None = 旧行为,未知值 400。
+    let tool_authorization = match body.tool_authorization.as_deref().map(str::trim) {
+        None => None,
+        Some("") => None,
+        Some(s) => match crate::models::tool_policy::TaskAuthorizationMode::parse(s) {
+            Some(m) => Some(m),
+            None => return validation(format!("未知任务授权档位:{s}(可选:step/workspace/auto)")),
+        },
+    };
     match state
         .db_call(move || {
             svc.create(
@@ -147,6 +174,7 @@ pub async fn create(
                 flow_ids.as_deref(),
                 connection_id.as_deref(),
                 workspace.as_deref(),
+                tool_authorization,
             )
         })
         .await
@@ -209,23 +237,55 @@ pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> 
                 // 工作区画像(CODE-4,2026-09-30):详情读取时**实时**探测,不落库——
                 // 目录内容会变,落库就与「创建期冻结」的 workspace 语义混淆。
                 // 未绑定工作区 → None(前端不渲染该行,零 IO)。
-                let workspace_profile = task.workspace.as_deref().map(|ws| {
-                    crate::services::workspace_profile::probe(std::path::Path::new(ws))
+                let workspace_profile = task
+                    .workspace
+                    .as_deref()
+                    .map(|ws| crate::services::workspace_profile::probe(std::path::Path::new(ws)));
+                let delivery = svc.delivery_summary(&task);
+                // 任务附件(ATTACH-1):恒为数组(无附件即空数组),与交付摘要的
+                // 「未绑定 → null」不同——附件清单没有「不适用」状态。
+                let attachments = svc.list_attachments(&task.id).unwrap_or_else(|e| {
+                    tracing::warn!(task_id = task.id.as_str(), "读取任务附件清单失败: {e}");
+                    Vec::new()
                 });
-                (task, subtasks, p, c, r, messages, flow_snapshot, workspace_profile)
+                (
+                    task,
+                    subtasks,
+                    p,
+                    c,
+                    r,
+                    messages,
+                    flow_snapshot,
+                    workspace_profile,
+                    delivery,
+                    attachments,
+                )
             })
         })
         .await
     {
         Err(e) => db_err(&e),
-        Ok(Some((task, subtasks, p, c, r, messages, flow_snapshot, workspace_profile))) => Json(json!({
-            "task": task,
-            "subtasks": subtasks,
-            "usage_total": { "prompt_tokens": p, "completion_tokens": c, "reasoning_tokens": r },
-            "messages": messages,
-            "flow_snapshot": flow_snapshot,
-            "workspace_profile": workspace_profile,
-        }))
+        Ok(Some((
+            task,
+            subtasks,
+            p,
+            c,
+            r,
+            messages,
+            flow_snapshot,
+            workspace_profile,
+            delivery,
+            attachments,
+        ))) => Json(TaskDetailResponse::new(
+            task,
+            subtasks,
+            (p, c, r),
+            messages,
+            flow_snapshot,
+            workspace_profile,
+            delivery,
+            attachments,
+        ))
         .into_response(),
         Ok(None) => not_found("任务不存在"),
     }
@@ -270,7 +330,7 @@ pub async fn events(
             .db_call(move || svc.list_events_replay(&query_id, after))
             .await
         {
-            Ok((h, truncated)) => {
+            Ok(Ok((h, truncated))) => {
                 if truncated {
                     tracing::warn!(
                         task_id = tid.as_str(),
@@ -280,13 +340,10 @@ pub async fn events(
                 }
                 history = h;
             }
-            Err(e) => {
-                tracing::warn!(
-                    task_id = tid.as_str(),
-                    error = e,
-                    "任务事件回放读取失败,仅续实时流"
-                )
-            }
+            // 回放读失败不能伪装成「无历史」只续实时流:客户端会把缺失当权威
+            // (2026-10-25 审计 P1)。在流开始前返回 500,让前端走重连/兜底轮询。
+            Ok(Err(e)) => return db_err(&e),
+            Err(e) => return db_err(&e),
         }
     }
     let stream = async_stream::stream! {
@@ -371,7 +428,10 @@ pub async fn list_events(
         .await
     {
         Err(e) => db_err(&e),
-        Ok((events, truncated)) => Json(json!({
+        // 读取/坏行失败返回 500,不得回 200 空数组让客户端把缺失当权威
+        // (2026-10-25 审计 P1)。
+        Ok(Err(e)) => db_err(&e),
+        Ok(Ok((events, truncated))) => Json(json!({
             "events": events,
             "truncated": truncated,
         }))
@@ -775,10 +835,7 @@ pub async fn usage_total(State(state): State<Arc<AppState>>) -> Response {
     let svc = state.tasks.clone();
     match state.db_call(move || svc.all_usage_total()).await {
         Err(e) => db_err(&e),
-        Ok((p, c, r)) => Json(json!({
-            "usage_total": { "prompt_tokens": p, "completion_tokens": c, "reasoning_tokens": r },
-        }))
-        .into_response(),
+        Ok((p, c, r)) => Json(TaskUsageTotalResponse::from_counts(p, c, r)).into_response(),
     }
 }
 
@@ -957,156 +1014,5 @@ pub async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
         Err(e) => db_err(&e),
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => not_found("任务不存在"),
-    }
-}
-
-/// GET /api/tasks/{id}/artifacts:任务 scratch 产物清单(PRODCAP-5)。
-///
-/// 只列**文件**(递归;目录不入清单),相对路径统一 `/` 分隔(跨平台线格式)。
-/// 任务不存在 → 404;从未落过产物(目录不存在)→ `files: []`(空数组,不是 404,
-/// 与变更清单同款「不猜语义」纪律)。条目上限 1000 / 深度 16,触顶 `truncated: true`。
-pub async fn task_artifacts(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Response {
-    if state.tasks.get(&id).is_none() {
-        return not_found("任务不存在");
-    }
-    let tasks = state.tasks.clone();
-    let list_id = id.clone();
-    match state
-        .db_call(move || tasks.list_task_artifacts(&list_id))
-        .await
-    {
-        Err(e) => db_err(&e),
-        Ok((files, truncated)) => Json(json!({
-            "files": files
-                .into_iter()
-                .map(|f| json!({
-                    "path": f.path,
-                    "size": f.size,
-                    // mtime 取不到如实回 null,不猜(调用方显示「时间未知」)
-                    "mtime": f.mtime.map(|t| t.to_rfc3339()),
-                }))
-                .collect::<Vec<_>>(),
-            "truncated": truncated,
-        }))
-        .into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-pub struct ArtifactDownloadQuery {
-    /// 清单里的相对路径(整体 URL 编码)
-    pub path: String,
-}
-
-/// GET /api/tasks/{id}/artifacts/download?path=:下载任务 scratch 单个产物(PRODCAP-5)。
-///
-/// 路径经与 `fs_*` 工具族**同一把**闸门(`tools::workspace_guard::safe_workspace_path`,
-/// 根 = 该任务 scratch 目录):越界/符号链接/NUL → 400 + 原文原因(用户可纠正的输入问题),
-/// 文件不存在 → 404。响应 `application/octet-stream` + `Content-Disposition`(RFC 5987:
-/// 中文文件名走 `filename*=UTF-8''…`,裸 header 不得塞非 ASCII)。
-pub async fn task_artifact_download(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Query(q): Query<ArtifactDownloadQuery>,
-) -> Response {
-    if state.tasks.get(&id).is_none() {
-        return not_found("任务不存在");
-    }
-    let Some(root) = state.tasks.existing_scratch_dir(&id) else {
-        return not_found("该任务没有产物目录(尚未产生过程文件)");
-    };
-    let data_dir = state.config.data_dir.clone();
-    let abs =
-        match crate::tools::workspace_guard::safe_workspace_path(&root, &q.path, Some(&data_dir)) {
-            Ok(p) => p,
-            // 闸门拒绝是用户可纠正的输入问题(越界/符号链接/NUL),走 400(VALIDATION)
-            Err(e) => return validation(e),
-        };
-    let file = state
-        .db_call(move || -> Result<(std::path::PathBuf, Vec<u8>), String> {
-            if !abs.is_file() {
-                return Err(String::from("__not_found__"));
-            }
-            std::fs::read(&abs)
-                .map(|bytes| (abs, bytes))
-                .map_err(|e| format!("读取产物失败:{e}"))
-        })
-        .await;
-    match file {
-        Err(e) => db_err(&e),
-        Ok(Err(reason)) if reason == "__not_found__" => not_found("产物文件不存在"),
-        Ok(Err(e)) => internal(e),
-        Ok(Ok((p, bytes))) => {
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "artifact".into());
-            (
-                [
-                    (
-                        axum::http::header::CONTENT_TYPE,
-                        String::from("application/octet-stream"),
-                    ),
-                    (
-                        axum::http::header::CONTENT_DISPOSITION,
-                        content_disposition(&name),
-                    ),
-                ],
-                bytes,
-            )
-                .into_response()
-        }
-    }
-}
-
-/// RFC 5987 的 Content-Disposition:ASCII 兜底 + UTF-8 百分号编码(header 值须为可见 ASCII)
-fn content_disposition(name: &str) -> String {
-    let mut ascii = String::new();
-    let mut enc = String::new();
-    for b in name.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
-            ascii.push(b as char);
-            enc.push(b as char);
-        } else {
-            ascii.push('_');
-            enc.push_str(&format!("%{b:02X}"));
-        }
-    }
-    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{enc}")
-}
-
-/// POST /api/tasks/scratch/cleanup:立即回收任务草稿(PRODCAP-5)。
-///
-/// 与空闲看守的自动清理**共用同一实现**;`KEDAI_TASK_SCRATCH_KEEP_DAYS = 0`(关)时
-/// 不执行清理、原样回报 0(前端据此显示「保留策略已关闭」,而不是「已清理 0 个」)。
-pub async fn scratch_cleanup(State(state): State<Arc<AppState>>) -> Response {
-    let keep_days = state.config.task_scratch_keep_days;
-    if keep_days == 0 {
-        return Json(json!({
-            "removed": [],
-            "skipped_active": [],
-            "kept_fresh": 0,
-            "failed": [],
-            "keep_days": 0,
-        }))
-        .into_response();
-    }
-    let tasks = state.tasks.clone();
-    match state
-        .db_call(move || tasks.cleanup_task_scratch(keep_days))
-        .await
-    {
-        Err(e) => db_err(&e),
-        Ok(r) => Json(json!({
-            "removed": r.removed,
-            "skipped_active": r.skipped_active,
-            "kept_fresh": r.kept_fresh,
-            "failed": r.failed,
-            "keep_days": keep_days,
-        }))
-        .into_response(),
     }
 }

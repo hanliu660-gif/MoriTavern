@@ -1,5 +1,10 @@
 // 幂等 DDL 升级:新增表 DDL 常量与 ensure_* 补列/补表函数(缺失才执行,已存在跳过)。
 use rusqlite::Connection;
+// ATTACH-1:任务附件建表单独成文件(本文件逼近千行闸门),对外符号不变。
+#[path = "attachments_ddl.rs"]
+mod attachments_ddl;
+pub use super::context_packs_ddl::ensure_task_context_packs_table;
+pub use attachments_ddl::ensure_task_attachments_table;
 
 /// 计划二新增的 7 作用域变量表。合并前对两侧各补一次 DDL,避免旧版本数据库
 /// (无此表)与新版本数据库合并时因「基线缺少源表」停止(§4.3)。
@@ -267,6 +272,41 @@ pub fn ensure_tasks_workspace_column(conn: &Connection) -> Result<(), String> {
     }
     conn.execute("ALTER TABLE tasks ADD COLUMN workspace TEXT", [])
         .map_err(|e| format!("为 tasks 补 workspace 列失败: {e}"))?;
+    Ok(())
+}
+
+/// 幂等 schema 升级(SKY-9-L1,2026-10-25):为 tasks 补 runtime_issues 列。
+///
+/// 语义:最近一次终态运行期自检的问题清单(JSON 字符串数组)。用 NOT NULL DEFAULT '[]'
+/// 而不是可空——「没有运行期问题」与「未执行自检」在展示上同为空数组,旧行零回填
+/// 也天然满足读取侧的 `Vec<String>` 解析。列追加在表尾,与新版 CREATE_TABLES 的
+/// 建表顺序一致(schema 归一化比对依赖)。
+pub fn ensure_tasks_runtime_issues_column(conn: &Connection) -> Result<(), String> {
+    let mut existing: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(tasks)")
+            .map_err(|e| format!("读取 tasks 列失败: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| format!("遍历 tasks 列失败: {e}"))?;
+        for name in rows.flatten() {
+            existing.push(name.to_lowercase());
+        }
+    }
+    // tasks 表不存在(极旧快照/手工建库)时零列返回,直接跳过——
+    // 建表由 CREATE_TABLES 或合并期 schema 比对负责,此处不能 ALTER 报错
+    if existing.is_empty() {
+        return Ok(());
+    }
+    if existing.iter().any(|c| c == "runtime_issues") {
+        return Ok(());
+    }
+    conn.execute(
+        "ALTER TABLE tasks ADD COLUMN runtime_issues TEXT NOT NULL DEFAULT '[]'",
+        [],
+    )
+    .map_err(|e| format!("为 tasks 补 runtime_issues 列失败: {e}"))?;
     Ok(())
 }
 
@@ -764,6 +804,48 @@ pub fn ensure_task_events_table(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// 任务执行轨迹表(TMSHOW-1,2026-11-01):任务模式中间过程的结构化落库。
+/// 文本与 models/db/schema.rs CREATE_TABLES 内的建表语句保持一致(normalize 比对依赖)。
+const TASK_TRACE_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS task_trace (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  seq        INTEGER NOT NULL,
+  phase      TEXT NOT NULL,
+  step_index INTEGER,
+  kind       TEXT NOT NULL,
+  name       TEXT,
+  content    TEXT NOT NULL,
+  truncated  INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_trace_task_seq ON task_trace(task_id, seq);
+"#;
+
+/// 幂等 schema 升级:旧库补建 task_trace 表(PRAGMA 探测,已存在跳过)。
+/// 调用点与 `ensure_task_events_table` 同(启动 + 跨库合并两侧)——漏补的一侧会被
+/// schema 比对判为「基线缺少源表」并中止合并。
+pub fn ensure_task_trace_table(conn: &Connection) -> Result<(), String> {
+    let mut existing: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(task_trace)")
+            .map_err(|e| format!("读取 task_trace 列失败: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| format!("遍历 task_trace 列失败: {e}"))?;
+        for name in rows.flatten() {
+            existing.push(name);
+        }
+    }
+    if !existing.is_empty() {
+        return Ok(());
+    }
+    conn.execute_batch(TASK_TRACE_DDL)
+        .map_err(|e| format!("创建 task_trace 表失败: {e}"))?;
+    Ok(())
+}
+
 /// 命令执行审计表(bash 工具与 Android 执行层):每次尝试执行(含被拒绝的)
 /// 落一行,供设置面板审计查看与事后追溯。
 /// 为什么必须落库:root/ADB 级命令不可逆,「谁在何时以什么等级跑了什么」
@@ -858,4 +940,61 @@ pub fn ensure_perf_indexes(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(PERF_INDEX_DDL)
         .map_err(|e| format!("创建性能索引失败: {e}"))?;
     Ok(())
+}
+
+/// 幂等 schema 升级(审查修复批 D,2026-10-16):undo_snapshots 补
+/// `seq`/`call_id`/`run_id` 三列 + `(session_id, seq)` 排序索引。
+///
+/// - `seq`:恢复语义「回到所选时点」需要确定顺序——毫秒时间戳同毫秒会并列,
+///   不能用它界定「目标及其后续」。旧行按 `rowid` 回填(= 插入顺序 = 当时的
+///   真实执行顺序,零信息损失);新写入在写锁内 `max+1` 分配。
+/// - `call_id`/`run_id`:产生快照的工具调用身份。**可空不回填**——旧行没有身份,
+///   不伪造一一对应(前端对无身份的工具卡禁用回退按钮并给原因)。
+/// - 列追加在表尾,与新版 CREATE_TABLES 建出的 schema normalize 后一致。
+///   排序索引 **只在本函数创建**(刻意不放进建表批):建表批先于 ensure 执行,对旧库
+///   引用新列的索引会直接失败(「no such column: seq」,2026-10-16 批 D 实测抓出);
+///   放这里则 fresh 与升级两路径同函数同结果(迁移元测试逐表比对索引集合把关)。
+pub fn ensure_undo_snapshots_restore_columns(conn: &Connection) -> Result<(), String> {
+    // 先探表:不存在(极旧快照/手工建库)直接跳过,交建表批负责(与 add_column_if_missing 同口径)
+    let mut existing: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(undo_snapshots)")
+            .map_err(|e| format!("读取 undo_snapshots 列失败: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| format!("遍历 undo_snapshots 列失败: {e}"))?;
+        for name in rows.flatten() {
+            existing.push(name.to_lowercase());
+        }
+    }
+    if existing.is_empty() {
+        return Ok(());
+    }
+    add_column_if_missing(conn, "undo_snapshots", "seq", "INTEGER")?;
+    add_column_if_missing(conn, "undo_snapshots", "call_id", "TEXT")?;
+    add_column_if_missing(conn, "undo_snapshots", "run_id", "TEXT")?;
+    // 每次升级都回填 NULL seq,而不是只在「首次补列」时做:用户退回旧版 exe
+    // (不认识 seq 列)写入的新行会是 NULL,再升级时 had_seq 已为真——只做一次
+    // 回填会让这些行永久 NULL,`COALESCE(seq,rowid)` 把两个 id 域混在一起排序。
+    // UPDATE 带 `WHERE seq IS NULL`,已回填的行不重写;空表/全非空时是零行更新。
+    conn.execute(
+        "UPDATE undo_snapshots SET seq = rowid WHERE seq IS NULL",
+        [],
+    )
+    .map_err(|e| format!("回填 undo_snapshots.seq 失败: {e}"))?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_undo_snapshots_session_seq \
+         ON undo_snapshots(session_id, seq)",
+        [],
+    )
+    .map_err(|e| format!("创建 undo_snapshots 排序索引失败: {e}"))?;
+    Ok(())
+}
+
+/// 幂等 schema 升级(审查修复批 D-1,2026-10-16):tool_calls 补 `snapshot_id` 列。
+/// **可空不回填**——旧调用行没有快照身份,不伪造;历史重载的新行按此列精确绑定
+/// 「回退到此处」按钮(批 D-1 起由引擎在工具成功时写入)。
+pub fn ensure_tool_calls_snapshot_id_column(conn: &Connection) -> Result<(), String> {
+    add_column_if_missing(conn, "tool_calls", "snapshot_id", "TEXT")
 }

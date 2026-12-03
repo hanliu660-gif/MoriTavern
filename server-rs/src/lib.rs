@@ -7,6 +7,7 @@ pub mod api;
 pub mod config;
 pub mod connectors;
 pub mod contracts;
+pub mod data_location;
 pub mod mcp;
 pub mod migration;
 pub mod models;
@@ -32,6 +33,19 @@ use std::sync::Once;
 /// 见 `docs/计划.md` PRODCAP-5 论据更正)。
 #[doc(hidden)]
 pub fn build_test_app() -> Result<axum::Router, String> {
+    build_test_app_configured(|_| {})
+}
+
+/// 同 [`build_test_app`],另在路由装配前允许改写内存设置(**仅供 tests/ 集成测试**)。
+///
+/// 存在理由:少量回归用例需要**低于设置页下限**的预算(如团队预算 1s)来触发预算
+/// 收尾路径,而 `PUT /api/settings` 按产品规则会拒绝这些值。设置只在构建期经本钩子
+/// 注入,HTTP 端点的校验面不受影响;生产入口对 `build_test_app*` 的零引用仍由
+/// `tools/check-arch.mjs` 规则 M 断言。
+#[doc(hidden)]
+pub fn build_test_app_configured(
+    configure: impl FnOnce(&api::app_state::AppState),
+) -> Result<axum::Router, String> {
     static INIT: Once = Once::new();
     let mut data_dir = std::env::temp_dir();
     data_dir.push(format!("kedai-test-{}", std::process::id()));
@@ -56,6 +70,9 @@ pub fn build_test_app() -> Result<axum::Router, String> {
     // 既有集成测试聚焦业务接缝;安全中间件另用显式配置测试。
     config.auth_required = false;
     let state = api::app_state::AppState::new(config)?;
+    // 启动设置已加载、服务已装配;此处的内存改写对运行期读设置的路径立即生效
+    // (任务引擎在每次 run 起点取 `settings_snapshot`)。
+    configure(&state);
     Ok(api::build_router(state))
 }
 
@@ -113,6 +130,20 @@ pub async fn run_server(config: config::AppConfig) -> Result<(), String> {
         model = config.openai_model.as_str(),
         "Kedai server starting"
     );
+
+    // DB-7:双库分叉可见性。数据目录解析已统一(DATA_DIR > %APPDATA% 有数据 > 项目根
+    // data/),但**选中的那套之外**若还有另一套带用户数据的库,此前完全静默——用户只会
+    // 看到「聊天记录没了」,日志里也没有线索。这里只做检测与告警,**不改选择结果**。
+    for (dir, why) in
+        config::detect_split_data_dirs(&config.data_dir, &config::split_dir_candidates())
+    {
+        tracing::warn!(
+            selected = config.data_dir.to_string_lossy().as_ref(),
+            other = dir.to_string_lossy().as_ref(),
+            evidence = why,
+            "检测到另一套数据目录也有用户数据:两套库互不可见,请确认要用哪一套(设置 DATA_DIR,或清理其一)"
+        );
+    }
 
     let state = api::app_state::AppState::new(config).map_err(|e| {
         tracing::error!(error = e.as_str(), "初始化失败");

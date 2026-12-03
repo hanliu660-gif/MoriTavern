@@ -14,24 +14,52 @@ use crate::models::types::ToolContext;
 use crate::services::memory_service::MemoryService;
 use crate::services::session_service::SessionService;
 use crate::services::settings_service::RuntimeSettings;
-use crate::tools::agent_tools::safe_rel_path;
+use crate::services::world_book_service::WorldBookService;
+use crate::tools::agent_tools::{resolve_character_file_rel, safe_rel_path};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// 纳入回退快照的写工具名单(其余工具不产生快照)
-const WRITE_TOOLS: [&str; 5] = [
+const WRITE_TOOLS: [&str; 6] = [
     "write",
     "replace",
     "create",
     "update_variables",
     "memory_write",
+    "worldbook_update",
 ];
 
 /// 单文件快照内容上限(256KB):超出记 truncated=true,restore 拒绝并中文提示
-const MAX_SNAPSHOT_FILE_BYTES: usize = 256 * 1024;
+pub(super) const MAX_SNAPSHOT_FILE_BYTES: usize = 256 * 1024;
+
+/// 单次快照可容纳的文件条目上限(replace 一次操作 N 个文件的峰值保护)。
+/// 超出后剩余文件项记 truncated=true —— restore 侧已对 truncated 项拒绝,
+/// 语义与「单个文件超 256KB」一致,不会产生「看起来能回退实际不能」的假象。
+const MAX_SNAPSHOT_FILE_ENTRIES: usize = 64;
+
+/// 单次快照全部文件内容的字节总预算(4MB = 16 个满额 256KB 文件)。
+/// 单独的文件上限挡不住「N 个小文件累加」,这里按累计量兜底。
+const MAX_SNAPSHOT_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+
+/// 每个会话保留的快照条数上限(3.8:undo_snapshots 原本只增不减)。
+/// 取 200 而非 2000:回退是交互操作,超过 200 步的撤销深度实际不可用,
+/// 而单条 payload 上限 256KB,200 条 ≈ 50MB 属可接受的单会话占用。
+const UNDO_SNAPSHOTS_KEEP_PER_SESSION: i64 = 200;
+
+/// 任务引擎的虚拟会话 id 前缀(`task:{id}`,见 `task_engine/solo.rs`)。
+const TASK_SESSION_PREFIX: &str = "task:";
+
+/// 该会话 id 是否为任务引擎的虚拟会话(没有 `sessions` 行,快照无法恢复)。
+pub(crate) fn is_task_virtual_session(session_id: &str) -> bool {
+    session_id.starts_with(TASK_SESSION_PREFIX)
+}
+
+/// 恢复被同会话生成占位拒绝时的固定文案(API 层据此映射 409;codex 复审 P1-1)。
+pub const RESTORE_BUSY_MESSAGE: &str = "该会话正在生成中,请先停止生成再回退";
 
 /// 列表项(不含 payload,供 GET /api/chat/sessions/{id}/undo 输出)
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +69,26 @@ pub struct UndoSnapshotInfo {
     pub label: String,
     pub anchor_message_id: Option<i64>,
     pub created_at: String,
+    /// 产生快照的工具调用 call_id(批 D-1,可空:旧行与身份缺失为 NULL)。
+    /// 供前端把快照与工具卡做可匹配核对,不伪造对应关系。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+}
+
+/// 产生快照的工具调用身份(批 D-1):由引擎执行侧(run_id/call_id 的源头)传入,
+/// 随快照落库,供「回退到此处」按调用精确绑定与审计关联。
+#[derive(Debug, Clone)]
+pub struct ToolCallIdentity {
+    pub run_id: String,
+    pub call_id: String,
+}
+
+/// 回退成功回执(批 D-2):目标快照的中文 label + 实际恢复的快照条数
+/// (含目标本身;>1 表示同一批一并撤销了其后的操作)。
+#[derive(Debug, Clone, Serialize)]
+pub struct RestoreReceipt {
+    pub label: String,
+    pub restored_count: usize,
 }
 
 pub struct UndoService {
@@ -49,27 +97,39 @@ pub struct UndoService {
     memory: Arc<MemoryService>,
     /// 运行期设置(读 undo_enabled;全局开关,非双模式覆盖字段,故直接读基础值)
     settings: Arc<Mutex<RuntimeSettings>>,
-    /// 数据目录(角色文件区 = data_dir/character_files/{character_id},
-    /// 与 tools/agent_tools_shared.rs character_file_root 同规则)
+    /// 数据目录(角色文件区 = data_dir/character_files/{character_id})
     data_dir: PathBuf,
+    /// 世界书服务(懒注入;worldbook_update 回退恢复正文时同步触发 write_hook)
+    world_books: OnceLock<Arc<WorldBookService>>,
+    /// 恢复期互斥(批 D-2):串行化并发/重复的 restore 请求
+    restore_gate: Mutex<()>,
+    /// 每会话「生成/恢复」协调锁(同会话生成与 restore 双侧 try-lock 互斥)
+    session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// 执行前暂存的快照(未落库);commit/discard 两段式收口
 pub struct SnapshotStager {
     service: Arc<UndoService>,
+    /// 快照 id **前移**到执行前生成(批 D-1):执行成功后以此 id 落库并把同一 id
+    /// 回传给引擎(SSE 工具结果元数据/tool_calls 绑定列),三方(快照/工具卡/绑定)
+    /// 用同一 id,前端不再凭工具名与锚点猜测。
+    id: String,
     session_id: String,
     tool_name: String,
     label: String,
     anchor_message_id: Option<i64>,
+    /// 工具调用身份(批 D-1;无身份的调用路径为 None)
+    call: Option<ToolCallIdentity>,
     payload: Value,
 }
 
 impl SnapshotStager {
     /// 执行成功:补记执行后信息(write 气泡的 message_id、memory_write 的插入 id)
-    /// 并落库。快照落库失败只记日志不上抛——快照是增强能力,不影响主流程。
-    pub fn commit(self, tool_output: &str) {
+    /// 并落库。返回落库成功的快照 id(引擎用于绑定工具调用);落库失败只记日志
+    /// 不上抛——快照是增强能力,不影响主流程。
+    pub fn commit(self, tool_output: &str) -> Option<String> {
         let service = self.service.clone();
-        service.commit_staged(self, tool_output);
+        service.commit_staged(self, tool_output)
     }
 
     /// 执行失败:快照随本次执行一并丢弃(两段式:未执行的写入不需要逆操作)
@@ -90,7 +150,31 @@ impl UndoService {
             memory,
             settings,
             data_dir,
+            world_books: OnceLock::new(),
+            restore_gate: Mutex::new(()),
+            session_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn set_world_books(&self, wb: Arc<WorldBookService>) {
+        let _ = self.world_books.set(wb);
+    }
+
+    /// 取(或惰性创建)某会话的「生成/恢复」协调锁(codex 复审 P1-1)。
+    /// 生成侧在异步任务内 `try_lock_owned`(常态瞬时获得;restore 持锁期间失败并
+    /// 以可见错误结束本次流);restore 侧在阻塞上下文 `try_lock`(生成进行中即
+    /// 失败,返回 [`RESTORE_BUSY_MESSAGE`])。双侧都是 try 语义,不排队、不等待。
+    pub fn session_lock(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.session_locks.lock().unwrap_or_else(|e| e.into_inner());
+        // 机会性回收(codex 复审二轮 P2):条目只随时间增长——超过阈值时清掉「仅剩
+        // map 自己持有(strong_count==1)」的条目;被生成/恢复持有的锁 strong_count≥2,
+        // 不会被误清。回收不影响功能:同 id 再取即新建。
+        if map.len() > 64 {
+            map.retain(|_, l| Arc::strong_count(l) > 1);
+        }
+        map.entry(session_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     /// 全局开关(锁中毒恢复取值,不 panic;只读取立即释放,不跨 .await)
@@ -119,23 +203,33 @@ impl UndoService {
 
     /// run_tool 收口调用:写工具且开关开启时取执行前快照;构建失败(参数不合法等,
     /// 工具执行本身也会报错)返回 None——快照 best-effort,绝不挡工具执行。
+    /// `identity`:产生本次调用的 run_id/call_id(批 D-1;无身份路径传 None)。
     pub fn snapshot_before(
         self: &Arc<Self>,
         tool_name: &str,
         args: &Value,
         ctx: &ToolContext,
+        identity: Option<&ToolCallIdentity>,
     ) -> Option<SnapshotStager> {
         if !WRITE_TOOLS.contains(&tool_name) || !self.enabled() {
+            return None;
+        }
+        // UNDOFIX2-L1:任务引擎用 `task:{id}` 作为虚拟会话 id,没有 sessions 行。
+        // 这类快照即使写入也永远恢复不了(restore 以 sessions 为权威),只会在
+        // 库里留下删不掉的孤儿行,故整类跳过。
+        if is_task_virtual_session(&ctx.session_id) {
             return None;
         }
         let (payload, label) = self.build_payload(tool_name, args, ctx)?;
         let anchor_message_id = self.max_message_id(&ctx.session_id);
         Some(SnapshotStager {
             service: self.clone(),
+            id: uuid::Uuid::new_v4().to_string(),
             session_id: ctx.session_id.clone(),
             tool_name: tool_name.to_string(),
             label,
             anchor_message_id,
+            call: identity.cloned(),
             payload,
         })
     }
@@ -152,9 +246,13 @@ impl UndoService {
             "replace" => self.build_replace(args, ctx),
             "create" => self.build_create(args, ctx),
             "update_variables" => {
-                // 逆操作 = 整树写回(save_assistant_vars);原状态无记录时 before 为空树,
-                // restore 写回空树(会留下一行空 data_raw,语义等价,可接受)
-                let before = self.sessions.load_assistant_vars(&ctx.session_id).to_json();
+                // 逆操作 = 整树写回(save_assistant_vars);原状态无记录时 before 为空树。
+                // 读失败返回 None(不产快照):把读失败退化成空树会让回退把整棵树写空。
+                let before = self
+                    .sessions
+                    .try_load_assistant_vars(&ctx.session_id)
+                    .ok()?
+                    .to_json();
                 Some((
                     json!({ "kind": "vars", "before": before }),
                     "更新变量树".to_string(),
@@ -163,39 +261,41 @@ impl UndoService {
             "memory_write" => {
                 let fact = args.get("fact").and_then(|v| v.as_str())?.trim();
                 if fact.is_empty() {
-                    return None; // 工具必然失败,无需快照
+                    return None;
                 }
-                // 执行后补记 inserted id:以本角色执行前 max(id) 为界,commit 查其后的新行
-                let max_id_before = self.max_memory_id(&ctx.character_id);
                 let label = format!("写入记忆:{}", truncate_chars(fact, 20));
                 Some((
-                    json!({
-                        "kind": "memory_insert",
-                        "max_id_before": max_id_before,
-                        "inserted_id": Value::Null,
-                    }),
+                    json!({ "kind": "memory_insert", "inserted_id": Value::Null }),
                     label,
                 ))
             }
+            "worldbook_update" => undo_worldbook::build_payload(args),
             _ => None,
         }
     }
 
-    fn max_memory_id(&self, character_id: &str) -> i64 {
-        let Ok(conn) = self.db.read() else {
-            return 0;
-        };
-        conn.query_row(
-            "SELECT COALESCE(MAX(id), 0) FROM memory_entries WHERE character_id = ?1",
-            params![character_id],
-            |row| row.get::<_, i64>(0),
-        )
-        .unwrap_or(0)
-    }
-
     /// 文件快照项:old = 执行前内容;不存在为 null(逆操作 = 删除);
     /// 内容超限或不可读(非 UTF-8)标 truncated=true(逆操作拒绝)
+    ///
+    /// UNDOFIX2-L3:上限判定必须在**读入正文之前**——先 `metadata().len()` 判大小,
+    /// 超限直接标 truncated 不读正文。`replace` 一次恢复 N 个文件,旧实现(先
+    /// `read_to_string` 再比长度)的峰值内存是 N 倍文件大小。
     fn file_entry(&self, character_id: &str, rel: &str, entry_type: &str) -> Value {
+        self.file_entry_within(character_id, rel, entry_type, MAX_SNAPSHOT_TOTAL_BYTES)
+    }
+
+    /// `file_entry` 的本体,`budget` 为该文件可占用的剩余字节额度。
+    ///
+    /// UNDOFIX2-L3 剩余项:`replace` 一次 N 个文件时,单一文件上限(256KB)挡不住
+    /// 累加量,由调用方按 [`MAX_SNAPSHOT_TOTAL_BYTES`] 递减传入剩余额度;超出额度的
+    /// 文件与「单文件超限」同语义标 truncated(restore 侧已有拒绝逻辑)。
+    fn file_entry_within(
+        &self,
+        character_id: &str,
+        rel: &str,
+        entry_type: &str,
+        budget: usize,
+    ) -> Value {
         let full = self.file_root(character_id).join(rel);
         if !full.exists() {
             return json!({
@@ -210,16 +310,29 @@ impl UndoService {
                 "existed": true, "truncated": false, "old": Value::Null,
             });
         }
+        let truncated = || {
+            json!({
+                "path": rel, "entry_type": entry_type,
+                "existed": true, "truncated": true, "old": Value::Null,
+            })
+        };
+        // 单文件上限与本次剩余额度取小;额度已耗尽时不必再读
+        let limit = MAX_SNAPSHOT_FILE_BYTES.min(budget);
+        // 先按文件长度判上限(≤ 语义:恰好等于上限仍可快照)
+        match std::fs::metadata(&full) {
+            Ok(meta) if meta.len() as usize <= limit => {}
+            // 超限:不读正文直接标截断(避免把超大文件读进内存)
+            Ok(_) => return truncated(),
+            // 取不到元数据(权限/竞态删除):与读取失败同语义
+            Err(_) => return truncated(),
+        }
         match std::fs::read_to_string(&full) {
-            Ok(content) if content.len() <= MAX_SNAPSHOT_FILE_BYTES => json!({
+            Ok(content) if content.len() <= limit => json!({
                 "path": rel, "entry_type": entry_type,
                 "existed": true, "truncated": false, "old": content,
             }),
-            // 超限或读取失败:都无法精确恢复,统一按截断拒绝语义处理
-            _ => json!({
-                "path": rel, "entry_type": entry_type,
-                "existed": true, "truncated": true, "old": Value::Null,
-            }),
+            // 非 UTF-8 或读取中途变化:都无法精确恢复,统一按截断拒绝语义处理
+            _ => truncated(),
         }
     }
 
@@ -228,7 +341,7 @@ impl UndoService {
         match target {
             "file" => {
                 let path = args.get("path").and_then(|v| v.as_str())?;
-                let rel = safe_rel_path(path).ok()?;
+                let rel = resolve_character_file_rel(&ctx.session_id, path).ok()?;
                 let entry = self.file_entry(&ctx.character_id, &rel, "file");
                 Some((
                     json!({ "kind": "files", "entries": [entry] }),
@@ -250,13 +363,16 @@ impl UndoService {
         let mut bubbles: Vec<Value> = Vec::new();
         let mut seen_files: Vec<String> = Vec::new();
         let mut seen_bubbles: Vec<i64> = Vec::new();
+        // UNDOFIX2-L3 剩余项:一次 replace 的累计预算(条目数 + 字节总量)。
+        // 超出的项按「truncated」记录——不静默丢弃,restore 侧会明确报「快照不完整」。
+        let mut remaining_bytes = MAX_SNAPSHOT_TOTAL_BYTES;
         for op in ops {
             match op.get("target").and_then(|v| v.as_str()) {
                 Some("file") => {
                     let Some(path) = op.get("path").and_then(|v| v.as_str()) else {
                         continue;
                     };
-                    let Ok(rel) = safe_rel_path(path) else {
+                    let Ok(rel) = resolve_character_file_rel(&ctx.session_id, path) else {
                         continue; // 单项会失败,无状态变化,无需快照
                     };
                     // 同一路径多次操作:以执行前整文件快照为准,只记一次
@@ -264,7 +380,24 @@ impl UndoService {
                         continue;
                     }
                     seen_files.push(rel.clone());
-                    files.push(self.file_entry(&ctx.character_id, &rel, "file"));
+                    if files.len() >= MAX_SNAPSHOT_FILE_ENTRIES || remaining_bytes == 0 {
+                        // 条目超限:仍记录该路径(否则 restore 不知道有文件被改),
+                        // 但正文不存、标 truncated 让 restore 明确拒绝
+                        files.push(json!({
+                            "path": rel, "entry_type": "file",
+                            "existed": true, "truncated": true, "old": Value::Null,
+                        }));
+                        continue;
+                    }
+                    let entry =
+                        self.file_entry_within(&ctx.character_id, &rel, "file", remaining_bytes);
+                    // 完整快照才扣减预算;truncated 项本就没读正文
+                    if entry.get("truncated") == Some(&Value::Bool(false)) {
+                        if let Some(len) = entry.get("old").and_then(|v| v.as_str()) {
+                            remaining_bytes = remaining_bytes.saturating_sub(len.len());
+                        }
+                    }
+                    files.push(entry);
                 }
                 Some("bubble") => {
                     let Some(id) = op.get("id").and_then(|v| v.as_i64()) else {
@@ -318,7 +451,7 @@ impl UndoService {
             let Some(path) = it.get("path").and_then(|v| v.as_str()) else {
                 continue;
             };
-            let Ok(rel) = safe_rel_path(path) else {
+            let Ok(rel) = resolve_character_file_rel(&ctx.session_id, path) else {
                 continue;
             };
             if !matches!(ty, "dir" | "file") {
@@ -349,95 +482,128 @@ impl UndoService {
         Some((json!({ "kind": "files", "entries": entries }), label))
     }
 
-    /// 两段式第二段:补记执行后信息并落库;失败只记日志
-    fn commit_staged(&self, stager: SnapshotStager, tool_output: &str) {
+    /// 两段式第二段:补记执行后信息并以**执行前生成好的 id** 落库;失败只记日志。
+    /// 返回落库成功的快照 id(供引擎绑定工具调用;失败/丢弃为 None)。
+    fn commit_staged(&self, stager: SnapshotStager, tool_output: &str) -> Option<String> {
         let SnapshotStager {
+            id,
             session_id,
             tool_name,
-            label,
+            mut label,
             anchor_message_id,
+            call,
             mut payload,
             ..
         } = stager;
-        match payload.get("kind").and_then(|v| v.as_str()) {
+        let kind = payload
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        match kind.as_deref() {
             Some("bubble_insert") => {
-                // write 气泡成功的输出为 JSON 且必含 message_id;取不到说明输出契约漂移,丢弃快照
                 let mid = serde_json::from_str::<Value>(tool_output)
                     .ok()
                     .and_then(|out| out.get("message_id").and_then(|v| v.as_i64()));
                 let Some(mid) = mid else {
-                    tracing::warn!(
-                        session_id = session_id,
-                        "回退快照丢弃:write 气泡输出缺 message_id"
-                    );
-                    return;
+                    tracing::warn!(session_id, "回退快照丢弃:write 气泡输出缺 message_id");
+                    return None;
                 };
                 payload["message_id"] = json!(mid);
             }
             Some("memory_insert") => {
-                let before = payload
-                    .get("max_id_before")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                let inserted = self.new_memory_id_after(&session_id, before);
-                let Some(inserted) = inserted else {
-                    tracing::warn!(
-                        session_id = session_id,
-                        "回退快照丢弃:memory_write 后未找到新记忆行"
-                    );
-                    return;
+                let out: Value = match serde_json::from_str(tool_output) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::warn!(session_id, error = %e, "回退快照丢弃:memory_write 输出非法");
+                        return None;
+                    }
+                };
+                if out.get("created").and_then(|v| v.as_bool()) != Some(true) {
+                    return None;
+                }
+                let Some(inserted) = out.get("id").and_then(|v| v.as_i64()) else {
+                    tracing::warn!(session_id, "回退快照丢弃:memory_write 输出缺记忆 id");
+                    return None;
                 };
                 payload["inserted_id"] = json!(inserted);
             }
+            Some("worldbook_update")
+                if !undo_worldbook::finalize_payload(&mut payload, &mut label, tool_output) =>
+            {
+                return None;
+            }
             _ => {}
         }
-        let id = uuid::Uuid::new_v4().to_string();
+        let (call_id, run_id) = match &call {
+            Some(c) => (Some(c.call_id.clone()), Some(c.run_id.clone())),
+            None => (None, None),
+        };
         let payload_str = payload.to_string();
-        let conn = self.db.write();
-        let r = conn.execute(
-            "INSERT INTO undo_snapshots (id, session_id, anchor_message_id, tool_name, label, payload, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                id,
-                session_id,
-                anchor_message_id,
-                tool_name,
-                label,
-                payload_str,
-                now_iso()
-            ],
-        );
-        if let Err(e) = r {
-            tracing::warn!(
-                error = e.to_string(),
-                "回退快照落库失败(不影响工具执行结果)"
-            );
+        // 写锁 + 事务:seq 分配(全局 max+1)与插入原子完成——单写连接串行,无并发面,
+        // 事务补一层「中途失败不留半行」的完整性。
+        let mut conn = self.db.write();
+        let result = (|| -> Result<(), String> {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("开启快照写事务失败: {e}"))?;
+            let seq: i64 = tx
+                .query_row(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM undo_snapshots",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| format!("分配快照序号失败: {e}"))?;
+            tx.execute(
+                "INSERT INTO undo_snapshots (id, session_id, anchor_message_id, tool_name, label, payload, created_at, seq, call_id, run_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    id,
+                    session_id,
+                    anchor_message_id,
+                    tool_name,
+                    label,
+                    payload_str,
+                    now_iso(),
+                    seq,
+                    call_id,
+                    run_id
+                ],
+            )
+            .map_err(|e| format!("写入回退快照失败: {e}"))?;
+            // 保留策略(3.8:undo_snapshots 原本只增不减):按会话保留最近 N 条。
+            // 失败只告警不阻断——快照已写入,裁剪失败只意味着多留旧行。
+            if let Err(e) = tx.execute(
+                "DELETE FROM undo_snapshots WHERE session_id = ?1 AND id NOT IN (
+                   SELECT id FROM undo_snapshots WHERE session_id = ?1
+                   ORDER BY COALESCE(seq, rowid) DESC LIMIT ?2
+                 )",
+                params![session_id, UNDO_SNAPSHOTS_KEEP_PER_SESSION],
+            ) {
+                tracing::warn!(op = "undo_snapshots prune", error = %e, "回退快照保留策略清理失败");
+            }
+            tx.commit()
+                .map_err(|e| format!("提交快照写事务失败: {e}"))?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => Some(id),
+            Err(e) => {
+                tracing::warn!(error = e, "回退快照落库失败(不影响工具执行结果)");
+                None
+            }
         }
     }
 
-    /// memory_write 执行后:本角色 max_id_before 之后新插入的第一条记忆
-    fn new_memory_id_after(&self, session_id: &str, before: i64) -> Option<i64> {
-        let character_id = self.sessions.get(session_id).map(|s| s.character_id)?;
-        let conn = self.db.read().ok()?;
-        conn.query_row(
-            "SELECT MIN(id) FROM memory_entries WHERE character_id = ?1 AND id > ?2",
-            params![character_id, before],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-    }
-
-    /// 会话快照列表(新→旧;不含 payload)
+    /// 会话快照列表(新→旧;不含 payload)。排序以 `seq` 为准(批 D-2:
+    /// 毫秒时间戳同毫秒并列,不能再作排序/界定依据;旧行已按 rowid 回填 seq)。
     pub fn list(&self, session_id: &str) -> Vec<UndoSnapshotInfo> {
         let Ok(conn) = self.db.read() else {
             return Vec::new();
         };
         let mut stmt = match conn.prepare(
-            "SELECT id, tool_name, label, anchor_message_id, created_at
+            "SELECT id, tool_name, label, anchor_message_id, created_at, call_id
              FROM undo_snapshots WHERE session_id = ?1
-             ORDER BY created_at DESC, rowid DESC",
+             ORDER BY COALESCE(seq, rowid) DESC",
         ) {
             Ok(s) => s,
             Err(e) => {
@@ -451,6 +617,7 @@ impl UndoService {
                 label: row.get(2)?,
                 anchor_message_id: row.get(3)?,
                 created_at: row.get(4)?,
+                call_id: row.get(5)?,
             })
         });
         match rows {
@@ -459,52 +626,130 @@ impl UndoService {
         }
     }
 
-    /// 回退:按 payload 逆序执行逆操作;成功后删除本快照及同会话更新的所有快照
-    /// (回退到更早状态后,更新的快照语义已失效)。
-    /// 返回 Ok(None) = 快照不存在(404 语义);Err = 执行失败(500 语义),
-    /// 已执行的部分不回滚(逆操作各自独立幂等,调用方按错误提示手动处理)。
-    pub fn restore(&self, id: &str) -> Result<Option<String>, String> {
-        let row = {
-            let conn = self.db.read().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT session_id, label, payload, created_at FROM undo_snapshots WHERE id = ?1",
-                params![id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
-                }, // 行不存在 → None
-            )
-            .optional()
-            .map_err(|e| format!("读取回退快照失败: {e}"))?
-        };
-        let Some((session_id, label, payload_str, created_at)) = row else {
+    /// 快照所属会话 id(供 API 层做「生成进行中不可回退」前置判定)。
+    pub fn session_of(&self, id: &str) -> Option<String> {
+        let conn = self.db.read().ok()?;
+        conn.query_row(
+            "SELECT session_id FROM undo_snapshots WHERE id = ?1",
+            params![id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// 回退(批 D-2 语义 = 「回到所选快照**之前**的状态」):
+    /// 取目标及其**同会话后续全部快照**(按 seq 界定的确定顺序),逆序(新→旧)
+    /// 逐条应用逆操作——数据整体回到目标时点,而不是只撤销所选一条却删掉后续恢复依据。
+    ///
+    /// 安全性:
+    /// - 全批**预检**在前:任一条 payload 损坏/路径非法/截断标志即拒绝整批,
+    ///   不修改任何文件、不删除任何快照;
+    /// - 中途失败:保留**全部**快照(逆操作各自幂等,修复原因后原样重试即可,
+    ///   重放已执行过的逆操作是无害的);
+    /// - 全部成功:按**精确 id 列表**清理已处理快照(不再用 `created_at >=` 扫删,
+    ///   同毫秒的其它快照不再被误伤、批外新快照不受影响)。
+    ///
+    /// 返回 Ok(None) = 快照不存在(404 语义);Ok(Some(回执));Err = 失败(500 语义)。
+    pub fn restore(&self, id: &str) -> Result<Option<RestoreReceipt>, String> {
+        // 串行化并发/重复回退:两个请求同时读到同一批快照会交错写文件与删行
+        let _gate = self.restore_gate.lock().unwrap_or_else(|e| e.into_inner());
+        // 1) 目标 + 选批(seq >= 目标;新→旧)
+        let Some((session_id, batch)) = self.load_restore_batch(id)? else {
             return Ok(None);
         };
-        let payload: Value = serde_json::from_str(&payload_str)
-            .map_err(|e| format!("快照数据损坏,无法回退: {e}"))?;
+        // 1b) 同会话生成互斥(codex 复审 P1-1):原子 try-lock——API 的 is_active
+        // 预检只是快速失败路径,此处才是与「生成注册」真正互斥的判据。
+        let session_lock = self.session_lock(&session_id);
+        let _generation_guard = match session_lock.try_lock() {
+            Ok(g) => g,
+            Err(_) => return Err(RESTORE_BUSY_MESSAGE.to_string()),
+        };
+        // 2) 预检整批 + 解析 payload(不通过则零改动零删除)
+        let mut steps: Vec<RestoreStep> = Vec::with_capacity(batch.len());
+        for item in &batch {
+            let payload = precheck_payload(&item.id, &item.payload_raw)
+                .map_err(|e| format!("预检未通过,未做任何修改:{e}"))?;
+            steps.push(RestoreStep {
+                id: item.id.clone(),
+                label: item.label.clone(),
+                payload,
+            });
+        }
         // character_id 以会话记录为权威(文件区/记忆恢复需要)
         let character_id = self
             .sessions
             .get(&session_id)
             .map(|s| s.character_id)
             .ok_or_else(|| "会话不存在,无法回退".to_string())?;
+        // 3) 逆序应用(新→旧):整批一起回到目标时点
+        let total = steps.len();
+        for (done, step) in steps.iter().enumerate() {
+            if let Err(e) = self.apply_inverse(&session_id, &character_id, &step.payload) {
+                return Err(format!(
+                    "已恢复 {done}/{total} 条更新的快照(逆操作幂等,可修复原因后原样重试);\
+                     处理「{}」时失败:{e}。快照记录已保留",
+                    step.label
+                ));
+            }
+        }
+        // 4) 全部成功:按精确 id 列表清理已处理快照(批外新快照不受影响)。
+        //    codex 复审 P2-1:清理放进**单事务**——中途任一 DELETE 失败即整体回滚,
+        //    不出现「删了一半又回 500」的中间态(逆操作幂等,整批可原样重试)。
+        {
+            let mut conn = self.db.write();
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("开启回退清理事务失败: {e}"))?;
+            for step in &steps {
+                tx.execute("DELETE FROM undo_snapshots WHERE id = ?1", params![step.id])
+                    .map_err(|e| format!("清理回退快照失败: {e}"))?;
+            }
+            tx.commit()
+                .map_err(|e| format!("提交回退清理事务失败: {e}"))?;
+        }
+        // steps 新→旧,末元素即本次点击的目标快照
+        let target_label = steps.last().map(|s| s.label.clone()).unwrap_or_default();
+        Ok(Some(RestoreReceipt {
+            label: target_label,
+            restored_count: total,
+        }))
+    }
 
-        self.apply_inverse(&session_id, &character_id, &payload)
-            .map_err(|e| format!("{e};已完成的部分不会自动回滚,请检查后手动处理"))?;
-
-        // 全部逆操作成功:删除本快照与同会话更新的快照(created_at 毫秒精度,
-        // 同会话同毫秒的其它快照一并清理,视为同时刻之后,可接受)
-        let conn = self.db.write();
-        conn.execute(
-            "DELETE FROM undo_snapshots WHERE session_id = ?1 AND created_at >= ?2",
-            params![session_id, created_at],
-        )
-        .map_err(|e| format!("清理回退快照失败: {e}"))?;
-        Ok(Some(label))
+    /// 读取目标及同会话 `seq >= 目标` 的全部快照(新→旧);
+    /// 目标不存在返回 Ok(None)。payload 保持原文本,由 restore 统一预检/解析。
+    fn load_restore_batch(&self, id: &str) -> Result<Option<(String, Vec<RestoreItem>)>, String> {
+        let conn = self.db.read().map_err(|e| e.to_string())?;
+        let target = conn
+            .query_row(
+                "SELECT session_id, COALESCE(seq, rowid) FROM undo_snapshots WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| format!("读取回退快照失败: {e}"))?;
+        let Some((session_id, target_seq)) = target else {
+            return Ok(None);
+        };
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, label, payload FROM undo_snapshots
+                 WHERE session_id = ?1 AND COALESCE(seq, rowid) >= ?2
+                 ORDER BY COALESCE(seq, rowid) DESC",
+            )
+            .map_err(|e| format!("读取回退快照批失败: {e}"))?;
+        let rows = stmt
+            .query_map(params![session_id, target_seq], |row| {
+                Ok(RestoreItem {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    payload_raw: row.get(2)?,
+                })
+            })
+            .map_err(|e| format!("遍历回退快照批失败: {e}"))?;
+        let batch: Vec<RestoreItem> = rows.filter_map(|r| r.ok()).collect();
+        Ok(Some((session_id, batch)))
     }
 
     /// 按 payload kind 分派逆操作;数组类负载一律逆序(后执行的先撤销)
@@ -530,8 +775,11 @@ impl UndoService {
                 let Some(mid) = payload.get("message_id").and_then(|v| v.as_i64()) else {
                     return Err("快照缺少气泡 id,无法回退".into());
                 };
-                // 幂等删除:行可能已被 truncate/手动删除,不存在不视为失败
-                self.sessions.delete_message(session_id, mid);
+                // 幂等删除:Ok(false)= 行本来就不存在(已被 truncate/手动删除);
+                // SQL 失败必须上抛——宽松 delete_message 吞错会让 restore 误报成功。
+                self.sessions
+                    .try_delete_message(session_id, mid)
+                    .map_err(|e| format!("删除气泡 #{mid} 失败: {e}"))?;
                 Ok(())
             }
             Some("replace") => {
@@ -569,10 +817,16 @@ impl UndoService {
                 let Some(mid) = payload.get("inserted_id").and_then(|v| v.as_i64()) else {
                     return Err("快照缺少记忆 id,无法回退".into());
                 };
-                // 幂等删除:行可能已被手动删除
-                self.memory.delete(mid);
+                self.memory
+                    .try_delete(mid)
+                    .map_err(|e| format!("删除记忆 #{mid} 失败: {e}"))?;
                 Ok(())
             }
+            Some("worldbook_update") => undo_worldbook::apply_inverse(
+                &self.db,
+                self.world_books.get().map(Arc::as_ref),
+                payload,
+            ),
             _ => Err("未知快照类型,无法回退".into()),
         }
     }
@@ -641,11 +895,17 @@ impl UndoService {
             .unwrap_or_else(|| "{}".to_string());
         if self.sessions.get_message(session_id, id).is_some() {
             let conn = self.db.write();
-            conn.execute(
-                "UPDATE messages SET content = ?1, extra = ?2 WHERE session_id = ?3 AND id = ?4",
-                params![content, extra_str, session_id, id],
-            )
-            .map_err(|e| format!("恢复气泡 #{id} 失败: {e}"))?;
+            let affected = conn
+                .execute(
+                    "UPDATE messages SET content = ?1, extra = ?2 WHERE session_id = ?3 AND id = ?4",
+                    params![content, extra_str, session_id, id],
+                )
+                .map_err(|e| format!("恢复气泡 #{id} 失败: {e}"))?;
+            // 预检查到 UPDATE 之间行被并发删除:不得静默当作成功(快照随后会被清理)。
+            // 返回错误保留快照;重试时会走「行不存在 → 插回」分支。
+            if affected == 0 {
+                return Err(format!("恢复气泡 #{id} 失败:消息行在恢复期间消失,请重试"));
+            }
         } else {
             let role = before
                 .get("role")
@@ -669,11 +929,151 @@ impl UndoService {
     }
 }
 
-/// 中文 label 辅助:按字符数截断(避免超长路径/事实撑爆列表展示)
-fn truncate_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(max).collect();
-    format!("{head}…")
+/// 恢复批中的一条(raw 形态:payload 尚未解析)
+struct RestoreItem {
+    id: String,
+    label: String,
+    payload_raw: String,
 }
+
+/// 恢复批中的一条(已过预检、payload 已解析)
+struct RestoreStep {
+    id: String,
+    label: String,
+    payload: Value,
+}
+
+/// 恢复前预检(批 D-2):逐条校验 payload 完整性与可恢复性,返回解析后的 payload。
+/// 任一条失败 → 调用方拒绝整批(不修改任何文件,也不删除任何快照)。
+/// 覆盖报告 §七 建议 3 的检查面:payload 可解析、kind 合法、文件路径、
+/// 256KB 截断标志、气泡/记忆必要字段、变量树 JSON 基线。
+fn precheck_payload(snapshot_id: &str, payload_raw: &str) -> Result<Value, String> {
+    let payload: Value = serde_json::from_str(payload_raw)
+        .map_err(|e| format!("快照 {snapshot_id} 数据损坏,无法回退: {e}"))?;
+    match payload.get("kind").and_then(|v| v.as_str()) {
+        Some("files") => {
+            let entries = payload
+                .get("entries")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| format!("快照 {snapshot_id} 缺 entries 数组"))?;
+            for entry in entries {
+                precheck_file_entry(snapshot_id, entry)?;
+            }
+        }
+        Some("replace") => {
+            let files = payload
+                .get("files")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| format!("快照 {snapshot_id} 缺 files 数组"))?;
+            for entry in files {
+                precheck_file_entry(snapshot_id, entry)?;
+            }
+            let bubbles = payload
+                .get("bubbles")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| format!("快照 {snapshot_id} 缺 bubbles 数组"))?;
+            for row in bubbles {
+                let rid = row
+                    .get("id")
+                    .and_then(|v| v.as_i64())
+                    .ok_or_else(|| format!("快照 {snapshot_id} 气泡记录缺 id"))?;
+                // codex 复审 P1-3(二轮加严):before 的读取面与 restore_bubble_row 一一
+                // 对应——缺字段会走「默认值」静默改写(缺 content 写空串、缺 extra 写
+                // {}),before.id 与外层 id 不一致会把内容覆写到别的消息行,都必须拒绝。
+                match row.get("before") {
+                    Some(Value::Null) => {}
+                    Some(Value::Object(o)) => {
+                        if o.get("content").and_then(|v| v.as_str()).is_none() {
+                            return Err(format!(
+                                "快照 {snapshot_id} 气泡 #{rid} 的 before.content 缺失或非字符串"
+                            ));
+                        }
+                        if o.get("role").and_then(|v| v.as_str()).is_none() {
+                            return Err(format!(
+                                "快照 {snapshot_id} 气泡 #{rid} 的 before.role 缺失或非字符串"
+                            ));
+                        }
+                        // UNDOFIX2-L4:role 必须在 messages.role 的 CHECK 白名单内。
+                        // 旧实现只校验「是字符串」,`role:"tool"` 能过预检,却在 INSERT 时
+                        // 违反 CHECK → 恢复中途失败且重试仍失败。
+                        match o.get("role").and_then(|v| v.as_str()) {
+                            Some("user") | Some("assistant") | Some("system") => {}
+                            Some(other) => {
+                                return Err(format!(
+                                    "快照 {snapshot_id} 气泡 #{rid} 的 before.role 非法({other}),\
+                                     只允许 user/assistant/system"
+                                ));
+                            }
+                            None => unreachable!("上一段已确认 role 为字符串"),
+                        }
+                        if o.get("created_at").and_then(|v| v.as_str()).is_none() {
+                            return Err(format!(
+                                "快照 {snapshot_id} 气泡 #{rid} 的 before.created_at 缺失或非字符串"
+                            ));
+                        }
+                        // extra 类型不设限(历史导入可能存非对象 JSON,原样回写不失真),
+                        // 但必须**在场**——缺席会被 restore 写成 "{}"。
+                        if o.get("extra").is_none() {
+                            return Err(format!(
+                                "快照 {snapshot_id} 气泡 #{rid} 的 before.extra 缺失"
+                            ));
+                        }
+                        if o.get("id").and_then(|v| v.as_i64()) != Some(rid) {
+                            return Err(format!(
+                                "快照 {snapshot_id} 气泡 #{rid} 的 before.id 与外层 id 不一致"
+                            ));
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "快照 {snapshot_id} 气泡 #{rid} 的 before 缺失或类型非法(应为对象或 null)"
+                        ));
+                    }
+                }
+            }
+        }
+        Some("bubble_insert") => {
+            payload
+                .get("message_id")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| format!("快照 {snapshot_id} 缺气泡 id,无法回退"))?;
+        }
+        Some("vars") => {
+            let before = payload
+                .get("before")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("快照 {snapshot_id} 缺变量树基线"))?;
+            serde_json::from_str::<Value>(before)
+                .map_err(|e| format!("快照 {snapshot_id} 变量树基线损坏: {e}"))?;
+        }
+        Some("memory_insert") => {
+            payload
+                .get("inserted_id")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| format!("快照 {snapshot_id} 缺记忆 id,无法回退"))?;
+        }
+        Some("worldbook_update") => undo_worldbook::precheck(snapshot_id, &payload)?,
+        Some(other) => return Err(format!("快照 {snapshot_id} 类型未知({other}),无法回退")),
+        None => return Err(format!("快照 {snapshot_id} 缺类型字段,无法回退")),
+    }
+    Ok(payload)
+}
+
+/// 中文 label 辅助:按字符数截断(避免超长路径/事实撑爆列表展示)
+pub(super) fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max).collect::<String>())
+    }
+}
+
+#[path = "undo_snapshot_precheck.rs"]
+mod undo_snapshot_precheck;
+use undo_snapshot_precheck::precheck_file_entry;
+#[path = "undo_worldbook.rs"]
+mod undo_worldbook;
+
+#[cfg(test)]
+#[path = "undo_service_tests.rs"]
+mod tests;

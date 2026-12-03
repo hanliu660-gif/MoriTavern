@@ -24,9 +24,24 @@ use crate::models::types::ToolDefinition;
 /// 显式选择,元工具随之可见(`messages/steps.rs` 只做工作区剔除;既有口径,非本批引入)。
 pub const META_TOOLS: &[&str] = &["get_state", "apply_patch", "run_flow", "worldbook_update"];
 
+/// 仅任务卸载开关开启时可见，不进入聊天、规划侦察/反思等既有冻结白名单。
+pub const TASK_CONTEXT_TOOLS: &[&str] = &["context_recall"];
+
+pub fn exclude_task_context(defs: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
+    defs.into_iter()
+        .filter(|d| !TASK_CONTEXT_TOOLS.contains(&d.name.as_str()))
+        .collect()
+}
+
 /// 规划器只读侦察白名单:规划阶段允许模型先收集信息再产出计划 JSON;
 /// 严禁写操作(违背 plan/legacy「只规划不执行」零副作用纪律)与编排类(会把规划变成执行)。
-pub const READONLY_SCOUT: &[&str] = &["read", "search", "memory_read", "calculator"];
+pub const READONLY_SCOUT: &[&str] = &[
+    "read",
+    "search",
+    "memory_read",
+    "calculator",
+    "exec_log_read",
+];
 
 /// 子智能体工具白名单:读/搜索类安全工具;写类与编排类一律剔除
 /// (子 agent 不得再派子 agent;嵌套由白名单与深度守卫双重排除)。
@@ -37,10 +52,11 @@ pub const SUBAGENT: &[&str] = &[
     "sleep",
     "calculator",
     "memory_read",
+    "exec_log_read",
 ];
 
 /// 反思阶段工具白名单:仅禁词替换与定点修订;dirty 文本修正不引入检索类工具。
-pub const REFLECT: &[&str] = &["censor_text", "revise_passage"];
+pub const REFLECT: &[&str] = &["censor_text", "revise_passage", "exec_log_read"];
 
 /// 归档步工具白名单(RPFLOW-2:deep/agent 流程第 4 步「剧情归档与词条同步」)。
 ///
@@ -74,6 +90,9 @@ pub const WORKSPACE_TOOLS: &[&str] = &[
     // Q6(2026-10-01)第六员:结构化补丁;另受任务工具策略的**编码包闸门**约束
     // (关包时不下发,见 task_engine/tool_policy.rs::coding_pack_gate)
     "fs_patch",
+    // SKY-8(2026-10-24)确定性单文件装配:读分片 → 替换 @@NAME@@ → 写入口;
+    // 与 fs_patch 同属工作区写族,受同一套工作区闸门与写工具例外约束。
+    "fs_inline_html",
     // 视觉三件(2026-10-02):view_image / zoom_image / image_diff
     "view_image",
     "zoom_image",
@@ -119,6 +138,82 @@ pub fn filter_screenshot(defs: Vec<ToolDefinition>, enabled: bool) -> Vec<ToolDe
 /// 「只规划不执行」的零副作用纪律(零副作用靠白名单保证,不靠模型自觉)。
 pub const WORKSPACE_READONLY_TOOLS: &[&str] = &["fs_read", "fs_glob", "fs_grep"];
 
+/// 工作区**写**工具族:`fs_write` / `fs_edit` / `fs_patch`(单一出处)。
+///
+/// 用途:
+/// 1. 任务工具策略默认档的「写工具例外」名单(此前在 `tool_policy.rs` 内逐字比较三次);
+/// 2. 执行者提示词的条件段判据(TMR-1:本轮实际下发写工具时追加「写盘优先纪律」);
+/// 3. 工具循环的连续只读检测(TMR-5):出现任一写工具即清零只读计数。
+///
+/// **不含 `bash`**:bash 可读可写,不能按工具名判定;写文件应优先走 `fs_*`
+/// (提示词纪律),bash 的写入由文件变更台账兜底。
+pub const WORKSPACE_WRITE_TOOLS: &[&str] = &["fs_write", "fs_edit", "fs_patch", "fs_inline_html"];
+
+/// 名称是否属工作区写工具族(精确匹配,前缀同名的其它工具不误伤)。
+pub fn is_workspace_write_tool(name: &str) -> bool {
+    WORKSPACE_WRITE_TOOLS.contains(&name)
+}
+
+/// 名称是否属工作区只读三件(精确匹配)。
+///
+/// 用途:语义熔断的**纯读整窗阈值**(SKY-6 第 4 项)——`fs_read/fs_glob/fs_grep`
+/// 的输出就是文件内容,少量文件被反复读是核对/装配前的常态,不能按「同工具 4 次」
+/// 判空转。口径与 [`WORKSPACE_READONLY_TOOLS`] 同源,勿另起名单。
+pub fn is_workspace_readonly_tool(name: &str) -> bool {
+    WORKSPACE_READONLY_TOOLS.contains(&name)
+}
+
+/// 只读探测工具(TMR-5):只读取信息、不改变工作区状态。连续多次只读是「探索空转」
+/// 的信号(实测 40 次链式 `fs_read` 仍未落盘);任务侧据此先提醒、再熔断。
+///
+/// 刻意不含 `todo`/`sleep`/`calculator` 等中性工具:它们既不算探索,也不清零计数。
+pub const READONLY_PROBE_TOOLS: &[&str] = &[
+    "context_recall",
+    "fs_read",
+    "fs_glob",
+    "fs_grep",
+    "read",
+    "search",
+    "memory_read",
+    "view_image",
+    "zoom_image",
+    "image_diff",
+];
+
+/// 名称是否属只读探测工具(精确匹配)。
+pub fn is_readonly_probe_tool(name: &str) -> bool {
+    READONLY_PROBE_TOOLS.contains(&name)
+}
+
+/// 写类/编排类工具(TMR-5):出现任一即清零「连续只读」计数。
+///
+/// 口径:会改变工作区、角色文件区或触发新执行面的工具。`bash` 可读可写,按写类处理
+/// (宁可清零,也不把「用 shell 探索」误算成只读空转);`agentgo`/`run_flow` 会发起
+/// 新的执行面,同样清零。
+pub const WRITE_LIKE_TOOLS: &[&str] = &[
+    "fs_write",
+    "fs_edit",
+    "fs_patch",
+    "fs_inline_html",
+    "write",
+    "replace",
+    "create",
+    "bash",
+    "agentgo",
+    "agentend",
+    "submit",
+    "update_variables",
+    "memory_write",
+    "run_flow",
+    "worldbook_update",
+    "apply_patch",
+];
+
+/// 名称是否属写类/编排类工具(精确匹配)。
+pub fn is_write_like_tool(name: &str) -> bool {
+    WRITE_LIKE_TOOLS.contains(&name)
+}
+
 /// 工具 → 「工作状态锚点」所在的参数键名(2026-09-30 批次 3,HARNESS3-3)。
 ///
 /// 用途:工具历史摘要化时**把这个键留在占位里**(消费点 `agents/engine/messages/trim.rs`)。
@@ -140,7 +235,10 @@ pub const WORKSPACE_READONLY_TOOLS: &[&str] = &["fs_read", "fs_glob", "fs_grep"]
 /// 拿它判「写类」会静默恒假。
 pub fn state_anchor_arg(name: &str) -> Option<&'static str> {
     match name {
-        "fs_write" | "fs_edit" | "write" | "replace" | "create" => Some("path"),
+        "fs_write" | "fs_edit" | "fs_inline_html" | "fs_read" | "write" | "replace" | "create" => {
+            Some("path")
+        }
+        "fs_glob" | "fs_grep" => Some("pattern"),
         "bash" => Some("command"),
         _ => None,
     }
@@ -161,6 +259,17 @@ pub fn exclude_meta(defs: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
 /// 避免「白名单常量改了、装配点没改」的漂移。
 pub fn scout_tools(has_workspace: bool) -> Vec<&'static str> {
     let mut names: Vec<&'static str> = READONLY_SCOUT.to_vec();
+    if has_workspace {
+        names.extend_from_slice(WORKSPACE_READONLY_TOOLS);
+    }
+    names
+}
+
+/// 子智能体白名单(按「是否绑定工作区作用域」求值):
+/// 聊天路径(无工作区)保持既有 SUBAGENT 冻结集;任务路径绑定工作区时额外开放
+/// `WORKSPACE_READONLY_TOOLS`(fs_read/fs_glob/fs_grep),让 multi 子代理能直接调研源码。
+pub fn subagent_tools(has_workspace: bool) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = SUBAGENT.to_vec();
     if has_workspace {
         names.extend_from_slice(WORKSPACE_READONLY_TOOLS);
     }
@@ -217,6 +326,21 @@ mod tests {
     }
 
     #[test]
+    fn exclude_task_context_removes_only_task_context_tools() {
+        let out = exclude_task_context(vec![
+            def("context_recall"),
+            def("read"),
+            def("context_recall2"),
+        ]);
+        assert_eq!(
+            out.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+            ["read", "context_recall2"]
+        );
+        assert!(is_readonly_probe_tool("context_recall"));
+        assert!(!is_workspace_write_tool("context_recall"));
+    }
+
+    #[test]
     fn filter_by_names_is_intersection_and_keeps_order() {
         let defs = vec![def("write"), def("read"), def("search")];
         let out = filter_by_names(
@@ -244,13 +368,21 @@ mod tests {
     /// 追加 `fs_patch`——两者均属**有意**扩列,理由见常量文档)
     #[test]
     fn constants_match_legacy_literals() {
+        assert_eq!(TASK_CONTEXT_TOOLS, &["context_recall"]);
+        assert!(!WRITE_LIKE_TOOLS.contains(&"context_recall"));
         assert_eq!(
             META_TOOLS,
             &["get_state", "apply_patch", "run_flow", "worldbook_update"]
         );
         assert_eq!(
             READONLY_SCOUT,
-            &["read", "search", "memory_read", "calculator"]
+            &[
+                "read",
+                "search",
+                "memory_read",
+                "calculator",
+                "exec_log_read"
+            ]
         );
         assert_eq!(
             SUBAGENT,
@@ -260,10 +392,11 @@ mod tests {
                 "todo",
                 "sleep",
                 "calculator",
-                "memory_read"
+                "memory_read",
+                "exec_log_read"
             ]
         );
-        assert_eq!(REFLECT, &["censor_text", "revise_passage"]);
+        assert_eq!(REFLECT, &["censor_text", "revise_passage", "exec_log_read"]);
         assert_eq!(
             WORKSPACE_TOOLS,
             &[
@@ -273,12 +406,39 @@ mod tests {
                 "fs_glob",
                 "fs_grep",
                 "fs_patch",
+                "fs_inline_html",
                 "view_image",
                 "zoom_image",
                 "image_diff"
             ]
         );
         assert_eq!(WORKSPACE_READONLY_TOOLS, &["fs_read", "fs_glob", "fs_grep"]);
+        assert_eq!(
+            WORKSPACE_WRITE_TOOLS,
+            &["fs_write", "fs_edit", "fs_patch", "fs_inline_html"],
+            "写工具名单是任务策略例外/TMR-1 提示词/TMR-5 清零判据的单一出处"
+        );
+        assert_eq!(
+            READONLY_PROBE_TOOLS,
+            &[
+                "context_recall",
+                "fs_read",
+                "fs_glob",
+                "fs_grep",
+                "read",
+                "search",
+                "memory_read",
+                "view_image",
+                "zoom_image",
+                "image_diff"
+            ]
+        );
+        for n in WORKSPACE_WRITE_TOOLS {
+            assert!(
+                WRITE_LIKE_TOOLS.contains(n),
+                "工作区写工具必须计入写类(只读检测清零):{n}"
+            );
+        }
         assert_eq!(VISION_TOOLS, &["view_image", "zoom_image", "image_diff"]);
         for n in VISION_TOOLS {
             assert!(
@@ -286,6 +446,49 @@ mod tests {
                 "视觉工具必须并入工作区族(聊天路径与无作用域任务一体剔除):{n}"
             );
         }
+    }
+
+    /// SKY-8:新工具的注册常量必须与工作区族/写族名单同源(改名时锁死)。
+    #[test]
+    fn inline_tool_matches_registration_constant() {
+        let name = crate::tools::agent_tools_fs_inline::INLINE_TOOL;
+        assert!(
+            WORKSPACE_TOOLS.contains(&name),
+            "装配工具应在工作区族:{name}"
+        );
+        assert!(
+            WORKSPACE_WRITE_TOOLS.contains(&name),
+            "装配工具会写入口,应在写族:{name}"
+        );
+        assert!(
+            WRITE_LIKE_TOOLS.contains(&name),
+            "装配工具应清零连续只读计数:{name}"
+        );
+    }
+
+    /// TMR-5:只读探测与写类判据必须精确、互斥、不误伤前缀同名工具。
+    #[test]
+    fn readonly_probe_and_write_like_are_exact_and_disjoint() {
+        for n in READONLY_PROBE_TOOLS {
+            assert!(is_readonly_probe_tool(n), "{n}");
+            assert!(
+                !is_write_like_tool(n),
+                "同一工具不得同时属只读探测与写类:{n}"
+            );
+        }
+        for n in WRITE_LIKE_TOOLS {
+            assert!(is_write_like_tool(n), "{n}");
+        }
+        // 中性工具:既不算探索也不清零
+        for n in ["todo", "sleep", "calculator"] {
+            assert!(!is_readonly_probe_tool(n), "{n} 不得计入只读探索");
+            assert!(!is_write_like_tool(n), "{n} 不得清零只读计数");
+        }
+        // 精确匹配:前缀同名不误伤
+        assert!(!is_readonly_probe_tool("fs_read2"));
+        assert!(!is_write_like_tool("fs_write2"));
+        assert!(is_workspace_write_tool("fs_patch"));
+        assert!(!is_workspace_write_tool("bash"));
     }
 
     /// 图像工具判据(条件提示词段用):视觉三件 ∪ 截图;精确名匹配,前缀同名不误伤
