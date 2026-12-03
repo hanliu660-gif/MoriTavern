@@ -139,6 +139,14 @@
     "main.rs": {
       "generation": "entry",
       "responsibility": "bin 入口"
+    },
+    "config_tests.rs": {
+      "generation": "entry",
+      "responsibility": "config.rs 的单元测试（DB-7 双库检测）；*_tests.rs 不计 check-file-size"
+    },
+    "data_location.rs": {
+      "generation": "entry",
+      "responsibility": "用户数据根(盘符选择)纯逻辑:指针文件/默认盘/盘符枚举/目录派生"
     }
   },
   "frontend": {
@@ -230,6 +238,10 @@
       "generation": "L1",
       "responsibility": "渲染结果有界缓存容器与缓存键构造(纯容器:容量/FIFO/统计;键纪律见文件头,键必须含渲染输入本身而非消息 id)"
     },
+    "scriptBlocksRender.ts": {
+      "generation": "L1",
+      "responsibility": "脚本块渲染缓存包装(键含渲染输入 + 用户称呼;USERPERSONA-1 从 ChatWindow 下沉,只依赖 render / renderCache)"
+    },
     "inlineCardRegistry.ts": {
       "generation": "L1",
       "responsibility": "整页脚本卡的文档登记表(nonce → 卡 HTML;渲染侧登记、宿主框架按 nonce 取,纯容器零依赖)"
@@ -301,6 +313,10 @@
     "asyncModal.ts": {
       "generation": "L2",
       "responsibility": "弹窗懒加载包装(失败重试 + uiPrefs.modalLoadError 上报)"
+    },
+    "asyncMain.ts": {
+      "generation": "entry",
+      "responsibility": "主区懒加载装配(loadingComponent = MainLoadingSkeleton;UIVIS-3/UI-C2 消除首屏切模式的空白窗)"
     },
     "globalErrorHandlers.ts": {
       "generation": "L2",

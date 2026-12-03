@@ -47,13 +47,6 @@ const ASSETS = join(DIST, 'assets');
 const VERBOSE = process.argv.includes('--verbose');
 
 /**
- *
- * 2026-10-29 CARD-SCRIPT 批(`index.js` 单 chunk):卡级脚本沙箱补垫片——游离元素桥、
- * 宿主 window/document 门面、jQuery 集合方法(appendTo/appendTo 族/add/has/stop…)、
- * lodash 常用函数面、jq-event 事件体带指针坐标与 target/currentTarget。
- * 这些都是主对话 chunk 里的生成代码(沙箱 boot 脚本是模板字面量,只能进主 chunk),
- * 属功能正常增长:实测 gzip 132,355,按本文件既有协议上调至实测 + 10% = 145,590
- * (原 131,300)。首屏实测 296,030 / 预算 317,030、全部资产 533,857 / 557,300 均未动。
  * 预算基线(2026-09-26 自定义流程 A+B 批后重测,「实测 + 10%」;此前为
  *   2026-09-20 二维批次 3 画布落地后的实测值)。
  * 首屏 288,000 → 317,030(2026-10-07,CU-1 安全前提批后重测):该批把「停止/恢复操作电脑」
@@ -67,11 +60,6 @@ const VERBOSE = process.argv.includes('--verbose');
  *   属功能正常增长,按协议上调到 506,580 + 10% ≈ 557,300。
  *   同批记录:首屏实测 285,213 / 预算 288,000(余 2,787,已知偏紧项——本批未超、未动,
  *   下次功能增长由当批按同一协议上调)。
- * index.css 19,700 → 24,939(2026-10-30,R3.2 目录对齐与组件拆分,对齐上游 b38af66):
- *   任务台 sticky 标题/状态矩阵/进度轨/批准 hero/时间线/两栏空态/侧栏折叠设置等样式
- *   (均在 .vue scoped 内,但主 chunk 组件的 scoped CSS 会被 Vite 抽进 index.css);
- *   拆分 components/task/ 与 components/sidebar/ 后实测 21,889 gz(上游实测 22,672 gz),
- *   按上游既有预算基线对齐至 24,939。首屏 315,745 / 317,030、全部资产 545,498 / 557,300 均在预算内。
  * index.css 18,500 → 19,700(2026-10-02,UIP-6~8 观感批后重测):该批做动效令牌收口
  *   (tokens.css 扩档 + 12 处裸时长挂令牌),index.css 实测 17,753 → 17,906 gz;
  *   而 18,500 对现值只剩 594 B 余量,任何正常样式改动都会顶线。按协议上调到
@@ -79,6 +67,12 @@ const VERBOSE = process.argv.includes('--verbose');
  *   全局域逐文件行数/!important 只降不升 + 动画/过渡裸时长归零),预算放宽不放松结构约束。
  *   其余 chunk 与首屏/总量预算本批未动(首屏 283,140/288,000 余 4,860,属已知偏紧项,
  *   下次功能增长由当批按同一协议上调)。
+ * index.css 19,700 → 21,910 → 24,939(2026-10-17,UIQ-4 双主体终稿重测):
+ *   角色扮演两栏空态/角色索引/masthead/消息排版,任务台 sticky 标题/状态矩阵/进度轨/
+ *   批准 hero/时间线/两栏空态/侧栏折叠设置等样式(均在 .vue scoped 内,但主 chunk 组件的
+ *   scoped CSS 会被 Vite 抽进 index.css);实测 22,672 gz,超旧预算 762,按协议上调到
+ *   22,672 + 10% ≈ 24,939。环境层已拆为 AmbientField 懒加载 chunk(4.12KB gz),首屏
+ *   合计仍 302,433/317,030,未占首屏预算。
  * 实测值(2026-09-26):首屏 275,060 / 全部资产 477,970 / index 107,834 / flow-vendor 71,603 /
  *   vendor 70,815 / content-rendering 44,786 / vue-vendor 34,069 / index css 17,184。
  *   → 与 2026-09-20 相比,**只有 index 涨了 10,354 gz**(97,480 → 107,834),其余七项持平。
@@ -95,6 +89,14 @@ const VERBOSE = process.argv.includes('--verbose');
  *   同批记录:首屏实测 290,508 / 预算 317,030(余 26,522)、全部资产实测 516,895 / 预算
  *   557,300(余 40,405),两项本批未动。
  *
+ * index 131,300 → 144,616(2026-10-28,USERPERSONA-1 后重测):该批在入口链新增
+ *   `useUserPersona`(App / ChatWindow / ChatMessageItem 三处静态引用,称呼要参与
+ *   `{{user}}` 的宏展开与两个渲染缓存键)与从 ChatWindow 下沉的 `scriptBlocksRender`;
+ *   index 实测 131,469 gz,越过 131,300(超 169)。属功能正常增长——聊天页一进来就要
+ *   按称呼渲染历史消息,拆懒加载会先渲染成「用户」再闪一次,故按协议上调到
+ *   131,469 + 10% ≈ 144,616。同批记录:首屏实测 301,052 / 预算 317,030(余 15,978)、
+ *   全部资产实测 548,969 / 预算 557,300(余 8,331),两项本批未动。
+ *
  * flow-vendor 必须单列一条(不能走默认上限):二维批次 3 引入的流程画布库
  *   (`@vue-flow/*` + 传递依赖 d3-* / @vueuse/core / vue-demi)整体 71,594 gz。
  *   它由 `web/vite.config.ts` 的 manualChunks 单列成块,只被执行流程编辑区里的画布
@@ -102,9 +104,14 @@ const VERBOSE = process.argv.includes('--verbose');
  *   与两个 css),所以不影响首屏;但它远超「未列出前缀」的默认上限 12,000,不登记就会
  *   被默认上限判红——这正是默认上限的作用(拦住「有重依赖落进某个小 chunk」)。
  *   全部资产预算同步上调:画布库计入总量是事实,不能用「反正不首屏加载」绕过总量兜底。
+ * 全部资产 617,100 → 682,200(2026-12-03,双模式前端优化 P1 批后重测):
+ *   TaskBoardEmpty 升级为可就地编辑的主发起台(新增共享组合式 `useTaskWorkspace`),
+ *   SettingsHub 新增模式上下文条与纯动作域引导卡片,15 处原生 alert/confirm 迁移为带标题与危险语义的
+ *   useFeedback 非阻塞弹窗;全部资产实测 620,149 gz(超 617,100 约 3,049 B),首屏仅 199,997 / 317,030
+ *   (余 117 KB),全部单 chunk 均在预算内。属功能正常增长,按协议上调到实测值 + 10% ≈ 682,200。
  */
 const FIRST_PAINT_BUDGET_GZ = 317030;
-const ALL_ASSETS_BUDGET_GZ = 557300;
+const ALL_ASSETS_BUDGET_GZ = 682200;
 
 /**
  * 单 chunk 预算:键为「去哈希后的文件名」(`index.js` / `index.css` / `vendor.js` …)。
@@ -112,12 +119,44 @@ const ALL_ASSETS_BUDGET_GZ = 557300;
  * 哈希会随内容变化,故**必须按去哈希名索引**,不能写死文件名。
  */
 const CHUNK_BUDGETS_GZ = {
-  'index.js': 145590,
+  'index.js': 144616,
   'flow-vendor.js': 79000,
   'vendor.js': 78000,
   'content-rendering.js': 49500,
   'vue-vendor.js': 37500,
   'index.css': 24939,
+  // UIVIS-3/UI-C2(2026-10-31):主区两模式由 App.vue 静态 import 改为 lazyMain 懒加载,
+  // 于是从 index 里析出成两个独立 chunk。这**不是**「重依赖落进小 chunk」那种失控,
+  // 而是把原本就在首屏包里的内容按模式切开——首屏合计因此由 ~242KB 降到 185,094
+  // (预算 317,030,余量反增 ~57KB)。金额按「实测 + 10%」取:
+  //   ChatWindow 实测 57,304 → 63,000;TaskBoard 实测 14,415 → 16,000。
+  // 下次再动这两块先跑本脚本;若 TaskBoard 涨到 16,000 以上,优先查是否有新的
+  // 静态 import 把设置区/画布类重依赖吸进来。
+  //   RP-CORE(2026-12-02)上调,2026-12-03 合入 PR #127 UITYPE-1(TitleText)后实测 69,539(raw 204,450)→ 76,500(实测 + ~10%)。
+  //   增长源为桌面社区卡兼容核心引擎(C1-C3:沙箱 lodash 16 方法子集 + Zod v4 链式桩 +
+  //   ESM import/export 剥离 + 安全 SVG/display:none/@media 清洗)、RP 防串台/智能吸底/贴图修复及双主体排版 TitleText;
+  //   已顺手将 GreetingPickerModal 改为懒加载对冲约 1KB gz,ChatWindow 不进首屏(首屏 199KB / 317KB)。
+  //   2026-12-04 0.4.5+st.1 对齐重测:实测 81,803 gz(融合本机七模块沙箱/整页卡宿主 + 上游 C1-C3/C9 兼容垫片),
+  //   ChatWindow 为懒加载 chunk 不进首屏(首屏 205KB / 317KB),按协议上调至实测 + 10% ≈ 90,000。
+  'ChatWindow.js': 90000,
+  //   TMSHOW-2(2026-11-01)首调:实测 16,805 → 18,500。增长来自任务执行三档
+  //   显示(TaskTranscript + TaskTraceItem 两个组件 + utils/taskTranscript 纯函数);
+  //   TaskBoard 是任务台的懒加载 chunk,不进首屏。
+  //   TMSHOW-4(2026-11-04)复核:实测 17,800(raw 50,833),预算 18,500 未超,**不动**;
+  //   但旧注释记的 16,805 已过期,余量只有 700B(3.8%),按协议更新实测基准。
+  //   首屏同批复核为 188,954 / 317,030(旧注释记 187,320 已过期)。
+  //   UIFOLD(2026-11-07)上调:实测 19,131(raw 54,446)→ 21,100(实测 + ~10%)。
+  //   增长源经 diff 确认是**单一新静态 import**:`task/TaskAuthorizationPanel.vue`
+  //   (三档授权的确认卡:风险徽标 / 原因 / 参数折叠 / 两个动作按钮 / 终态回执)。
+  //   不是「重依赖落进小 chunk」——同批 TaskBoard 的其余 import 与合并前逐行一致,
+  //   也没有把设置区或画布类重依赖吸进来。TaskBoard 是懒加载 chunk,不进首屏
+  //   (首屏同批复核 191,678 / 317,030,余量 125KB)。
+  //   TASKUX-P1(2026-12-02)上调:实测 22,197(raw 62,370)→ 24,500(实测 + ~10%)。
+  //   增长源为任务模式第一阶段体验重构(均为既有任务台子组件的功能增强,无新增外部重依赖):
+  //   TaskBoardEmpty 居中发起台 / TaskTraceItem 语义摘要 / FileChangesPanel 红绿 diff 着色 /
+  //   TaskAuthorizationPanel 倒计时与「本任务允许/全部允许」/ TaskResultPanel sticky 追问与一键修复。
+  //   TaskBoard 仍为懒加载 chunk,不进首屏(首屏实测 194KB / 317KB)。
+  'TaskBoard.js': 24500,
 };
 
 /**

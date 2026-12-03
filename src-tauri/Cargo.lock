@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "kedai-desktop"
-version = "0.4.5"
+version = "0.4.5+st.1"
 dependencies = [
  "kedai-server",
  "libc",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "kedai-server"
-version = "0.4.5"
+version = "0.4.5+st.1"
 dependencies = [
  "async-stream",
  "axum",

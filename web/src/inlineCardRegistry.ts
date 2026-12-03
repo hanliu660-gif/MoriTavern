@@ -48,3 +48,108 @@ export function inlineCardPayload(nonce: string): InlineCardPayload | undefined 
 export function resetInlineCards(): void {
   payloads.clear();
 }
+
+function escapeAttr(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * 资源/面板 iframe nonce 稳定派生(FNV-1a 64bit):同一输入每次渲染得到同一 nonce,
+ * 避免 v-html 重渲染导致 iframe 重建与脚本重跑。
+ */
+export function stableFrameNonce(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ (c & 0xff), 0x01000193);
+    h2 = Math.imul(h2 ^ (c >>> 8), 0x85ebca6b);
+    h1 >>>= 0;
+    h2 >>>= 0;
+  }
+  return `kd${h1.toString(36)}${h2.toString(36)}`;
+}
+
+/** 剥离 markdown 代码围栏,取出整页脚本文档正文 */
+export function stripDocumentFence(replaceString: string): string {
+  let s = replaceString;
+  const opener = /```(?:html|html\.handlebars)?[ \t]*\r?\n/i;
+  const m = opener.exec(s);
+  if (m) {
+    const rest = s.slice(m.index + m[0].length);
+    if (/^\s*</.test(rest)) s = rest;
+  }
+  const fenceEnd = /\r?\n?```\s*$/;
+  if (fenceEnd.test(s)) s = s.replace(fenceEnd, '');
+  return s.trim();
+}
+
+/** 检出「整页脚本卡」:替换串是一份完整 HTML 文档(<html>/<!DOCTYPE>/<head>)且自带 <script> */
+export function isScriptedPageDocument(replaceString: string): boolean {
+  if (!replaceString) return false;
+  const s = stripDocumentFence(replaceString);
+  if (!/<script\b/i.test(s)) return false;
+  const head = s.slice(0, 4000);
+  return /<html\b/i.test(head) || /<!doctype\s+html/i.test(head) || /<head\b/i.test(head);
+}
+
+/** 整页卡的稳定 nonce(壳的 src 与文档登记的键同源) */
+export function inlineCardNonce(seed: string): string {
+  return stableFrameNonce(`inline\u0001${seed}`);
+}
+
+/** 构建「整页脚本卡」的 iframe 壳(文档正文另行登记,由 useResourceFrames 投递) */
+export function buildInlineCardHtml(seed: string): string {
+  const nonce = inlineCardNonce(seed);
+  const safeSeed = escapeAttr(seed);
+  return (
+    `<div class="sv-resource-card sv-inline-card" id="sv-inl-${safeSeed}" data-kd-resource="1" data-kd-inline-card="1" ` +
+    `data-kd-resource-nonce="${escapeAttr(nonce)}" data-kd-inline-nonce="${escapeAttr(nonce)}">` +
+    `<div class="sv-resource-card-head">` +
+    `<span class="sv-resource-card-title">角色卡界面</span>` +
+    `<span class="sv-resource-card-side">` +
+    `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
+    `</span>` +
+    `</div>` +
+    `<iframe class="sv-resource-card-frame" data-kd-resource-frame="1" data-kd-inline-frame="1" ` +
+    `sandbox="allow-scripts allow-popups allow-forms allow-modals" referrerpolicy="no-referrer" ` +
+    `src="/resource-frame.html#${escapeAttr(nonce)}" title="角色卡界面"></iframe>` +
+    `<div class="sv-resource-card-note">角色卡界面由作者脚本在隔离文档中装配;若未显示,可关闭 HTML 渲染查看纯文本正文。</div>` +
+    `</div>`
+  );
+}
+
+/** 沙箱兼容执行器失败提示的样式类(便于整页卡接管后统一清理) */
+export const SCRIPT_ERROR_CLASS = 'sv-script-error';
+
+/** 该容器里的卡是否已由隔离文档接管(整页脚本卡走 B1 通道) */
+export function isCardOwnedByFrame(container: ParentNode): boolean {
+  const INLINE_FRAME = '[data-kd-inline-frame]';
+  if (container.querySelector(INLINE_FRAME) !== null) return true;
+  const start = container instanceof Element ? container : (container as Document | DocumentFragment)?.firstElementChild;
+  let node: Element | null = start ?? null;
+  for (let hop = 0; node && hop < 6; hop += 1) {
+    if (node.querySelector(INLINE_FRAME) !== null) return true;
+    const message = node.closest('.sv-msg');
+    if (message && message !== node) {
+      if (message.querySelector(INLINE_FRAME) !== null) return true;
+      node = message.parentElement;
+      continue;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+/** 清掉容器内残留的脚本失败提示,返回清掉的节点数 */
+export function clearScriptErrorNotices(root: ParentNode): number {
+  const scope = root instanceof Element ? (root.closest('.sv-msg') ?? root) : root;
+  const nodes = Array.from(scope.querySelectorAll(`.${SCRIPT_ERROR_CLASS}`));
+  for (const node of nodes) node.remove();
+  return nodes.length;
+}

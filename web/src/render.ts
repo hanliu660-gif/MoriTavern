@@ -23,9 +23,28 @@ import {
   stripDisplayNoneElements,
   stripEsmSyntax,
 } from './utils/htmlCompat';
-import { registerInlineCard } from './inlineCardRegistry';
+import {
+  registerInlineCard,
+  stableFrameNonce,
+  isScriptedPageDocument,
+  stripDocumentFence,
+  buildInlineCardHtml,
+  inlineCardNonce,
+} from './inlineCardRegistry';
 
-export { stripEsmSyntax } from './utils/htmlCompat';
+export {
+  stripEsmSyntax,
+} from './utils/htmlCompat';
+export {
+  stableFrameNonce,
+  isScriptedPageDocument,
+  stripDocumentFence,
+  buildInlineCardHtml,
+  inlineCardNonce,
+  SCRIPT_ERROR_CLASS,
+  isCardOwnedByFrame,
+  clearScriptErrorNotices,
+} from './inlineCardRegistry';
 
 // CSS 清洗/作用域化实现已抽至 ./cssSanitize(沙箱运行期 <style> 通道复用同一管线);
 // 此处 re-export 保持对外导入面不变
@@ -620,128 +639,6 @@ function isStatusRenderScript(s: RegexScript): boolean {
 }
 
 /**
- * 检出「整页脚本卡」:替换串是一份完整 HTML 文档且自带 `<script>`。
- *
- * 酒馆「前端渲染」类角色卡(圣像之下 RE、露出日记、性开放等)的共同写法 ——
- * 正则把开场白整段替换成 ```` ```html <!DOCTYPE html>… <script>…</script> ````,
- * 界面(DOM、切页、按钮)全由脚本在运行时装配。这类内容必须在**同一真实文档**
- * 里渲染:内联进气泡后脚本无处可跑,抽到镜像沙箱又拿不到真实节点
- * (见 inlineCardRegistry.ts 抬头说明)。
- *
- * 判定很保守:必须有 `<script>`,且开头带文档壳标记(`<html>` / `<!DOCTYPE html>` / `<head>`
- * ——实测「露出日记-0615」的开场页是 `<head>…</head><body>…` 片段,没有 `<html>` 外壳,
- * 且 `<head>` 与 `<body>` 之间隔着近百 KB 的内联脚本,所以只认 `<head>` 这一级标记);
- * 普通状态栏 HTML 片段(只含 div/style/script)不会命中,仍走原有作用域内联路径。
- * 壳标记只在开头一段里找:脚本正文里出现的 `<body` 之类字符串不算文档壳。
- */
-export function isScriptedPageDocument(replaceString: string): boolean {
-  if (!replaceString) return false;
-  const s = stripDocumentFence(replaceString);
-  if (!/<script\b/i.test(s)) return false;
-  const head = s.slice(0, 4000);
-  return /<html\b/i.test(head) || /<!doctype\s+html/i.test(head) || /<head\b/i.test(head);
-}
-
-/**
- * 剥离 markdown 代码围栏,取出文档正文。
- *
- * 整页卡的真实写法五花八门(实测):
- * - 标准围栏:```` ```html\n<!DOCTYPE html>… ``` ````
- * - 围栏前还带作者自己的分隔符:圣像之下 RE 是 `====\n```` ```html\n<!DOCTYPE html>…`
- *   ——只从行首剥围栏会把这行 `====` 和围栏标记一起漏进文档,渲染成正文顶部的一行乱码。
- * 故:找到第一个围栏开启标记,**若围栏之后紧跟标签**,就认定围栏是文档边界,其前面的
- * 说明文字/分隔符全部丢弃;围栏后不是标签(作者只是插了一段代码块)时保持原样。
- */
-export function stripDocumentFence(replaceString: string): string {
-  let s = replaceString;
-  const opener = /```(?:html|html\.handlebars)?[ \t]*\r?\n/i;
-  const m = opener.exec(s);
-  if (m) {
-    const rest = s.slice(m.index + m[0].length);
-    if (/^\s*</.test(rest)) s = rest;
-  }
-  const fenceEnd = /\r?\n?```\s*$/;
-  if (fenceEnd.test(s)) s = s.replace(fenceEnd, '');
-  return s.trim();
-}
-
-/**
- * 构建「整页脚本卡」的 iframe 壳(文档正文另行登记,由 useResourceFrames 投递)。
- *
- * 与远程资源卡的壳同构(共用 .sv-resource-card 样式与宽屏按钮),差别只在于
- * 文档来自角色卡正则脚本而非作者服务器,故没有「在新窗口打开」链接,
- * 也没有域名确认(不是第三方站点)。nonce 按 seed 稳定派生:同一消息重渲染产出
- * 同一 src,v-html 不变 → iframe 不被重建(否则脚本每帧重跑)。
- */
-export function buildInlineCardHtml(seed: string): string {
-  const nonce = inlineCardNonce(seed);
-  const safeSeed = escapeHtml(seed);
-  return (
-    `<div class="sv-resource-card sv-inline-card" id="sv-inl-${safeSeed}" data-kd-resource="1" data-kd-inline-card="1" ` +
-    `data-kd-resource-nonce="${escapeHtml(nonce)}" data-kd-inline-nonce="${escapeHtml(nonce)}">` +
-    `<div class="sv-resource-card-head">` +
-    `<span class="sv-resource-card-title">角色卡界面</span>` +
-    `<span class="sv-resource-card-side">` +
-    // 宽屏:整页卡的舞台按 940px 设计,聊天列宽装不下时由宿主把整卡撑满视口
-    // (点击委托在 useResourceFrames::onWideClick,与资源卡共用)
-    `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
-    `</span>` +
-    `</div>` +
-    `<iframe class="sv-resource-card-frame" data-kd-resource-frame="1" data-kd-inline-frame="1" ` +
-    `sandbox="allow-scripts allow-popups allow-forms allow-modals" referrerpolicy="no-referrer" ` +
-    `src="/resource-frame.html#${escapeHtml(nonce)}" title="角色卡界面"></iframe>` +
-    `<div class="sv-resource-card-note">角色卡界面由作者脚本在隔离文档中装配;若未显示,可关闭 HTML 渲染查看纯文本正文。</div>` +
-    `</div>`
-  );
-}
-
-/** 整页卡的稳定 nonce(壳的 src 与文档登记的键同源) */
-export function inlineCardNonce(seed: string): string {
-  return stableFrameNonce(`inline\u0001${seed}`);
-}
-
-/** 沙箱兼容执行器失败提示的样式类(便于整页卡接管后统一清理) */
-export const SCRIPT_ERROR_CLASS = 'sv-script-error';
-
-/**
- * 该容器里的卡是否已由隔离文档接管(整页脚本卡走 B1 通道)。
- * 是:沙箱那次「镜像 DOM」执行必然失败,它的提示属假故障,不该显示;
- * 否:沙箱仍是唯一执行环境,失败提示对用户有意义。
- *
- * 判定范围要沿祖先爬到「同一条消息」:整页卡窗口是消息渲染结果的一部分,
- * 而沙箱执行容器常常只是其中一小块(实测气泡里 `.status-card` 容器与卡窗口是兄弟关系),
- * 只看容器自身会漏判、误报假故障。
- */
-export function isCardOwnedByFrame(container: ParentNode): boolean {
-  const INLINE_FRAME = '[data-kd-inline-frame]';
-  if (container.querySelector(INLINE_FRAME) !== null) return true;
-  const start = container instanceof Element ? container : (container as Document | DocumentFragment)?.firstElementChild;
-  let node: Element | null = start ?? null;
-  for (let hop = 0; node && hop < 6; hop += 1) {
-    if (node.querySelector(INLINE_FRAME) !== null) return true;
-    const message = node.closest('.sv-msg');
-    if (message && message !== node) {
-      if (message.querySelector(INLINE_FRAME) !== null) return true;
-      node = message.parentElement;
-      continue;
-    }
-    node = node.parentElement;
-  }
-  return false;
-}
-
-/**
- * 清掉容器内残留的脚本失败提示,返回清掉的节点数。
- * 与 `isCardOwnedByFrame` 同一范围:可能挂在容器、也可能挂在消息根上。
- */
-export function clearScriptErrorNotices(root: ParentNode): number {
-  const scope = root instanceof Element ? (root.closest('.sv-msg') ?? root) : root;
-  const nodes = Array.from(scope.querySelectorAll(`.${SCRIPT_ERROR_CLASS}`));
-  for (const node of nodes) node.remove();
-  return nodes.length;
-}
-
-/**
  * 应用脚本后返回渲染结果:完整 html + 待执行脚本块。
  * 未命中任何脚本返回 null(由调用方走 markdown 渲染)。
  * seed 可选:稳定 scopeId(同消息重渲染复用同一容器,避免脚本重复执行)。
@@ -1032,28 +929,6 @@ export function isSafeResourceUrl(url: string): boolean {
  * 本函数只生成卡片壳(标题栏 + iframe + 说明),投递由调用方 hydrate 完成。
  * seed 用于生成稳定容器 id(同一消息重渲染复用,避免 iframe 重复创建)。
  */
-/**
- * 资源/面板 iframe nonce 稳定派生:同一 (url + seed) 每次渲染得到同一 nonce。
- * 早期用 Date.now+Math.random 生成,消息 computed 每次重算都会产出不同的
- * iframe src → v-html 变化 → iframe 被重建,资源页(吸血鬼卡 1.25MB)反复重新
- * 下载、下载进度全部丢失。稳定 nonce 使重渲染产出相同 HTML,v-html 不变则不
- * 触 DOM,iframe 得以存活;nonce 同时是 ready/boot 双向认证令牌。
- * (非安全随机:认证强度依赖父页面隔离,而非不可猜测性。)
- */
-export function stableFrameNonce(input: string): string {
-  // FNV-1a 64bit(拆两个 32bit 累加,避免 BigInt 依赖)
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < input.length; i++) {
-    const c = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ (c & 0xff), 0x01000193);
-    h2 = Math.imul(h2 ^ (c >>> 8), 0x85ebca6b);
-    h1 >>>= 0;
-    h2 >>>= 0;
-  }
-  return `kd${h1.toString(36)}${h2.toString(36)}`;
-}
-
 export function buildRemoteResourceHtml(url: string, seed?: string): string {
   const id = seed ? `sv-res-${seed}` : `sv-res-${Date.now().toString(36)}${(scopeSeq++).toString(36)}`;
   const escUrl = escapeHtml(url);

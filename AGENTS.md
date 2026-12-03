@@ -31,7 +31,7 @@ node tools/kb.mjs query --priority P0  # 只看高危(违反会导致卡行为�
 node tools/kb.mjs show <id>            # 单条详情(spec/kedai 现状/sources 指针)
 ```
 
-- **校验**:`node tools/check-kb.mjs`(已接 `check-all.ps1`,是**新增的第 22 个阶段**;2026-10-31 文档段前移后,调用顺序上是**第 4 个**——文档四段排在最前,不是"排在最后")。
+- **校验**:`node tools/check-kb.mjs`(已接 `check-all.ps1`,与文档门禁同列最前,共 27 个阶段中调用顺序为第 4 个)。
 - **★ 许可红线**:上游 SillyTavern / ST-Prompt-Template 是 **AGPL-3.0**、酒馆助手是 **PolyForm 非商用**,
   而本仓是 **MIT 公开仓** ⇒ `kb/` **只存行为契约、禁止贴上游源码片段**;校验器 K6 会自动拦截代码状字符串。
   要精确到实现时用 `sources.ref` 写**上游线上指针**(如 `https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/world-info.js#L4943-L4978`)——**禁止写本机绝对路径**(本仓是公开仓)。
@@ -46,11 +46,11 @@ node tools/kb.mjs show <id>            # 单条详情(spec/kedai 现状/sources 
 `2026-10-29-b1r` · `2026-10-29-b1s` 条目**(门面 `docs/功能-变更史.md` 里有分卷表):
 
 1. **静态内联**(`web/src/render.ts` 的 `renderScopedScripts` + `cssSanitize.ts`):作用域化 CSS。
-   `sanitizeScopedCss` 必须放行 `@media/@supports/@container/@layer/@scope/@font-face`(曾整类丢弃);
+   `sanitizeScopedCss` 放行 `@media/@supports/@container/@layer/@scope`(`@font-face` 按上游 F-P0 安全口径禁止);
    `scopeSelector` 把 `:root`/`html`/`body` 折叠到容器本体(否则成死选择器,令牌全灭);
-   `sanitizeVisibleHtml` 需保留语义容器标签与 `hidden` 等布尔属性。
-2. **整页 + 带脚本**(`isScriptedPageDocument` → `buildInlineCardHtml` → `inlineCardRegistry` →
-   `useResourceFrames`):把 HTML 投进 `/resource-frame.html` 的真实文档宿主,卡脚本才能看到真实 DOM。
+   `sanitizeVisibleHtml` 需保留语义容器标签与 `hidden` 布尔属性。
+2. **整页 + 带脚本**(`web/src/inlineCardRegistry.ts` 的 `isScriptedPageDocument` → `buildInlineCardHtml` → `inlineCardRegistry` →
+   `useResourceFrames`,并由 `render.ts` 统一 re-export):把 HTML 投进 `/resource-frame.html` 的真实文档宿主,卡脚本才能看到真实 DOM。
    帧内垫片在 `server-rs/src/api/resource_frame_template.html`(TavernHelper / Mvu / ST 全局 /
    jQuery-lite / lodash / 存储 shim / 补发 `DOMContentLoaded` / `updateVariablesWith` /
    `createChatMessages` / `triggerSlash` / 高度只量 body)。**该文件是 `include_str!` 常量,改完必须重编 Rust。**
@@ -65,6 +65,7 @@ import/export);CSP 里 `style-src` 未放行 `cdnjs` 故 Font Awesome 图标空�
 - 数据流:DB 写入成功后 `TaskService` 经 broadcast 通道发射 `SseEvent::Task`,`GET /api/tasks/events` 转发为 SSE;前端 `web/src/stores/task.ts` 事件驱动精确刷新(无轮询;断线指数退避重连 + 5s 兜底轮询)。新增事件 kind 需前后端四处同步(枚举 `TaskEventKind`/发射点/`web/src/api/types.ts` 的 TS union/store 刷新映射;末项由 `stores/task.ts` 的 `never` 穷尽断言兜底)。
 - 提示词共享原语在 `server-rs/src/services/prompt_kit.rs`(世界书过滤/注入合成/占位符渲染/`untrusted_boundary`),引擎与任务双侧调用,勿在任一侧复制实现。
 - 双模式提示词隔离由类型承载(`RoleplayPromptConfig`/`TaskPromptConfig`,settings.json 线格式不变);新增涉及双模式的设置字段时,继承/隔离规则先读 `docs/契约-协议与配置.md`。
+- **轮次与交付(TMR 批,2026-10-19;TMR2 批,2026-10-20)**:任务主循环轮次默认不限(`Some(0)` 哨兵,`task_engine/solo.rs`);聊天 AGENT 仍用 `settings.max_tool_rounds`(默认 32);agentgo 子 agent 任务路径继承不限、聊天路径用设置值。任务侧另有连续无新信息只读守卫(`ToolBudget.readonly_streak_limit=8`,先提醒再熔断；TQUAL-15 起新读取/验证事实或实质修改清零，失败写入与同内容重写不算进展)与文件交付门槛(`task_engine/delivery.rs`:绑定工作区+写工具+Solo/Multi/Team;声明了必需文件时缺失即 Done→Partial,未声明时零文件变更降级)。**SKY-6(2026-10-23)**:team 集成主(`TeamMain.after` 非空)同时关闭连续只读与声明文件无进展两个计数闸门;语义熔断对纯读工具(`is_workspace_readonly_tool`:fs_read/fs_glob/fs_grep)用**整窗阈值**(任务侧 7 次不熔断、第 8 次才熔断),审计/终审的只读工具面直接把语义熔断置 `min_calls=0` 关闭位(`semantic_guard=None` 是回退聊天侧值,不是关闭)。team 审计/终审经 `task_engine/team_audit.rs` 只读工作区工具核对文件,失败回退纯文本。TMR2 起 team 规划器为子目标声明 `TaskStep.files`,运行期经 `models/ownership.rs` 的 `WriteOwnership`(声明归属 + 首写者认领)拦截 `fs_write/fs_edit/fs_patch` 跨主写;任务详情顶层 `delivery` 返回必需/变更/缺失摘要,成果卡「交付校验」展示;`bash` 写文件仍不受所有权约束(TMR-L1)。判据与边界见 `docs/计划.md`「TMR-1~TMR-7」与 `docs/遗留.md` §二十九。
 
 ## 验证命令
 
@@ -90,6 +91,26 @@ cargo build --manifest-path server-rs/Cargo.toml
   详见 `../编译与测试提速-权威文档.md` §2.1（三步叠加效果）/ §2.2（为什么 nextest 快 7.6 倍）。
 
 - **`cargo test` 统一带 `-j 8`**:本机历史上默认并行度下 rustc 自身可能崩溃(`STATUS_STACK_BUFFER_OVERRUN`),报错却伪装成「依赖 rlib 缺失」,照它改依赖只会越改越偏;遇到该形态先降并发复跑,不要改依赖(详见 `docs/经验.md` 条目 29)。**2026-09-17 P-13 实测**:冷 target 全并行(16 jobs)与 `-j 4/6/8` 五轮均 1157 passed / 0 failed,历史故障**未复现**,故上限由 2 放宽到 8(取 8 而非不限制,是为与 `build.ps1` 等重活并发时留内存余量);矩阵与依据见 `docs/经验.md` 条目 29。
+
+## 长输出处理(2026-11-07 起)
+
+Codex 的 `tool_output_token_limit` 默认 10000 token,且**截断只保留开头、丢掉尾部**(日志里会出现 `Warning: truncated output (original token count: N)`)。测试与构建日志的失败证据常在尾部或中段,整篇灌进上下文的结果是「既付了 token,又丢了证据,还要重读」。
+
+- **命令输出落文件,只回摘要**:PowerShell 中原生程序结束后立即保存 `$LASTEXITCODE`，再把独立的 `exit=N` 行追加到**同一日志**。`$?` 是布尔值，不能当原生退出码。示例（替换首条验证命令即可；日志放仓外）：
+  ```powershell
+  $log = Join-Path $env:TEMP 'kedai-check.log'
+  node tools/check-arch.mjs > $log 2>&1
+  $code = $LASTEXITCODE
+  "`nexit=$code" >> $log
+  npm run log:digest -- $log
+  # 若写成包装脚本，最后执行 exit $code，保留原命令退出码；交互会话只查看 $code。
+  ```
+  Bash 对应 `command > "$log" 2>&1; code=$?; printf '\nexit=%s\n' "$code" >> "$log"; npm run log:digest -- "$log"`，包装脚本最后 `exit "$code"`。没有显式退出码时，摘要只给失败线索，**不把未命中等同于成功**；摘要工具自身退出 0 仅表示摘要成功。
+- **摘要预算**:文本与 `--json` 均默认且最多 16000 UTF-8 字节（含元数据、JSON 转义和结尾换行，不是 token 数）；可用 `--max-bytes 4096` 进一步收紧。默认上下文各 20 行、最多 20 个合并窗口；长行或预算截断会注明未展示失败数量与首个行号，原文不受影响。
+- **不要只截末尾**:本仓库的失败常在日志末段,但更常见的坑是「只看末尾就以为找到了根因」——`logdigest` 会报出首个失败位于全文百分之几处,低于 90% 时说明错误在中间,必须按窗口回读。
+- **小日志不必整段回传**:低于 8000 字符会提示可直接读取，但摘要仍展示退出码/失败线索并受同一预算约束；头尾回退同样计入保留量。
+- **证据不足时按行号回读**,不要整篇重读:`--- 第 N 行起 ---` 标记给出窗口起点。
+- 该规则**不改变**既有验证命令,只约束「命令输出如何回传给模型」。
 
 ## 真实模型实测(2026-10-06 起:测试与验收的唯一基准)
 

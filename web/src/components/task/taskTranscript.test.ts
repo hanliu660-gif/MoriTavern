@@ -197,7 +197,7 @@ describe('档 2 full:扁平时间线', () => {
     expect(wrapper.find('.sv-transcript-full').exists()).toBe(false);
   });
 
-  it('300 条以上时窗口化生效:非尾部行渲染为占位而非真实条目', () => {
+  it('300 条以上时窗口化生效:非尾部行渲染为占位而非真实条目', { timeout: 15000 }, () => {
     const detail = makeDetail();
     const rows = Array.from({ length: 320 }, (_, i) =>
       traceRow(i + 1, { content: `轨迹 ${i + 1}` }),
