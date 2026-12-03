@@ -7,26 +7,57 @@
 //   TaskStatusPanel(头/状态/工作区) · TaskFlowBindPanel(改绑) ·
 //   TaskApprovalPanel(批准/规划对话) · TaskExecutionPanel(调用情况/步骤/子任务/流式) ·
 //   TaskResultPanel(成果/交付/文件变更/对话/追加) · TaskBoardEmpty(空态)。
-import { computed, defineAsyncComponent, onMounted, watch } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
+import { useFlowConnections } from '../composables/useFlowConnections';
 import { useTaskActions } from '../composables/useTaskActions';
 import type { TaskRunMode } from '../api';
 import TaskStatusPanel from './task/TaskStatusPanel.vue';
+import TaskTranscriptModes from './task/TaskTranscriptModes.vue';
 import TaskFlowBindPanel from './task/TaskFlowBindPanel.vue';
+import TaskApprovalPanel from './task/TaskApprovalPanel.vue';
+import TaskAuthorizationPanel from './task/TaskAuthorizationPanel.vue';
+import TaskExecutionPanel from './task/TaskExecutionPanel.vue';
+import TaskResultPanel from './task/TaskResultPanel.vue';
 import TaskBoardEmpty from './task/TaskBoardEmpty.vue';
 
-// 首屏预算(2026-10-30,R3.2 之后余量只剩 1,285 B):批准 / 执行 / 成果三块面板
-// 只在「已选中任务且进入对应阶段」时渲染,首屏几乎用不到,但静态 import 会把它们的模板
-// 与 scoped CSS 一起压进入口 chunk 和 index.css。改为异步组件后由 Vite 切成独立
-// chunk + 独立 CSS,渲染时才按需加载;空态与状态面板保持同步(首屏可见,不能延后)。
-const TaskApprovalPanel = defineAsyncComponent(() => import('./task/TaskApprovalPanel.vue'));
-const TaskExecutionPanel = defineAsyncComponent(() => import('./task/TaskExecutionPanel.vue'));
-const TaskResultPanel = defineAsyncComponent(() => import('./task/TaskResultPanel.vue'));
-
 const store = useAppStore();
-const { currentTask, currentTaskId, model, agentFlowLibrary } = storeToRefs(store);
+const { currentTask, currentTaskId, model, agentFlowLibrary, settingsOpen, taskDefaultConnectionId } = storeToRefs(store);
 const { runCurrent } = useTaskActions();
+
+/** 任务绑定连接或任务默认连接 ID(P1-4:顶栏优先展示当前任务真实生效的连接/模型) */
+const effectiveConnectionId = computed(
+  () => currentTask.value?.task.connection_id?.trim() || taskDefaultConnectionId.value.trim() || '',
+);
+const taskConns = useFlowConnections(computed(() => Boolean(effectiveConnectionId.value)));
+const resolvedConnection = computed(() =>
+  effectiveConnectionId.value
+    ? taskConns.options.value.find((c) => c.id === effectiveConnectionId.value) ?? null
+    : null,
+);
+const topbarModelLabel = computed(() => {
+  const c = resolvedConnection.value;
+  if (c) return c.model ? `${c.name} · ${c.model}` : c.name;
+  return model.value;
+});
+const topbarModelTitle = computed(() => {
+  const c = resolvedConnection.value;
+  if (!c) return model.value ? `当前默认模型：${model.value}` : '';
+  const source = currentTask.value?.task.connection_id ? '当前任务独立连接' : '任务模式默认连接';
+  return `${source}：${c.name}${c.model ? `（${c.model}）` : ''}`;
+});
+
+function ensureTaskConnections(): void {
+  if (effectiveConnectionId.value && taskConns.options.value.length === 0) {
+    void taskConns.load();
+  }
+}
+onMounted(ensureTaskConnections);
+watch(effectiveConnectionId, ensureTaskConnections);
+watch(settingsOpen, (open, prev) => {
+  if (prev && !open && effectiveConnectionId.value) void taskConns.load();
+});
 
 /** 最近一条执行进展(主/子 agent 状态简述;store 消费 agent_status 事件,不落库) */
 const lastAgentStatus = computed(() => store.lastAgentStatus);
@@ -72,10 +103,16 @@ watch([taskMode, currentTaskId], ensureFlowLib);
       <span class="flex items-center gap-2">
         <span class="sv-supreme md" aria-hidden="true" />
         <span class="sv-topbar-title">任务工作台</span>
-        <span v-if="model" class="sv-topbar-sub">{{ model }}</span>
+        <span v-if="topbarModelLabel" class="sv-topbar-sub" :title="topbarModelTitle">{{ topbarModelLabel }}</span>
       </span>
 
       <span class="sv-topbar-right">
+        <span
+          v-if="store.taskEventsState === 'reconnecting'"
+          class="sv-tag sv-task-sse-badge"
+          role="status"
+          title="任务事件流已断开，正在自动重连（期间每 5 秒轮询同步状态与待确认授权）"
+        >重连中</span>
         <!-- Agent 面板开关(面板合并后原「调用情况」独立拨杆收编:与聊天顶栏同一入口,两模式共用)
              sv-topbar-agent:移动端隐藏,该入口已由底部导航「AGENT」承载 -->
         <div class="sv-topbar-group sv-topbar-agent">
@@ -95,14 +132,25 @@ watch([taskMode, currentTaskId], ensureFlowLib);
       </span>
     </header>
 
-    <!-- 主体:任务详情占满(新建与历史列表在左侧 Sidebar);环境层在背后。
-         彩窗主题改用 App 级整窗环境层,这里不再挂第二张 canvas。 -->
+    <!-- 主体:任务详情占满(新建与历史列表在左侧 Sidebar) -->
     <div class="sv-task-stage">
       <div class="sv-taskboard">
       <!-- 详情区 -->
       <div class="sv-task-detail">
+        <!-- 详情加载失败:切任务失败会回退到上一个任务,错误条必须可见,
+             否则用户只看到「点了没反应」。放在 currentTask 判空之外,
+             首次选择失败(无旧任务)时也能显示。 -->
+        <div v-if="store.taskLoadError" class="sv-task-error" role="alert">
+          <span>{{ store.taskLoadError }}</span>
+          <button class="sv-btn ghost sv-btn-sm" @click="store.dismissTaskLoadError()">关闭</button>
+        </div>
         <template v-if="currentTask">
-          <TaskStatusPanel :detail="currentTask" :running="taskRunning" />
+          <!-- 表头插槽(UIFIX-8):档位切换条与任务身份同块常驻,不再随轨迹内容滚走 -->
+          <TaskStatusPanel :detail="currentTask" :running="taskRunning">
+            <template #modes>
+              <TaskTranscriptModes />
+            </template>
+          </TaskStatusPanel>
           <TaskFlowBindPanel :detail="currentTask" />
 
           <!-- 执行中进度行(2026-09-18):后端 agent_status 事件本就携带每轮进展简述,
@@ -135,6 +183,10 @@ watch([taskMode, currentTaskId], ensureFlowLib);
             <p class="sv-task-progress-text">{{ lastAgentStatus }}</p>
           </div>
 
+          <!-- 工具调用待确认(2026-11-06 三档授权):「逐步」/「越界转确认」时模型在这里
+               停下等用户点头;放在进度行之后、批准区之前,不属于 sticky 表头。 -->
+          <TaskAuthorizationPanel :task-id="currentTask.task.id" />
+
           <TaskApprovalPanel :detail="currentTask" />
           <TaskExecutionPanel :detail="currentTask" />
           <TaskResultPanel :detail="currentTask" />
@@ -144,9 +196,11 @@ watch([taskMode, currentTaskId], ensureFlowLib);
               <span class="sv-task-pending-kicker">已创建 · 等待执行</span>
               <p>任务已创建，点右上「执行」开始；也可以用下面的按钮立即执行。</p>
             </div>
-            <button type="button" class="sv-btn ghost sv-btn-sm" @click="runCurrent">▶ 立即执行</button>
+            <button type="button" class="sv-btn ghost sv-btn-sm" @click="runCurrent(false)">▶ 立即执行</button>
           </div>
         </template>
+
+        <div v-else-if="currentTaskId" class="sv-task-loading" role="status">正在加载任务详情…</div>
 
         <TaskBoardEmpty v-else />
       </div>
@@ -171,9 +225,22 @@ watch([taskMode, currentTaskId], ensureFlowLib);
     linear-gradient(to bottom, color-mix(in srgb, var(--sv-ink) 3%, transparent) 1px, transparent 1px);
   background-size: 24px 24px;
 }
-.sv-taskboard { position: relative; z-index: 1; background: transparent; }
-.sv-task-detail { padding-top: var(--space-3); }
-.sv-task-error { margin: calc(-1 * var(--space-4)) 0 var(--space-5); }
+/* 2026-11-06 修复任务详情被挤宽:作为 .sv-task-stage 的 flex 项,默认 min-width:auto
+   会取内容的 min-content;计划步骤里出现超长不可断 token(长 URL/路径/base64)时,
+   整个详情区被撑到内容宽,再被 .sv-task-stage 的 overflow:hidden 裁掉右侧——
+   实机表现是「任务模式内容显示不全」。显式 0 让详情区始终不超过视口宽。 */
+.sv-taskboard { position: relative; z-index: 1; background: transparent; min-width: 0; }
+/* 详情区顶部不再留内边距(UIFIX-8):sticky 表头贴顶常驻,留白会让滚动内容从缝里
+   透出来(表头背景只在自身盒内)。首行留白已由表头自身的 padding-top 承担。 */
+.sv-task-detail { padding-top: 0; }
+.sv-task-error { margin: var(--space-3) 0 var(--space-4); }
+.sv-task-sse-badge {
+  border-color: var(--sv-red);
+  background: var(--sv-pink-light);
+  color: var(--sv-red-deep);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
 
 /* 执行中:2px 进度轨 + 当前进展单行 */
 .sv-task-progress-line {
@@ -238,6 +305,11 @@ watch([taskMode, currentTaskId], ensureFlowLib);
   text-transform: uppercase;
 }
 .sv-task-pending p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+.sv-task-loading {
+  padding: var(--space-6) 0;
+  font-size: var(--text-sm);
+  color: var(--sv-ink-faint);
+}
 
 @media (max-width: 767px) {
   .sv-task-detail { padding: var(--space-3); }

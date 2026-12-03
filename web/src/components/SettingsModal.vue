@@ -34,6 +34,8 @@ const PromptInjectSection = lazyModal(() => import('./settings/PromptInjectSecti
 // 用户设定(USERPERSONA-1):角色扮演专属的全局用户角色配置
 const UserPersonaSection = lazyModal(() => import('./settings/UserPersonaSection.vue'), '设置区:用户设定', 'settingsOpen');
 const DataManagementSection = lazyModal(() => import('./settings/DataManagementSection.vue'), '设置区:数据管理', 'settingsOpen');
+// 数据位置(2026-11 盘符选择):当前根/四目录展示 + 更改(迁移后需重启)
+const DataLocationSection = lazyModal(() => import('./settings/DataLocationSection.vue'), '设置区:数据位置', 'settingsOpen');
 const McpSection = lazyModal(() => import('./settings/McpSection.vue'), '设置区:MCP 服务', 'settingsOpen');
 const UiSection = lazyModal(() => import('./settings/UiSection.vue'), '设置区:界面', 'settingsOpen');
 const EmbeddingSection = lazyModal(() => import('./settings/EmbeddingSection.vue'), '设置区:向量化模型', 'settingsOpen');
@@ -75,14 +77,18 @@ watch(
   <!-- 仅渲染内容区,供 SettingsHub 嵌入(按 activeSection 切换显示;
        懒加载分区首次切到才挂载,挂载后常驻由 :show 控制显隐) -->
   <div class="sv-settings-embedded">
+    <!-- API 与模型(2026-11-07 分区合并):连接三段 + 生成参数同属一个分区。
+         「用哪个模型」(BASE URL / KEY / MODEL / 测试连接)与「怎么生成」(温度 / 输出上限 /
+         任务参数档位)是同一个决策面,分成两个二级项只会让用户改完模型再去找生成参数。
+         生效中的 `model` 分区键由 SettingsHub 的 RETIRED_SECTION_ALIAS 重定向到本分区。 -->
     <ApiSettingsSection :state="apiSettings" :show="props.activeSection === 'api'" />
     <ConnectionSection :state="apiSettings" :show="props.activeSection === 'api'" />
+    <GenParamsSection v-if="visitedSections.has('api')" :show="props.activeSection === 'api'" />
     <ConnectionProfilesSection
       v-if="visitedSections.has('connections')"
       :state="connectionProfiles"
       :show="props.activeSection === 'connections'"
     />
-    <GenParamsSection v-if="visitedSections.has('model')" :show="props.activeSection === 'model'" />
     <AgentSettingsSection v-if="visitedSections.has('agent')" :show="props.activeSection === 'agent'" />
     <AgentFlowSection v-if="visitedSections.has('flow')" :show="props.activeSection === 'flow'" />
     <ExecAuthSection v-if="visitedSections.has('exec')" :show="props.activeSection === 'exec'" />
@@ -91,6 +97,7 @@ watch(
     <VisionScreenshotSection v-if="visitedSections.has('vision')" :show="props.activeSection === 'vision'" />
     <PromptInjectSection v-if="visitedSections.has('prompt')" :state="promptInject" :show="props.activeSection === 'prompt'" />
     <UserPersonaSection v-if="visitedSections.has('userPersona')" :show="props.activeSection === 'userPersona'" />
+    <DataLocationSection v-if="visitedSections.has('data')" :show="props.activeSection === 'data'" />
     <DataManagementSection v-if="visitedSections.has('data')" :state="dataManager" :show="props.activeSection === 'data'" />
     <McpSection v-if="visitedSections.has('mcp')" :show="props.activeSection === 'mcp'" />
     <EmbeddingSection v-if="visitedSections.has('embedding')" :show="props.activeSection === 'embedding'" />

@@ -344,6 +344,7 @@ if (-not $SkipWeb -and -not $AuditOnly) {
         # 全局域(style.css + styles/*.css)逐文件行数与 !important 只降不升 + 组件 scoped
         # !important 合计 + animation/transition 裸时长归零(动效令牌 --dur-*/--stagger-step)。
         Invoke-Stage 'web: css-discipline'      { node tools/check-css-discipline.mjs }
+        Invoke-Stage 'web: text-punct'          { node tools/check-text-punct.mjs }
         # 主题令牌同源校验(2026-10-30 R3.1 新增):styles/tokens.css 的
         # :root[data-theme='dark'] 块由 web/src/theme/darkTokens.ts 机器同源生成
         # (@generated:dark-tokens 段)。此前只靠 darkContrast.test.ts 的逐键逐值断言兜底,

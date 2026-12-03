@@ -672,6 +672,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  white-space: nowrap;
 }
 /* 第一个按钮(综合设置,primary)无上间距,其余按钮 8px 间距 */
 .sv-side-btn:first-child { margin-top: 0; }

@@ -837,7 +837,7 @@ export const useChatStore = defineStore('app.chat', () => {
       next?.display_data && typeof next.display_data === 'object' && !Array.isArray(next.display_data)
         ? next.display_data
         : stat;
-    let size = 0;
+    let size: number;
     try {
       size = JSON.stringify({ stat_data: stat, display_data: disp }).length;
     } catch {

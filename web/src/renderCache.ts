@@ -107,6 +107,8 @@ export interface MessageRenderKeyInput {
   charName: string;
   /** 宏展开用用户称呼({{user}}/{{user_name}};USERPERSONA-1) */
   userName?: string;
+  /** 整页脚本文档是否走隔离文档路径(角色卡脚本已授权 + HTML 渲染开启) */
+  framePages?: boolean;
 }
 
 /**
@@ -115,7 +117,7 @@ export interface MessageRenderKeyInput {
  * 故不存在「不同输入拼出同一键」的歧义。
  */
 export function buildMessageRenderKey(i: MessageRenderKeyInput): string {
-  return `${i.scopeId}\n${i.scriptHash}\n${i.depth}\n${i.renderHtml ? 1 : 0}\n${i.charName}\n${i.userName ?? '用户'}\n${i.text}`;
+  return `${i.scopeId}\n${i.scriptHash}\n${i.depth}\n${i.renderHtml ? 1 : 0}\n${i.framePages ? 1 : 0}\n${i.charName}\n${i.userName ?? '用户'}\n${i.text}`;
 }
 
 /**
@@ -128,6 +130,7 @@ export function buildScriptBlocksKey(
   depth: number,
   text: string,
   userName = '用户',
+  framePages?: boolean,
 ): string {
-  return `${scopeId}\n${scriptHash}\n${depth}\n${userName}\n${text}`;
+  return `${scopeId}\n${scriptHash}\n${depth}\n${framePages ? 1 : 0}\n${userName}\n${text}`;
 }

@@ -3,12 +3,14 @@
 import { computed } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
+import { useTaskToolAuth } from '../../composables/useTaskToolAuth';
 
 const store = useAppStore();
 const {
-  contextTokens, lastUsage, sessionTotalTokens, globalTotalTokens, cacheZeroStreak,
-  appMode, currentTaskUsage, globalTaskUsage,
+  sessionTotalTokens, globalTotalTokens,
+  appMode, currentTaskUsage, globalTaskUsage, tasks,
 } = storeToRefs(store);
+const { pendingCountByTask } = useTaskToolAuth();
 
 const connColor = computed(() => store.connStatus);
 const connLabel = computed(() => {
@@ -18,6 +20,22 @@ const connLabel = computed(() => {
     default: return '检测中';
   }
 });
+
+/** 跨模式状态感知(P1-4):运行中、待批准或有待确认工具授权的任务总数 */
+const activeTaskBadgeCount = computed(() =>
+  tasks.value.filter(
+    (t) =>
+      t.status === 'running' ||
+      t.status === 'planning' ||
+      t.status === 'planned' ||
+      (pendingCountByTask.value[t.id] ?? 0) > 0,
+  ).length,
+);
+
+function onConnRetry(): void {
+  void store.testConnection();
+  store.openSettingsAt('api');
+}
 
 /** 任务模式统计块数据源:当前任务/全部任务累计 token(prompt + completion)。 */
 const currentTaskTotalTokens = computed(() => {
@@ -29,14 +47,6 @@ const globalTaskTotalTokens = computed(() => {
   return u ? u.prompt_tokens + u.completion_tokens : 0;
 });
 
-/** 缓存命中率:连续两次为 0 则不显示 */
-const hitRate = computed<number | null>(() => {
-  if (cacheZeroStreak.value >= 2) return null;
-  const u = lastUsage.value;
-  if (!u || !u.prompt_tokens) return null;
-  const hit = u.prompt_cache_hit_tokens ?? 0;
-  return Math.min(100, Math.round((hit / u.prompt_tokens) * 100));
-});
 </script>
 
 <template>
@@ -46,7 +56,17 @@ const hitRate = computed<number | null>(() => {
       <img class="logo" src="/logo.png" alt="Kedai" draggable="false" />
       <h1>KEDAI</h1>
       <span class="sv-supreme sm" aria-hidden="true" />
-      <span class="sv-conn sv-ml-auto">
+      <button
+        v-if="connColor === 'fail'"
+        type="button"
+        class="sv-conn sv-conn-action sv-ml-auto"
+        title="连接失败，点击重测并打开 API 连接设置"
+        @click="onConnRetry"
+      >
+        <span class="dot" :class="connColor" />
+        {{ connLabel }}
+      </button>
+      <span v-else class="sv-conn sv-ml-auto">
         <span class="dot" :class="connColor" />
         {{ connLabel }}
       </span>
@@ -59,9 +79,8 @@ const hitRate = computed<number | null>(() => {
       >✕</button>
     </div>
 
-    <!-- Token 统计区:角色扮演 = 会话累计/全局累计/上下文/缓存命中率;
-         任务模式 = 当前任务累计/全部任务累计(无上下文与命中率数据源,两格隐藏) -->
-    <div class="sv-tokens" :class="{ two: appMode === 'task' }">
+    <!-- 侧栏只放累计用量；上下文、本轮和命中率统一由聊天顶栏展示。 -->
+    <div class="sv-tokens two">
       <template v-if="appMode === 'task'">
         <div class="sv-token-cell">
           <span class="sv-supreme pink" />
@@ -93,20 +112,6 @@ const hitRate = computed<number | null>(() => {
             <span>全局累计</span>
           </div>
         </div>
-        <div class="sv-token-cell">
-          <span class="sv-supreme blue" />
-          <div>
-            <b class="sv-tnum">{{ contextTokens.toLocaleString() }}</b>
-            <span>上下文 TOKEN</span>
-          </div>
-        </div>
-        <div v-if="hitRate !== null" class="sv-token-cell">
-          <span class="sv-supreme green" />
-          <div>
-            <b class="sv-tnum">{{ hitRate }}%</b>
-            <span>缓存命中率</span>
-          </div>
-        </div>
       </template>
     </div>
   </div>
@@ -122,10 +127,44 @@ const hitRate = computed<number | null>(() => {
     </button>
     <button
       :class="{ active: appMode === 'task' }"
-      title="任务模式:下达目标,自动拆解计划并派子智能体执行"
+      title="任务模式：下达目标，自动拆解计划并派子智能体执行"
       @click="store.setAppMode('task')"
     >
       <span class="sv-appmode-idx sv-tnum">02</span>任务
+      <span
+        v-if="activeTaskBadgeCount > 0"
+        class="sv-appmode-badge sv-tnum"
+        :title="`有 ${activeTaskBadgeCount} 个运行中或待处理任务`"
+      >{{ activeTaskBadgeCount }}</span>
     </button>
   </div>
 </template>
+
+<style scoped>
+.sv-conn-action {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sv-conn-action:hover {
+  color: var(--sv-red);
+}
+.sv-appmode-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  background: var(--sv-red);
+  color: var(--sv-white);
+  font-size: var(--text-2xs);
+  font-weight: 800;
+  line-height: 1;
+}
+</style>

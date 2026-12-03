@@ -10,6 +10,8 @@
 import { computed, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { useDialogFocus } from '../composables/useDialogFocus';
+import { askConfirm } from '../composables/useFeedback';
 import * as api from '../api';
 import { downloadBlob } from '../exportFile';
 import type { ImportSection, ParsedBundle } from '../utils/importBundle';
@@ -26,11 +28,13 @@ import {
 } from '../utils/importBundle';
 
 const store = useAppStore();
-const { importBundleOpen, appMode } = storeToRefs(store);
+const { appMode } = storeToRefs(store);
 
+const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
   store.importBundleOpen = false;
 };
+useDialogFocus(modalMask, close);
 
 // ===== 页签 =====
 const tab = ref<'import' | 'export'>('import');
@@ -38,12 +42,16 @@ const tab = ref<'import' | 'export'>('import');
 // ===== 导入页签状态 =====
 const fileInput = ref<HTMLInputElement | null>(null);
 const pickedName = ref('');
+/** 原始文件:导入成功后归档到 <root>/imports/(用户可见的「综合导入文件」目录) */
+const pickedFile = ref<File | null>(null);
 const parsed = ref<ParsedBundle | null>(null);
 const parseError = ref('');
 /** 每段勾选(缺省全选;键为段键) */
 const selected = ref<Record<string, boolean>>({});
 /** ① 段策略:替换(默认,带确认)/ 追加 */
 const presetStrategy = ref<'replace' | 'append'>('replace');
+/** ① 段酒馆预设严格顺序白名单:开启时未列入 prompt_order 的孤立条目默认停用(与 ST 行为一致) */
+const presetStrictOrder = ref(true);
 /** ② 段冲突:新增副本(默认)/ 覆盖同 id(不可逆,执行前二次确认) */
 const flowConflict = ref<'rename' | 'replace'>('rename');
 /** ⑥ 段策略:替换(默认,带确认)/ 追加(按 name+find_regex 去重) */
@@ -60,6 +68,7 @@ async function onFilePicked(e: Event): Promise<void> {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
+  pickedFile.value = file;
   parsed.value = null;
   parseError.value = '';
   results.value = [];
@@ -109,12 +118,14 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
         const p = section.payload;
         if (p.format === 'st_preset') {
           const file = new File([p.text], p.fileName || 'preset.json', { type: 'application/json' });
-          const res = await api.importPromptPreset(file, presetStrategy.value);
+          const res = await api.importPromptPreset(file, presetStrategy.value, {
+            strictOrder: presetStrictOrder.value,
+          });
           await store.loadPromptInject();
           return {
             ...base,
             status: 'ok',
-            summary: `已导入 ${res.imported} 条楼层(${presetStrategy.value === 'append' ? '追加' : '替换'})`,
+            summary: `已导入 ${res.imported} 条楼层(${presetStrategy.value === 'append' ? '追加' : '替换'}${presetStrictOrder.value ? '，严格按 prompt_order 启用' : ''})`,
           };
         }
         if (presetStrategy.value === 'append') {
@@ -143,17 +154,24 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
       }
       case 'prompts': {
         const p = section.payload;
-        const mode = appMode.value === 'task' ? '任务' : '角色扮演';
-        const variant = appMode.value === 'task' ? p.system.task : p.system.roleplay;
+        const isTask = appMode.value === 'task';
+        const mode = isTask ? '任务' : '角色扮演';
+        const variant = isTask ? p.system.task : p.system.roleplay;
         const wrote: string[] = [];
         // 空串语义 = 未自定义(不覆盖本机;契约与后端导出件注释同源)
         if (variant) {
           await store.saveSettings({ agent_system_prompt: variant });
           wrote.push(`系统提示词(${mode})`);
         }
+        // 运行时主提示词自 RTSPLIT-1 起**按模式两份文件**:各写各的,互不覆盖。
+        // 此前恒写角色扮演那份,任务侧的内容永远进不了任务 system。
         if (p.runtime) {
-          await api.saveAgentPromptMd(p.runtime);
-          wrote.push('运行时主提示词');
+          await api.saveAgentPromptMd(p.runtime, 'roleplay');
+          wrote.push('运行时主提示词(角色扮演)');
+        }
+        if (p.runtimeTask) {
+          await api.saveAgentPromptMd(p.runtimeTask, 'task');
+          wrote.push('运行时主提示词(任务)');
         }
         if (wrote.length === 0) {
           return { ...base, status: 'skipped', summary: '段内为空(空串 = 未自定义),未覆盖本机' };
@@ -207,7 +225,15 @@ async function runImport(): Promise<void> {
     return;
   }
   const confirmText = replaceConfirmText(chosen);
-  if (confirmText && !window.confirm(confirmText)) return;
+  if (confirmText) {
+    const ok = await askConfirm({
+      title: '确认替换导入',
+      message: confirmText,
+      confirmText: '继续导入',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   running.value = true;
   msg.value = null;
   results.value = [];
@@ -225,9 +251,18 @@ async function runImport(): Promise<void> {
   results.value = [...skipped, ...executed];
   const failed = executed.filter((r) => r.status === 'failed').length;
   const okCount = executed.filter((r) => r.status === 'ok').length;
+  // 原始文件留档:只在至少一段导入成功时写,失败不影响导入结果,但要在回执里可见
+  let archiveNote = '';
+  if (okCount > 0 && pickedFile.value) {
+    try {
+      await api.archiveImportFile(pickedFile.value);
+    } catch {
+      archiveNote = '(原始文件归档失败)';
+    }
+  }
   msg.value = failed > 0
-    ? { kind: 'err', text: `导入完成:${okCount} 段成功,${failed} 段失败(见下方回执)` }
-    : { kind: 'ok', text: `导入完成:${okCount} 段成功` };
+    ? { kind: 'err', text: `导入完成:${okCount} 段成功,${failed} 段失败(见下方回执)${archiveNote}` }
+    : { kind: 'ok', text: `导入完成:${okCount} 段成功${archiveNote}` };
   running.value = false;
 }
 
@@ -276,7 +311,7 @@ async function runExport(): Promise<void> {
 </script>
 
 <template>
-  <div class="sv-modal-mask" @click.self="close">
+  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal lg">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
@@ -309,27 +344,36 @@ async function runExport(): Promise<void> {
             @change="onFilePicked"
           />
           <p class="sv-note">{{ IMPORT_FILE_HINT }}</p>
-          <div v-if="parseError" class="sv-feedback err">解析失败:{{ parseError }}</div>
+          <div v-if="parseError" class="sv-feedback err">解析失败：{{ parseError }}</div>
 
           <template v-if="parsed">
             <div class="sv-note">
-              来源:{{ parsed.source }}{{ pickedName ? `(文件 ${pickedName})` : '' }}
+              来源：{{ parsed.source }}{{ pickedName ? `(文件 ${pickedName})` : '' }}
             </div>
 
             <!-- 段预览:勾选 + 摘要 + 段级策略 -->
-            <div class="impb-section" v-for="s in parsed.sections" :key="s.key">
+            <div v-for="s in parsed.sections" :key="s.key" class="impb-section">
               <label class="impb-head" :for="`impb-sel-${s.key}`">
                 <input :id="`impb-sel-${s.key}`" v-model="selected[s.key]" type="checkbox" />
                 <b>{{ s.label }}</b>
                 <span class="impb-count">共 {{ s.count }} 项</span>
               </label>
               <p class="sv-note impb-summary">{{ s.summary }}</p>
-              <div v-if="s.option === 'preset'" class="sv-inp-row">
-                <label class="sv-inp-tag">导入方式</label>
-                <select v-model="presetStrategy" class="sv-select">
-                  <option value="replace">替换现有全部楼层(默认)</option>
-                  <option value="append">追加到现有楼层之后</option>
-                </select>
+              <div v-if="s.option === 'preset'" class="sv-stack">
+                <div class="sv-inp-row">
+                  <label class="sv-inp-tag">导入方式</label>
+                  <select v-model="presetStrategy" class="sv-select">
+                    <option value="replace">替换现有全部楼层(默认)</option>
+                    <option value="append">追加到现有楼层之后</option>
+                  </select>
+                </div>
+                <label
+                  v-if="s.key === 'preset_entries' && s.payload.format === 'st_preset'"
+                  class="impb-head"
+                >
+                  <input v-model="presetStrictOrder" type="checkbox" />
+                  <span>严格按 prompt_order 启用（未列入顺序的孤立条目默认停用）</span>
+                </label>
               </div>
               <div v-else-if="s.option === 'flows'" class="sv-inp-row">
                 <label class="sv-inp-tag">冲突处理</label>
@@ -354,7 +398,7 @@ async function runExport(): Promise<void> {
                 :key="`${s.key}-${i}`"
                 class="sv-note"
               >
-                「{{ s.label }}」不导入:{{ s.reason }}
+                「{{ s.label }}」不导入：{{ s.reason }}
               </p>
             </div>
 
@@ -385,7 +429,7 @@ async function runExport(): Promise<void> {
         <!-- ===== 导出页签 ===== -->
         <div v-show="tab === 'export'" class="sv-stack">
           <p class="sv-note">
-            导出为综合导出件(bundle v1):勾选要包含的段。当前模式:{{ appMode === 'task' ? '任务(①预设条目 / ⑥预设正则 不适用)' : '角色扮演' }}。
+            导出为综合导出件(bundle v1):勾选要包含的段。当前模式：{{ appMode === 'task' ? '任务(①预设条目 / ⑥预设正则 不适用)' : '角色扮演' }}。
           </p>
           <label
             v-for="k in exportableSections"
@@ -402,7 +446,7 @@ async function runExport(): Promise<void> {
             </button>
           </div>
           <p class="sv-note">
-            导出件含 ②执行流程 / ⑤技能 / ⑦插件 / ③④提示词等段;不含 API 连接与密钥,节点上的连接引用跨机后需重选。
+            导出件含 ②执行流程 / ⑤技能 / ⑦插件 / ③④提示词等段；不含 API 连接与密钥，节点上的连接引用跨机后需重选。
           </p>
           <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
         </div>
@@ -465,8 +509,8 @@ async function runExport(): Promise<void> {
   border: var(--bw-thin) solid var(--sv-line);
 }
 .impb-status.ok {
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
+  background: var(--sv-ink);
+  color: var(--sv-white);
   border-color: var(--sv-ink);
 }
 .impb-status.failed {

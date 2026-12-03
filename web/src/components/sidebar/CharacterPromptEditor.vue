@@ -3,12 +3,16 @@
 // 草稿在组件内独立维护；保存仍走 store.updateCharacterPrompt（状态变更单一入口）。
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import type { CharacterRecord } from '../../api';
 
 const props = defineProps<{
   character: CharacterRecord;
 }>();
 const emit = defineEmits<{ close: [] }>();
+
+const modalMask = ref<HTMLElement | null>(null);
+useDialogFocus(modalMask, () => emit('close'));
 
 const store = useAppStore();
 
@@ -79,7 +83,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="draft" class="sv-modal-mask" @click.self="emit('close')">
+    <div v-if="draft" ref="modalMask" class="sv-modal-mask" @click.self="emit('close')">
       <div class="sv-modal pm-edit">
         <div class="sv-modal-head">
           <h2 class="flex items-center gap-2">
@@ -108,7 +112,7 @@ onBeforeUnmount(() => {
               spellcheck="false"
             ></textarea>
             <p class="sv-note sv-mt6">
-              主开场之外可添加备用开场,新建会话时可在多个开场之间选择。
+              主开场之外可添加备用开场，新建会话时可在多个开场之间选择。
             </p>
 
             <!-- 备用开场列表 -->
@@ -131,7 +135,7 @@ onBeforeUnmount(() => {
               ＋ 添加备用开场
             </button>
             <p class="sv-note sv-mt8">
-              提示词作为角色的系统设定注入每次对话;开场白在新建会话时作为角色的第一句话(自动识别角色卡内嵌开场白)。
+              提示词作为角色的系统设定注入每次对话；开场白在新建会话时作为角色的第一句话(自动识别角色卡内嵌开场白)。
             </p>
           </div>
           <div v-if="promptMsg" class="sv-feedback" :class="promptMsg.includes('失败') ? 'err' : 'ok'">

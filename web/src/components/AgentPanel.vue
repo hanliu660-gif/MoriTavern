@@ -3,7 +3,7 @@
 //   + 「调用情况」tab——原独立 CallTracePanel 面板收编为内部 tab 内容组件,两模式共用)
 // 角色扮演模式 = 聊天 Agent 推理链/工具调用;任务模式 = 当前任务的计划步骤/子任务执行
 // 生成中(或任务执行中)自动展开,用户可手动收起/展开
-import { computed, onMounted, onUpdated, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import {
@@ -14,9 +14,11 @@ import {
   resumeComputerUse,
   stopComputerUse,
 } from '../api';
-import type { TaskSubtaskStatus, UndoSnapshot } from '../api';
+import { ApiError } from '../api/client';
+import type { TaskSubtaskStatus } from '../api';
 import { taskStatusClass, taskStatusLabel } from '../taskStatus';
 import CallTracePanel from './CallTracePanel.vue';
+import ToolIoPane from './ToolIoPane.vue';
 
 const store = useAppStore();
 const { agent, generating, agentPanelOpen, callTraceOpen, currentSessionId, agentMode, lastUsage, appMode, currentTask, undoEnabled } = storeToRefs(store);
@@ -57,55 +59,11 @@ function isIoOpen(key: string): boolean {
   return openIos.value.has(key);
 }
 
-/** 折叠卡(.sv-tool-io)模板 ref 登记:key → 元素;卸载时(Vue 以 null 回调)移除 */
-const ioBoxEls = new Map<string, HTMLElement>();
-function registerIoBox(key: string, el: Element | ComponentPublicInstance | null): void {
-  if (el instanceof HTMLElement) ioBoxEls.set(key, el);
-  else ioBoxEls.delete(key);
-}
-
-/** 对单张折叠卡求值 has-scroll(内容溢出 → 底部渐隐遮罩);只读本组件登记元素,不再全局选择器 */
-function updateIoScrollShadow(key: string): void {
-  const box = ioBoxEls.get(key);
-  const body = box?.querySelector<HTMLElement>('.sv-tool-io-body');
-  if (box && body) box.classList.toggle('has-scroll', body.scrollHeight > body.clientHeight);
-}
-
-/**
- * 合并到下一帧重估所有展开卡片的 has-scroll:
- * 展开/收起(toggleIo)与卡片内容流式变化(onUpdated)后都需重估;rAF 合帧避免逐次 layout 抖动。
- */
-let ioScrollCheckScheduled = false;
-function scheduleIoScrollRefresh(): void {
-  if (ioScrollCheckScheduled) return;
-  ioScrollCheckScheduled = true;
-  requestAnimationFrame(() => {
-    ioScrollCheckScheduled = false;
-    for (const key of openIos.value) updateIoScrollShadow(key);
-  });
-}
-onUpdated(scheduleIoScrollRefresh);
-
 function toggleIo(key: string): void {
   const next = new Set(openIos.value);
   if (next.has(key)) next.delete(key);
   else next.add(key);
   openIos.value = next;
-  // 展开渲染完成后重估溢出标记(驱动底部渐隐遮罩)
-  scheduleIoScrollRefresh();
-}
-
-/** 折叠卡滚到底时移除渐隐遮罩(提示后面还有内容才显示) */
-function ioScroll(e: Event): void {
-  const el = e.target as HTMLElement;
-  const box = el.closest<HTMLElement>('.sv-tool-io');
-  if (!box) return;
-  box.classList.toggle('has-scroll', el.scrollTop + el.clientHeight < el.scrollHeight - 4);
-}
-
-/** 工具入参/出参序列化(展示与复制共用同一份文本) */
-function ioText(v: unknown): string {
-  return JSON.stringify(v, null, 2);
 }
 
 /**
@@ -156,61 +114,128 @@ function callKey(t: { callId?: string; name: string; id?: number }): string {
   return t.callId ?? `${t.name}#${t.id ?? 0}`;
 }
 
-// ===== 回退快照(undo,批次 6.1b)=====
+// ===== 回退快照(undo,批次 6.1b;批 D-1 起按调用身份精确绑定)=====
 /** 会产生回退快照的写工具(与后端快照生成口径一致) */
-const UNDO_WRITE_TOOLS = new Set(['write', 'replace', 'create', 'update_variables', 'memory_write']);
-/** 回退进行中的工具调用键(防重复点击) */
-const undoBusy = ref<Set<string>>(new Set());
-/** 已回退完成的工具调用键(按钮转「已回退」禁用态) */
-const undoneKeys = ref<Set<string>>(new Set());
+const UNDO_WRITE_TOOLS = new Set([
+  'write',
+  'replace',
+  'create',
+  'update_variables',
+  'memory_write',
+  'worldbook_update',
+]);
+/** 回退进行中(全局单飞:restore 会串行应用整批逆操作,不允许并发点击) */
+const undoBusy = ref(false);
+/** 已成功回退的快照 id(按 snapshotId 键:历史重载后仍与工具卡稳定匹配) */
+const undoneSnapshots = ref<Set<string>>(new Set());
+/** 已失效的快照 id(列表已无 / 恢复时 404)——与「已回退」区分,避免误报成功 */
+const invalidSnapshots = ref<Set<string>>(new Set());
 /** 回退反馈(就近显示在工具调用清单底部,口径同 authMsg) */
 const undoMsg = ref('');
+/** 反馈样式:ok=成功、err=失败、info=快照已失效等中性提示 */
+const undoMsgKind = ref<'ok' | 'err' | 'info'>('ok');
+/** 请求序号:切会话/新请求后旧请求的 finally 不得清掉新请求的 busy */
+let undoSeq = 0;
 
 function isUndoableTool(name: string): boolean {
   return UNDO_WRITE_TOOLS.has(name);
 }
 
 /**
- * 快照匹配(近似语义,与后端无一一对应 id,只能启发式):
- * 1) 优先在与本次点击同 tool_name 的快照中选;同名没有则退到全部快照;
- * 2) 列表新→旧,取第一个 anchor_message_id 不大于当前历史最大消息 id 的
- *    (锚点仍落在当前上下文内的最近一条);
- * 3) 无法可靠对应(锚点全缺或全部超出当前上下文)时取最新一条。
+ * 按钮禁用原因(批 D-1):没有绑定快照标识的工具卡不允许回退——
+ * 旧记录(早于本功能)或快照开关当时未开时不伪造对应关系,禁用并解释。
  */
-function pickUndoSnapshot(snapshots: UndoSnapshot[], toolName: string, maxMessageId: number): UndoSnapshot | undefined {
-  const sameTool = snapshots.filter((s) => s.tool_name === toolName);
-  const candidates = sameTool.length > 0 ? sameTool : snapshots;
-  return candidates.find((s) => s.anchor_message_id !== null && s.anchor_message_id <= maxMessageId) ?? candidates[0];
+function undoDisabledReason(t: { snapshotId?: string }): string {
+  if (!t.snapshotId) {
+    return '该工具调用没有绑定回退快照标识(历史记录或快照功能当时未开启),无法精确回退';
+  }
+  return '';
 }
 
-/** 「回退到此处」:选快照 → 恢复 → 刷新聊天历史;按钮转「已回退」禁用态 */
-async function undoToHere(t: { callId?: string; name: string; id?: number }): Promise<void> {
+function undoButtonDisabled(t: { snapshotId?: string }): boolean {
+  if (generating.value || !t.snapshotId || undoBusy.value) return true;
+  return undoneSnapshots.value.has(t.snapshotId) || invalidSnapshots.value.has(t.snapshotId);
+}
+
+function undoButtonLabel(t: { snapshotId?: string }): string {
+  const id = t.snapshotId ?? '';
+  if (invalidSnapshots.value.has(id)) return '已失效';
+  if (undoneSnapshots.value.has(id)) return '已回退';
+  return '回退到此处';
+}
+
+function undoButtonTitle(t: { snapshotId?: string; name: string }): string {
+  if (!t.snapshotId) return undoDisabledReason(t);
+  if (invalidSnapshots.value.has(t.snapshotId)) {
+    return '该快照已失效(可能已被更早的回退一并处理)';
+  }
+  if (undoneSnapshots.value.has(t.snapshotId)) return '该快照已回退';
+  if (generating.value) return '生成进行中,停止后可回退';
+  if (undoBusy.value) return '另一个回退正在进行,请稍候';
+  return `回退到「${t.name}」本次执行前的状态(连同其后操作一并回到该时点)`;
+}
+
+/**
+ * 「回退到此处」:按本次调用绑定的 snapshotId 精确恢复(批 D-1——不再按工具名
+ * 与锚点启发式猜测;批 D-2 语义 = 连同其后操作一并回到该次执行前的状态)。
+ * 点击时拉列表核对绑定快照仍存在:不存在则标记失效并解释,不回退到其它快照。
+ */
+async function undoToHere(t: { snapshotId?: string; name: string }): Promise<void> {
   const sid = currentSessionId.value;
-  if (!sid) return;
-  const key = callKey(t);
-  if (undoBusy.value.has(key) || undoneKeys.value.has(key)) return;
-  undoBusy.value = new Set(undoBusy.value).add(key);
+  if (!sid || generating.value) return;
+  const snapId = t.snapshotId;
+  if (!snapId) {
+    undoMsgKind.value = 'info';
+    undoMsg.value = undoDisabledReason(t);
+    return;
+  }
+  if (undoBusy.value || undoneSnapshots.value.has(snapId) || invalidSnapshots.value.has(snapId)) {
+    return;
+  }
+  const seq = ++undoSeq;
+  undoBusy.value = true;
   undoMsg.value = '';
   try {
     // 点击时才拉快照列表(不做渲染期预拉/面板级缓存):避免每次渲染打 API,也避免缓存陈旧误导
     const snapshots = await listUndoSnapshots(sid);
-    const maxMessageId = store.messages.reduce((m, msg) => Math.max(m, msg.id), 0);
-    const target = pickUndoSnapshot(snapshots, t.name, maxMessageId);
-    if (!target) {
-      undoMsg.value = '当前会话没有可回退的快照';
+    if (currentSessionId.value !== sid) return;
+    const targetIndex = snapshots.findIndex((s) => s.id === snapId);
+    if (targetIndex < 0) {
+      // 快照已被更早的回退一并清理/已失效:禁用该按钮并解释,不选替代目标
+      invalidSnapshots.value = new Set(invalidSnapshots.value).add(snapId);
+      undoMsgKind.value = 'info';
+      undoMsg.value = '该快照已不存在(可能已被更早的回退一并处理),无法回退';
       return;
     }
-    await restoreUndoSnapshot(target.id);
-    // 回退改了落库状态(文件/变量树),刷新历史对齐展示
+    const target = snapshots[targetIndex];
+    // 列表新→旧:后端 restore 会把目标及其后的快照整批撤销,前端按同一前缀标记
+    const affectedIds = snapshots.slice(0, targetIndex + 1).map((s) => s.id);
+    const result = await restoreUndoSnapshot(target.id);
+    if (currentSessionId.value !== sid) return;
+    // 回退可能已应用部分逆操作(失败时尤其如此):无论成败都刷新历史对齐展示
     await store.loadHistory(sid);
-    undoneKeys.value = new Set(undoneKeys.value).add(key);
-    undoMsg.value = `已回退:${target.label}`;
+    if (currentSessionId.value !== sid) return;
+    undoneSnapshots.value = new Set([...undoneSnapshots.value, ...affectedIds]);
+    undoMsgKind.value = 'ok';
+    undoMsg.value = result.restored_count > 1
+      ? `已回退 ${result.restored_count} 条快照(回到「${target.label}」执行前)`
+      : `已回退:${target.label}`;
   } catch (err) {
-    undoMsg.value = `回退失败:${(err as Error).message}`;
+    if (currentSessionId.value !== sid) return;
+    // 后端按「已恢复 X/Y」应用了前若干条;失败态也必须拉一次历史，避免界面停在半恢复前
+    await store.loadHistory(sid);
+    if (currentSessionId.value !== sid) return;
+    if (err instanceof ApiError && err.status === 404) {
+      // 并发回退已把该快照清理:这是可解释的失效，不是本次操作失败
+      invalidSnapshots.value = new Set(invalidSnapshots.value).add(snapId);
+      undoMsgKind.value = 'info';
+      undoMsg.value = '该快照已被更早的回退处理,无需重复回退';
+    } else {
+      undoMsgKind.value = 'err';
+      undoMsg.value = `回退失败:${(err as Error).message}`;
+    }
   } finally {
-    const next = new Set(undoBusy.value);
-    next.delete(key);
-    undoBusy.value = next;
+    if (seq === undoSeq) undoBusy.value = false;
   }
 }
 
@@ -337,6 +362,22 @@ onMounted(() => void refreshCuStatus());
 watch(showPanel, (open) => {
   if (open) void refreshCuStatus();
 });
+// 切换会话/角色:回退反馈与完成/失效标记只属于原会话,必须清空;
+// 同时作废旧请求的 busy 收尾(undoSeq),避免旧 restore 的 finally 清掉新会话的 busy。
+watch(currentSessionId, () => {
+  undoSeq += 1;
+  undoBusy.value = false;
+  undoneSnapshots.value = new Set();
+  invalidSnapshots.value = new Set();
+  undoMsg.value = '';
+  undoMsgKind.value = 'ok';
+  authMsg.value = '';
+  authorizing.value = null;
+  grantedCalls.value = new Set();
+  openIos.value = new Set();
+  draftOpen.value = false;
+  copiedKey.value = null;
+});
 
 </script>
 
@@ -403,13 +444,13 @@ watch(showPanel, (open) => {
             <span class="label">模式</span>
             <span class="value">TASK</span>
           </div>
-          <div class="sv-agent-summary-row" v-if="currentTask && currentTask.task.plan.length">
+          <div v-if="currentTask && currentTask.task.plan.length" class="sv-agent-summary-row">
             <span class="label">流程进度</span>
             <span class="value sv-tnum">
               完成 {{ planDoneCount }}/{{ currentTask.task.plan.length }}<template v-if="planErrorCount > 0"> · {{ planErrorCount }} 步出错</template>
             </span>
           </div>
-          <div class="sv-agent-summary-row" v-if="currentTask?.task.error">
+          <div v-if="currentTask?.task.error" class="sv-agent-summary-row">
             <span class="label">详情</span>
             <span class="value detail">{{ currentTask.task.error }}</span>
           </div>
@@ -425,7 +466,7 @@ watch(showPanel, (open) => {
             </li>
           </ol>
           <div v-else class="sv-empty panel">
-            <p class="sv-note-mini">创建并执行任务后,计划步骤将在此展示</p>
+            <p class="sv-note-mini">创建并执行任务后，计划步骤将在此展示</p>
           </div>
         </div>
 
@@ -467,22 +508,22 @@ watch(showPanel, (open) => {
           <span class="label">模式</span>
           <span class="value">{{ agentMode.toUpperCase() }}</span>
         </div>
-        <div class="sv-agent-summary-row" v-if="agent.flowProgress">
+        <div v-if="agent.flowProgress" class="sv-agent-summary-row">
           <span class="label">流程进度</span>
             <span class="value sv-tnum">{{ agent.flowProgress.index }}/{{ agent.flowProgress.total }}</span>
         </div>
-        <div class="sv-agent-summary-row" v-if="lastUsage">
+        <div v-if="lastUsage" class="sv-agent-summary-row">
           <span class="label">本次消耗</span>
             <span class="value sv-tnum">{{ lastUsage.total_tokens }} tokens</span>
         </div>
-        <div class="sv-agent-summary-row" v-if="agent.detail">
+        <div v-if="agent.detail" class="sv-agent-summary-row">
           <span class="label">详情</span>
           <span class="value detail">{{ agent.detail }}</span>
         </div>
         <!-- 错误终态的操作位(HB-4):可重试错误给「重试」入口,不可重试只提示。
              锚点是最后一条已落库用户消息——错误终态下临时草稿已被清掉,没有
              assistant 锚点,故复用「重发」而非「生成新版本」。 -->
-        <div class="sv-agent-summary-row" v-if="agent.phase === 'error' && retryTarget !== null">
+        <div v-if="agent.phase === 'error' && retryTarget !== null" class="sv-agent-summary-row">
           <span class="label">操作</span>
           <span class="value">
             <button
@@ -518,7 +559,7 @@ watch(showPanel, (open) => {
           </li>
         </ol>
         <div v-else class="sv-empty panel">
-          <p class="sv-note-mini">发送消息后,Agent 推理步骤将在此展示</p>
+          <p class="sv-note-mini">发送消息后，Agent 推理步骤将在此展示</p>
         </div>
       </div>
 
@@ -534,13 +575,14 @@ watch(showPanel, (open) => {
               <span v-if="t.origin === 'plugin' || t.origin === 'mcp'" class="sv-badge" :title="t.origin === 'mcp' ? '来自 MCP 服务器' : '来自工具插件'">{{ t.origin === 'mcp' ? 'MCP' : '插件' }}</span>
               <span class="sv-badge run sv-ml-auto">执行中</span>
             </div>
-            <div class="sv-tool-io" :class="{ open: isIoOpen(callKey(t) + ':in') }" :ref="(el) => registerIoBox(callKey(t) + ':in', el)">
-              <div class="sv-tool-io-bar">
-                <button type="button" class="sv-tool-io-toggle" @click="toggleIo(callKey(t) + ':in')">入参</button>
-                <button type="button" class="sv-tool-io-copy" @click="copyIo(callKey(t), ioText(t.input))">{{ copiedKey === callKey(t) ? '已复制' : '复制' }}</button>
-              </div>
-              <pre class="sv-tool-io-body" @scroll="ioScroll">{{ ioText(t.input) }}</pre>
-            </div>
+            <ToolIoPane
+              label="入参"
+              :value="t.input"
+              :open="isIoOpen(callKey(t) + ':in')"
+              :copied="copiedKey === callKey(t)"
+              @toggle="toggleIo(callKey(t) + ':in')"
+              @copy="copyIo(callKey(t), $event)"
+            />
           </div>
         </template>
 
@@ -553,13 +595,14 @@ watch(showPanel, (open) => {
               <span v-if="isGranted(t)" class="sv-badge done sv-ml-auto">{{ t.risk }} · 已授权</span>
               <span v-else class="sv-badge pending sv-ml-auto">{{ t.risk }} · 等待授权</span>
             </div>
-            <div class="sv-tool-io" :class="{ open: isIoOpen(callKey(t) + ':in') }" :ref="(el) => registerIoBox(callKey(t) + ':in', el)">
-              <div class="sv-tool-io-bar">
-                <button type="button" class="sv-tool-io-toggle" @click="toggleIo(callKey(t) + ':in')">入参</button>
-                <button type="button" class="sv-tool-io-copy" @click="copyIo(callKey(t), ioText(t.input))">{{ copiedKey === callKey(t) ? '已复制' : '复制' }}</button>
-              </div>
-              <pre class="sv-tool-io-body" @scroll="ioScroll">{{ ioText(t.input) }}</pre>
-            </div>
+            <ToolIoPane
+              label="入参"
+              :value="t.input"
+              :open="isIoOpen(callKey(t) + ':in')"
+              :copied="copiedKey === callKey(t)"
+              @toggle="toggleIo(callKey(t) + ':in')"
+              @copy="copyIo(callKey(t), $event)"
+            />
             <p class="sv-note-mini sv-mt6">{{ t.reason }}</p>
             <div v-if="!isGranted(t)" class="tool-auth-btns">
               <button class="sv-btn primary sv-btn-sm" :disabled="!currentSessionId || authorizing !== null" @click="grant(t.name, t, 'once')">仅允许本次</button>
@@ -571,8 +614,8 @@ watch(showPanel, (open) => {
               <span class="sv-tag sv-tag-on">已授权</span>
             </div>
           </div>
-          <div v-if="authMsg" class="sv-feedback sv-mt6" :class="authMsg.startsWith('授权失败') ? 'err' : 'ok'">{{ authMsg }}</div>
         </template>
+        <div v-if="authMsg" class="sv-feedback sv-mt6" :class="authMsg.startsWith('授权失败') ? 'err' : 'ok'">{{ authMsg }}</div>
 
         <template v-if="groupedTools.done.length">
           <div v-for="(t, i) in groupedTools.done" :key="'d'+i" class="sv-tool-panel-card">
@@ -584,25 +627,28 @@ watch(showPanel, (open) => {
                 v-if="undoEnabled && currentSessionId && isUndoableTool(t.name)"
                 type="button"
                 class="sv-btn ghost sv-btn-sm sv-ml-auto"
-                :disabled="undoBusy.has(callKey(t)) || undoneKeys.has(callKey(t))"
-                :title="`回退到「${t.name}」本次执行前的状态`"
+                :disabled="undoButtonDisabled(t)"
+                :title="undoButtonTitle(t)"
                 @click="undoToHere(t)"
-              >{{ undoneKeys.has(callKey(t)) ? '已回退' : '回退到此处' }}</button>
+              >{{ undoButtonLabel(t) }}</button>
             </div>
-            <div class="sv-tool-io" :class="{ open: isIoOpen(callKey(t) + ':in') }" :ref="(el) => registerIoBox(callKey(t) + ':in', el)">
-              <div class="sv-tool-io-bar">
-                <button type="button" class="sv-tool-io-toggle" @click="toggleIo(callKey(t) + ':in')">入参</button>
-                <button type="button" class="sv-tool-io-copy" @click="copyIo(callKey(t), ioText(t.input))">{{ copiedKey === callKey(t) ? '已复制' : '复制' }}</button>
-              </div>
-              <pre class="sv-tool-io-body" @scroll="ioScroll">{{ ioText(t.input) }}</pre>
-            </div>
-            <div v-if="t.output !== undefined" class="sv-tool-io" :class="{ open: isIoOpen(callKey(t) + ':out') }" :ref="(el) => registerIoBox(callKey(t) + ':out', el)">
-              <div class="sv-tool-io-bar">
-                <button type="button" class="sv-tool-io-toggle" @click="toggleIo(callKey(t) + ':out')">出参</button>
-                <button type="button" class="sv-tool-io-copy" @click="copyIo(callKey(t), ioText(t.output))">{{ copiedKey === callKey(t) ? '已复制' : '复制' }}</button>
-              </div>
-              <pre class="sv-tool-io-body" @scroll="ioScroll">{{ ioText(t.output) }}</pre>
-            </div>
+            <ToolIoPane
+              label="入参"
+              :value="t.input"
+              :open="isIoOpen(callKey(t) + ':in')"
+              :copied="copiedKey === callKey(t)"
+              @toggle="toggleIo(callKey(t) + ':in')"
+              @copy="copyIo(callKey(t), $event)"
+            />
+            <ToolIoPane
+              v-if="t.output !== undefined"
+              label="出参"
+              :value="t.output"
+              :open="isIoOpen(callKey(t) + ':out')"
+              :copied="copiedKey === callKey(t)"
+              @toggle="toggleIo(callKey(t) + ':out')"
+              @copy="copyIo(callKey(t), $event)"
+            />
             <!-- 视觉工具图像(视觉能力包 D4):引用式渲染 /api/images,点击新窗口看原图 -->
             <div v-if="toolImages(t.output).length" class="sv-tool-images">
               <a
@@ -626,25 +672,28 @@ watch(showPanel, (open) => {
               {{ t.name }}
               <span v-if="t.origin === 'plugin' || t.origin === 'mcp'" class="sv-badge" :title="t.origin === 'mcp' ? '来自 MCP 服务器' : '来自工具插件'">{{ t.origin === 'mcp' ? 'MCP' : '插件' }}</span>
             </div>
-            <div class="sv-tool-io" :class="{ open: isIoOpen(callKey(t) + ':in') }" :ref="(el) => registerIoBox(callKey(t) + ':in', el)">
-              <div class="sv-tool-io-bar">
-                <button type="button" class="sv-tool-io-toggle" @click="toggleIo(callKey(t) + ':in')">入参</button>
-                <button type="button" class="sv-tool-io-copy" @click="copyIo(callKey(t), ioText(t.input))">{{ copiedKey === callKey(t) ? '已复制' : '复制' }}</button>
-              </div>
-              <pre class="sv-tool-io-body" @scroll="ioScroll">{{ ioText(t.input) }}</pre>
-            </div>
-            <div v-if="t.output !== undefined" class="sv-tool-io" :class="{ open: isIoOpen(callKey(t) + ':out') }" :ref="(el) => registerIoBox(callKey(t) + ':out', el)">
-              <div class="sv-tool-io-bar">
-                <button type="button" class="sv-tool-io-toggle" @click="toggleIo(callKey(t) + ':out')">出参</button>
-                <button type="button" class="sv-tool-io-copy" @click="copyIo(callKey(t), ioText(t.output))">{{ copiedKey === callKey(t) ? '已复制' : '复制' }}</button>
-              </div>
-              <pre class="sv-tool-io-body" @scroll="ioScroll">{{ ioText(t.output) }}</pre>
-            </div>
+            <ToolIoPane
+              label="入参"
+              :value="t.input"
+              :open="isIoOpen(callKey(t) + ':in')"
+              :copied="copiedKey === callKey(t)"
+              @toggle="toggleIo(callKey(t) + ':in')"
+              @copy="copyIo(callKey(t), $event)"
+            />
+            <ToolIoPane
+              v-if="t.output !== undefined"
+              label="出参"
+              :value="t.output"
+              :open="isIoOpen(callKey(t) + ':out')"
+              :copied="copiedKey === callKey(t)"
+              @toggle="toggleIo(callKey(t) + ':out')"
+              @copy="copyIo(callKey(t), $event)"
+            />
           </div>
         </template>
 
-        <!-- 回退反馈(成功/失败) -->
-        <div v-if="undoMsg" class="sv-feedback sv-mt6" :class="undoMsg.startsWith('回退失败') ? 'err' : 'ok'">{{ undoMsg }}</div>
+        <!-- 回退反馈(成功/失败/快照已失效) -->
+        <div v-if="undoMsg" class="sv-feedback sv-mt6" :class="undoMsgKind" role="status" aria-live="polite">{{ undoMsg }}</div>
 
         <div v-if="!agent.toolCalls.length && !agent.pendingTool" class="sv-empty panel">
           <p class="sv-note-mini">暂无工具调用</p>

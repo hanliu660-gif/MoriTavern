@@ -6,8 +6,11 @@ import { ref, computed, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
-import { confirmAction } from '../composables/useConfirm';
 import SkeletonBlock from './SkeletonBlock.vue';
+import WorldBookEntryEditor from './WorldBookEntryEditor.vue';
+import { diffEntryIds, isRenderableEntry } from '../utils/worldBookEntryDiff';
+import { useDialogFocus } from '../composables/useDialogFocus';
+import { askConfirm } from '../composables/useFeedback';
 
 const store = useAppStore();
 const { worldBooks, characters, currentCharacter, currentCharacterId } = storeToRefs(store);
@@ -23,7 +26,48 @@ const bindCurrent = ref(true);
 const charEntries = ref<api.WorldBookEntry[]>([]);
 const charEntriesLoaded = ref(false);
 const charSaving = ref(false);
+const charDirty = ref(false);
+const charQuery = ref('');
+const charRenderLimit = ref(30);
 const charMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
+/** 打开时的条目 id 基线:保存时用它算显式 removed/added,不能靠「视图内没有」猜删除 */
+const charBaseline = ref<Set<number>>(new Set());
+
+function matchesEntryQuery(e: api.WorldBookEntry, q: string): boolean {
+  const kw = q.trim().toLowerCase();
+  if (!kw) return true;
+  if ((e.comment ?? '').toLowerCase().includes(kw)) return true;
+  if ((e.keys ?? []).some((k) => k.toLowerCase().includes(kw))) return true;
+  if ((e.keys_secondary ?? []).some((k) => k.toLowerCase().includes(kw))) return true;
+  return (e.content ?? '').toLowerCase().includes(kw);
+}
+
+const filteredCharEntries = computed(() =>
+  charEntries.value
+    .map((entry, rawIndex) => ({ entry, rawIndex }))
+    .filter(({ entry }) => matchesEntryQuery(entry, charQuery.value)),
+);
+const visibleCharEntries = computed(() => filteredCharEntries.value.slice(0, charRenderLimit.value));
+
+function idSet(entries: api.WorldBookEntry[]): Set<number> {
+  return new Set(entries.map((e) => e.id));
+}
+
+/** 用保存响应刷新草稿,但保留本地尚未填内容的空行(否则保存后空行凭空消失)。
+ *  仍属于基线的空行继续留在基线里,下次保存按叠加处理,避免被当成 added 反复换 uid。 */
+function mergeSavedDraft(
+  draft: api.WorldBookEntry[],
+  saved: api.WorldBookEntry[],
+  baseline: Set<number>,
+): { entries: api.WorldBookEntry[]; baseline: Set<number> } {
+  const savedIds = new Set(saved.map((e) => e.id));
+  const localBlanks = draft.filter((e) => !savedIds.has(e.id) && !isRenderableEntry(e));
+  const nextBaseline = new Set(savedIds);
+  for (const e of localBlanks) {
+    if (baseline.has(e.id)) nextBaseline.add(e.id);
+  }
+  return { entries: [...saved, ...localBlanks], baseline: nextBaseline };
+}
 
 /** 归一注入角色:后端 role=None 序列化时省略(undefined),下拉「自动」选项值是 null,需对齐 */
 function normalizeRoles(entries: api.WorldBookEntry[]): void {
@@ -44,6 +88,9 @@ async function loadCharacterEntries(): Promise<void> {
   try {
     charEntries.value = await api.getCharacterWorldEntries(cid);
     normalizeRoles(charEntries.value);
+    charBaseline.value = idSet(charEntries.value);
+    charDirty.value = false;
+    charRenderLimit.value = 30;
   } catch (err) {
     charMsg.value = { kind: 'err', text: `加载角色卡世界书失败:${(err as Error).message}` };
   } finally {
@@ -57,8 +104,19 @@ async function saveCharacterEntries(): Promise<void> {
   charSaving.value = true;
   charMsg.value = null;
   try {
-    charEntries.value = await api.saveCharacterWorldEntries(cid, omitClearedOptional(charEntries.value));
-    normalizeRoles(charEntries.value);
+    const draft = charEntries.value;
+    const { removed, added } = diffEntryIds(charBaseline.value, draft.map((e) => e.id));
+    const saved = await api.saveCharacterWorldEntries(
+      cid,
+      omitClearedOptional(draft),
+      removed,
+      added,
+    );
+    normalizeRoles(saved);
+    const merged = mergeSavedDraft(draft, saved, charBaseline.value);
+    charEntries.value = merged.entries;
+    charBaseline.value = merged.baseline;
+    charDirty.value = false;
     charMsg.value = { kind: 'ok', text: '角色卡世界书已保存(下次发送生效)' };
     setTimeout(() => (charMsg.value = null), 2500);
   } catch (err) {
@@ -73,10 +131,31 @@ async function saveCharacterEntries(): Promise<void> {
 const editingBookId = ref<string | null>(null);
 /** 条目编辑草稿:bookId → entries */
 const entryDrafts = ref<Record<string, api.WorldBookEntry[]>>({});
+/** 打开编辑器时的条目 id 基线:保存时算显式 removed/added */
+const entryBaselines = ref<Record<string, Set<number>>>({});
 const entrySaving = ref<Record<string, boolean>>({});
+const bookDirty = ref(false);
+const bookQuery = ref('');
+const bookRenderLimit = ref(30);
 const entryMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
 const editCount = computed(() => (editingBookId.value && entryDrafts.value[editingBookId.value] ? entryDrafts.value[editingBookId.value].length : 0));
+/** 当前编辑的独立世界书(找不到 = null;保存按钮据此禁用,替代非空断言) */
+const editingBook = computed(() => worldBooks.value.find((b) => b.id === editingBookId.value) ?? null);
+/** 当前编辑草稿(非空引用;模板里不再对可能为 null 的 editingBookId 索引) */
+const editingEntries = computed(() =>
+  editingBookId.value ? entryDrafts.value[editingBookId.value] ?? [] : [],
+);
+const filteredEditingEntries = computed(() =>
+  editingEntries.value
+    .map((entry, rawIndex) => ({ entry, rawIndex }))
+    .filter(({ entry }) => matchesEntryQuery(entry, bookQuery.value)),
+);
+const visibleEditingEntries = computed(() => filteredEditingEntries.value.slice(0, bookRenderLimit.value));
+/** 当前草稿是否保存中(模板不再直接索引可能为 null 的 id) */
+const editingSaving = computed(() =>
+  editingBookId.value ? !!entrySaving.value[editingBookId.value] : false,
+);
 
 async function openEntries(b: api.WorldBookRecord): Promise<void> {
   if (editingBookId.value === b.id) {
@@ -88,8 +167,13 @@ async function openEntries(b: api.WorldBookRecord): Promise<void> {
     const entries = await api.getWorldBookEntries(b.id);
     normalizeRoles(entries);
     entryDrafts.value[b.id] = entries;
+    entryBaselines.value[b.id] = idSet(entries);
     editingBookId.value = b.id;
+    bookDirty.value = false;
+    bookQuery.value = '';
+    bookRenderLimit.value = 30;
   } catch (err) {
+    delete entryBaselines.value[b.id];
     listOpError.value = `加载条目失败:${(err as Error).message}`;
   }
 }
@@ -100,41 +184,69 @@ function addEntryRow(): void {
   if (!draft) return;
   const maxId = draft.reduce((m, e) => Math.max(m, e.id), 0);
   draft.push({ id: maxId + 1, comment: '新条目', keys: [], regex: null, use_regex: false, constant: false, enabled: true, content: '', position: 1 });
+  bookDirty.value = true;
+  if (draft.length > bookRenderLimit.value) bookRenderLimit.value = draft.length;
 }
 
 function addCharEntryRow(): void {
   const maxId = charEntries.value.reduce((m, e) => Math.max(m, e.id), 0);
   charEntries.value.push({ id: maxId + 1, comment: '新条目', keys: [], regex: null, use_regex: false, constant: false, enabled: true, content: '', position: 1 });
+  charDirty.value = true;
+  if (charEntries.value.length > charRenderLimit.value) charRenderLimit.value = charEntries.value.length;
 }
 
-function removeEntryRow(draft: api.WorldBookEntry[], i: number): void {
+function removeEntryRow(draft: api.WorldBookEntry[], i: number, isChar = false): void {
   draft.splice(i, 1);
+  if (isChar) charDirty.value = true;
+  else bookDirty.value = true;
+}
+
+/** 子组件字段补丁：写回父级草稿对象（两套编辑器共用;不改数组引用,保存逻辑照旧读草稿） */
+function applyEntryPatch(entry: api.WorldBookEntry, key: keyof api.WorldBookEntry, value: unknown, isChar = false): void {
+  Object.assign(entry, { [key]: value });
+  if (isChar) charDirty.value = true;
+  else bookDirty.value = true;
 }
 
 /** 常驻/触发切换并联动注入位置:常驻 → 位置3(常态),触发 → 位置1(激发),与 6 层规范对齐 */
-function toggleConstant(en: api.WorldBookEntry): void {
+function toggleConstant(en: api.WorldBookEntry, isChar = false): void {
   en.constant = !en.constant;
   en.position = en.constant ? 3 : 1;
+  if (isChar) charDirty.value = true;
+  else bookDirty.value = true;
 }
 
 /** 组内上移/下移(常态/激发各一组,不跨组);移动后重排 order */
-function moveEntryRow(draft: api.WorldBookEntry[], i: number, dir: -1 | 1): void {
+function moveEntryRow(draft: api.WorldBookEntry[], i: number, dir: -1 | 1, isChar = false): void {
   const to = i + dir;
   if (to < 0 || to >= draft.length) return;
   [draft[i], draft[to]] = [draft[to], draft[i]];
   draft.forEach((e, idx) => (e.order = idx));
+  if (isChar) charDirty.value = true;
+  else bookDirty.value = true;
 }
 
-async function saveEntries(b: api.WorldBookRecord): Promise<void> {
+// `_b` 为调用点签名保留(整本记录当前不需要),故以 _ 前缀表达有意未用
+async function saveEntries(_b: api.WorldBookRecord): Promise<void> {
   const id = editingBookId.value;
   const draft = id && entryDrafts.value[id];
   if (!id || !draft || entrySaving.value[id]) return;
   entrySaving.value[id] = true;
   entryMsg.value = null;
   try {
-    const saved = await api.saveWorldBookEntries(id, omitClearedOptional(draft));
+    const baseline = entryBaselines.value[id] ?? new Set<number>();
+    const { removed, added } = diffEntryIds(baseline, draft.map((e) => e.id));
+    const saved = await api.saveWorldBookEntries(
+      id,
+      omitClearedOptional(draft),
+      removed,
+      added,
+    );
     normalizeRoles(saved);
-    entryDrafts.value[id] = saved;
+    const merged = mergeSavedDraft(draft, saved, baseline);
+    entryDrafts.value[id] = merged.entries;
+    entryBaselines.value[id] = merged.baseline;
+    bookDirty.value = false;
     entryMsg.value = { kind: 'ok', text: '条目已保存(下次发送生效)' };
     setTimeout(() => (entryMsg.value = null), 2500);
   } catch (err) {
@@ -144,20 +256,20 @@ async function saveEntries(b: api.WorldBookRecord): Promise<void> {
   }
 }
 
-// ===== 通用:关键词输入(逗号分隔) ↔ keys 数组 =====
-function keysToText(keys: string[]): string {
-  return (keys ?? []).join(', ');
-}
-function textToKeys(text: string): string[] {
-  return text
-    .split(/[,，、\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-const close = (): void => {
+const modalMask = ref<HTMLElement | null>(null);
+const close = async (): Promise<void> => {
+  if (charDirty.value || bookDirty.value) {
+    const ok = await askConfirm({
+      title: '放弃未保存修改',
+      message: '世界书有未保存的修改，确定放弃并关闭？',
+      confirmText: '放弃并关闭',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   store.worldBooksOpen = false;
 };
+useDialogFocus(modalMask, () => void close());
 
 function sourceLabel(source: string): string {
   return source === 'character_card' ? '角色卡内嵌' : '独立';
@@ -211,6 +323,73 @@ const listLoadError = ref<string>('');
 /** 列表区操作错误(打开条目/启停/绑定/删除),就近显示在列表上方 */
 const listOpError = ref<string>('');
 
+/** C10: 检测独立世界书与角色卡内嵌世界书（或与其他已启用独立书）同名/疑似重复启用风险 */
+interface DuplicateBookConflict {
+  book: api.WorldBookRecord;
+  reason: string;
+}
+
+function normBookName(s: string | null | undefined): string {
+  return (s ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/(?:世界书|lorebook|world\s*info|worldbook|\.json)$/gi, '')
+    .trim();
+}
+
+const charEmbeddedBookName = computed<string>(() => {
+  const raw = currentCharacter.value?.data_raw as Record<string, unknown> | undefined;
+  const cb = (raw?.character_book ?? (raw?.data as Record<string, unknown> | undefined)?.character_book) as
+    | { name?: unknown }
+    | undefined;
+  return typeof cb?.name === 'string' && cb.name.trim()
+    ? cb.name.trim()
+    : currentCharacter.value?.chara_name ?? '';
+});
+
+const duplicateBookWarnings = computed<DuplicateBookConflict[]>(() => {
+  const out: DuplicateBookConflict[] = [];
+  const cid = currentCharacterId.value;
+  const hasCharBook = charEntries.value.length > 0;
+  const charNorm = normBookName(charEmbeddedBookName.value);
+  const activeStandalone = worldBooks.value.filter(
+    (b) => b.enabled && (!b.character_id || b.character_id === cid),
+  );
+  const seenNames = new Map<string, api.WorldBookRecord>();
+  for (const b of activeStandalone) {
+    const bNorm = normBookName(b.name);
+    if (
+      hasCharBook &&
+      bNorm &&
+      charNorm &&
+      (bNorm === charNorm ||
+        (bNorm.length >= 2 && (bNorm.includes(charNorm) || charNorm.includes(bNorm))) &&
+        Math.abs(b.entry_count - charEntries.value.length) <= Math.max(2, Math.round(charEntries.value.length * 0.25)))
+    ) {
+      out.push({
+        book: b,
+        reason: `「${b.name}」（${b.entry_count} 条）疑似与当前角色卡内嵌世界书（${charEntries.value.length} 条）重复，同时启用会双份注入并浪费上下文。`,
+      });
+      continue;
+    }
+    const prev = bNorm ? seenNames.get(bNorm) : undefined;
+    if (prev) {
+      out.push({
+        book: b,
+        reason: `「${b.name}」与已启用的独立世界书「${prev.name}」同名，可能产生重复注入。`,
+      });
+    } else if (bNorm) {
+      seenNames.set(bNorm, b);
+    }
+  }
+  return out;
+});
+
+async function disableDuplicateBook(b: api.WorldBookRecord): Promise<void> {
+  if (!b.enabled) return;
+  await toggleEnabled(b);
+}
+
 async function toggleEnabled(b: api.WorldBookRecord): Promise<void> {
   try {
     listOpError.value = '';
@@ -232,13 +411,20 @@ async function onBindChange(e: Event, b: api.WorldBookRecord): Promise<void> {
 }
 
 async function removeBook(b: api.WorldBookRecord): Promise<void> {
-  if (!(await confirmAction(`确定删除世界书「${b.name}」?删除后不再注入。`, { danger: true, confirmLabel: '删除' }))) return;
+  const ok = await askConfirm({
+    title: '删除世界书',
+    message: `确定删除世界书「${b.name}」？删除后不再注入。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
   try {
     listOpError.value = '';
     await store.deleteWorldBook(b.id);
     if (editingBookId.value === b.id) {
       editingBookId.value = null;
       delete entryDrafts.value[b.id];
+      delete entryBaselines.value[b.id];
     }
   } catch (err) {
     listOpError.value = `删除失败:${(err as Error).message}`;
@@ -253,16 +439,15 @@ onMounted(() => {
 /** 加载独立世界书列表并捕获失败(避免误显示「暂无独立世界书」) */
 async function loadWorldBooksChecked(): Promise<void> {
   listLoadError.value = '';
-  try {
-    await store.loadWorldBooks();
-  } catch (err) {
-    listLoadError.value = `加载独立世界书失败:${(err as Error).message}`;
+  await store.loadWorldBooks();
+  if (store.worldBooksError) {
+    listLoadError.value = `加载独立世界书失败:${store.worldBooksError}`;
   }
 }
 </script>
 
 <template>
-  <div class="sv-modal-mask" @click.self="close">
+  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal wb-modal">
       <!-- 头部 -->
       <div class="sv-modal-head">
@@ -280,15 +465,15 @@ async function loadWorldBooksChecked(): Promise<void> {
             世界书(World Info)在对话时按关键词命中注入设定。<br />
             <b>内嵌世界书</b>:角色卡内
             <code>character_book</code>
-            条目随角色卡自动生效(常驻条目始终注入,其余按关键词匹配),可在此直接编辑。<br />
-            <b>独立世界书</b>:上传 SillyTavern 世界书 JSON 后,默认全局启用,也可绑定到指定角色;<br />
-            条目编辑完整支持酒馆惯例:<code>位置</code>/<code>注入顺序</code>(排序)、
+            条目随角色卡自动生效(常驻条目始终注入，其余按关键词匹配),可在此直接编辑。<br />
+            <b>独立世界书</b>:上传 SillyTavern 世界书 JSON 后，默认全局启用，也可绑定到指定角色；<br />
+            条目编辑完整支持酒馆惯例：<code>位置</code>/<code>注入顺序</code>(排序)、
             <code>关键词</code>/<code>副关键词</code>(子串匹配)、<code>正则</code>、
             <code>插入深度</code>/<code>扫描窗口</code>(酒馆 depth 与 scanDepth,语义分离)、<code>常驻</code>(始终注入)、
             <code>命中概率</code>、<code>大小写敏感</code>与<code>激活状态</code>(总开关)。<br />
             <b>状态定义</b>:<code>激活</code> = 该条目参与注入的总开关(停用 = 完全不注入);
-            <code>触发</code> = 激活且非常驻的条目,按关键词/正则命中最近对话才注入;
-            <code>常驻</code> = 始终注入,无需关键词命中。
+            <code>触发</code> = 激活且非常驻的条目，按关键词/正则命中最近对话才注入；
+            <code>常驻</code> = 始终注入，无需关键词命中。
           </p>
         </div>
 
@@ -296,7 +481,7 @@ async function loadWorldBooksChecked(): Promise<void> {
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme green" /> 自动分配机制</div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-            条目「注入角色」选<code>自动</code>时按 常驻→系统提示词、激发→用户 自动分配;
+            条目「注入角色」选<code>自动</code>时按 常驻→系统提示词、激发→用户 自动分配；
             上传时自动转换关键词拆分、常态/激发判定与属性默认自动。可一键自检链路是否可用。
           </p>
           <div class="sv-stack">
@@ -353,100 +538,35 @@ async function loadWorldBooksChecked(): Promise<void> {
           </div>
           <template v-else>
             <div class="sv-wb-edit">
-              <div v-for="(en, i) in charEntries" :key="`c-${en.id}-${i}`" class="sv-wb-entry">
-                <div class="sv-wb-entry-head">
-                  <input v-model="en.comment" type="text" class="sv-input sv-wb-comment" placeholder="条目名称" spellcheck="false" />
-                  <select v-model.number="en.position" class="sv-wb-select" title="注入位置(酒馆 position):常驻→位置3(并入系统提示词),激发→位置1(追加最新用户消息尾部)">
-                    <option :value="0">0(before_char)</option>
-                    <option :value="1">1(激发/追加用户消息)</option>
-                    <option :value="2">2(normal)</option>
-                    <option :value="3">3(常态/系统提示词)</option>
-                    <option :value="4">4(after_char)</option>
-                  </select>
-                  <select
-                    v-model="en.role"
-                    class="sv-wb-select"
-                    title="注入角色:自动 = 常驻→系统提示词,激发→用户"
-                  >
-                    <option :value="null">自动</option>
-                    <option value="system">系统提示词</option>
-                    <option value="user">用户</option>
-                    <option value="assistant">角色</option>
-                  </select>
-                  <button
-                    class="sv-btn ghost sv-btn-sm"
-                    :class="{ 'sv-btn-on': en.constant }"
-                    title="常驻:始终注入,位置3(并入系统提示词);触发:按关键词/正则命中,位置1(追加最新用户消息尾部)"
-                    @click="toggleConstant(en)"
-                  >
-                    {{ en.constant ? '常驻' : '触发' }}
-                  </button>
-                  <button
-                    class="sv-btn ghost sv-btn-sm"
-                    :class="{ 'sv-btn-on': en.enabled }"
-                    title="激活:该条目参与注入的总开关(停用 = 完全不注入)"
-                    @click="en.enabled = !en.enabled"
-                  >
-                    {{ en.enabled ? '激活' : '停用' }}
-                  </button>
-                  <button
-                    class="sv-btn ghost sv-btn-sm"
-                    :class="{ 'sv-btn-on': en.case_sensitive }"
-                    title="大小写敏感(酒馆 caseSensitive)"
-                    @click="en.case_sensitive = !en.case_sensitive"
-                  >
-                    {{ en.case_sensitive ? 'Aa敏感' : 'Aa不敏' }}
-                  </button>
-                  <button class="sv-btn ghost sv-btn-sm" title="上移(组内排序)" :disabled="i === 0" @click="moveEntryRow(charEntries, i, -1)">↑</button>
-                  <button class="sv-btn ghost sv-btn-sm" title="下移(组内排序)" :disabled="i === charEntries.length - 1" @click="moveEntryRow(charEntries, i, 1)">↓</button>
-                  <button class="sv-btn danger sv-btn-sm" title="删除条目" @click="removeEntryRow(charEntries, i)">✕</button>
-                </div>
-                <div class="sv-wb-entry-fields">
-                  <label class="sv-wb-field-tag">关键词</label>
-                  <input :value="keysToText(en.keys)" type="text" class="sv-input" placeholder="逗号分隔;命中最近对话中的任意词即注入" spellcheck="false" @input="en.keys = textToKeys(($event.target as HTMLInputElement).value)" />
-                </div>
-                <div class="sv-wb-entry-fields">
-                  <label class="sv-wb-field-tag">副关键词</label>
-                  <input :value="keysToText(en.keys_secondary ?? [])" type="text" class="sv-input" placeholder="可选;与主关键词并列,命中其一即注入(酒馆 keysecondary)" spellcheck="false" @input="en.keys_secondary = textToKeys(($event.target as HTMLInputElement).value)" />
-                </div>
-                <div class="sv-wb-entry-fields">
-                  <label class="sv-wb-field-tag">正则</label>
-                  <input v-model="en.regex" type="text" class="sv-input" placeholder="可选;填写并勾选正则后优先于关键词匹配" spellcheck="false" />
-                  <button
-                    class="sv-btn ghost sv-btn-sm"
-                    :class="{ 'sv-btn-on': en.use_regex }"
-                    title="启用正则匹配"
-                    :disabled="!en.regex"
-                    @click="en.use_regex = !en.use_regex"
-                  >
-                    {{ en.use_regex ? '正则开' : '正则关' }}
-                  </button>
-                </div>
-                <div class="sv-wb-entry-fields">
-                  <label class="sv-wb-field-tag">插入深度</label>
-                  <input v-model.number="en.depth" type="number" min="0" class="sv-input sv-wb-num" title="插入深度(酒馆 depth):position=atDepth 时从末尾算注入位置;条目未声明扫描窗口时兼作窗口兜底" placeholder="4" />
-                  <label class="sv-wb-field-tag">扫描窗口</label>
-                  <input v-model.number="en.scan_depth" type="number" min="0" class="sv-input sv-wb-num" title="关键词扫描窗口(酒馆 scanDepth):关键词只扫最近 N 条消息(0 = 全部);留空 = 保持原值不改动" placeholder="未声明" />
-                  <label class="sv-wb-field-tag">注入顺序</label>
-                  <input v-model.number="en.order" type="number" min="0" class="sv-input sv-wb-num" title="同位置内按此值从小到大注入(酒馆 order)" placeholder="100" />
-                  <label class="sv-wb-field-tag">命中概率</label>
-                  <input v-model.number="en.probability" type="number" min="0" max="100" class="sv-input sv-wb-num" title="命中后按此百分比决定是否注入(酒馆 probability)" placeholder="100" />
-                  <button
-                    class="sv-btn ghost sv-btn-sm"
-                    :class="{ 'sv-btn-on': en.use_probability }"
-                    title="启用命中概率(100 = 恒注入)"
-                    @click="en.use_probability = !en.use_probability"
-                  >
-                    {{ en.use_probability ? '概率开' : '概率关' }}
-                  </button>
-                </div>
-                <div class="sv-wb-entry-fields">
-                  <label class="sv-wb-field-tag">粘性</label>
-                  <input v-model.number="en.sticky" type="number" min="0" class="sv-input sv-wb-num" title="命中后接下来 N 条消息持续注入(酒馆 sticky)" placeholder="0" />
-                  <label class="sv-wb-field-tag">冷却</label>
-                  <input v-model.number="en.cooldown" type="number" min="0" class="sv-input sv-wb-num" title="命中后 N 条消息内不再触发(酒馆 cooldown)" placeholder="0" />
-                </div>
-                <textarea v-model="en.content" rows="6" class="sv-input sv-wb-entry-content" placeholder="注入内容(留空则该条不注入)" spellcheck="false" />
+              <div v-if="charEntries.length > 5" class="sv-inp-row" style="margin-bottom: var(--space-2)">
+                <input
+                  v-model="charQuery"
+                  type="search"
+                  class="sv-input"
+                  placeholder="搜索条目名称、关键词或正文…"
+                  spellcheck="false"
+                />
+                <span class="sv-note" style="white-space: nowrap">
+                  显示 {{ visibleCharEntries.length }} / {{ filteredCharEntries.length }}（共 {{ charEntries.length }} 条）
+                </span>
+              </div>
+              <WorldBookEntryEditor
+                v-for="item in visibleCharEntries"
+                :key="`c-${item.entry.id}-${item.rawIndex}`"
+                :entry="item.entry"
+                :index="item.rawIndex"
+                :total="charEntries.length"
+                keys-placeholder="逗号分隔;命中最近对话中的任意词即注入"
+                regex-placeholder="可选;填写并勾选正则后优先于关键词匹配"
+                @patch="(k, v) => applyEntryPatch(item.entry, k, v, true)"
+                @toggle-constant="toggleConstant(item.entry, true)"
+                @move="(d) => moveEntryRow(charEntries, item.rawIndex, d, true)"
+                @remove="removeEntryRow(charEntries, item.rawIndex, true)"
+              />
+              <div v-if="visibleCharEntries.length < filteredCharEntries.length" class="sv-wb-edit-foot">
+                <button class="sv-btn ghost sv-btn-sm" @click="charRenderLimit += 40">
+                  展开更多（剩余 {{ filteredCharEntries.length - visibleCharEntries.length }} 条）
+                </button>
               </div>
               <div class="sv-wb-edit-foot">
                 <button class="sv-btn ghost sv-btn-sm" @click="addCharEntryRow">＋ 新增条目</button>
@@ -486,7 +606,13 @@ async function loadWorldBooksChecked(): Promise<void> {
           </div>
           <div v-if="listLoadError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ listLoadError }}</div>
           <div v-else-if="listOpError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ listOpError }}</div>
-          <div v-else-if="worldBooks.length === 0" class="sv-empty" style="padding: 28px var(--space-3)">
+          <div v-if="duplicateBookWarnings.length > 0" class="sv-stack" style="margin: var(--space-2) 0">
+            <div v-for="w in duplicateBookWarnings" :key="w.book.id" class="sv-feedback err" style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-2)">
+              <span>⚠ {{ w.reason }}</span>
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="disableDuplicateBook(w.book)">停用此独立书</button>
+            </div>
+          </div>
+          <div v-if="!listLoadError && !listOpError && worldBooks.length === 0" class="sv-empty" style="padding: 28px var(--space-3)">
             <div class="sv-empty-geo mb10">
               <span class="sq black" />
               <span class="sq pink" />
@@ -506,7 +632,7 @@ async function loadWorldBooksChecked(): Promise<void> {
                   <span v-if="b.enabled" class="sv-tag sv-tag-on">启用</span>
                 </div>
                 <div class="sv-wb-sub">
-                  <span v-if="b.character_id" class="sv-wb-sub-item">绑定:{{ b.character_name ?? '角色' }}</span>
+                  <span v-if="b.character_id" class="sv-wb-sub-item">绑定：{{ b.character_name ?? '角色' }}</span>
                   <span v-else class="sv-wb-sub-item">全局</span>
                   <span class="sv-wb-sub-item">{{ new Date(b.created_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
                 </div>
@@ -542,115 +668,50 @@ async function loadWorldBooksChecked(): Promise<void> {
           </div>
           <p class="sv-note" style="margin-top: 0">
             <b>状态定义</b>:<code>激活</code> = 条目参与注入的总开关(停用则不注入);
-            <code>常驻</code> = 始终注入,归位「位置3(常态)」并入系统提示词;<code>触发</code> = 激活且非常驻时按关键词/正则命中,归位「位置1(激发)」追加到最新用户消息尾部。<br />
-            注入顺序:同位置内按列表顺序注入(可 ↑↓ 排序);关键词/副关键词:逗号分隔,命中最近对话即注入;
-            插入深度:酒馆 <code>depth</code>,仅作注入位置(atDepth)与窗口兜底;扫描窗口:酒馆 <code>scanDepth</code>,关键词只扫最近 N 条消息(0 = 全部,留空 = 保持原值);
-            命中概率:按百分比随机决定是否注入;粘性/冷却:命中后 N 条内持续注入 / 不触发。
+            <code>常驻</code> = 始终注入，归位「位置3(常态)」并入系统提示词；<code>触发</code> = 激活且非常驻时按关键词/正则命中，归位「位置1(激发)」追加到最新用户消息尾部。<br />
+            注入顺序：同位置内按列表顺序注入(可 ↑↓ 排序);关键词/副关键词：逗号分隔，命中最近对话即注入；
+            插入深度：酒馆 <code>depth</code>,仅作注入位置(atDepth)与窗口兜底；扫描窗口：酒馆 <code>scanDepth</code>,关键词只扫最近 N 条消息(0 = 全部，留空 = 保持原值);
+            命中概率：按百分比随机决定是否注入；粘性/冷却：按会话回合自动生效（并支持前瞻正则、selectiveLogic、有界递归与 @D 深度注入）。
           </p>
           <div class="sv-wb-edit">
-            <div v-for="(en, i) in entryDrafts[editingBookId]" :key="`e-${editingBookId}-${en.id}-${i}`" class="sv-wb-entry">
-              <div class="sv-wb-entry-head">
-                <input v-model="en.comment" type="text" class="sv-input sv-wb-comment" placeholder="条目名称" spellcheck="false" />
-                <select v-model.number="en.position" class="sv-wb-select" title="注入位置(酒馆 position):常驻→位置3(并入系统提示词),激发→位置1(追加最新用户消息尾部)">
-                  <option :value="0">0(before_char)</option>
-                  <option :value="1">1(激发/追加用户消息)</option>
-                  <option :value="2">2(normal)</option>
-                  <option :value="3">3(常态/系统提示词)</option>
-                  <option :value="4">4(after_char)</option>
-                </select>
-                <select
-                  v-model="en.role"
-                  class="sv-wb-select"
-                  title="注入角色:自动 = 常驻→系统提示词,激发→用户"
-                >
-                  <option :value="null">自动</option>
-                  <option value="system">系统提示词</option>
-                  <option value="user">用户</option>
-                  <option value="assistant">角色</option>
-                </select>
-                <button
-                  class="sv-btn ghost sv-btn-sm"
-                  :class="{ 'sv-btn-on': en.constant }"
-                  title="常驻:始终注入,位置3(并入系统提示词);触发:按关键词/正则命中,位置1(追加最新用户消息尾部)"
-                  @click="toggleConstant(en)"
-                >
-                  {{ en.constant ? '常驻' : '触发' }}
-                </button>
-                <button
-                  class="sv-btn ghost sv-btn-sm"
-                  :class="{ 'sv-btn-on': en.enabled }"
-                  title="激活:该条目参与注入的总开关(停用 = 完全不注入)"
-                  @click="en.enabled = !en.enabled"
-                >
-                  {{ en.enabled ? '激活' : '停用' }}
-                </button>
-                <button
-                  class="sv-btn ghost sv-btn-sm"
-                  :class="{ 'sv-btn-on': en.case_sensitive }"
-                  title="大小写敏感(酒馆 caseSensitive)"
-                  @click="en.case_sensitive = !en.case_sensitive"
-                >
-                  {{ en.case_sensitive ? 'Aa敏感' : 'Aa不敏' }}
-                </button>
-                <button class="sv-btn ghost sv-btn-sm" title="上移(组内排序)" :disabled="i === 0" @click="moveEntryRow(entryDrafts[editingBookId], i, -1)">↑</button>
-                <button class="sv-btn ghost sv-btn-sm" title="下移(组内排序)" :disabled="i === entryDrafts[editingBookId].length - 1" @click="moveEntryRow(entryDrafts[editingBookId], i, 1)">↓</button>
-                <button class="sv-btn danger sv-btn-sm" title="删除条目" @click="removeEntryRow(entryDrafts[editingBookId], i)">✕</button>
+              <div v-if="editingEntries.length > 5" class="sv-inp-row" style="margin-bottom: var(--space-2)">
+                <input
+                  v-model="bookQuery"
+                  type="search"
+                  class="sv-input"
+                  placeholder="搜索条目名称、关键词或正文…"
+                  spellcheck="false"
+                />
+                <span class="sv-note" style="white-space: nowrap">
+                  显示 {{ visibleEditingEntries.length }} / {{ filteredEditingEntries.length }}（共 {{ editingEntries.length }} 条）
+                </span>
               </div>
-              <div class="sv-wb-entry-fields">
-                <label class="sv-wb-field-tag">关键词</label>
-                <input :value="keysToText(en.keys)" type="text" class="sv-input" placeholder="逗号分隔;留空且非常驻则需正则命中" spellcheck="false" @input="en.keys = textToKeys(($event.target as HTMLInputElement).value)" />
-              </div>
-              <div class="sv-wb-entry-fields">
-                <label class="sv-wb-field-tag">副关键词</label>
-                <input :value="keysToText(en.keys_secondary ?? [])" type="text" class="sv-input" placeholder="可选;与主关键词并列,命中其一即注入(酒馆 keysecondary)" spellcheck="false" @input="en.keys_secondary = textToKeys(($event.target as HTMLInputElement).value)" />
-              </div>
-              <div class="sv-wb-entry-fields">
-                <label class="sv-wb-field-tag">正则</label>
-                <input v-model="en.regex" type="text" class="sv-input" placeholder="可选;填写并开启后优先于关键词" spellcheck="false" />
-                <button
-                  class="sv-btn ghost sv-btn-sm"
-                  :class="{ 'sv-btn-on': en.use_regex }"
-                  title="启用正则匹配"
-                  :disabled="!en.regex"
-                  @click="en.use_regex = !en.use_regex"
-                >
-                  {{ en.use_regex ? '正则开' : '正则关' }}
+              <WorldBookEntryEditor
+                v-for="item in visibleEditingEntries"
+                :key="`e-${editingBookId}-${item.entry.id}-${item.rawIndex}`"
+                :entry="item.entry"
+                :index="item.rawIndex"
+                :total="editingEntries.length"
+                keys-placeholder="逗号分隔;留空且非常驻则需正则命中"
+                regex-placeholder="可选;填写并开启后优先于关键词"
+                @patch="(k, v) => applyEntryPatch(item.entry, k, v, false)"
+                @toggle-constant="toggleConstant(item.entry, false)"
+                @move="(d) => moveEntryRow(editingEntries, item.rawIndex, d, false)"
+                @remove="removeEntryRow(editingEntries, item.rawIndex, false)"
+              />
+              <div v-if="visibleEditingEntries.length < filteredEditingEntries.length" class="sv-wb-edit-foot">
+                <button class="sv-btn ghost sv-btn-sm" @click="bookRenderLimit += 40">
+                  展开更多（剩余 {{ filteredEditingEntries.length - visibleEditingEntries.length }} 条）
                 </button>
               </div>
-              <div class="sv-wb-entry-fields">
-                <label class="sv-wb-field-tag">插入深度</label>
-                <input v-model.number="en.depth" type="number" min="0" class="sv-input sv-wb-num" title="插入深度(酒馆 depth):position=atDepth 时从末尾算注入位置;条目未声明扫描窗口时兼作窗口兜底" placeholder="4" />
-                <label class="sv-wb-field-tag">扫描窗口</label>
-                <input v-model.number="en.scan_depth" type="number" min="0" class="sv-input sv-wb-num" title="关键词扫描窗口(酒馆 scanDepth):关键词只扫最近 N 条消息(0 = 全部);留空 = 保持原值不改动" placeholder="未声明" />
-                <label class="sv-wb-field-tag">注入顺序</label>
-                <input v-model.number="en.order" type="number" min="0" class="sv-input sv-wb-num" title="同位置内按此值从小到大注入(酒馆 order)" placeholder="100" />
-                <label class="sv-wb-field-tag">命中概率</label>
-                <input v-model.number="en.probability" type="number" min="0" max="100" class="sv-input sv-wb-num" title="命中后按此百分比决定是否注入(酒馆 probability)" placeholder="100" />
-                <button
-                  class="sv-btn ghost sv-btn-sm"
-                  :class="{ 'sv-btn-on': en.use_probability }"
-                  title="启用命中概率(100 = 恒注入)"
-                  @click="en.use_probability = !en.use_probability"
-                >
-                  {{ en.use_probability ? '概率开' : '概率关' }}
-                </button>
-              </div>
-              <div class="sv-wb-entry-fields">
-                <label class="sv-wb-field-tag">粘性</label>
-                <input v-model.number="en.sticky" type="number" min="0" class="sv-input sv-wb-num" title="命中后接下来 N 条消息持续注入(酒馆 sticky)" placeholder="0" />
-                <label class="sv-wb-field-tag">冷却</label>
-                <input v-model.number="en.cooldown" type="number" min="0" class="sv-input sv-wb-num" title="命中后 N 条消息内不再触发(酒馆 cooldown)" placeholder="0" />
-              </div>
-              <textarea v-model="en.content" rows="6" class="sv-input sv-wb-entry-content" placeholder="注入内容(留空则该条不注入)" spellcheck="false" />
-            </div>
             <div class="sv-wb-edit-foot">
               <button class="sv-btn ghost sv-btn-sm" @click="addEntryRow">＋ 新增条目</button>
               <button
                 class="sv-btn primary sv-btn-sm"
-                :disabled="!!entrySaving[editingBookId]"
-                @click="saveEntries(worldBooks.find((b) => b.id === editingBookId)!)"
+                :disabled="editingSaving || !editingBook"
+                @click="editingBook && saveEntries(editingBook)"
               >
-                {{ entrySaving[editingBookId] ? '保存中…' : '保存条目' }}
+                {{ editingSaving ? '保存中…' : '保存条目' }}
               </button>
             </div>
           </div>

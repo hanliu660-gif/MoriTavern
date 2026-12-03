@@ -3,25 +3,35 @@
 // 弹窗懒加载(前端性能优化):模态弹窗组件统一在 web/src/modals.ts 注册表声明,
 // 首屏 bundle 不再包含其实现,首次打开对应弹窗时才加载 chunk;
 // <Transition name="sv-modal"> 包裹与开合过渡语义不变(由注册表 v-for 派生)。
-import { nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import { useAppStore } from './store';
+import { getDataDirs } from './api/diagnostics';
 import { lazyModal } from './asyncModal';
-import { MODALS, MODAL_FLAGS, shouldMountModal } from './modals';
-import { pendingConfirm } from './composables/useConfirm';
+import { lazyMain } from './asyncMain';
+import { MODALS, MODAL_FLAGS } from './modals';
 import { shouldShowOnboarding } from './onboarding';
 import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useUserPersona } from './composables/useUserPersona';
+import { showToast } from './composables/useFeedback';
 import Sidebar from './components/Sidebar.vue';
-import ChatWindow from './components/ChatWindow.vue';
-import TaskBoard from './components/TaskBoard.vue';
 import AgentPanel from './components/AgentPanel.vue';
 import SplashScreen from './components/SplashScreen.vue';
+import SplitDataDirsHint from './components/SplitDataDirsHint.vue';
+import FeedbackHost from './components/FeedbackHost.vue';
+
+// 主区两模式(UIVIS-3/UI-C2):此前是静态 import,首屏 bundle 里含着任务台的整块实现;
+// 改为按模式懒加载 + 统一的加载骨架,chunk 未到位时主区不再是纯空白。
+// 注意:两者仍由 <Transition mode="out-in"> 切换,key 保持不变(切换语义不变)。
+const ChatWindow = lazyMain(() => import('./components/ChatWindow.vue'));
+const TaskBoard = lazyMain(() => import('./components/TaskBoard.vue'));
 
 // 音频播放器:右下角浮层,非首屏(默认收起为开关按钮),一并懒加载。
 // 它是常驻浮层而非模态弹窗,故不进 modals.ts 注册表。
 const AudioPlayer = lazyModal(() => import('./components/AudioPlayer.vue'), '音频播放器', 'audioOpen');
+/** 老用户升级后的数据位置强制弹窗(新用户由教程第二步选择;教程打开时本组件让位)。 */
+const DataLocationGate = defineAsyncComponent(() => import('./components/DataLocationGate.vue'));
 
 const store = useAppStore();
 
@@ -33,11 +43,9 @@ let unlistenCloseRequested: (() => void) | null = null;
  *  web/src/modals.ts 单点定义,并由 web/src/modals.test.ts 元测试锁定。 */
 const storeFlags = store as unknown as Record<string, boolean | undefined>;
 
-/** 按 flag 名读弹窗开关(渲染与返回键共用同一来源)。
- *  判断逻辑在 modals.ts 的 shouldMountModal:确认对话框还要看 useConfirm 队列
- *  (它自己的开关只在组件挂载后才会置位,只看开关会自锁)。 */
+/** 按 flag 名读弹窗开关(渲染与返回键共用同一来源)。 */
 function isModalOpen(flag: string): boolean {
-  return shouldMountModal(flag, storeFlags, pendingConfirm.value !== null);
+  return storeFlags[flag] === true;
 }
 
 /** 窄屏(<768px)判定:抽屉与底部导航仅在窄屏有意义。
@@ -47,19 +55,18 @@ const narrowViewport = typeof window !== 'undefined' && typeof window.matchMedia
   : null;
 
 /** 收起全部移动端抽屉(遮罩点击、切换模式、打开设置时调用)。
- *  Agent 面板走 collapseAgentPanel(收起时记抑制标记,本会话生成不再自动弹);
- *  直接置 agentPanelOpen=false 会漏掉该标记,导致刚收起又被生成撑开。 */
+ *  Agent 面板走 hideAgentPanel(程序性退让,不置用户主动抑制标记,不锁死后续自动展开)。 */
 function closeDrawers(): void {
   store.sidebarOpen = false;
-  store.collapseAgentPanel();
+  store.hideAgentPanel();
 }
 
 /** 底部导航抽屉互斥开合:开一个时收起另一个,避免两层抽屉叠加。
- *  Agent 抽屉走 toggleAgentPanel(收起时记抑制,生成不会再自动弹);左栏为程序性收起。 */
+ *  Agent 抽屉走 toggleAgentPanel(收起时记抑制,生成不会再自动弹);左栏为程序性退让。 */
 function toggleDrawer(which: 'sidebar' | 'agent'): void {
   if (which === 'sidebar') {
     const next = !store.sidebarOpen;
-    store.collapseAgentPanel();
+    store.hideAgentPanel();
     store.sidebarOpen = next;
   } else {
     store.sidebarOpen = false;
@@ -96,7 +103,7 @@ async function requestExit(): Promise<void> {
   } catch (e) {
     // 事件送不出去时如实告知,而不是留一个点了没反应的退出
     console.warn('[kedai] 退出请求发送失败', e);
-    window.alert('退出请求发送失败,请手动关闭应用');
+    showToast('退出请求发送失败，请手动关闭应用', 'error');
   }
 }
 
@@ -259,9 +266,19 @@ onMounted(() => {
     // 实跑问题 4:列表就绪后恢复上次选中的任务,Agent 面板/调用记录才有入口加载。
     if (store.appMode === 'task') {
       void store.loadTasks().then(() => store.restoreSelectedTask());
+      void store.loadGlobalTaskUsage();
       store.startTaskEvents();
     }
   });
+  // DB-7 双库分叉提示:后端仅在启动日志里 warn,用户界面此前完全没有线索——
+  // 「聊天记录没了」只能靠用户自己猜。这里独立拉一次探测(不并入上面的并行组:
+  // 它失败**不该**计入启动失败数,分叉检测挂掉不影响正常使用)。
+  void getDataDirs()
+    .then((report) => store.setSplitDataDirs(report))
+    .catch((e: unknown) => {
+      // 静默降级但留痕:旧版后端没有该端点(404),不该在控制台制造噪声级错误
+      console.warn('[kedai] 数据目录分叉检测不可用', e);
+    });
   if (shouldOpenSettings()) store.settingsOpen = true;
   window.addEventListener('hashchange', onHashChange);
   void registerBackButton();
@@ -323,8 +340,14 @@ watch(
   <!-- 启动动画 -->
   <SplashScreen v-if="!store.splashDone" />
 
-  <!-- 主界面(启动动画结束后淡入) -->
-  <div v-else class="sv-frame-col sv-app-enter">
+  <!-- 主界面:启动动画期间也预挂载/预绘制,splash 只负责遮住它;
+       否则 glass 主题的整套重型图层会在揭幕瞬间才首次挂载,形成启动卡顿。
+       inert + aria-hidden 防止键盘/读屏在 splash 期间进入主界面。 -->
+  <div
+    class="sv-frame-col sv-app-enter"
+    :inert="!store.splashDone"
+    :aria-hidden="!store.splashDone"
+  >
     <!-- 全局错误条:数据加载失败(角色/会话/历史)与弹窗懒加载失败,均可重试 -->
     <div v-if="store.dataLoadError" class="sv-global-error" role="alert">
       <span class="sv-global-error-text">{{ store.dataLoadError }}</span>
@@ -334,15 +357,23 @@ watch(
     <!-- 未捕获异常兜底(计划批次 5.1):只给「关闭」——异常没有对应的重试动作,
          给重试按钮会让用户以为点一下能修复,而实际只有刷新页面可能有用 -->
     <div v-if="store.globalError" class="sv-global-error" role="alert">
-      <span class="sv-global-error-text">界面出现未捕获异常:{{ store.globalError }}</span>
+      <span class="sv-global-error-text">界面出现未捕获异常：{{ store.globalError }}</span>
       <button class="sv-btn ghost sv-btn-sm" @click="store.globalError = null">关闭</button>
     </div>
     <div v-if="store.modalLoadError" class="sv-global-error" role="alert">
-      <span class="sv-global-error-text">「{{ store.modalLoadError.name }}」面板加载失败(前端已更新,需刷新页面)</span>
+      <span class="sv-global-error-text">「{{ store.modalLoadError.name }}」面板加载失败(前端已更新，需刷新页面)</span>
       <button class="sv-btn ghost sv-btn-sm" @click="reloadPage">刷新页面</button>
       <button class="sv-btn ghost sv-btn-sm" @click="retryModalLoad">重试</button>
       <button class="sv-btn ghost sv-btn-sm" @click="store.modalLoadError = null">关闭</button>
     </div>
+    <!-- 双库分叉提示(DB-7):另一套数据目录也有用户数据。
+         用 info 条而非错误条——当前这套库本身是好的,只是同一台机器上还有另一套
+         在写,用户在那边写的聊天在本实例里**看不到**。展示细节见组件内注释。 -->
+    <SplitDataDirsHint
+      v-if="store.splitDataDirs"
+      :notice="store.splitDataDirs"
+      @dismiss="store.dismissSplitDataDirs()"
+    />
     <div class="sv-body">
       <!-- 左侧功能区(桌面常驻;移动端为覆盖式抽屉,由底部导航「角色」开合) -->
       <Sidebar />
@@ -357,28 +388,22 @@ watch(
       <!-- 右侧 Agent 区(抽屉,默认收起;两种模式共用,内容按模式映射:角色扮演 = 推理链/工具,任务 = 计划/子任务;
            面板合并:原独立「调用情况」面板收编为其内部 tab,由 AgentPanel 内嵌 CallTracePanel 承载) -->
       <AgentPanel />
+
+      <!-- 移动端抽屉遮罩:点击空白处收起当前抽屉(桌面端由 CSS 隐藏)。
+           2026-10-02 UIP-9:遮罩随抽屉一起淡入淡出(原为瞬时出现)。
+           **必须放在 .sv-body 内**(2026-11-06 修复):.sv-body 带 z-index:1 形成层叠上下文,
+           抽屉(z=52)被困在其中;遮罩若留在 .sv-body 外,其 z=51 会压在整个 .sv-body 之上,
+           表现为抽屉虽然可见却完全无法点击(点哪儿都命中遮罩并立即收起)。
+           同层后 z 序恢复为「主内容 < 遮罩(51) < 抽屉(52)」。 -->
+      <Transition name="sv-fade">
+        <div
+          v-if="store.sidebarOpen || store.agentPanelOpen"
+          class="sv-drawer-backdrop"
+          aria-hidden="true"
+          @click="closeDrawers"
+        />
+      </Transition>
     </div>
-
-    <!-- 移动端抽屉遮罩:点击空白处收起当前抽屉(桌面端由 CSS 隐藏)。
-         2026-10-02 UIP-9:遮罩随抽屉一起淡入淡出(原为瞬时出现) -->
-    <Transition name="sv-fade">
-      <div
-        v-if="store.sidebarOpen || store.agentPanelOpen"
-        class="sv-drawer-backdrop"
-        aria-hidden="true"
-        @click="closeDrawers"
-      />
-    </Transition>
-
-    <!-- 右侧边缘抽屉标识(两种模式;移动端隐藏,由底部导航「AGENT」替代) -->
-    <button
-      class="sv-agent-toggle"
-      :class="{ active: store.agentPanelOpen }"
-      :title="store.agentPanelOpen ? '收起 Agent 面板' : '展开 Agent 面板'"
-      @click="store.toggleAgentPanel()"
-    >
-      AGENT
-    </button>
 
     <!-- 移动端底部导航(桌面端 CSS 隐藏):角色库 / 模式切换 / Agent / 设置 -->
     <nav class="sv-mobile-nav" aria-label="主导航">
@@ -388,18 +413,19 @@ watch(
         @click="toggleDrawer('sidebar')"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-        <span>角色库</span>
+        <span v-if="store.appMode === 'roleplay'">角色库</span>
+        <span v-else>任务面板</span>
       </button>
       <button
-        class="sv-mobile-nav-item"
-        :class="{ active: store.appMode === 'task' }"
+        class="sv-mobile-nav-item sv-mode-nav"
+        :aria-label="store.appMode === 'roleplay' ? '当前角色扮演，切换到任务模式' : '当前任务模式，切换到角色扮演'"
+        :title="store.appMode === 'roleplay' ? '当前:角色扮演;点击切到任务' : '当前:任务;点击切到角色扮演'"
         @click="toggleAppMode"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path v-if="store.appMode === 'roleplay'" d="M4 5h16v11H8l-4 4z" />
-          <path v-else d="M4 6h16M4 12h10M4 18h13" />
+          <path d="M4 7h16l-4-4M20 17H4l4 4" />
         </svg>
-        <span>{{ store.appMode === 'roleplay' ? '角色扮演' : '任务' }}</span>
+        <span>{{ store.appMode === 'roleplay' ? '角色中 ⇄' : '任务中 ⇄' }}</span>
       </button>
       <button
         class="sv-mobile-nav-item"
@@ -449,5 +475,16 @@ watch(
       </button>
     </template>
     <AudioPlayer v-else class="sv-audio-float" />
+
+    <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
+         放在所有模态之后,保证遮罩在最上层(不可关闭,必须选择)。 -->
+    <DataLocationGate />
+    <!-- 全局非阻塞 Toast 与确认/输入弹窗 -->
+    <FeedbackHost />
   </div>
 </template>
+
+<style scoped>
+.sv-frame-col { position: relative; }
+.sv-body { position: relative; z-index: 1; }
+</style>

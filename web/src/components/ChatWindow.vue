@@ -1,34 +1,93 @@
 <script setup lang="ts">
 // 聊天窗口:顶栏(ChatTopbar)+ 消息列表(编辑/删除,画布容器 RenderPanelHost)+ 底部输入区
-import { ref, nextTick, watch, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, nextTick, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
-import { renderScopedScripts, hasStatusPlaceholderScript, buildMessageRenderText } from '../render';
+import { hasStatusPlaceholderScript, buildMessageRenderText } from '../render';
 import { installMvuGlobals } from '../mvu/host';
 import { ScriptRunner, type SandboxRpcExtensions } from '../scriptRunner';
 import { executeCurrentMessageScripts as scheduleCurrentMessageScripts } from '../chatMessageScriptScheduler';
 import { enabledCardScriptsOf } from '../cardScripts';
-import { cleanupCardScriptSandbox, ensureCardScriptSandbox, makeCardScriptRpcExtensions, clickCardScriptButton } from '../cardScriptHost';
+import { cleanupCardScriptSandbox, ensureCardScriptSandbox, makeCardScriptRpcExtensions } from '../cardScriptHost';
 import { useVirtualMessages } from '../composables/useVirtualMessages';
 import { useResourceFrames } from '../composables/useResourceFrames';
 import { useUserPersona } from '../composables/useUserPersona';
-import { scriptBlocksCache, buildScriptBlocksKey } from '../renderCache';
+import { showToast } from '../composables/useFeedback';
+import { createScriptBlocksRender } from '../scriptBlocksRender';
 import { mergedRegexScripts } from '../utils/regexMerge';
 import type { UiMessage } from '../sseReducer';
 import ChatInput from './ChatInput.vue';
 import ChatMessageItem from './ChatMessageItem.vue';
 import ChatTopbar from './ChatTopbar.vue';
-import GreetingPickerModal from './GreetingPickerModal.vue';
 import RenderPanelHost from './RenderPanelHost.vue';
-import { alertAction } from '../composables/useConfirm';
+const CardScriptButtonsBar = defineAsyncComponent(() => import('./CardScriptButtonsBar.vue'));
+const GreetingPickerModal = defineAsyncComponent(() => import('./GreetingPickerModal.vue'));
+import TitleText from './TitleText.vue';
 
 const store = useAppStore();
 const { userName } = useUserPersona();
 const {
-  messages, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
-  renderHtml, currentScriptHash, currentScriptAuthorized, mvuVariables, initVarEntries, lastError,
-  regexScripts,
+  messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
+  renderHtml, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
+  regexScripts, characters, sessions, model, connStatus,
 } = storeToRefs(store);
+/** 显示层渲染版本键(拼接全局正则版本号,改全局正则即刷新缓存且不吊销 JS 授权) */
+const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
+
+/** 空态快捷角色:最多 3 个,复用列表已有数据,不额外请求 */
+const quickStartCharacters = computed(() => characters.value.slice(0, 3));
+
+/** 会话标题放在正文页眉，不与顶栏的角色名混排。 */
+const currentSessionTitle = computed(
+  () => sessions.value.find((s) => s.id === currentSessionId.value)?.title || '当前会话',
+);
+
+/** 连接状态中文(与侧栏同一套语义;空态给用户一个可判断的连接事实) */
+const connectionLabel = computed(() => {
+  switch (connStatus.value) {
+    case 'ok': return '已连接';
+    case 'fail': return '未连接';
+    default: return '检测中';
+  }
+});
+
+/** 无角色时,导入入口在 Sidebar;空态按钮经事件触发同一 file input(不复制导入逻辑) */
+function requestCharacterImport(): void {
+  window.dispatchEvent(new Event('kedai:open-character-import'));
+}
+
+/** 回到底部浮钮与智能吸底态:离底 ≤80px 自动跟滚,用户上滚自动松手 */
+const showScrollButton = ref(false);
+const isPinnedToBottom = ref(true);
+const SCROLL_BOTTOM_THRESHOLD = 400;
+
+function updateScrollButton(): void {
+  const el = scrollArea.value;
+  if (!el) {
+    showScrollButton.value = false;
+    isPinnedToBottom.value = true;
+    return;
+  }
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+  isPinnedToBottom.value = dist <= 80;
+  showScrollButton.value = dist > SCROLL_BOTTOM_THRESHOLD;
+}
+
+function scrollToLatest(): void {
+  const el = scrollArea.value;
+  if (!el) return;
+  isPinnedToBottom.value = true;
+  const reduce = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.scrollTo({ top: el.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
+  showScrollButton.value = false;
+}
+
+/** 角色头像 URL(空态快捷卡用;与聊天头像同一路径规则) */
+function charAvatar(c: { avatar_path?: string | null }): string | null {
+  if (!c.avatar_path) return null;
+  return `/api/avatars/${c.avatar_path.split(/[\\/]/).pop()}`;
+}
 
 /** 错误条「重试」锚点:最后一条**已落库**用户消息(与服务端重发校验口径一致,见 resendMessage) */
 const retryTarget = computed<number | null>(() => {
@@ -50,10 +109,13 @@ const panelHost = ref<InstanceType<typeof RenderPanelHost> | null>(null);
 const scrollArea = computed<HTMLElement | null>(() => panelHost.value?.el ?? null);
 /** 脚本执行器(内部含 [InitVar] 解析缓存;角色切换/条目变化自动失效) */
 const scriptRunner = new ScriptRunner();
-/** 卡脚本按钮(酒馆「脚本按钮」区):由沙箱 appendInexistentScriptButtons 登记后上送 */
-const scriptButtons = ref<{ name: string; visible?: boolean }[]>([]);
-/** 只渲染 visible !== false 的按钮(酒馆 appendInexistentScriptButtons 的 visible 语义) */
-const visibleScriptButtons = computed(() => scriptButtons.value.filter((b) => b.visible !== false));
+
+/** 滚动容器挂载/换会话后接线「回到底部」判定;监听在卸载时显式摘除。 */
+watch(scrollArea, (el, old) => {
+  old?.removeEventListener('scroll', updateScrollButton);
+  el?.addEventListener('scroll', updateScrollButton, { passive: true });
+  updateScrollButton();
+}, { flush: 'post' });
 
 /** 当前角色正则脚本 + 全局正则库(显示层生效;合并顺序:全局在前、卡级在后,
  *  见 utils/regexMerge.ts。全局库变化会同时改 currentScriptHash 使渲染缓存失效) */
@@ -76,53 +138,18 @@ function statusBar(m: { extra?: Record<string, unknown> }): string | null {
   return typeof bar === 'string' && bar.trim() ? bar : null;
 }
 
-/**
- * 消息渲染文本:正文 + 状态栏占位符。
- * 带状态栏(extra.status_bar)且角色卡存在 HTML 状态栏脚本时,追加 <StatusPlaceHolderImpl/>
- * 使状态栏被「状态栏」正则脚本识别,渲染为 HTML 卡片(脚本用变量树填充动态数据);
- * 否则原样返回正文(状态栏走纯文本气泡)。渲染与脚本执行共用,保证两者看到的文本一致。
- */
+/** 消息渲染文本:正文 + 状态栏占位符(供渲染与脚本执行共用) */
 function renderTextFor(m: { id: number; content: string; content_display?: string; extra?: Record<string, unknown> }): string {
   return buildMessageRenderText(displayText(m), statusBar(m), hasStatusScript.value);
 }
 
-/**
- * 脚本块解析缓存(流式性能优化):调度器触发时会为每条历史 assistant 消息执行
- * renderScopedScripts(全量正则 + sanitize,重活),流式期间每个 token 触发一次,
- * 历史消息解析结果却不变。按 (scopeId + scriptHash + depth + 渲染文本) 记忆结果,
- * 历史消息零重算。
- *
- * 2026-09-17 P-9:缓存由「组件作用域 + 无上限」改为**模块级有界**(容量 500,FIFO 淘汰,
- * 见 renderCache.ts)。理由:原实现只在 messages/scripts 引用变化时整体重建,长会话下
- * 条目无界增长;且组件卸载(如切走再切回聊天页)会丢失全部缓存。
- * role 判定:renderScopedScripts 返回 null 表示「未命中任何脚本」,这是**有效结果**
- * (缓存它可省掉每次重跑全量正则去确认无命中),故用 get 的返回值区分而非真假值。
- */
-function renderScriptsCached(
-  text: string,
-  scripts: Parameters<typeof renderScopedScripts>[1],
-  scopeId: string,
-  depth: number,
-  framePages?: boolean,
-): ReturnType<typeof renderScopedScripts> {
-  // depth 参与缓存键:同一条消息在不同楼层深度下脚本适用性不同(实跑问题 7 R2)
-  // framePages 参与:整页脚本文档改走隔离文档后不再产出镜像脚本块(见 render.ts)
-  const currentUserName = userName.value;
-  const key = buildScriptBlocksKey(scopeId, currentScriptHash.value, depth, text, framePages, currentUserName);
-  const hit = scriptBlocksCache.get(key);
-  if (hit !== undefined) return hit;
-  const scoped = renderScopedScripts(text, scripts, scopeId, depth, {
-    charName: currentCharacter.value?.chara_name ?? currentCharacter.value?.name ?? '',
-    userName: currentUserName,
-  }, framePages);
-  scriptBlocksCache.set(key, scoped ?? null);
-  return scoped;
-}
+const renderScriptsCached = createScriptBlocksRender({
+  scriptHash: () => renderScriptHash.value,
+  charName: () => currentCharacter.value?.chara_name ?? currentCharacter.value?.name ?? '',
+  userName: () => userName.value,
+});
 
-// 消息级沙箱只读 RPC 扩展(世界书读取 / 聊天消息读取),供首楼脚本获取聊天上下文。
-// 实跑问题 7 主因:此前不注入,数据 RPC 落到 DOM 白名单分发抛错 → 沙箱 cleanup
-// 摘除全部事件监听。复用卡级沙箱同一实现(opts 与卡级一致:一角色一内嵌世界书 +
-// 当前消息列表),不扩大写权限(消息级仍无世界书写入口)。
+// 消息级沙箱只读 RPC 扩展(世界书读取 / 聊天消息读取)
 function messageRpcExtensions(): SandboxRpcExtensions | undefined {
   const id = currentCharacter.value?.id;
   if (!id) return undefined;
@@ -161,10 +188,7 @@ async function executeCurrentMessageScripts(): Promise<void> {
   });
 }
 
-// 远程资源卡片宿主(扫描/投递/存储同步/TavernHelper RPC 桥,实现见 composable);
-// 宽屏按钮点击委托由 composable 挂载时自行接线,window message 监听下方显式接线
-// MVU 变量树一并下发:酒馆整页卡以 window.Mvu 为环境就绪判据,缺了只渲染静态开场;
-// 框架内 replaceMvuData 经 onMvuReplace 回到 store,与 AI 回复的变量更新同一条落库链路
+// 远程资源与整页脚本卡宿主(扫描/投递/存储同步/MVU 同步/TavernHelper RPC 桥,实现见 composable)
 const frames = useResourceFrames({
   scrollArea,
   currentCharacter,
@@ -172,8 +196,6 @@ const frames = useResourceFrames({
   mvuVariables,
   messages,
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
-  // 整页前端卡的「完成确认」= createChatMessages + triggerSlash('/trigger'):
-  // 框架只暂存正文,真正开一轮生成必须在宿主 store 里做(见 useResourceFrames::onCardSend)
   onCardSend: (text) => {
     void store.sendMessage(text || '开始游戏');
   },
@@ -195,6 +217,8 @@ onMounted(async () => {
   await frames.hydrate();
   // 渲染面板(TH-render 等价物)同理由 watch 驱动,初始历史补一次
   await hydrateRenderPanels();
+  // 首屏历史可能在 watch 建立前已加载:显式补一次「定位到最后一条」
+  await scrollToBottom();
   // 卡级脚本长驻沙箱首次同步(watch 无 immediate:此时 scrollArea 已挂载,
   // 重进恢复的角色若已授权,swipe 世界书联动等卡级脚本从这里起跑)
   void syncCardScriptSandbox();
@@ -202,6 +226,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', frames.handleMessage);
+  scrollArea.value?.removeEventListener('scroll', updateScrollButton);
   scriptRunner.cleanup();
   cleanupCardScriptSandbox();
 });
@@ -215,9 +240,27 @@ const listEpoch = ref(0);
 /** 编辑中的消息 id(单编辑语义;编辑文本由子组件本地管理,击键不触发列表重渲染) */
 const editingId = ref<number | null>(null);
 
-// 消息变化时自动滚到底部
-// 签名 O(1):仅读「长度 + 最后一条消息 + 生成态 + 编辑态 + 纪元」,
-// 替代原 messages.map(displayText).join('|') 的全量遍历(流式每 token 拼全量字符串)。
+async function scrollToBottom(force = false): Promise<void> {
+  await nextTick();
+  const el = scrollArea.value;
+  if (!el) return;
+  if (messages.value.length === 0) {
+    el.scrollTop = 0;
+    showScrollButton.value = false;
+    isPinnedToBottom.value = true;
+    return;
+  }
+  if (!force && !isPinnedToBottom.value) return;
+  el.scrollTop = el.scrollHeight;
+  showScrollButton.value = false;
+  requestAnimationFrame(() => {
+    if (scrollArea.value && (force || isPinnedToBottom.value)) {
+      scrollArea.value.scrollTop = scrollArea.value.scrollHeight;
+    }
+  });
+}
+
+// 智能吸底:仅在贴近底部或刚发送新用户消息时跟滚;剔除 editingId/listEpoch 防编辑历史楼弹飞到底
 watch(
   () => {
     const arr = messages.value;
@@ -225,23 +268,27 @@ watch(
     return [
       arr.length,
       last?.id ?? 0,
+      last?.role ?? '',
       last?.streaming ? 1 : 0,
       typeof last?.extra?.swipe_id === 'number' ? last.extra.swipe_id : -1,
       last ? displayText(last) : '',
       generating.value,
-      editingId.value ?? 0,
-      listEpoch.value,
     ].join('\u0001');
   },
   async () => {
-    await nextTick();
-    if (scrollArea.value) scrollArea.value.scrollTop = scrollArea.value.scrollHeight;
+    const last = messages.value[messages.value.length - 1];
+    if (last?.role === 'user' && last.id < 0) isPinnedToBottom.value = true;
+    await scrollToBottom();
   },
 );
 
-// 渲染后副作用(脚本执行 + 资源卡片/渲染面板投递)
-// 签名同样 O(1):最后一条消息渲染文本 + HTML 开关 + 脚本版本(hash/长度/授权)+ 编辑态 + 纪元;
-// 历史消息内容不可变(编辑/swipe 走纪元),脚本列表变化经 hash/长度捕获。
+watch(currentSessionId, async () => {
+  isPinnedToBottom.value = true;
+  scriptRunner.cleanup();
+  await scrollToBottom(true);
+});
+
+// 渲染后副作用:流式进行中跳过逐 token 全量脚本扫描,终态/切换后再统一执行
 watch(
   () => {
     const arr = messages.value;
@@ -250,33 +297,35 @@ watch(
       arr.length,
       last?.id ?? 0,
       last?.streaming ? 1 : 0,
-      last ? renderTextFor(last) : '',
+      last?.streaming ? '' : (last ? renderTextFor(last) : ''),
       renderHtml.value,
       currentScripts.value.length,
-      currentScriptHash.value,
+      renderScriptHash.value,
       currentScriptAuthorized.value,
       editingId.value ?? 0,
       listEpoch.value,
     ].join('\u0001');
   },
   async () => {
+    const last = messages.value[messages.value.length - 1];
+    if (last?.streaming) return;
     await nextTick();
     await Promise.allSettled([executeCurrentMessageScripts(), frames.hydrate(), hydrateRenderPanels()]);
   },
   { flush: 'post', immediate: true },
 );
 
-// 卡级脚本(角色卡内嵌酒馆助手脚本)长驻沙箱:随角色选中常驻,监听 swipe 事件流、
-// 读写内嵌世界书(舰娘卡「随开场白切换世界书」)。只过 JS 授权门禁,不要求 renderHtml
-// 开关(它不是渲染)。键 = characterId:scriptHash(哈希含卡级脚本正文):换卡/卡更新
-// 脚本/授权变化→重建或销毁,由 ensureCardScriptSandbox 内部幂等处理。
+watch([currentCharacterId, renderHtml, currentScriptAuthorized], ([_cid, htmlOn, authed], [prevCid]) => {
+  if (_cid !== prevCid || !htmlOn || !authed) scriptRunner.cleanup();
+});
+
+// 卡级脚本(tavern_helper)长驻沙箱:按 characterId:scriptHash 幂等管理生命周期
 async function syncCardScriptSandbox(force = false): Promise<void> {
   const id = currentCharacterId.value;
   const authorized = currentScriptAuthorized.value;
   const hash = currentScriptHash.value;
   if (!id || !authorized || !hash) {
     cleanupCardScriptSandbox();
-    scriptButtons.value = [];
     return;
   }
   // 列表项无 data_raw(体积大):卡级脚本与主世界书名必须读详情缓存
@@ -286,7 +335,6 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
   const scripts = enabledCardScriptsOf(detail);
   if (scripts.length === 0 || !scrollArea.value) {
     cleanupCardScriptSandbox();
-    scriptButtons.value = [];
     return;
   }
   const book = (detail?.data_raw as Record<string, unknown> | undefined)?.character_book as
@@ -299,16 +347,7 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     container: scrollArea.value,
     lorebookName: typeof book?.name === 'string' && book.name.trim() ? book.name : null,
     readMessages: () => messages.value,
-    // 卡内脚本一上来就 Mvu.getMvuData() 读状态(悬浮球-0613 的衣柜/商店全走这条),
-    // 空树会让它读到空对象后自行降级;之后的增量更新由 chat store 的 broadcastMvuUpdate 推送。
     mvuVariables: mvuVariables.value,
-    // 卡脚本按钮(酒馆「脚本按钮」区):悬浮窗关掉后靠这里再打开
-    onScriptButtons: (list) => {
-      scriptButtons.value = list;
-    },
-    // 卡级脚本写回消息级变量(2026-10-30 变量落库批):与整页卡 onMvuReplace 同一落库通道
-    // (store.replaceMvuVariables → wrapStatTree 按旧树路径包回 [值,原因])。
-    // 修「悬浮球里买东西/换装,刷新就没了」——沙箱改动不再只留内存。
     onMvuReplace: (data) => void store.replaceMvuVariables(data),
     force,
   });
@@ -317,9 +356,7 @@ watch([currentCharacterId, currentScriptAuthorized, currentScriptHash], () => {
   void syncCardScriptSandbox();
 });
 
-// 实跑问题 7 R5:卡级脚本常在 boot 时扫描聊天历史注入界面。历史尚未就绪时启动会
-// 读到空列表且不再补跑 → 首屏空。这里在「历史首次变为非空」时为当前会话强制重建一次;
-// 会话切换后重置闩锁,下一次历史就绪同样补跑。
+// 历史首次非空时重建一次卡级脚本沙箱(使启动期扫描历史的脚本拿到首屏消息)
 let cardSandboxHistoryReady = false;
 watch(
   () => `${currentSessionId.value ?? ''}\u0001${messages.value.length}`,
@@ -372,7 +409,7 @@ async function saveEdit(payload: { id: number; text: string; resend: boolean }):
       await store.updateMessage(payload.id, payload.text);
     }
   } catch (err) {
-    void alertAction(`编辑失败:${(err as Error).message}`);
+    showToast(`编辑失败：${(err as Error).message}`, 'error');
     return;
   }
   editingId.value = null;
@@ -388,12 +425,7 @@ watch(
   },
 );
 
-/**
- * 消息列表虚拟滚动(轻量实现,无依赖):长会话(>80 条)时视口缓冲区外的消息
- * 渲染为等高占位 div(实测高度缓存/角色估算),进入缓冲区再真实挂载;
- * 尾部 30 条常驻真实挂载,流式自动吸底行为不变。行挂载状态变化后补跑
- * 脚本执行与资源/面板水合(新挂载的消息可能含脚本容器或 iframe)。
- */
+// 轻量虚拟滚动(>80 条启,尾部 30 条常驻);行切换后补跑脚本与资源/面板水合
 const vm = useVirtualMessages({
   messages,
   scrollArea,
@@ -404,90 +436,178 @@ const vm = useVirtualMessages({
   },
 });
 
-// 模板 ref 回调参数被 Vue 推断为 Element | ComponentPublicInstance | null,
-// 与虚拟滚动 bindRow 期望的 RowRefTarget(HTMLElement 或带 rootEl 的组件暴露,
-// 未导出)不直接兼容;此处仅做类型收窄,运行时透传(resolveRowEl 内部读 rootEl)。
 type VmRowTarget = Parameters<typeof vm.bindRow>[1];
 function bindRowRef(id: number, target: unknown): void {
   vm.bindRow(id, target as VmRowTarget);
 }
-/** 空态快捷导入:转发到 SidebarFooter 唯一持有的 file input */
-function triggerCharacterImport(): void {
-  window.dispatchEvent(new CustomEvent('kedai:open-character-import'));
-}
 </script>
 
 <template>
-  <section class="flex min-h-0 min-w-0 flex-1 flex-col">
+  <section class="sv-roleplay-view flex min-h-0 min-w-0 flex-1 flex-col">
     <!-- 顶栏(含渲染引导条):会话/开场/渲染开关/JS 授权/Agent 面板/token 统计 -->
     <ChatTopbar @open-greeting-picker="openGreetingPicker" />
 
-    <!-- 消息画布(渲染面板折叠切换与水合由宿主组件承载) -->
-    <RenderPanelHost ref="panelHost">
-      <div v-if="messages.length === 0" class="sv-empty sv-studio-welcome">
-        <div class="sv-empty-geo">
-          <span class="sq black" />
-          <span class="sq pink" />
-          <span class="sq deep" />
-          <i class="diag" />
-        </div>
-        <div class="sv-welcome-kicker">ATELIER · 文学创作与角色工坊</div>
-        <h2 class="sv-welcome-title">开启一段沉浸式对话或创作</h2>
-        <p>选择左侧角色开始对话,或导入 PNG / JSON 角色卡与酒馆预设。</p>
-        <p class="hint">
-          支持变量状态树(MVU)、世界书常驻与激发、多步反思润色与工具自主调用。
-        </p>
-        <div class="sv-welcome-actions">
-          <button type="button" class="sv-btn primary sv-btn-sm" @click="triggerCharacterImport">
-            ＋ 导入角色卡
-          </button>
-          <button type="button" class="sv-btn ghost sv-btn-sm" @click="store.settingsOpen = true">
-            连接与用户设定
-          </button>
-        </div>
-      </div>
+    <!-- 舞台:消息/空态在墨石暖白纸面上(z-index 1) -->
+    <div class="sv-stage">
+      <RenderPanelHost ref="panelHost" transparent>
+        <div v-if="messages.length === 0 && !loadingHistory" class="sv-start">
+          <div class="sv-start-grid">
+            <div class="sv-start-copy">
+              <div class="sv-start-kicker">
+                <span class="sq" />角色扮演<span class="sv-start-kicker-en">ROLEPLAY</span>
+              </div>
+              <h2 class="sv-start-title">
+                {{ currentCharacter ? `和 ${currentCharacterName} 开始对话` : '先选一个角色' }}
+              </h2>
+              <p class="sv-start-desc">
+                {{ currentCharacter
+                  ? '输入消息开始，或先确认连接与模型。角色与模式可随时切换。'
+                  : '从左侧角色列表选择，或点击「导入角色卡」开始。' }}
+              </p>
 
-      <!-- 消息列表(渲染缓存:每条消息独立子组件,流式仅重算当前消息;
-           props 未变的子组件在父重渲染时自动跳过;长会话虚拟滚动:缓冲区外渲染等高占位) -->
-      <template v-for="(m, i) in messages" :key="m.id">
-        <div
-          v-if="!vm.isActive(m.id, i)"
-          :style="vm.placeholderStyle(m)"
-          :ref="(el) => bindRowRef(m.id, el)"
-        ></div>
-        <ChatMessageItem
-          v-else
-          :ref="(inst) => bindRowRef(m.id, inst)"
-          :m="m"
-          :editing="editingId === m.id"
-          :avatar-url="avatarUrl"
-          :character-name="currentCharacterName"
-          :render-html="renderHtml"
-          :scripts="currentScripts"
-          :script-hash="currentScriptHash"
-          :script-authorized="currentScriptAuthorized"
-          :depth="messages.length - 1 - i"
-          @start-edit="startEdit"
-          @save-edit="saveEdit"
-          @cancel-edit="editingId = null"
-          @mutated="listEpoch += 1"
-        />
-      </template>
+              <dl class="sv-start-meta" aria-label="当前连接与会话">
+                <div class="sv-start-meta-item">
+                  <dt>模型</dt>
+                  <dd>{{ model || '未配置' }}</dd>
+                </div>
+                <div class="sv-start-meta-item">
+                  <dt>连接</dt>
+                  <dd>{{ connectionLabel }}</dd>
+                </div>
+                <div class="sv-start-meta-item">
+                  <dt>会话</dt>
+                  <dd class="sv-tnum">{{ sessions.length }} 个</dd>
+                </div>
+              </dl>
 
-      <!-- 思考中占位 -->
-      <div v-if="generating" class="sv-msg assistant">
-        <span class="sv-avatar char">
-          <template v-if="avatarUrl"><img :src="avatarUrl" alt="" /></template>
-          <template v-else>{{ currentCharacterName.charAt(0) }}</template>
-        </span>
-        <div>
-          <div class="sv-msg-name">{{ currentCharacterName }}</div>
-          <div class="sv-msg-bubble thinking">
-            <span class="sv-thinking"><i /><i /><i /></span>
+              <div class="sv-start-actions">
+                <button
+                  v-if="!characters.length"
+                  type="button"
+                  class="sv-btn primary sv-btn-sm"
+                  @click="requestCharacterImport"
+                >导入角色卡</button>
+                <button
+                  v-else
+                  type="button"
+                  class="sv-btn primary sv-btn-sm"
+                  @click="store.settingsOpen = true"
+                >连接与模型</button>
+                <button
+                  type="button"
+                  class="sv-btn ghost sv-btn-sm"
+                  :disabled="!currentCharacterId"
+                  @click="store.newSession()"
+                >新建会话</button>
+              </div>
+              <p class="sv-start-hint">默认快速模式直接对话；切换到深思 / AGENT 模式可启用推理与工具调用。</p>
+            </div>
+
+            <aside class="sv-start-cast" aria-labelledby="sv-cast-head">
+              <div id="sv-cast-head" class="sv-start-cast-head">
+                <span>角色索引</span>
+                <span class="sv-start-cast-count sv-tnum">
+                  {{ quickStartCharacters.length }} / {{ characters.length }}
+                </span>
+              </div>
+              <ol v-if="quickStartCharacters.length" class="sv-start-chars">
+                <li v-for="(c, i) in quickStartCharacters" :key="c.id">
+                  <button
+                    type="button"
+                    class="sv-start-char"
+                    :class="{ active: c.id === currentCharacterId }"
+                    @click="store.selectCharacter(c.id)"
+                  >
+                    <span class="sv-start-char-idx sv-tnum">{{ i + 1 }}</span>
+                    <span class="sv-avatar small char">
+                      <img v-if="charAvatar(c)" :src="charAvatar(c)!" alt="" />
+                      <template v-else>{{ c.chara_name.charAt(0) }}</template>
+                    </span>
+                    <span class="sv-start-char-body">
+                      <span class="sv-start-char-name">{{ c.chara_name }}</span>
+                      <span class="sv-start-char-desc">{{ c.description || '无提示词' }}</span>
+                    </span>
+                    <span class="sv-start-char-arrow" aria-hidden="true">→</span>
+                  </button>
+                </li>
+              </ol>
+              <div v-else class="sv-start-cast-empty">
+                <span class="sv-start-cast-mark" aria-hidden="true" />
+                <p>还没有角色卡</p>
+                <p>从左侧「导入角色卡」开始，或点上方按钮选择文件。</p>
+              </div>
+              <p class="sv-start-cast-note">选择角色后，开场白会自动进入对话。</p>
+            </aside>
           </div>
         </div>
-      </div>
-    </RenderPanelHost>
+
+        <!-- 有消息时只展示会话与条数；角色留在顶栏，模型留在输入区。 -->
+        <div v-else class="sv-chat-masthead">
+          <div class="sv-chat-masthead-main">
+            <span class="sv-chat-masthead-kicker">角色扮演 / 当前会话</span>
+            <h2 class="sv-chat-masthead-title"><TitleText :text="currentSessionTitle" /></h2>
+          </div>
+          <div class="sv-chat-masthead-meta">
+            <span>{{ messages.length }} 条消息</span>
+          </div>
+        </div>
+
+        <!-- 消息列表(渲染缓存:每条消息独立子组件,流式仅重算当前消息;
+             props 未变的子组件在父重渲染时自动跳过;长会话虚拟滚动:缓冲区外渲染等高占位) -->
+        <template v-for="(m, i) in messages" :key="m.id">
+          <div
+            v-if="!vm.isActive(m.id, i)"
+            :ref="(el) => bindRowRef(m.id, el)"
+            :style="vm.placeholderStyle(m)"
+          ></div>
+          <ChatMessageItem
+            v-else
+            :ref="(inst) => bindRowRef(m.id, inst)"
+            :m="m"
+            :editing="editingId === m.id"
+            :avatar-url="avatarUrl"
+            :character-name="currentCharacterName"
+            :render-html="renderHtml"
+            :scripts="currentScripts"
+            :script-hash="renderScriptHash"
+            :script-authorized="currentScriptAuthorized"
+            :depth="messages.length - 1 - i"
+            @start-edit="startEdit"
+            @save-edit="saveEdit"
+            @cancel-edit="editingId = null"
+            @mutated="listEpoch += 1"
+          />
+        </template>
+
+        <!-- 思考中占位:流式 assistant 气泡已出现时隐藏,避免出现双气泡 -->
+        <div
+          v-if="generating && !(messages.length && messages[messages.length - 1].role === 'assistant' && messages[messages.length - 1].streaming)"
+          class="sv-msg assistant sv-chat-thinking"
+        >
+          <span class="sv-avatar char">
+            <template v-if="avatarUrl"><img :src="avatarUrl" alt="" /></template>
+            <template v-else>{{ currentCharacterName.charAt(0) }}</template>
+          </span>
+          <div>
+            <div class="sv-msg-name">{{ currentCharacterName }}</div>
+            <div class="sv-msg-bubble thinking">
+              <span class="sv-thinking"><i /><i /><i /></span>
+            </div>
+          </div>
+        </div>
+      </RenderPanelHost>
+
+      <button
+        v-if="showScrollButton && messages.length"
+        type="button"
+        class="sv-scroll-bottom"
+        aria-label="回到最新消息"
+        title="回到最新消息"
+        @click="scrollToLatest"
+      >
+        <span aria-hidden="true">↓</span><span>最新</span>
+      </button>
+    </div>
 
     <!-- 发送/生成失败条(SENDFIX-1):错误必须可见——旧版错误只写进 Agent 面板且随即被
          历史回拉擦除,界面表现为「消息发出后什么都没发生」;此处为对话区内的常驻可见层 -->
@@ -515,21 +635,8 @@ function triggerCharacterImport(): void {
       >✕</button>
     </div>
 
-    <!-- 卡脚本按钮栏(酒馆「脚本按钮」区):悬浮窗类卡关掉界面后靠这里再打开。
-         普通流式排布,不用绝对定位——曾在沙箱里误给铺满屏的覆层补 pointer-events:auto
-         吃掉整页点击,这里不再叠一层浮层。 -->
-    <div v-if="visibleScriptButtons.length" class="sv-script-bar" role="toolbar" aria-label="角色卡脚本按钮">
-      <span class="sv-script-bar-label">卡脚本</span>
-      <button
-        v-for="b in visibleScriptButtons"
-        :key="b.name"
-        type="button"
-        class="sv-btn sv-btn-sm"
-        @click="clickCardScriptButton(b.name)"
-      >{{ b.name }}</button>
-    </div>
-
-    <!-- 底部输入区 -->
+    <!-- 卡级脚本按钮区(C9) & 底部输入区 -->
+    <CardScriptButtonsBar v-if="currentScriptAuthorized" />
     <ChatInput />
 
     <!-- 开场选择器(多开场角色:新建会话选择 / 会话内切换) -->
@@ -544,20 +651,6 @@ function triggerCharacterImport(): void {
   flex-wrap: wrap;
   margin: 0 var(--space-3) var(--space-2);
 }
-/* 卡脚本按钮栏:流式一行,左标签 + 按钮;不吸底、不浮层(见模板注释) */
-.sv-script-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  margin: 0 var(--space-3) var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--sv-line);
-}
-.sv-script-bar-label {
-  font-size: var(--text-xs);
-  color: var(--sv-ink-faint);
-}
 .sv-chat-error-text {
   display: flex;
   align-items: baseline;
@@ -565,38 +658,381 @@ function triggerCharacterImport(): void {
   min-width: 0;
   gap: var(--space-1-5);
 }
-.sv-studio-welcome {
-  max-width: 480px;
-  margin: var(--space-8) auto;
-  padding: var(--space-8) var(--space-6);
-  background: var(--sv-surface-elevated);
-  border: 1px solid var(--sv-line-strong);
-  border-radius: 8px;
-  box-shadow: var(--shadow-card);
-}
-.sv-welcome-kicker {
-  font-size: var(--text-2xs);
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--sv-pink-deep);
-  margin-bottom: var(--space-1-5);
-}
-.sv-welcome-title {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  color: var(--sv-ink);
-}
-.sv-welcome-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2-5);
-  margin-top: var(--space-4);
-}
 .sv-chat-error-msg { word-break: break-word; }
 .sv-chat-error-code { font-size: 11px; opacity: 0.7; }
 .sv-chat-error-hint { font-size: 11px; opacity: 0.85; }
 .sv-chat-error-close { flex: none; }
+
+/* ===== 舞台与环境层 ===== */
+.sv-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background-color: var(--sv-paper);
+  background-image:
+    radial-gradient(72% 56% at 80% 10%, color-mix(in srgb, var(--sv-pink) 12%, transparent), transparent 72%),
+    radial-gradient(58% 48% at 14% 92%, color-mix(in srgb, var(--sv-blue) 4%, transparent), transparent 76%);
+}
+.sv-stage :deep(.sv-canvas) { position: relative; z-index: 1; }
+.sv-roleplay-view { --chat-avatar-size: var(--space-8); --chat-avatar-gap: var(--space-3); }
+.sv-chat-thinking { gap: var(--chat-avatar-gap); }
+.sv-chat-thinking > .sv-avatar { width: var(--chat-avatar-size); height: var(--chat-avatar-size); }
+
+/* 回到底部:离底 >400px 才出现;不参与阅读路径,只在需要时给一个明确出口 */
+.sv-scroll-bottom {
+  position: absolute;
+  right: clamp(16px, 3vw, 32px);
+  bottom: var(--space-4);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: var(--bw) solid var(--sv-ink);
+  background: var(--sv-white);
+  color: var(--sv-ink);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.sv-scroll-bottom:hover {
+  background: var(--sv-pink-light);
+  box-shadow: var(--shadow-hover);
+}
+.sv-scroll-bottom:active {
+  box-shadow: var(--shadow-press);
+  transform: translate(2px, 2px);
+}
+
+/* ===== 空态:两栏「编辑部开场」 =====
+   左栏是介绍与下一步,右栏是角色索引;顶线 2px + 编号 + 箭头,
+   不再堆叠彩块/盒中盒。环境层从背后透出,文字仍在白场实色上。 */
+.sv-start {
+  position: relative;
+  max-width: 1060px;
+  margin: clamp(var(--space-8), 8vh, calc(var(--space-8) * 3)) auto 0;
+  padding: 0 0 var(--space-5);
+  border-top: var(--bw) solid var(--sv-ink);
+  background: transparent;
+  box-shadow: none;
+}
+.sv-start::before {
+  content: '';
+  position: absolute;
+  right: 6px;
+  top: 26px;
+  width: 18px;
+  height: 18px;
+  background: var(--sv-ink-supreme);
+}
+.sv-start-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
+  gap: clamp(var(--space-8), 5vw, calc(var(--space-8) * 2));
+  align-items: start;
+}
+.sv-start-copy { min-width: 0; }
+.sv-start-kicker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.18em;
+  color: var(--sv-ink-dim);
+  text-transform: uppercase;
+}
+.sv-start-kicker .sq { width: 10px; height: 10px; background: var(--sv-red); display: inline-block; flex: none; }
+.sv-start-kicker-en { margin-left: var(--space-1); color: var(--sv-ink-faint); letter-spacing: 0.2em; }
+.sv-start-title {
+  margin: var(--space-4) 0 var(--space-3);
+  font: 620 var(--text-2xl)/var(--lh-tight) var(--font-reading-title);
+  overflow-wrap: anywhere;
+  line-break: strict;
+  text-wrap: balance;
+}
+.sv-start-desc {
+  max-width: 32em;
+  margin: 0;
+  font: 400 var(--text-md)/var(--lh-prose) var(--font-reading-body);
+  color: var(--sv-ink-dim);
+  line-break: strict;
+  text-wrap: pretty;
+}
+.sv-start-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: var(--space-5) 0 0;
+  border-top: 1px solid var(--sv-line-strong);
+  border-bottom: 1px solid var(--sv-line-strong);
+}
+.sv-start-meta-item {
+  min-width: 0;
+  padding: var(--space-2-5) var(--space-3) var(--space-2-5) 0;
+  border-right: 1px solid var(--sv-line);
+}
+.sv-start-meta-item:last-child { border-right: none; padding-right: 0; }
+.sv-start-meta dt {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.14em;
+  color: var(--sv-ink-faint);
+  text-transform: uppercase;
+}
+.sv-start-meta dd {
+  margin: var(--space-1) 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.sv-start-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-5); }
+.sv-start-hint {
+  max-width: 52ch;
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--sv-line);
+  font-size: var(--text-xs);
+  line-height: var(--lh-body);
+  color: var(--sv-ink-faint);
+}
+
+/* 右栏:角色索引(列表行,不是三张盒子卡) */
+.sv-start-cast {
+  min-width: 0;
+  border-top: var(--bw) solid var(--sv-ink);
+  padding-top: var(--space-2-5);
+}
+.sv-start-cast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--sv-line-strong);
+  font-size: var(--text-2xs);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--sv-ink-soft);
+  text-transform: uppercase;
+}
+.sv-start-cast-count { color: var(--sv-ink-faint); font-variant-numeric: tabular-nums; }
+.sv-start-chars { list-style: none; margin: 0; padding: 0; }
+.sv-start-chars li { margin: 0; }
+/* UIFIX-8 角色索引:序号提到海报级、头像 40px、箭头仅 hover/选中显示(原序号只有
+   11px,所谓「大号数字」名不副实);选中态由整行淡粉改为白底 + 左黑线,淡粉铺满会
+   像一块色块压过名字本身。 */
+.sv-start-char {
+  display: grid;
+  grid-template-columns: 30px 40px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 68px;
+  padding: var(--space-2-5) 0;
+  border: none;
+  border-bottom: 1px solid var(--sv-line);
+  background: transparent;
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+/* 悬停与选中同一套「被点名」的表达:白底 + 左侧 2px 黑线(取代整行淡粉色块) */
+.sv-start-char:hover,
+.sv-start-char.active {
+  background: var(--sv-white);
+  box-shadow: inset 2px 0 0 var(--sv-ink);
+}
+.sv-start-char-idx {
+  align-self: start;
+  padding-top: var(--space-1);
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  line-height: 1;
+  color: var(--sv-ink-faint);
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+.sv-start-char:hover .sv-start-char-idx,
+.sv-start-char.active .sv-start-char-idx { color: var(--sv-ink); }
+.sv-start-char .sv-avatar { width: 40px; height: 40px; font-size: var(--text-md); }
+/* 选中时的头像标识:外扩 2px 黑框 + 粉色外圈光晕,头像本体维持黑底白字。
+   **刻意不复用「反色」**:content.css 对 `.sv-avatar.char` 有 `color: #fff !important`
+   (黑底白字的双保险,5 处之一),而组件 scoped 禁 `!important`(门禁基线 0)——
+   任何改 color 的尝试都不可能生效,首版实测就变成了白底白字的空方框。 */
+.sv-start-char.active .sv-avatar.char {
+  outline: var(--bw) solid var(--sv-ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 var(--space-1) var(--sv-pink);
+}
+.sv-start-char-body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.sv-start-char-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-weight: 900;
+}
+.sv-start-char-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--sv-ink-faint);
+}
+/* 箭头只暗示可点、不是信息:常态隐去,悬停/选中才出现 */
+.sv-start-char-arrow {
+  font-size: var(--text-base);
+  color: var(--sv-ink-faint);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard);
+}
+.sv-start-char:hover .sv-start-char-arrow { opacity: 1; color: var(--sv-ink); transform: translateX(3px); }
+.sv-start-char.active .sv-start-char-arrow { opacity: 1; color: var(--sv-ink); }
+.sv-start-cast-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-5) 0;
+  color: var(--sv-ink-faint);
+}
+.sv-start-cast-empty p { margin: 0; font-size: var(--text-sm); }
+.sv-start-cast-empty p:first-of-type { color: var(--sv-ink); font-weight: 700; }
+.sv-start-cast-mark {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  margin-bottom: var(--space-2);
+  background: var(--sv-ink-supreme);
+}
+.sv-start-cast-mark::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  top: 14px;
+  width: 26px;
+  height: 3px;
+  background: var(--sv-red);
+  transform: rotate(-38deg);
+  transform-origin: left center;
+}
+.sv-start-cast-note {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--lh-body);
+  color: var(--sv-ink-faint);
+}
+
+/* 页眉与角色正文共用左侧槽位；计数留在右边，长题名可完整折行。 */
+.sv-chat-masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2);
+  max-width: var(--measure-chat);
+  margin: 0 auto var(--space-6);
+  padding-inline-start: calc(var(--chat-avatar-size) + var(--chat-avatar-gap));
+  padding-block-end: var(--space-4);
+  border-bottom: var(--bw-hair) solid var(--sv-line);
+}
+.sv-chat-masthead-kicker, .sv-chat-masthead-meta {
+  color: var(--sv-ink-faint);
+  font: 500 var(--text-sm)/var(--lh-ui) var(--font-reading-body);
+}
+.sv-chat-masthead-kicker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  letter-spacing: .045em;
+}
+.sv-chat-masthead-kicker::before {
+  content: '';
+  width: var(--space-5);
+  height: var(--bw-hair);
+  background: var(--sv-accent);
+}
+.sv-chat-masthead-title {
+  margin: var(--space-1-5) 0 0;
+  font: 620 var(--text-2xl)/var(--lh-tight) var(--font-reading-title);
+  line-break: strict;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.sv-chat-masthead-meta { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1099px) {
+  .sv-start-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
+  .sv-start-cast { max-width: 560px; }
+}
+@media (max-width: 900px) {
+  .sv-start::before { display: none; }
+}
+@media (max-width: 767px) {
+  /* 手机版观感(2026-11-06 第二遍):把桌面「编辑部」的粗横线/三栏表格收成一条
+     安静的元信息,并用 16px 页边距与 20–32px 的段落节奏换呼吸感。目标不是把
+     桌面版缩小,而是让手机首屏只留「角色名 → 一句说明 → 一个主动作 → 角色索引」。 */
+  .sv-roleplay-view { --chat-avatar-size: var(--space-6); --chat-avatar-gap: var(--space-2); }
+  .sv-stage :deep(.sv-canvas) { padding: var(--space-3) var(--space-3-5) var(--space-6); }
+  .sv-start { margin: 0; padding: 0 0 var(--space-6); border-top: 0; }
+  .sv-start-grid { gap: var(--space-8); }
+  .sv-start-kicker { margin-top: var(--space-1); }
+  .sv-start-title { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-xl); }
+  .sv-start-desc { max-width: 34ch; }
+  /* 三栏表格改为一行元信息:不再给「模型/连接/会话」各画一格 */
+  .sv-start-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    margin-top: var(--space-5);
+    border: 0;
+  }
+  .sv-start-meta-item {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1-5);
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .sv-start-meta-item:nth-child(2),
+  .sv-start-meta-item:nth-child(3) { grid-column: auto; border-top: none; padding-right: 0; }
+  .sv-start-meta dt { font-size: var(--text-2xs); letter-spacing: 0.08em; }
+  .sv-start-meta dd { margin: 0; font-size: var(--text-xs); font-weight: 700; }
+  /* 两个动作并排、各占一半:主次由黑白面区分,不再靠边框大小 */
+  .sv-start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2-5); margin-top: var(--space-6); }
+  .sv-start-actions .sv-btn { width: 100%; min-height: 46px; }
+  /* 计算器提示是低频信息,手机首屏不承担;桌面保留 */
+  .sv-start-hint { display: none; }
+  .sv-start-cast {
+    margin-top: var(--space-8);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--sv-line-strong);
+  }
+  .sv-start-cast-head { padding-bottom: var(--space-2); }
+  .sv-start-char { min-height: 64px; padding: var(--space-3) 0; }
+  /* 序号回到「列表编号」:手机不再用海报级 display 数字,改 12px 正文数字,
+     在 30px 列内右对齐、与头像中线对齐;模板也已去掉 01 前缀。 */
+  .sv-start-char-idx {
+    align-self: center;
+    justify-self: end;
+    width: 20px;
+    padding-top: 0;
+    font-family: var(--font-body);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0;
+  }
+  .sv-start-cast-note { display: none; }
+  .sv-chat-masthead { margin-bottom: var(--space-4); padding-block-end: var(--space-2); }
+  .sv-chat-masthead-title { font-size: var(--text-xl); }
+  .sv-chat-masthead-meta { font-size: var(--text-xs); }
+}
 </style>

@@ -4,6 +4,7 @@ import { renderToString } from 'vue/server-renderer';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { useTaskStore } from '../stores/task';
 import { useGenSettingsStore } from '../stores/genSettings';
+import { useUiPrefsStore } from '../stores/uiPrefs';
 import TaskBoard from './TaskBoard.vue';
 import TaskModeSelect from './TaskModeSelect.vue';
 import type { AgentFlowConfig, AgentFlowLibrary, TaskDetail, TaskRecord, TaskRunMode, TaskStep, TaskStatus } from '../api';
@@ -82,7 +83,7 @@ describe('TaskBoard 批次 4:plan 模式批准区', () => {
     expect(html).toContain('修改后批准');
     expect(html).toContain('放弃');
     expect(html).toContain('待批准');
-    expect(html).toContain('模式:先规划后批准');
+    expect(html).toContain('模式：先规划后批准');
     // 计划步骤仍展示(供批准前审阅)
     expect(html).toContain('搜集资料');
   });
@@ -108,7 +109,7 @@ describe('TaskBoard 批次 4:plan 模式批准区', () => {
   });
 });
 
-describe('TaskBoard plan 模式:批准后/完成后计划清单持续可见(实测回归)', () => {
+describe('TaskBoard plan 模式：批准后/完成后计划清单持续可见(实测回归)', () => {
   const planBase: TaskStep[] = [
     { name: '搜集资料', goal: '收集季度数据', status: 'pending', result: '' },
     { name: '撰写正文', goal: '输出报告初稿', status: 'pending', result: '' },
@@ -190,7 +191,7 @@ describe('TaskBoard 批次 4:team 模式分工卡与审计结论', () => {
     expect(html).toContain('未分工');
     expect(html).toContain('汇总成果');
     expect(html).toContain('审计结论');
-    expect(html).toContain('模式:团队协作');
+    expect(html).toContain('模式：团队协作');
   });
 });
 
@@ -201,7 +202,7 @@ describe('TaskBoard 批次 4:solo/multi 调用情况入口与 custom 步骤进�
     );
     expect(html).toContain('查看调用情况');
     expect(html).toContain('Agent 面板「调用情况」');
-    expect(html).toContain('模式:单 Agent');
+    expect(html).toContain('模式：单 Agent');
   });
 
   it('custom 模式计划区标题为「流程步骤进度」且带步骤状态徽标', async () => {
@@ -290,7 +291,7 @@ describe('TaskBoard 批次 4:solo/multi 调用情况入口与 custom 步骤进�
       seedCurrentTask(p, makeDetail(makeTask('running', 'legacy', plan))),
     );
     expect(html).toContain('计划步骤');
-    expect(html).toContain('模式:三段式');
+    expect(html).toContain('模式：三段式');
     expect(html).not.toContain('计划待批准');
     expect(html).not.toContain('主 Agent 分工');
     expect(html).not.toContain('查看调用情况面板');
@@ -312,8 +313,8 @@ describe('TaskBoard 批次 R1:plan 模式最终计划输出', () => {
     expect(html).toContain('计划已产出,共 2 步');
     expect(html).toContain('收集季度数据');
     // result 计划卡与下方步骤区不重复渲染(planned 态步骤全 pending,徽标无信息量)。
-    // 精确匹配标题 div 收尾:SSR 输出保留模板注释,纯文本断言会被注释文本污染
-    expect(html).not.toContain('计划步骤</div>');
+    // SSR 会保留模板注释，只看步骤清单的实际 DOM 标记。
+    expect(html).not.toContain('class="sv-task-plan-list"');
   });
 
   it('旧任务:done 态 result 含「## 最终计划」段时仍拆卡(向后兼容,新任务不再产出该段)', async () => {
@@ -323,9 +324,16 @@ describe('TaskBoard 批次 R1:plan 模式最终计划输出', () => {
     ];
     const result =
       '最终成果:完整季度报告\n\n## 最终计划\n1. 搜集资料(done):资料摘要\n2. 撰写正文(done):初稿内容';
-    const html = await render(TaskBoard, (p) =>
-      seedCurrentTask(p, makeDetail(makeTask('done', 'plan', plan, result))),
-    );
+    const html = await render(TaskBoard, (p) => {
+      seedCurrentTask(p, makeDetail(makeTask('done', 'plan', plan, result)));
+      // 「成果汇总」卡默认收起(实跑问题 1:与逐轮对话重复),本用例要断言卡内内容。
+      // 必须写 store 而不是 localStorage:uiPrefs 的 ref 只在 store **首次创建**时读一次
+      // localStorage,之后再改无效——此前本用例是靠「同文件更早的用例已建过 store 且当时
+      // memStorage 被设过」偶然通过的。TMSHOW-2 调整组件树后初始化顺序变化,这个顺序依赖
+      // 就暴露成一条红。显式写 store 消除依赖。
+      useUiPrefsStore(p).taskResultSummaryOpen = true;
+    });
+    expect(html).toContain('成果汇总');
     expect(html).toContain('最终成果');
     // 独立卡标题(section-title div),非 markdown 正文里的 h2
     expect(html).toContain('最终计划</div>');
@@ -347,7 +355,7 @@ describe('TaskBoard 批次 R1:plan 模式最终计划输出', () => {
     expect(html).not.toContain('最终成果</div>');
     expect(html).not.toContain('最终计划</div>');
     // 步骤区照常显示执行进度
-    expect(html).toContain('计划步骤</div>');
+    expect(html).toContain('class="sv-task-plan-list"');
   });
 });
 
@@ -384,7 +392,7 @@ describe('TaskBoard 提交 2:部分成果兜底展示(失败/取消不再藏起�
     expect(html).not.toContain('sv-task-summary-toggle');
     expect(html).not.toContain('任务未完成,以下为已完成部分的成果');
     // 计划步骤区照常显示各步状态(失败原因在步骤 result 里)
-    expect(html).toContain('计划步骤</div>');
+    expect(html).toContain('class="sv-task-plan-list"');
   });
 
   it('planned 态 result 持计划清单时不渲染成果卡(批次 R1 门控未被放宽抹掉)', async () => {
@@ -404,12 +412,12 @@ describe('TaskModeSelect 批次 4:六档模式选择器(Sidebar「下达目标�
       void p;
       useTaskStore().taskRunMode = 'team';
     });
-    expect(html).toContain('模式:三段式(默认)');
-    expect(html).toContain('模式:单 Agent');
-    expect(html).toContain('模式:多 Agent');
-    expect(html).toContain('模式:先规划后批准');
-    expect(html).toContain('模式:团队协作');
-    expect(html).toContain('模式:自定义流程');
+    expect(html).toContain('模式：三段式（默认）');
+    expect(html).toContain('模式：单 Agent');
+    expect(html).toContain('模式：多 Agent');
+    expect(html).toContain('模式：先规划后批准');
+    expect(html).toContain('模式：团队协作');
+    expect(html).toContain('模式：自定义流程');
     // 绑定生效:当前选中值落在 team 选项上
     expect(html).toMatch(/value="team"[^>]*selected|selected[^>]*value="team"/);
   });
@@ -636,7 +644,7 @@ describe('TaskBoard 流程步骤的节点徽标(IFW-5)', () => {
     expect(nodeBadgeKinds(html)).toEqual(['level', 'level', 'strict', 'out']);
     expect(html).toContain('第 2 层');
     // 流程名同样取自快照(读当前库会显示「另一份流程」)
-    expect(html).toContain('流程:主流程');
+    expect(html).toContain('流程：主流程');
   });
 
   it('快照在手时不需要流程库(库未加载照常出徽标与流程名)', async () => {
@@ -645,7 +653,7 @@ describe('TaskBoard 流程步骤的节点徽标(IFW-5)', () => {
       seedFlowLib(null);
     });
     expect(nodeBadgeKinds(html)).toEqual(['level', 'level', 'strict', 'out']);
-    expect(html).toContain('流程:主流程');
+    expect(html).toContain('流程：主流程');
   });
 
   it('无快照的旧任务回退当前流程库(本批之前的降级路径保留)', async () => {
@@ -655,6 +663,6 @@ describe('TaskBoard 流程步骤的节点徽标(IFW-5)', () => {
     });
     expect(nodeBadgeKinds(html)).toEqual(['level', 'level', 'strict', 'out']);
     // 未绑定 → 如实显示「跟随当前流程」
-    expect(html).toContain('流程:跟随当前流程');
+    expect(html).toContain('流程：跟随当前流程');
   });
 });

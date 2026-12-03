@@ -4,7 +4,8 @@
 // 422 错误原样回显。无契约时提供「从模板新建」。
 import { computed, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../store';
-import { confirmAction } from '../composables/useConfirm';
+import { useDialogFocus } from '../composables/useDialogFocus';
+import { askConfirm } from '../composables/useFeedback';
 import {
   deleteCharacterContract,
   getCharacterContract,
@@ -18,9 +19,11 @@ import { diffContracts, formatDiffItem } from '../contracts/contractDiff';
 
 const store = useAppStore();
 
+const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
   store.contractsOpen = false;
 };
+useDialogFocus(modalMask, close);
 
 const characterId = computed(() => store.currentCharacterId);
 const msg = ref<{ kind: 'ok' | 'err' | 'info'; text: string } | null>(null);
@@ -142,7 +145,13 @@ function onTemplate(): void {
 
 async function onRemove(): Promise<void> {
   if (!characterId.value) return;
-  if (!(await confirmAction('确定移除角色卡内嵌契约?角色卡其余内容保留。', { danger: true, confirmLabel: '移除' }))) return;
+  const ok = await askConfirm({
+    title: '移除角色卡契约',
+    message: '确定移除角色卡内嵌契约？角色卡其余内容保留。',
+    confirmText: '移除',
+    danger: true,
+  });
+  if (!ok) return;
   busy.value = true;
   msg.value = null;
   try {
@@ -205,7 +214,12 @@ function formatTime(iso: string): string {
 /** 回滚到指定历史版本:确认后调后端,成功后刷新历史与编辑基准 */
 async function onRollback(entry: ContractChangeEntry): Promise<void> {
   if (!characterId.value || !entry.after) return;
-  if (!(await confirmAction('恢复后当前契约将被该版本覆盖,可在历史中回滚', { confirmLabel: '恢复' }))) return;
+  const ok = await askConfirm({
+    title: '恢复契约版本',
+    message: '恢复后当前契约将被该版本覆盖，可在历史中回滚。',
+    confirmText: '恢复',
+  });
+  if (!ok) return;
   // 回滚期间同时锁编辑 tab 的保存/移除,避免与写卡交错
   historyLoading.value = true;
   busy.value = true;
@@ -227,7 +241,7 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
 </script>
 
 <template>
-  <div class="sv-modal-mask" @click.self="close">
+  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal lg">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
@@ -272,7 +286,7 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
               <button v-if="saved" class="sv-btn danger sv-btn-sm" :disabled="busy" @click="onRemove">移除契约</button>
             </div>
 
-            <div class="flex" style="gap: var(--space-2-5); flex: 1; min-height: 0">
+            <div class="flex sv-contract-split" style="gap: var(--space-2-5); flex: 1; min-height: 0">
               <!-- JSON 编辑器 -->
               <div class="flex flex-col" style="flex: 1; min-width: 0; gap: var(--space-1)">
                 <textarea
@@ -297,8 +311,8 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
             </div>
 
             <p class="sv-note" style="flex: none; margin: 0; font-size: 11px">
-              契约保存在角色卡 extensions.nlkaleido,随卡导出;保存后服务端契约缓存立即失效,下一轮生成即用新契约。
-              结构说明:version/id/schema/updateRules(字段定义)/displayRules/guardrails/invariants。
+              契约保存在角色卡 extensions.nlkaleido,随卡导出；保存后服务端契约缓存立即失效，下一轮生成即用新契约。
+              结构说明：version/id/schema/updateRules(字段定义)/displayRules/guardrails/invariants。
             </p>
           </template>
 
@@ -319,7 +333,7 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
                   <span class="sv-history-source">{{ SOURCE_LABELS[entry.source] }}</span>
                 </div>
                 <div class="sv-history-summary" :class="{ removed: !entry.after }">{{ historySummary(entry) }}</div>
-                <div v-if="entry.rationale" class="sv-history-rationale">说明:{{ entry.rationale }}</div>
+                <div v-if="entry.rationale" class="sv-history-rationale">说明：{{ entry.rationale }}</div>
                 <div v-if="entry.after" style="display: flex; justify-content: flex-end">
                   <button class="sv-btn ghost sv-btn-sm" :disabled="historyLoading" @click="onRollback(entry)">
                     恢复此版本
@@ -329,7 +343,7 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
             </div>
 
             <p class="sv-note" style="flex: none; margin: 0; font-size: 11px">
-              此处显示该角色契约的每次变更记录(最新在前);「恢复此版本」会以该快照覆盖当前契约,
+              此处显示该角色契约的每次变更记录(最新在前);「恢复此版本」会以该快照覆盖当前契约，
               并生成一条新的「回滚」记录。移除类记录(after 为空)不可恢复。
             </p>
           </div>
@@ -445,5 +459,14 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
   font-size: 11px;
   color: var(--sv-ink-faint);
   font-style: italic;
+}
+
+/* ANDUI-6:窄屏(手机)编辑器与 diff 预览由横排改竖排——横排时固定 300px 的
+   diff 把编辑器挤到 69px(411×914 实测),占位符一列一字;竖排后编辑器拿到近全宽,
+   diff 限高 40% 并可内部滚动,编辑器 min-height 同步下调以适配矮屏。 */
+@media (max-width: 767px) {
+  .sv-contract-split { flex-direction: column; }
+  .sv-contract-diff { width: auto; max-height: 40%; }
+  .sv-contract-editor { min-height: 180px; }
 }
 </style>

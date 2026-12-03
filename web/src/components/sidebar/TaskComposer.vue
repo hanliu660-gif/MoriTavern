@@ -1,153 +1,137 @@
 <script setup lang="ts">
 // 任务模式「下达目标」+ 执行设置（C-2A，2026-10-25；原 Sidebar 553-657）。
-// 表单草稿留在组件内；创建与执行仍走 store action。工作区画像 debounce 探测随组件
+// 表单草稿存当前应用内存，切模式不丢；创建与执行仍走 store action。工作区画像 debounce 探测随组件
 // 生命周期清理，避免侧栏重建后留下悬空请求。
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
-import { inTauri, isAndroidTauri } from '../../platform';
-import { MODE_LABELS } from '../../api/labels';
-import { probeWorkspace } from '../../api/workspace';
+import { MODE_LABELS, TASK_AUTHORIZATION_TIER_LABELS } from '../../api/labels';
 import { projectHintTitle, projectKindLabel } from '../../utils/workspaceProfile';
-import type { WorkspaceProfile } from '../../api';
 import TaskModeSelect from '../TaskModeSelect.vue';
 import TaskFlowSelect from '../TaskFlowSelect.vue';
 import TaskConnectionSelect from '../TaskConnectionSelect.vue';
-import { alertAction } from '../../composables/useConfirm';
+import TaskAuthorizationSelect from '../TaskAuthorizationSelect.vue';
+import { useTaskAttachments } from '../../composables/useTaskAttachments';
+import { taskAuthorizationTierState } from '../../composables/useTaskAuthorizationTier';
+import { useComposerDraftsStore } from '../../stores/composerDrafts';
+import { formatAttachmentSize, useTaskWorkspace } from '../../composables/useTaskWorkspace';
+import { showToast } from '../../composables/useFeedback';
+
+const props = withDefaults(defineProps<{
+  /** 主画布空态已展示居中发起台时让位折叠，避免同屏双输入框与双主按钮冲突 */
+  yieldToStage?: boolean;
+}>(), {
+  yieldToStage: false,
+});
+
+const manualExpand = ref(false);
+const collapsed = computed(() => props.yieldToStage && !manualExpand.value);
+watch(() => props.yieldToStage, (yielding) => {
+  if (yielding) manualExpand.value = false;
+});
 
 const store = useAppStore();
 const { appMode, executors } = storeToRefs(store);
+/** 待上传附件队列(ATTACH-1):用户没选中任务时先在这里攒着 */
+const taskAttachments = useTaskAttachments();
+const authTier = taskAuthorizationTierState();
+const pendingFileInput = ref<HTMLInputElement | null>(null);
+const dragOver = ref(false);
 
-const taskTitle = ref('');
+const drafts = useComposerDraftsStore();
+const taskTitle = computed({ get: () => drafts.taskDraft.title, set: (title: string) => drafts.setTaskDraft({ title }) });
 /** 所选执行者库 id(空 = 通用执行者)。执行者与角色扮演角色卡解耦,不再列 characters。 */
-const executorId = ref('');
-const creatingTask = ref(false);
+const executorId = computed({ get: () => drafts.taskDraft.executorId, set: (executorId: string) => drafts.setTaskDraft({ executorId }) });
+const creatingTask = computed({ get: () => drafts.taskDraft.creating, set: (creating: boolean) => drafts.setTaskDraft({ creating }) });
 
 /** 任务工作区(CODE-1;空 = 未绑定,任务在草稿目录工作)。绑定即冻结:创建期后端
  *  canonical 化并校验(不存在 / 指向数据目录 → 400 中文原因原样上屏)。 */
-const workspacePath = ref('');
-/** 原生目录选择仅桌面 Tauri 提供:Android 的 SAF 返回 content:// URI,与后端路径语义不符;
- *  浏览器形态退化为手填(输入框始终可编辑,这只是一个便利按钮)。 */
-const canPickDir = inTauri && !isAndroidTauri;
-/** 编码能力包开启且未选工作区 → 显式提示(把「退化为草稿目录」说在前面,不静默) */
-const wsHintVisible = computed(
-  () => store.taskCodingBundleEnabled && !workspacePath.value.trim(),
-);
+const workspacePath = computed({ get: () => drafts.taskDraft.workspace, set: (workspace: string) => drafts.setTaskDraft({ workspace }) });
+const {
+  canPickDir,
+  wsHintVisible,
+  recentWorkspacesShown,
+  rememberWorkspace,
+  pickWorkspaceDir,
+  wsProfile,
+  wsProbeError,
+} = useTaskWorkspace(workspacePath);
 
-/** 「执行设置」折叠行摘要:当前模式 + 执行者,让高级项收起时仍可见关键决策。 */
+/** 「执行设置」折叠行摘要:展示模式 + 授权档位 + 工作区/执行者,防粘性配置盲跑。 */
 const taskSettingsSummary = computed(() => {
   const mode = MODE_LABELS[store.taskRunMode] ?? store.taskRunMode;
+  const auth = TASK_AUTHORIZATION_TIER_LABELS[authTier.value] ?? authTier.value;
+  const ws = workspacePath.value.trim();
+  if (ws) {
+    const seg = ws.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || ws;
+    return `${mode} · ${auth} · ${seg}`;
+  }
   const executor = executorId.value
     ? executors.value.find((e) => e.id === executorId.value)?.name ?? '自定义执行者'
     : '通用执行者';
-  return `${mode} · ${executor}`;
+  return `${mode} · ${auth} · ${executor}`;
 });
 
-/** 最近工作区(CODE-1;localStorage,去重 + 上限 8 + 最多展示 3 条)。
- *  失效路径不静默删——点了由后端 400 说明原因,与「手填」同一条错误路径。 */
-const WS_RECENT_KEY = 'kedai.taskWorkspace.recent.v1';
-const WS_RECENT_MAX = 8;
-const WS_RECENT_SHOW = 3;
-function loadRecentWorkspaces(): string[] {
-  try {
-    const raw = localStorage.getItem(WS_RECENT_KEY);
-    if (!raw) return [];
-    const arr: unknown = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .filter((x): x is string => typeof x === 'string' && x.trim() !== '')
-      .slice(0, WS_RECENT_MAX);
-  } catch {
-    // 解析失败(手改 / 旧格式)= 视为无历史;不影响创建流程
-    return [];
+function pickPendingFiles(): void {
+  taskAttachments.dismissError();
+  pendingFileInput.value?.click();
+}
+
+function onPendingFilesPicked(e: Event): void {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (files.length > 0) taskAttachments.enqueue(files);
+}
+
+function onComposerKeydown(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    void createAndRun();
   }
 }
-const recentWorkspaces = ref<string[]>(loadRecentWorkspaces());
-const recentWorkspacesShown = computed(() => recentWorkspaces.value.slice(0, WS_RECENT_SHOW));
 
-function rememberWorkspace(p: string): void {
-  const next = [p, ...recentWorkspaces.value.filter((x) => x !== p)].slice(0, WS_RECENT_MAX);
-  recentWorkspaces.value = next;
-  try {
-    localStorage.setItem(WS_RECENT_KEY, JSON.stringify(next));
-  } catch {
-    // 隐私模式等写入失败:不影响任务创建
-  }
+function onComposerPaste(e: ClipboardEvent): void {
+  const files = Array.from(e.clipboardData?.files ?? []);
+  if (files.length > 0) taskAttachments.enqueue(files);
+}
+
+function onComposerDrop(e: DragEvent): void {
+  dragOver.value = false;
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length > 0) taskAttachments.enqueue(files);
 }
 
 /** 原生目录选择(仅桌面 Tauri 渲染该按钮;取消返回 null = 不改动输入) */
 async function pickWorkspace(): Promise<void> {
   try {
-    const { open } = await import('@tauri-apps/plugin-dialog');
-    const picked = await open({ directory: true, multiple: false, title: '选择任务工作区' });
-    if (typeof picked === 'string') workspacePath.value = picked;
+    await pickWorkspaceDir();
   } catch (err) {
-    void alertAction(`选择目录失败:${(err as Error).message}`);
+    showToast(`选择目录失败：${(err as Error).message}`, 'error');
   }
 }
 
-// ==================== 工作区画像(CODE-4) ====================
-//
-// 选定/手填后 debounce 探测,把「这是什么项目 + 建议怎么验证」显示在表单里——用户在**建任务之前**
-// 就知道这个目录是什么项目,而不是等任务跑起来才发现选错了目录。
-// 探测失败(路径不存在/非目录/数据目录)**不拦创建**:后端创建期还会再拦一次,此处只是提示;
-// 文案原样用后端的中文原因,不在前端另造一套。
-
-/** 探测结果(null = 无结果,含未填/探测失败) */
-const wsProfile = ref<WorkspaceProfile | null>(null);
-/** 探测失败的后端中文原因(空 = 无错误) */
-const wsProbeError = ref('');
-/** 请求序号:丢弃过期响应(用户连改路径时,先发的慢响应可能后到) */
-let wsProbeSeq = 0;
-let wsProbeTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearWsProbe(): void {
-  if (wsProbeTimer) {
-    clearTimeout(wsProbeTimer);
-    wsProbeTimer = null;
-  }
-}
-
-async function runWsProbe(p: string): Promise<void> {
-  const seq = ++wsProbeSeq;
-  try {
-    const profile = await probeWorkspace(p);
-    if (seq !== wsProbeSeq) return;
-    wsProfile.value = profile;
-    wsProbeError.value = '';
-  } catch (err) {
-    if (seq !== wsProbeSeq) return;
-    wsProfile.value = null;
-    wsProbeError.value = (err as Error).message;
-  }
-}
-
-/** 输入变化 → 清空旧结果并 debounce 重探(空输入不探测:没有可探的目录) */
-watch(workspacePath, () => {
-  clearWsProbe();
-  wsProfile.value = null;
-  wsProbeError.value = '';
-  const p = workspacePath.value.trim();
-  if (!p) return;
-  wsProbeTimer = setTimeout(() => void runWsProbe(p), 300);
-});
-
-// 组件卸载时清掉待发定时器(侧栏在模式切换时会重建,不清会留下一个悬空请求)
-onBeforeUnmount(clearWsProbe);
+/** 待上传附件的展示大小(与任务详情附件清单同口径) */
+const pendingSize = formatAttachmentSize;
 
 /** 新建并立即执行 */
 async function createAndRun(): Promise<void> {
-  const t = taskTitle.value.trim();
+  const originalTitle = taskTitle.value;
+  const t = originalTitle.trim();
   if (!t || creatingTask.value) return;
   creatingTask.value = true;
   const ws = workspacePath.value.trim();
   try {
     const task = await store.createTask(t, executorId.value || undefined, ws || undefined);
     if (ws) rememberWorkspace(ws);
-    taskTitle.value = '';
+    if (taskTitle.value === originalTitle) taskTitle.value = '';
+    // 待上传附件必须在**起跑之前**刷上去(ATTACH-1):目标文本在 run 起点组装,
+    // 晚一步传的附件这一轮就进不了注入段,模型看不到。失败不阻断执行——附件没上去
+    // 不该让任务跑不起来,但错误留在 composable 的 lastError 里由侧栏显示。
+    await taskAttachments.flushPending(task.id);
     await store.runTask(task.id);
   } catch (err) {
-    void alertAction(`创建任务失败:${(err as Error).message}`);
+    showToast(`创建任务失败：${(err as Error).message}`, 'error');
   } finally {
     creatingTask.value = false;
   }
@@ -164,24 +148,100 @@ watch(
 </script>
 
 <template>
+  <!-- 让位态(P1-1):主画布空态已展示完整发起台时，侧栏默认折叠冗余大输入框，专注承载任务历史 -->
+  <div v-if="collapsed" class="sv-task-yield">
+    <div class="sv-task-yield-copy">
+      <span class="sv-task-yield-label">主画布发起台就绪</span>
+      <span class="sv-task-yield-state" :title="taskSettingsSummary">{{ taskSettingsSummary }}</span>
+    </div>
+    <button
+      type="button"
+      class="sv-btn ghost sv-btn-sm sv-task-yield-toggle"
+      title="在侧栏展开快捷下达表单"
+      @click="manualExpand = true"
+    >快捷表单</button>
+  </div>
   <!-- 下达目标:首屏主件;执行设置收进 <details>,收起时仍显示当前模式/执行者 -->
-  <div class="sv-task-new">
-    <div class="sv-task-new-title">下达目标</div>
+  <div v-else class="sv-task-new">
+    <div class="sv-task-new-title">
+      <span>下达目标</span>
+      <button
+        v-if="yieldToStage"
+        type="button"
+        class="sv-btn ghost sv-btn-sm sv-task-yield-close"
+        title="收起侧栏表单，回到主画布发起台"
+        @click="manualExpand = false"
+      >收起</button>
+    </div>
     <p class="sv-task-new-lede">写清楚要交付什么；执行设置可稍后改。</p>
     <textarea
       v-model="taskTitle"
       class="sv-input sv-task-new-input"
+      :class="{ 'is-dragover': dragOver }"
       rows="4"
-      placeholder="描述要完成的任务,例如:帮我写一篇 2000 字的科幻短篇并列出大纲…"
+      placeholder="描述要完成的任务（Ctrl+Enter 创建并执行，支持粘贴/拖拽文件作附件）…"
       spellcheck="false"
+      @keydown="onComposerKeydown"
+      @paste="onComposerPaste"
+      @dragover.prevent="dragOver = true"
+      @dragleave="dragOver = false"
+      @drop.prevent="onComposerDrop"
     />
-    <button
-      class="sv-btn primary sv-task-new-submit"
-      :disabled="creatingTask || !taskTitle.trim()"
-      @click="createAndRun"
-    >
-      {{ creatingTask ? '创建中…' : '▶ 创建并执行' }}
-    </button>
+    <div class="sv-task-new-bar">
+      <button
+        type="button"
+        class="sv-btn ghost sv-btn-sm sv-task-new-attach"
+        title="给即将创建的新任务添加附件(不会误传给已选中的历史任务)"
+        :disabled="creatingTask"
+        @click="pickPendingFiles"
+      >＋ 附件</button>
+      <button
+        class="sv-btn primary sv-task-new-submit"
+        title="创建并立即执行(Ctrl+Enter)"
+        :disabled="creatingTask || !taskTitle.trim()"
+        @click="createAndRun"
+      >
+        {{ creatingTask ? '创建中…' : '▶ 创建并执行' }}
+      </button>
+    </div>
+    <input
+      ref="pendingFileInput"
+      type="file"
+      multiple
+      class="hidden"
+      @change="onPendingFilesPicked"
+    />
+
+    <!-- 待上传附件(ATTFIX-6):未选中任务时导入的文件此前完全不可见、不可移除。
+         这里是它们唯一的可见面;创建任务时由 createAndRun 一并刷上去。 -->
+    <div v-if="taskAttachments.pendingFiles.value.length > 0" class="sv-pending-list">
+      <div class="sv-pending-head">
+        <span class="sv-pending-title">将随任务提交的附件</span>
+        <button
+          class="sv-btn ghost sv-btn-sm"
+          :title="'清空待上传的 ' + taskAttachments.pendingFiles.value.length + ' 个附件'"
+          :disabled="creatingTask"
+          @click="taskAttachments.clearPending()"
+        >清空附件</button>
+      </div>
+      <ul class="sv-pending-items">
+        <li
+          v-for="p in taskAttachments.pendingFiles.value"
+          :key="p.localId"
+          class="sv-pending-attachment"
+        >
+          <span class="sv-pending-name" :title="p.file.name">{{ p.file.name }}</span>
+          <span class="sv-pending-size sv-tnum">{{ pendingSize(p.file.size) }}</span>
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm sv-pending-remove"
+            :title="`移除「${p.file.name}」`"
+            :disabled="creatingTask"
+            @click="taskAttachments.removePending(p.localId)"
+          >移除</button>
+        </li>
+      </ul>
+    </div>
 
     <details class="sv-task-advanced">
       <summary class="sv-task-advanced-summary">
@@ -196,18 +256,21 @@ watch(
         <TaskFlowSelect />
         <!-- 逐任务选用连接(B 批 B1;与执行模式无关,故六模式都可见,空 = 跟随设置的默认连接) -->
         <TaskConnectionSelect />
+        <!-- 三档授权(2026-11-06;逐步/工作区内/自动,缺省工作区内 = 旧行为) -->
+        <TaskAuthorizationSelect />
         <!-- 执行者(独立执行者库;与角色扮演角色卡解耦,故不列 characters) -->
         <div class="sv-inp-row">
           <select v-model="executorId" class="sv-select" title="选择任务执行者">
-            <option value="">执行者:通用执行者</option>
+            <option value="">执行者：通用执行者</option>
             <option v-for="e in executors" :key="e.id" :value="e.id">
-              执行者:{{ e.name }}
+              执行者：{{ e.name }}
             </option>
           </select>
           <button
+            type="button"
             class="sv-btn ghost sv-btn-sm"
-            title="管理执行者(新建/编辑/删除)"
-            @click="store.taskExecutorsOpen = true"
+            title="管理执行者（新建/编辑/删除）"
+            @click="store.openTaskExecutors()"
           >管理</button>
         </div>
         <!-- 工作区(CODE-1;可选,空 = 未绑定,任务在草稿目录工作;绑定即冻结) -->
@@ -236,7 +299,7 @@ watch(
           >清空</button>
         </div>
         <div v-if="recentWorkspacesShown.length > 0 && !workspacePath" class="sv-ws-recent">
-          <span class="sv-note">最近:</span>
+          <span class="sv-note">最近：</span>
           <button
             v-for="p in recentWorkspacesShown"
             :key="p"
@@ -265,7 +328,7 @@ watch(
         <!-- 探测失败:把后端中文原因原样上屏(与创建时的 400 同一套文案,前端不另造) -->
         <p v-else-if="wsProbeError" class="sv-note sv-ws-hint">{{ wsProbeError }}</p>
         <p v-if="wsHintVisible" class="sv-note sv-ws-hint">
-          编码能力包已启用:未绑定工作区的任务将在任务草稿目录内工作。
+          编码能力包已启用：未绑定工作区的任务将在任务草稿目录内工作。
         </p>
       </div>
     </details>
@@ -365,13 +428,29 @@ watch(
   border-color: var(--sv-ink);
   border-top: 3px solid var(--sv-red);
 }
-.sv-task-new-submit {
-  width: 100%;
-  min-height: 44px;
+.sv-task-new-input.is-dragover {
+  border-style: dashed;
+  border-color: var(--sv-red);
+}
+.sv-task-new-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
   margin-top: var(--space-2-5);
 }
-.sv-task-advanced {
-  margin-top: var(--space-3);
+.sv-task-new-bar .sv-task-new-attach {
+  flex: none;
+  width: auto;
+  margin-top: 0;
+  min-height: 44px;
+}
+.sv-task-new-bar .sv-task-new-submit {
+  flex: 1;
+  width: auto;
+  min-height: 44px;
+  margin-top: 0;
+}
+.sv-task-advanced {  margin-top: var(--space-3);
   border-top: 1px solid var(--sv-line);
 }
 .sv-task-advanced-summary {
@@ -407,5 +486,105 @@ watch(
   gap: var(--space-2);
   padding: var(--space-1) 0 var(--space-2-5);
 }
+/* ===== UIFIX-8:四行控件等高 =====
+   改前四行白框高矮不齐,四个成因各自独立:
+   ① 模式下拉是 column flex 的**直接子项**,继承了 panels.css 的 `flex: 1`
+      (即 basis 0%),而 flex-basis 在纵轴上压过 `height: var(--control-h)`,
+      高度只剩内容最小高,比其余三项矮一截;
+   ② 连接下拉多包了一层匿名 div(结构与其它的 .sv-inp-row 不一致);
+   ③ 执行者行的「管理」按钮是 sv-btn-sm(34px),与同排 40px 的 select 不等高;
+   ④ 工作区行用 `flex: 1 1 170px`(basis 170px),与其余 `flex: 1`(basis 0)不同源。
+
+   修法逐条对应:下面第一条钉死「本区的直接子项一律不参与拉伸」,② 在
+   TaskConnectionSelect 里拆掉匿名 div,③ 由本节末尾把行内小按钮抬到控件档,
+   ④ **保留不动**——那两条 170px 是 UIP-2 的回归网(sidebarTaskLayout.test.ts 用
+   正则钉住),窄栏折行不裁字优先于四行绝对一致。 */
+.sv-task-advanced-body > * { flex: none; }
+/* 行内小按钮与同排下拉同档高度(34px → 40px)。不改 padding:sv-btn-sm 的紧凑
+   左右内边距是有意的,只把高度补齐;居中交给 inline-flex 而不是靠行高。 */
+.sv-task-advanced-body .sv-inp-row .sv-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h);
+}
 .sv-ws-recent-item { font-size: var(--text-xs); }
+
+/* ===== 待上传附件(ATTFIX-6) =====
+   块本身是「提交前确认」的可见面,故贴着「创建并执行」放;队列为空时整块不渲染。 */
+.sv-pending-list {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: var(--bw-thin) dashed var(--sv-line-strong);
+}
+.sv-pending-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1-5);
+}
+.sv-pending-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-2xs);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--sv-ink-soft);
+}
+.sv-pending-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-pending-attachment {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+.sv-pending-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-pending-size {
+  flex: none;
+  color: var(--sv-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+.sv-pending-attachment .sv-btn { flex: none; }
+.sv-task-yield {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-bottom: var(--bw) solid var(--sv-ink);
+}
+.sv-task-yield-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.sv-task-yield-label {
+  font-size: var(--text-xs);
+  font-weight: 800;
+  color: var(--sv-ink);
+  letter-spacing: 0.06em;
+}
+.sv-task-yield-state {
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-task-yield-toggle { flex: none; }
+.sv-task-yield-close { margin-left: auto; }
 </style>

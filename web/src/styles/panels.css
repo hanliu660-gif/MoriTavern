@@ -226,6 +226,8 @@ input.sv-input,
 }
 
 .sv-btn-row { display: flex; gap: var(--space-2-5); }
+.sv-btn-row:has(> .sv-btn.primary) > .sv-btn.primary { flex: 2 1 0; }
+.sv-btn-row:has(> .sv-btn.primary) > .sv-btn:not(.primary) { flex: 1 1 0; }
 .sv-btn-fill { flex: 1; }
 
 .sv-note {
@@ -262,15 +264,25 @@ input.sv-input,
 }
 .sv-feedback-flex { flex: 1; margin: 0; }
 
-.sv-range-row { display: flex; align-items: center; gap: var(--space-3); }
+.sv-range-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px;
+  align-items: center;
+  gap: var(--space-3);
+}
 .sv-range-row output {
   font-family: var(--font-display);
   font-size: 15px;
-  min-width: 34px;
   text-align: center;
   border: var(--bw-thin) solid var(--sv-ink);
   padding: 3px var(--space-2);
   background: var(--sv-white);
+  font-variant-numeric: tabular-nums;
+}
+.sv-range-row .sv-input.inject-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
 }
 input[type="range"].sv-range {
   flex: 1;
@@ -537,7 +549,7 @@ input[type="range"].sv-range::-moz-range-thumb {
 }
 .sv-hub-nav-idx {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--sv-ink-faint);
   letter-spacing: 0.04em;
   flex-shrink: 0;

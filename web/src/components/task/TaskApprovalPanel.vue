@@ -6,8 +6,8 @@
 import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
-import { alertAction, confirmAction } from '../../composables/useConfirm';
 import { useTaskActions } from '../../composables/useTaskActions';
+import { askConfirm, showToast } from '../../composables/useFeedback';
 import { renderMarkdownCached } from '../../utils/markdownCache';
 import MarkdownBlock from './MarkdownBlock.vue';
 import { APPROVE_EXEC_MODE_LABELS, APPROVE_EXEC_MODE_ORDER } from '../../api/labels';
@@ -83,7 +83,7 @@ async function approveCurrent(plan?: TaskStep[]): Promise<void> {
     planEditing.value = false;
     editedPlan.value = [];
   } catch (err) {
-    void alertAction(`批准失败:${(err as Error).message}`);
+    showToast(`批准失败：${(err as Error).message}`, 'error');
   } finally {
     approving.value = false;
   }
@@ -91,7 +91,13 @@ async function approveCurrent(plan?: TaskStep[]): Promise<void> {
 
 /** 放弃计划:复用既有停止接口(任务进入已停止终态) */
 async function discardPlan(): Promise<void> {
-  if (!(await confirmAction('确定放弃该计划?任务将停止,不再执行。', { danger: true, confirmLabel: '放弃计划' }))) return;
+  const ok = await askConfirm({
+    title: '放弃计划',
+    message: '确定放弃该计划？任务将停止，不再执行。',
+    confirmText: '放弃',
+    danger: true,
+  });
+  if (!ok) return;
   await stopCurrent();
 }
 
@@ -105,9 +111,16 @@ async function sendPlanChat(): Promise<void> {
     await store.planChatTask(id, content);
     planChatDraft.value = '';
   } catch (err) {
-    void alertAction(`修订失败:${(err as Error).message}`);
+    showToast(`修订失败：${(err as Error).message}`, 'error');
   } finally {
     planChatting.value = false;
+  }
+}
+
+function onPlanChatKeydown(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    void sendPlanChat();
   }
 }
 </script>
@@ -128,7 +141,7 @@ async function sendPlanChat(): Promise<void> {
         </select>
       </div>
       <p v-if="approveExecMode !== 'approved_plan'" class="sv-note approve-exec-hint">
-        非默认方式将以该模式自行组织执行:已批准计划作为目标上下文下发;
+        非默认方式将以该模式自行组织执行：已批准计划作为目标上下文下发；
         团队协作与自定义流程会用自己的规划/流程重写计划步骤显示。
       </p>
       <template v-if="!planEditing">
@@ -213,8 +226,9 @@ async function sendPlanChat(): Promise<void> {
           class="sv-input"
           rows="2"
           :disabled="planChatting || approving"
-          placeholder="对计划提出修改意见,例如:把第二步换成先做竞品调研…"
+          placeholder="对计划提出修改意见（Ctrl+Enter 发送），例如：把第二步换成先做竞品调研…"
           spellcheck="false"
+          @keydown="onPlanChatKeydown"
         />
         <button
           class="sv-btn primary sv-btn-sm"
@@ -241,6 +255,7 @@ async function sendPlanChat(): Promise<void> {
 
 /* 待批准:hero 卡(2px 外框 + 4px 红顶线 + 实黑硬影) */
 .sv-task-approve {
+  scroll-margin-top: calc(var(--space-8) * 5);
   padding: var(--space-5);
   border: var(--bw) solid var(--sv-ink);
   border-top: 4px solid var(--sv-red);

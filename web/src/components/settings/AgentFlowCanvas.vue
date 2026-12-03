@@ -26,6 +26,7 @@ import { MiniMap } from '@vue-flow/minimap';
 import AgentFlowNodeCard from './AgentFlowNodeCard.vue';
 import AgentFlowEdge from './AgentFlowEdge.vue';
 import AgentFlowStepEditor from './AgentFlowStepEditor.vue';
+import { askConfirm } from '../../composables/useFeedback';
 import { useFlowCanvas } from '../../composables/useFlowCanvas';
 import { normalizeStepAction, type ToolPolicyCtx } from '../../utils/agentFlowTools';
 import type { AgentFlowConfig, AgentFlowStep } from '../../api/types';
@@ -82,8 +83,15 @@ function onNodeClick(e: NodeMouseEvent): void {
   canvas.inspect(e.node.id);
 }
 
-function onRelayout(): void {
-  if (canvas.hasLayout.value && !window.confirm('重新布局会覆盖你手工拖拽的节点位置,确定继续?')) {
+async function onRelayout(): Promise<void> {
+  if (
+    canvas.hasLayout.value &&
+    !(await askConfirm({
+      title: '重新布局',
+      message: '重新布局会覆盖你手工拖拽的节点位置，确定继续？',
+      confirmText: '重新布局',
+    }))
+  ) {
     return;
   }
   canvas.relayout();
@@ -133,8 +141,8 @@ function onRelayout(): void {
         <MiniMap pannable zoomable :node-color="'var(--sv-pink-light)'" />
       </VueFlow>
       <p class="sv-note">
-        拖动节点调整位置;从节点<b>底部</b>圆点拖到另一个节点<b>顶部</b>圆点 = 把前者设为后者的上游;
-        点节点在右侧逐字段编辑;连线中点「×」断开该上游(线性串联的隐式边没有可断开的记录)。
+        拖动节点调整位置；从节点<b>底部</b>圆点拖到另一个节点<b>顶部</b>圆点 = 把前者设为后者的上游；
+        点节点在右侧逐字段编辑；连线中点「×」断开该上游(线性串联的隐式边没有可断开的记录)。
         位置与连线都要点下方「保存执行流程」后才落盘。
       </p>
     </div>

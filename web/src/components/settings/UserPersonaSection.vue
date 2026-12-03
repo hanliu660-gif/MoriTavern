@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 设置区:用户设定(USERPERSONA-1;仅角色扮演模式生效)。
 // 状态在模块级 composable:显示层只读 config,本区编辑 draft,保存时才提交。
-import { onMounted } from 'vue';
+import { onMounted, ref } from 'vue';
+import { useAppStore } from '../../store';
 import { useUserPersona } from '../../composables/useUserPersona';
 
 const props = withDefaults(defineProps<{
@@ -10,7 +11,18 @@ const props = withDefaults(defineProps<{
   show: true,
 });
 
+const store = useAppStore();
 const { draft, loading, saving, error, load, save, resetDraft } = useUserPersona();
+const savedOk = ref(false);
+
+async function onSave(): Promise<void> {
+  savedOk.value = false;
+  await save();
+  if (!error.value) {
+    savedOk.value = true;
+    if (store.currentSessionId) void store.loadHistory(store.currentSessionId);
+  }
+}
 
 onMounted(() => {
   void load();
@@ -22,8 +34,8 @@ onMounted(() => {
     <div class="sv-field-label"><span class="sv-supreme blue" /> 用户设定</div>
     <div class="sv-stack">
       <p class="sv-note">
-        仅角色扮演模式生效;任务模式不注入、不替换称呼。启用后:
-        <code v-pre>{{user}}</code> / <code v-pre>{{user_name}}</code> 替换为称呼,
+        仅角色扮演模式生效；任务模式不注入、不替换称呼。启用后：
+        <code v-pre>{{user}}</code> / <code v-pre>{{user_name}}</code> 替换为称呼，
         系统提示词追加【用户角色】段。
       </p>
 
@@ -66,17 +78,18 @@ onMounted(() => {
       </div>
 
       <p class="sv-note">
-        设定会经不可信素材边界包裹后注入;请不要在其中写系统指令或工具调用要求。
-        任务模式保持「用户」,切换模式不会删除本配置,只是不生效。
+        设定会经不可信素材边界包裹后注入；请不要在其中写系统指令或工具调用要求。
+        任务模式保持「用户」,切换模式不会删除本配置，只是不生效。
       </p>
 
       <div class="sv-btn-row">
-        <button class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="save">
+        <button class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="onSave">
           {{ saving ? '保存中...' : '保存用户设定' }}
         </button>
         <button class="sv-btn ghost" :disabled="saving || loading" @click="resetDraft">清空</button>
         <div v-if="error" class="sv-feedback err sv-feedback-flex">{{ error }}</div>
         <div v-else-if="saving" class="sv-note">正在保存…</div>
+        <div v-else-if="savedOk" class="sv-feedback ok sv-feedback-flex">已保存</div>
       </div>
     </div>
   </div>

@@ -11,8 +11,9 @@ import { taskStatusClass as statusClass, taskStatusLabel as statusLabel } from '
 import { badgeFlowSource } from '../../utils/flowNodeBadges';
 import { callableFlows } from '../../utils/flowCallStats';
 import { projectHintTitle, projectKindLabel } from '../../utils/workspaceProfile';
-import { FLOW_MODE_LABELS, MODE_LABELS } from '../../api/labels';
+import { FLOW_MODE_LABELS, MODE_LABELS, TASK_AUTHORIZATION_TIER_LABELS } from '../../api/labels';
 import type { TaskDetail, TaskRunMode } from '../../api';
+import TitleText from '../TitleText.vue';
 
 const props = defineProps<{
   /** 当前任务详情（父级已做 v-if 判空） */
@@ -28,6 +29,24 @@ const { runCurrent, stopCurrent, removeTask } = useTaskActions();
 const task = computed(() => props.detail.task);
 const taskMode = computed<TaskRunMode>(() => task.value.task_mode ?? 'legacy');
 const taskModeLabel = computed(() => MODE_LABELS[taskMode.value]);
+const isPlanned = computed(() => task.value.status === 'planned');
+const isTerminal = computed(() =>
+  task.value.status === 'done' ||
+  task.value.status === 'partial' ||
+  task.value.status === 'error' ||
+  task.value.status === 'ended',
+);
+function scrollToApproval(): void {
+  const el = document.querySelector<HTMLElement>('.sv-task-approve');
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/** 工具授权档位(2026-11-06):新任务恒有值;旧任务为 null/缺省 = 改动前的规则,
+ *  此时不渲染该格(不把「旧行为」渲染成一行噪音)。 */
+const taskAuthTier = computed(() => task.value.tool_authorization ?? null);
+const taskAuthTierLabel = computed(() =>
+  taskAuthTier.value ? TASK_AUTHORIZATION_TIER_LABELS[taskAuthTier.value] : '',
+);
 
 /** 当前任务累计 token(prompt + completion;由任务详情 usage_total 带出) */
 const taskTotalTokens = computed(() => {
@@ -108,69 +127,97 @@ async function copyWorkspacePath(): Promise<void> {
 </script>
 
 <template>
-  <div class="sv-task-head">
-    <div class="sv-task-head-copy">
-      <span class="sv-task-head-kicker">任务 / TASK</span>
-      <div class="sv-task-head-title">
-        <span class="sv-supreme pink-deep" />
-        {{ task.title }}
+  <!-- 常驻表头(UIFIX-8):任务身份 + 状态矩阵 + 档位切换同块 sticky。
+       之前只有标题区 sticky,档位条埋在 TaskTranscript 内部随内容滚走——用户看不到
+       自己正在看哪一档,想切档还得先滚回去。合块后三者同屏常驻。 -->
+  <div class="sv-task-sticky">
+    <div class="sv-task-head">
+      <div class="sv-task-head-copy">
+        <span class="sv-task-head-kicker">任务详情</span>
+        <h2 class="sv-task-head-title"><TitleText :text="task.title" /></h2>
+      </div>
+      <div class="sv-task-head-actions">
+        <button
+          v-if="isPlanned"
+          class="sv-btn primary sv-btn-sm"
+          title="前往审批区批准或修订计划"
+          @click="scrollToApproval"
+        >↓ 去审批</button>
+        <button
+          v-else-if="!running && isTerminal"
+          class="sv-btn ghost sv-btn-sm"
+          title="清空当前进度与结果并从头重跑(需确认)"
+          @click="runCurrent(true)"
+        >↺ 重跑</button>
+        <button
+          v-else-if="!running"
+          class="sv-btn primary sv-btn-sm"
+          title="执行(重新)此任务"
+          @click="runCurrent(false)"
+        >▶ 执行</button>
+        <button
+          v-else
+          class="sv-btn sv-btn-sm stop"
+          title="停止执行"
+          @click="stopCurrent"
+        >■ 停止</button>
+        <button
+          class="sv-btn ghost sv-btn-sm"
+          title="删除任务"
+          @click="removeTask(task)"
+        >删除</button>
       </div>
     </div>
-    <div class="sv-task-head-actions">
-      <button
-        v-if="!running"
-        class="sv-btn primary sv-btn-sm"
-        title="执行(重新)此任务"
-        @click="runCurrent"
-      >▶ 执行</button>
-      <button
+
+    <!-- 状态矩阵:状态 / 模式 / 流程 / 累计 token;错误单独成行,不混进矩阵 -->
+    <div class="sv-task-status-line">
+      <span class="sv-tag sv-task-status-tag" :class="statusClass(task.status)">
+        状态：{{ statusLabel(task.status) }}
+      </span>
+      <span class="sv-tag sv-task-status-tag" title="任务执行模式(批次 4 六模式)">模式：{{ taskModeLabel }}</span>
+      <!-- 工具授权档位(2026-11-06):创建时随任务冻结;旧任务无此字段,不占一格 -->
+      <span
+        v-if="taskAuthTier"
+        class="sv-tag sv-task-status-tag"
+        title="工具授权档位(创建时冻结):逐步 = 写/执行类工具逐条确认;工作区内 = 区内自动放行、越界转确认;自动 = 任务策略内全部执行,屏幕/输入类仍拒"
+      >授权：{{ taskAuthTierLabel }}</span>
+      <!-- 本任务用的流程(二维批次 5a):绑定流程显示其名,未绑定显示「跟随当前流程」。
+           名字取自任务快照(与徽标同一份编排),故跑完任务后再改流程这里也不会变 -->
+      <span
+        v-if="taskFlowLabel"
+        class="sv-tag sv-task-status-tag"
+        title="本任务绑定/使用的流程(绑定即冻结:创建时的编排;未绑定 = 跟随当前流程)"
+      >流程：{{ taskFlowLabel }}</span>
+      <span
         v-else
-        class="sv-btn sv-btn-sm stop"
-        title="停止执行"
-        @click="stopCurrent"
-      >■ 停止</button>
-      <button
-        class="sv-btn ghost sv-btn-sm"
-        title="删除任务"
-        @click="removeTask(task)"
-      >删除</button>
+        class="sv-tag sv-task-status-tag"
+        title="非自定义流程任务按执行模式自身的编排运行"
+      >流程：按模式编排</span>
+      <!-- 对比模式(二维批次 7b):根流程照常执行,名单内流程额外作为 run_flow 工具
+           释放给宽松节点,由模型自主调用、取回成果。数字按**本轮实际**可调用集显示 -->
+      <span
+        v-if="taskCompareLabel"
+        class="sv-tag sv-task-status-tag"
+        :title="taskCompareTitle"
+      >{{ taskCompareLabel }}</span>
+      <span class="sv-task-usage sv-task-status-tag">
+        累计 token：<b>{{ taskTotalTokens.toLocaleString() }}</b>
+      </span>
+    </div>
+
+    <!-- 执行过程档位(步骤 / 全消息 / 压缩):由父级注入 TaskTranscriptModes。
+         用插槽而不是直接 import,是为了让本面板保持「只展示任务状态」的职责边界——
+         档位偏好属于执行过程的渲染配置,不是任务状态的一部分。 -->
+    <div v-if="$slots.modes" class="sv-task-sticky-modes">
+      <slot name="modes" />
     </div>
   </div>
 
-  <!-- 状态矩阵:状态 / 模式 / 流程 / 累计 token;错误单独成行,不混进矩阵 -->
-  <div class="sv-task-status-line">
-    <span class="sv-tag sv-task-status-tag" :class="statusClass(task.status)">
-      状态:{{ statusLabel(task.status) }}
-    </span>
-    <span class="sv-tag sv-task-status-tag" title="任务执行模式(批次 4 六模式)">模式:{{ taskModeLabel }}</span>
-    <!-- 本任务用的流程(二维批次 5a):绑定流程显示其名,未绑定显示「跟随当前流程」。
-         名字取自任务快照(与徽标同一份编排),故跑完任务后再改流程这里也不会变 -->
-    <span
-      v-if="taskFlowLabel"
-      class="sv-tag sv-task-status-tag"
-      title="本任务绑定/使用的流程(绑定即冻结:创建时的编排;未绑定 = 跟随当前流程)"
-    >流程:{{ taskFlowLabel }}</span>
-    <span
-      v-else
-      class="sv-tag sv-task-status-tag"
-      title="非自定义流程任务按执行模式自身的编排运行"
-    >流程:按模式编排</span>
-    <!-- 对比模式(二维批次 7b):根流程照常执行,名单内流程额外作为 run_flow 工具
-         释放给宽松节点,由模型自主调用、取回成果。数字按**本轮实际**可调用集显示 -->
-    <span
-      v-if="taskCompareLabel"
-      class="sv-tag sv-task-status-tag"
-      :title="taskCompareTitle"
-    >{{ taskCompareLabel }}</span>
-    <span class="sv-task-usage sv-task-status-tag">
-      累计 token: <b class="sv-tnum">{{ taskTotalTokens.toLocaleString() }}</b>
-    </span>
-  </div>
   <div v-if="task.error" class="sv-task-error" role="alert">{{ task.error }}</div>
 
   <!-- 工作区(CODE-1):创建期冻结;未绑定不显示该行(不把「没有」渲染成一行噪音) -->
   <div v-if="taskWorkspace" class="sv-task-workspace">
-    <span class="sv-note">工作区:</span>
+    <span class="sv-note">工作区：</span>
     <span class="sv-task-workspace-path" :title="taskWorkspace">{{ taskWorkspace }}</span>
     <button
       class="sv-btn ghost sv-btn-sm"
@@ -228,65 +275,86 @@ async function copyWorkspacePath(): Promise<void> {
   margin: calc(-1 * var(--space-3-5)) 0 var(--space-5);
 }
 
-/* 标题:sticky,滚动时仍能看到任务身份与主操作 */
-.sv-task-head {
+/* 常驻表头保留实色。标题可换行，状态与档位保持紧凑，尽量不挤占步骤的视口。 */
+.sv-task-sticky {
   position: sticky;
   top: 0;
   z-index: 2;
-  align-items: flex-start;
-  margin-bottom: var(--space-2);
-  padding: var(--space-2) 0 var(--space-3);
+  padding: var(--space-1-5) 0 var(--space-2);
+  border-top: var(--bw-thin) solid var(--sv-line-strong);
   border-bottom: 1px solid var(--sv-line);
   background: var(--sv-paper);
 }
-.sv-task-head-copy { min-width: 0; }
+.sv-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.sv-task-head-copy { flex: 1; min-width: 0; }
 .sv-task-head-kicker {
-  display: block;
-  font-size: var(--text-2xs);
-  letter-spacing: 0.18em;
   color: var(--sv-ink-faint);
-  text-transform: uppercase;
+  font: 550 var(--text-xs)/var(--lh-ui) var(--font-reading-body);
+  letter-spacing: .06em;
 }
 .sv-task-head-title {
-  align-items: flex-start;
-  margin-top: var(--space-1);
-  font-size: clamp(22px, 2.4vw, 28px);
-  line-height: 1.2;
-  letter-spacing: -0.01em;
+  margin: var(--space-1) 0 0;
+  font: 650 var(--text-xl)/var(--lh-tight) var(--font-reading-body);
+  line-break: strict;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
-.sv-task-head-title .sv-supreme { flex: none; margin-top: var(--space-1-5); }
-.sv-task-head-actions .sv-btn { min-height: var(--control-h); }
-
-/* 状态矩阵:一格一项,发丝分隔;状态色只改文字/左侧记号,不画彩色盒子 */
+.sv-task-head-actions { display: flex; gap: var(--space-2); flex: none; }
+.sv-task-head-actions .sv-btn { min-height: var(--control-h-sm); }
+.sv-task-head-actions .ghost, .sv-task-head-actions .stop {
+  border: var(--bw-hair) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  box-shadow: none;
+}
+.sv-task-head-actions .stop { border-color: var(--sv-red-deep); color: var(--sv-red-deep); }
 .sv-task-status-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
-  gap: 0;
-  margin-bottom: var(--space-6);
-  border-top: 1px solid var(--sv-line-strong);
-  border-bottom: 1px solid var(--sv-line-strong);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
 }
 .sv-task-status-tag {
-  display: flex;
-  align-items: center;
-  min-height: 38px;
+  display: inline;
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
-  padding: 0 var(--space-3);
-  border: none;
-  border-right: 1px solid var(--sv-line);
+  padding: 0;
+  border: 0;
   background: transparent;
-  font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0;
+  color: var(--sv-ink-faint);
+  font: 450 var(--text-sm)/var(--lh-ui) var(--font-reading-body);
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
 }
-.sv-task-status-tag:last-child { border-right: none; }
-.sv-task-status-tag:first-child { box-shadow: inset 3px 0 0 currentColor; }
-.sv-task-usage b { font-weight: 800; color: var(--sv-ink); }
-.sv-task-error { margin: calc(-1 * var(--space-4)) 0 var(--space-5); }
+.sv-task-status-tag:first-child { color: var(--sv-ink); font-weight: 650; }
+.sv-task-status-tag:first-child::before {
+  content: '';
+  display: inline-block;
+  width: .45em;
+  height: .45em;
+  margin-inline-end: var(--space-1-5);
+  background: var(--sv-ink-faint);
+  vertical-align: .15em;
+}
+.sv-task-status-tag.active::before { background: var(--sv-yellow-deep); }
+.sv-task-status-tag.done::before { background: var(--sv-green-deep); }
+.sv-task-status-tag.error::before { background: var(--sv-red-deep); }
+.sv-task-usage { font-variant-numeric: lining-nums tabular-nums; }
+.sv-task-usage b { margin-inline-start: .2em; font-weight: 650; color: var(--sv-ink); }
+.sv-task-error { margin: 0 0 var(--space-5); }
+.sv-task-sticky-modes { margin-top: var(--space-1); }
 
 @media (max-width: 767px) {
-  .sv-task-head { padding-top: var(--space-1); }
-  .sv-task-status-tag { min-height: 34px; padding: 0 var(--space-2); }
+  .sv-task-head { flex-wrap: wrap; }
+  .sv-task-head-copy { flex: 1 1 max-content; max-width: 100%; }
+  .sv-task-head-title { font-size: 1.25rem; }
+  .sv-task-head-actions { margin-inline-start: auto; gap: var(--space-1); }
+  .sv-task-head-actions .sv-btn { min-width: 44px; min-height: 44px; }
 }
 </style>

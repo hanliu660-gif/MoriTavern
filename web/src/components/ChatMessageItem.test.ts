@@ -54,7 +54,6 @@ function mountItem(m: UiMessage, over: Record<string, unknown> = {}) {
       scripts: [],
       depth: 0,
       scriptHash: 'h0',
-      scriptAuthorized: false,
       ...over,
     },
   });
@@ -67,11 +66,16 @@ describe('ChatMessageItem', () => {
     void useAppStore();
   });
 
-  it('user 角色渲染为右侧用户气泡,不走 markdown 容器', () => {
-    const w = mountItem(msg({ role: 'user', content: '用户输入' }));
-    expect(w.find('.sv-msg.user').exists()).toBe(true);
+  it('自己的消息显示「你」作为署名，并保留 Markdown 和编辑入口', async () => {
+    const m = msg({ role: 'user', content: '> 北岸：复核 **A-07**' });
+    const w = mountItem(m);
+    expect(w.get('.sv-msg.user .sv-msg-name').text()).toBe('你');
     expect(w.find('.sv-msg.assistant').exists()).toBe(false);
-    expect(w.text()).toContain('用户输入');
+    expect(w.get('blockquote strong').text()).toBe('A-07');
+    const editButton = w.findAll('button').find((button) => button.text() === '编辑');
+    if (!editButton) throw new Error('缺少编辑入口');
+    await editButton.trigger('click');
+    expect(w.emitted('start-edit')).toEqual([[m]]);
   });
 
   it('assistant 角色渲染 markdown 容器,并显示角色名', () => {
@@ -356,5 +360,22 @@ describe('ChatMessageItem · 酒馆式 HTML 子集渲染(RPFLOW 提交 3)', () =
     });
     expect(w.find('.sv-msg-bubble [data-kd-scope]').exists()).toBe(true);
     expect(w.find('.sv-msg-bubble').text()).toContain('界面');
+  });
+
+  it('P1-3:删除消息服务端失败时弹出错误 toast，不再静默无回执', async () => {
+    const { resetFeedbackState, useFeedbackState } = await import('../composables/useFeedback');
+    const { flushPromises } = await import('@vue/test-utils');
+    const { useAppStore } = await import('../store');
+    resetFeedbackState();
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const w = mountItem(msg({ id: 5, role: 'assistant', content: '测试回复' }));
+    const store = useAppStore();
+    store.removeMessage = vi.fn().mockRejectedValueOnce(new Error('后端忙碌'));
+    const delBtn = w.findAll('button').find((b) => b.text().trim() === '删除');
+    if (!delBtn) throw new Error('删除消息按钮应存在');
+    await delBtn.trigger('click');
+    await flushPromises();
+    expect(useFeedbackState().toasts.value.some((t) => t.variant === 'error' && t.message.includes('删除消息失败'))).toBe(true);
+    resetFeedbackState();
   });
 });

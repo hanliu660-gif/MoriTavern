@@ -13,6 +13,7 @@ import CharacterPromptEditor from './CharacterPromptEditor.vue';
 import TaskComposer from './TaskComposer.vue';
 import TaskHistoryList from './TaskHistoryList.vue';
 import SidebarFooter from './SidebarFooter.vue';
+import { formatAttachmentSize } from '../../composables/useTaskWorkspace';
 
 // 三个选择器子组件各自带连接/流程加载;本文件只测版式与父级动作,统一替换为空壳。
 vi.mock('../TaskModeSelect.vue', () => ({ default: { render: () => null } }));
@@ -150,6 +151,12 @@ describe('C-2A 侧栏面板拆分', () => {
     store.loadExecutors = vi.fn().mockResolvedValue(undefined);
     const wrapper = mount(TaskComposer);
     expect(wrapper.find('textarea').attributes('placeholder')).toContain('描述要完成的任务');
+    // RTSPLIT-R4(2026-11-02):示例必须是任务向的。任务台是通用 harness 的工作模式,
+    // 用「科幻短篇 + 大纲」这类创作示例会把角色扮演语义泄漏回任务入口。
+    const placeholder = wrapper.find('textarea').attributes('placeholder') ?? '';
+    for (const creative of ['科幻', '短篇', '小说', '大纲']) {
+      expect(placeholder).not.toContain(creative);
+    }
     await wrapper.find('textarea').setValue('写一份周报');
     const submit = wrapper.findAll('button').find((b) => b.text().includes('创建并执行'));
     if (!submit) throw new Error('创建按钮应存在');
@@ -159,8 +166,105 @@ describe('C-2A 侧栏面板拆分', () => {
     expect(store.runTask).toHaveBeenCalledWith('t1');
   });
 
-  it('TaskComposer:工作区 placeholder 与清空入口保留(源契约的 DOM 侧)', async () => {
+  it('TaskComposer:待上传附件在起跑前刷到新任务(ATTACH-1 时序)', async () => {
     const store = freshStore();
+    store.appMode = 'task';
+    store.createTask = vi.fn().mockResolvedValue(makeTask());
+    store.runTask = vi.fn().mockResolvedValue(undefined);
+    store.loadExecutors = vi.fn().mockResolvedValue(undefined);
+    const { resetTaskAttachmentsForTest, useTaskAttachments } = await import('../../composables/useTaskAttachments');
+    const api = await import('../../api/tasks');
+    resetTaskAttachmentsForTest();
+    const attachments = useTaskAttachments();
+    // 队列里先放一个附件(模拟「没选中任务时先导入」);上传本身打桩,本用例只测时序
+    attachments.enqueue([new File(['x'], 'spec.txt', { type: 'text/plain' })]);
+    const uploadSpy = vi.spyOn(api, 'uploadTaskAttachments').mockResolvedValue([]);
+    const order: string[] = [];
+    uploadSpy.mockImplementation(async () => { order.push('upload'); return []; });
+    (store.runTask as ReturnType<typeof vi.fn>).mockImplementation(async () => { order.push('run'); });
+    const wrapper = mount(TaskComposer);
+    await wrapper.find('textarea').setValue('整理附件');
+    const submit = wrapper.findAll('button').find((b) => b.text().includes('创建并执行'));
+    if (!submit) throw new Error('创建按钮应存在');
+    await submit.trigger('click');
+    await flushPromises();
+    // **关键时序**:附件必须在 run 之前上传——目标文本在 run 起点组装,
+    // 晚一步传的附件这一轮就进不了注入段。
+    expect(uploadSpy).toHaveBeenCalledWith('t1', [expect.any(File)]);
+    expect(order).toEqual(['upload', 'run']);
+    expect(attachments.pendingFiles.value).toHaveLength(0);
+    uploadSpy.mockRestore();
+  });
+
+  // ATTFIX-6(2026-11-04):`pendingFiles` / `removePending` / `clearPending` 三个 API
+  // 此前**零 UI 消费**——用户未选中任务时选的附件完全不可见、不可移除。看得到才谈得上
+  // 「提交前确认一下自己要带上什么」。
+  it('TaskComposer:待上传附件可见且可逐个移除(ATTFIX-6)', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.loadExecutors = vi.fn().mockResolvedValue(undefined);
+    const { resetTaskAttachmentsForTest, useTaskAttachments } = await import('../../composables/useTaskAttachments');
+    resetTaskAttachmentsForTest();
+    const attachments = useTaskAttachments();
+    attachments.enqueue([
+      new File(['x'], '规格说明.txt', { type: 'text/plain' }),
+      new File(['y'], 'shot.png', { type: 'image/png' }),
+    ]);
+
+    const wrapper = mount(TaskComposer);
+    await flushPromises();
+
+    // 清单可见:两个文件名都上屏
+    expect(wrapper.text()).toContain('规格说明.txt');
+    expect(wrapper.text()).toContain('shot.png');
+    expect(wrapper.findAll('.sv-pending-attachment')).toHaveLength(2);
+
+    // 逐个移除:点第一个的移除按钮,只剩第二个
+    const removeBtns = wrapper.findAll('.sv-pending-remove');
+    expect(removeBtns).toHaveLength(2);
+    await removeBtns[0].trigger('click');
+    await flushPromises();
+    expect(attachments.pendingFiles.value.map((p) => p.file.name)).toEqual(['shot.png']);
+    expect(wrapper.text()).not.toContain('规格说明.txt');
+    expect(wrapper.findAll('.sv-pending-attachment')).toHaveLength(1);
+  });
+
+  it('TaskComposer:待上传队列为空时不渲染该区块(不占版面)', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.loadExecutors = vi.fn().mockResolvedValue(undefined);
+    const { resetTaskAttachmentsForTest } = await import('../../composables/useTaskAttachments');
+    resetTaskAttachmentsForTest();
+
+    const wrapper = mount(TaskComposer);
+    await flushPromises();
+    expect(wrapper.findAll('.sv-pending-attachment')).toHaveLength(0);
+    expect(wrapper.find('.sv-pending-list').exists()).toBe(false);
+  });
+
+  it('TaskComposer:清空按钮清掉整个待上传队列(ATTFIX-6)', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.loadExecutors = vi.fn().mockResolvedValue(undefined);
+    const { resetTaskAttachmentsForTest, useTaskAttachments } = await import('../../composables/useTaskAttachments');
+    resetTaskAttachmentsForTest();
+    const attachments = useTaskAttachments();
+    attachments.enqueue([
+      new File(['x'], 'a.txt', { type: 'text/plain' }),
+      new File(['y'], 'b.txt', { type: 'text/plain' }),
+    ]);
+
+    const wrapper = mount(TaskComposer);
+    await flushPromises();
+    const clear = wrapper.findAll('button').find((b) => b.text() === '清空附件');
+    if (!clear) throw new Error('清空附件按钮应存在');
+    await clear.trigger('click');
+    await flushPromises();
+    expect(attachments.pendingFiles.value).toHaveLength(0);
+    expect(wrapper.findAll('.sv-pending-attachment')).toHaveLength(0);
+  });
+
+  it('TaskComposer:工作区 placeholder 与清空入口保留(源契约的 DOM 侧)', async () => {    const store = freshStore();
     store.appMode = 'task';
     store.loadExecutors = vi.fn().mockResolvedValue(undefined);
     const wrapper = mount(TaskComposer);
@@ -192,10 +296,12 @@ describe('C-2A 侧栏面板拆分', () => {
     expect(store.selectTask).toHaveBeenCalledWith('t1');
   });
 
-  it('SidebarFooter:导入/设置/退出入口与 state 开关', async () => {
+  it('SidebarFooter:角色扮演模式仍是「导入角色卡」(ATTACH-1 未改动该路径)', async () => {
     const store = freshStore();
+    store.appMode = 'roleplay';
     const wrapper = mount(SidebarFooter);
     expect(wrapper.text()).toContain('导入角色卡');
+    expect(wrapper.text()).not.toContain('导入附件');
     expect(wrapper.text()).toContain('综合设置');
     expect(wrapper.text()).toContain('退出 Kedai');
     const settings = wrapper.findAll('button').find((b) => b.text().includes('综合设置'));
@@ -207,5 +313,129 @@ describe('C-2A 侧栏面板拆分', () => {
     expect(store.exitConfirmOpen).toBe(true);
     // 隐藏 file input 用于导入(事件通道由 ChatWindow 空态复用)
     expect(wrapper.find('input[type="file"]').exists()).toBe(true);
+  });
+
+  // ==================== ATTACH-1(2026-11-03)任务附件入口 ====================
+
+  it('SidebarFooter:任务模式改附件入口,input 无 accept 且支持多选', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    const wrapper = mount(SidebarFooter);
+    expect(wrapper.text()).toContain('添加待传附件');
+    expect(wrapper.text()).not.toContain('导入角色卡');
+    expect(formatAttachmentSize(1536)).toBe('1.5 KB');
+    // 两个 file input 同时存在(角色卡那份保留,切回角色扮演即用)
+    const inputs = wrapper.findAll('input[type="file"]');
+    expect(inputs).toHaveLength(2);
+    const taskInput = inputs[1];
+    expect(taskInput.attributes('accept')).toBeUndefined();
+    expect(taskInput.attributes('multiple')).toBeDefined();
+  });
+
+  it('SidebarFooter:任务模式无选中任务时附件进待上传队列', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.currentTaskId = null;
+    const { resetTaskAttachmentsForTest, useTaskAttachments } = await import('../../composables/useTaskAttachments');
+    resetTaskAttachmentsForTest();
+    const wrapper = mount(SidebarFooter);
+    const input = wrapper.findAll('input[type="file"]')[1];
+    const file = new File(['abc'], 'spec.txt', { type: 'text/plain' });
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+    await input.trigger('change');
+    await flushPromises();
+    expect(useTaskAttachments().pendingFiles.value.map((p) => p.file.name)).toEqual(['spec.txt']);
+  });
+
+  it('P0-5:CharacterListPanel 搜索命中时不显示「没有匹配的角色」,仅无命中时显示', async () => {
+    const store = freshStore();
+    store.characters = [makeCharacter({ id: 'c1', chara_name: '小春' }), makeCharacter({ id: 'c2', chara_name: '秋明' })];
+    store.setSearchQuery('小春');
+    const wrapper = mount(CharacterListPanel);
+    expect(wrapper.text()).toContain('小春');
+    expect(wrapper.text()).not.toContain('没有匹配的角色');
+
+    store.setSearchQuery('不存在的名字');
+    await flushPromises();
+    expect(wrapper.text()).toContain('没有匹配的角色');
+  });
+
+  it('P0-7:SidebarFooter 切换模式时清空跨模式残留的附件错误提示(ATTFIX-L7)', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    const { resetTaskAttachmentsForTest, useTaskAttachments } = await import('../../composables/useTaskAttachments');
+    resetTaskAttachmentsForTest();
+    const att = useTaskAttachments();
+    att.enqueue([new File([], 'empty.txt')]); // 空文件触发 lastError
+    const wrapper = mount(SidebarFooter);
+    expect(wrapper.find('.sv-feedback.err').exists()).toBe(true);
+
+    store.appMode = 'roleplay';
+    await flushPromises();
+    expect(wrapper.find('.sv-feedback.err').exists()).toBe(false);
+  });
+
+  it('P1-1:TaskComposer 让位态默认折叠冗余大输入框，点击可展开快捷表单', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.loadExecutors = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(TaskComposer, { props: { yieldToStage: true } });
+    expect(wrapper.find('.sv-task-new textarea').exists()).toBe(false);
+    expect(wrapper.find('.sv-task-yield').exists()).toBe(true);
+    await wrapper.find('.sv-task-yield-toggle').trigger('click');
+    expect(wrapper.find('.sv-task-new textarea').exists()).toBe(true);
+  });
+
+  it('P1-1:SidebarFooter 任务模式下按是否选中任务区分附件入口文案', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.currentTaskId = null;
+    const wrapper = mount(SidebarFooter);
+    expect(wrapper.text()).toContain('添加待传附件');
+
+    store.currentTaskId = 't1';
+    await flushPromises();
+    expect(wrapper.text()).toContain('加到当前任务');
+  });
+
+  it('P1-3:CharacterListPanel 删除角色失败时弹出错误 toast（不再静默吞错）', async () => {
+    const { resetFeedbackState, useFeedbackState } = await import('../../composables/useFeedback');
+    resetFeedbackState();
+    const store = freshStore();
+    store.characters = [makeCharacter()];
+    store.deleteCharacter = vi.fn().mockRejectedValueOnce(new Error('权限不足'));
+    const wrapper = mount(CharacterListPanel, { attachTo: document.body });
+    await wrapper.find('.sv-char-item').trigger('contextmenu', { clientX: 10, clientY: 10 });
+    await flushPromises();
+    const delBtn = [...document.body.querySelectorAll<HTMLButtonElement>('.sv-ctx-item')].find((b) => b.textContent?.includes('删除'));
+    if (!delBtn) throw new Error('删除角色菜单项应存在');
+    delBtn.click();
+    await flushPromises();
+    expect(useFeedbackState().toasts.value.some((t) => t.variant === 'error' && t.message.includes('删除角色失败'))).toBe(true);
+    wrapper.unmount();
+    resetFeedbackState();
+  });
+
+  it('P1-4:SidebarTop 任务按钮显示运行中/待处理计数点，未连接时支持点击重测并跳连接设置', async () => {
+    const store = freshStore();
+    store.connStatus = 'fail';
+    store.tasks = [
+      makeTask({ id: 't1', status: 'running' }),
+      makeTask({ id: 't2', status: 'planned' }),
+      makeTask({ id: 't3', status: 'done' }),
+    ];
+    store.testConnection = vi.fn().mockResolvedValue(undefined);
+    store.openSettingsAt = vi.fn();
+    const wrapper = mount(SidebarTop);
+
+    const badge = wrapper.find('.sv-appmode-badge');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe('2');
+
+    const connBtn = wrapper.find('button.sv-conn');
+    expect(connBtn.exists()).toBe(true);
+    await connBtn.trigger('click');
+    expect(store.testConnection).toHaveBeenCalledTimes(1);
+    expect(store.openSettingsAt).toHaveBeenCalledWith('api');
   });
 });

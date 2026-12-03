@@ -4,7 +4,7 @@
 // 依赖精确到 (消息 id/content/content_display/extra、正则脚本版本 hash、renderHtml 偏好);
 // 流式 token 到达时仅当前生成中的消息重算,历史消息零重渲染。
 // 注意:样式类名与 DOM 结构语义与迁入前完全一致(style.css 全局选择器依赖),不得随意改名。
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../store';
 import type { UiMessage } from '../sseReducer';
 import type { RegexScript } from '../api';
@@ -18,10 +18,12 @@ import {
   buildRemoteResourceHtml,
   stableFrameNonce,
 } from '../render';
-import { renderMarkdown, renderMarkdownWithHtml, stripHtmlComments } from '../markdown';
+import { renderMarkdown, renderMarkdownWithHtml, renderUserMarkdown, stripHtmlComments } from '../markdown';
 import { isRenderCodeBlock } from '../renderPanel';
+import { formatFencedYamlCards } from '../utils/htmlCompat';
 import { messageHtmlCache, buildMessageRenderKey } from '../renderCache';
 import { useUserPersona } from '../composables/useUserPersona';
+const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
 
 const { userName } = useUserPersona();
 
@@ -42,12 +44,8 @@ const props = defineProps<{
   depth?: number;
   /** 正则脚本内容版本 hash:作为缓存失效兜底依赖(脚本变化时必变) */
   scriptHash: string;
-  /**
-   * 当前角色卡脚本是否已授权(JS 授权门禁)。
-   * 整页脚本文档(酒馆前端渲染卡)的界面要靠作者脚本装配,未授权时仍走
-   * 静态内联渲染(脚本被剥);授权后改走隔离文档路径,消息自动重渲染。
-   */
-  scriptAuthorized: boolean;
+  /** 当前角色卡脚本是否已授权(整页脚本卡改走隔离文档路径) */
+  scriptAuthorized?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -59,6 +57,35 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
+
+/** 复制回执:每条消息独立;2s 后自动回到「复制」,不改变消息内容。 */
+const copied = ref(false);
+let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+onUnmounted(() => {
+  if (copiedTimer) clearTimeout(copiedTimer);
+});
+
+async function copyMessage(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    copied.value = true;
+    if (copiedTimer) clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => { copied.value = false; }, 2000);
+  } catch {
+    // 剪贴板不可用时不做虚假成功回执;保留原文在消息里,用户可手动选择复制。
+  }
+}
 
 /** 角色卡是否含渲染 HTML 状态栏的脚本(命中 <StatusPlaceHolderImpl/> 占位符) */
 const hasStatusScript = computed(() => hasStatusPlaceholderScript(props.scripts));
@@ -211,11 +238,21 @@ function schedulePaint(): void {
   }
 }
 
+function cancelScheduledPaint(): void {
+  if (paintHandle !== null) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(paintHandle);
+    else clearTimeout(paintHandle);
+    paintHandle = null;
+  }
+  pendingText = null;
+}
+
 watch(
   renderTextSource,
   (next) => {
     if (!props.m.streaming) {
-      paintText.value = next; // 非流式:立即同步(历史消息/终态消息零延迟)
+      cancelScheduledPaint();
+      paintText.value = next; // 非流式:立即同步并取消挂起帧,防终态被旧帧回滚
       return;
     }
     pendingText = next;
@@ -224,12 +261,18 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => props.m.streaming,
+  (streaming) => {
+    if (!streaming) {
+      cancelScheduledPaint();
+      paintText.value = renderTextSource.value;
+    }
+  },
+);
+
 onUnmounted(() => {
-  if (paintHandle !== null) {
-    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(paintHandle);
-    else clearTimeout(paintHandle);
-    paintHandle = null;
-  }
+  cancelScheduledPaint();
 });
 
 /**
@@ -255,6 +298,11 @@ const html = computed<string>(() => {
   // 而两者对脚本 min_depth/max_depth 的过滤语义不同(undefined=不过滤),
   // 键与渲染输入不等价(同一键可能命中不同渲染结果)
   const depth = props.depth ?? 0;
+  // 流式中的每一帧都是「前缀」:逐帧入缓存会以每帧一条的速度把 500 容量全换成
+  // 该消息的历史前缀(流式期间每帧一个新的键),稳定历史条目被挤光、P-9 缓存
+  // 在生成时段完全失效;终态帧(m.streaming=false)才入缓存。
+  // 流式帧本就不查表,提前返回可免去每帧构造超长键与 Map 查找。
+  if (props.m.streaming) return renderMessageHtml(text, scopeId, depth);
   // 模块级缓存(2026-09-17 P-9):虚拟滚动卸载重挂时组件内 computed 缓存随之销毁,
   // 同一条消息来回滚动会反复重付 markdown / scoped 脚本 / sanitize 成本,故提到模块级。
   const key = buildMessageRenderKey({
@@ -265,15 +313,12 @@ const html = computed<string>(() => {
     scopeId,
     charName: store.currentCharacterName,
     userName: userName.value,
-    framePages: props.scriptAuthorized,
+    framePages: Boolean(props.scriptAuthorized),
   });
   const cached = messageHtmlCache.get(key);
   if (cached !== undefined) return cached;
   const result = renderMessageHtml(text, scopeId, depth);
-  // 流式中的每一帧都是「前缀」:逐帧入缓存会以每帧一条的速度把 500 容量全换成
-  // 该消息的历史前缀(流式期间每帧一个新的键),稳定历史条目被挤光、P-9 缓存
-  // 在生成时段完全失效;终态帧(m.streaming=false)才入缓存。
-  if (!props.m.streaming) messageHtmlCache.set(key, result);
+  messageHtmlCache.set(key, result);
   return result;
 });
 
@@ -290,8 +335,11 @@ function renderMessageHtml(text: string, scopeId: string, depth: number): string
     return buildRenderPanelHtml(text, scopeId);
   }
   // 两条 markdown 路径共用的清洗文本:先剥隐藏类脚本命中片段(<StatusPlaceHolderImpl/>
-  // 等),再剥 HTML 注释(关闭路径此前会把注释当字面文本展示;注释不是消息内容)
-  const clean = stripHtmlComments(stripHiddenPlaceholders(text, props.scripts, depth));
+  // 等),再剥 HTML 注释,最后把社区卡无语言标记/YAML 场景围栏转为自然排版卡片(C10)
+  const placement = props.m.role === 'user' ? 1 : 2;
+  const clean = formatFencedYamlCards(
+    stripHtmlComments(stripHiddenPlaceholders(text, props.scripts, depth, placement)),
+  );
   if (props.renderHtml) {
     if (props.scripts.length > 0) {
       // 脚本替换串新引入的 {{user}}/{{char}} 宏随渲染展开(对齐 ST substituteParams;
@@ -299,7 +347,8 @@ function renderMessageHtml(text: string, scopeId: string, depth: number): string
       const scoped = renderScopedScripts(text, props.scripts, `msg-${props.m.id}`, depth, {
         charName: store.currentCharacterName,
         userName: userName.value,
-      }, props.scriptAuthorized);
+        placement,
+      }, Boolean(props.scriptAuthorized));
       if (scoped) return scoped.html;
     }
     // HTML 子集路径(酒馆式,RPFLOW 提交 3):脚本未命中的消息正文按 HTML 白名单渲染
@@ -308,7 +357,11 @@ function renderMessageHtml(text: string, scopeId: string, depth: number): string
     const subset = sanitizeMessageHtml(renderMarkdownWithHtml(clean));
     if (subset.trim()) return subset;
   }
-  return renderMarkdown(clean);
+  const md = renderMarkdown(clean);
+  if (!md.trim() && text.trim()) {
+    return '<p class="sv-note">（此消息仅包含状态栏占位符或系统注释，开启 HTML 渲染可查看完整界面）</p>';
+  }
+  return md;
 }
 
 /** 状态栏是否以纯文本气泡展示:HTML 渲染开启且角色卡有状态栏脚本时,
@@ -319,10 +372,43 @@ const statusBarVisible = computed<boolean>(() => {
   return true;
 });
 
-/** 纯文本展示(用户消息 / system) */
+/** 纯文本展示(system 消息) */
 function messagePlain(content: string): string {
   return content || ' ';
 }
+
+/**
+ * 用户消息的 markdown HTML(UIVIS-2/UI-A3)。
+ *
+ * 改前:用户气泡用 `{{ }}` 插值,同一会话里「用户写 `- 第一条` 是字面文本、助手写同样的
+ * 是 `<ul><li>`」——两种排版并存,读起来像回复坏了。现改与助手同走 markdown,
+ * 但按用户输入的语义差异收窄两处(见 `renderUserMarkdown` 注释):关 linkify、不剥协议块。
+ *
+ * 安全基线不变:html:false 使原始标签一律转义,故**不需要**再过 sanitizeHtml 白名单
+ * (免掉一次 sanitiser 成本,也不会误伤用户粘贴的代码片段)。
+ *
+ * 缓存复用 `messageHtmlCache`:键里 renderHtml 位在本路径恒为 false、scriptHash 位传固定
+ * 标记 `user-md`,因此用户条目不会被助手条目命中(两条路径的渲染器不同,键必须可分)。
+ */
+const userHtml = computed<string>(() => {
+  void props.scriptHash; // 脚本版本变化时同样强制重算(正则脚本也作用于用户消息)
+  const text = paintText.value;
+  const scopeId = `m${props.m.id}`;
+  const key = buildMessageRenderKey({
+    text,
+    renderHtml: false,
+    scriptHash: 'user-md',
+    depth: 0,
+    scopeId,
+    charName: store.currentCharacterName,
+    userName: userName.value,
+  });
+  const cached = messageHtmlCache.get(key);
+  if (cached !== undefined) return cached;
+  const result = renderUserMarkdown(text);
+  if (!props.m.streaming) messageHtmlCache.set(key, result);
+  return result;
+});
 
 // ===== 编辑态(文本本地管理,击键不触发父组件重渲染;保存时经事件上抛) =====
 const editText = ref('');
@@ -363,6 +449,96 @@ async function onSwipe(target: number): Promise<void> {
   emit('mutated');
 }
 
+import { askConfirm, showToast } from '../composables/useFeedback';
+
+/** 存在更早的 user 消息时才允许「生成新版本」(开场白无前序用户消息,重生成必然无输入) */
+const canRegenerate = computed<boolean>(() => {
+  const list = store.messages;
+  const idx = list.findIndex((x) => x.id === props.m.id);
+  if (idx < 0) return true; // 独立挂载/单测场景未入列表时保留默认可见
+  for (let i = idx - 1; i >= 0; i--) {
+    if (list[i].role === 'user') return true;
+  }
+  return false;
+});
+
+/** 末条已落库 assistant 允许「继续生成」 */
+const canContinue = computed<boolean>(() => {
+  if (props.m.role !== 'assistant' || props.m.id <= 0) return false;
+  const list = store.messages;
+  return list.length > 0 && list[list.length - 1]?.id === props.m.id;
+});
+
+/** 截断/中断提示条数据(合并同构模板以保持轻量) */
+const truncNotice = computed<{ tag: string; text: string } | null>(() => {
+  if (truncated(props.m)) {
+    return { tag: '截断', text: '回复达到输出上限被截断，可直接继续生成或调大最大生成长度后重发。' };
+  }
+  if (interrupted(props.m)) {
+    return { tag: '已中断', text: '本次生成被手动停止，以上为已生成部分；可继续生成或生成新版本重试。' };
+  }
+  return null;
+});
+
+/** 任意已落库消息均支持从该楼层创建分支会话 */
+const canFork = computed<boolean>(() => props.m.id > 0 && !props.m.streaming);
+
+/** 计算本楼之后会被丢弃的后续楼层数(中楼重发/重生成防误删) */
+function followingCount(): number {
+  const list = store.messages;
+  const idx = list.findIndex((x) => x.id === props.m.id);
+  return idx >= 0 ? Math.max(0, list.length - 1 - idx) : 0;
+}
+
+async function runWithToast(label: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    showToast(`${label}失败：${(e as Error).message}`, 'error');
+  }
+}
+
+async function confirmAndRun(title: string, message: string, confirmText: string, fn: () => Promise<void>): Promise<void> {
+  if (!(await askConfirm({ title, message, confirmText, danger: true }))) return;
+  await runWithToast(title, fn);
+}
+
+async function onResend(): Promise<void> {
+  const drop = followingCount();
+  if (drop > 0) return confirmAndRun('重发此消息', `重发将丢弃本条之后的 ${drop} 条消息并重新生成，确定继续？`, '重发', () => store.resendMessage(props.m.id));
+  await runWithToast('重发消息', () => store.resendMessage(props.m.id));
+}
+
+async function onRegenerate(): Promise<void> {
+  const drop = followingCount();
+  if (drop > 0) return confirmAndRun('生成新版本', `从此楼重新生成将丢弃之后的 ${drop} 条消息，确定继续？`, '生成新版本', () => store.regenerateMessage(props.m.id));
+  await runWithToast('生成新版本', () => store.regenerateMessage(props.m.id));
+}
+
+const onRemove = (): Promise<void> => confirmAndRun('删除消息', '确定删除这条消息吗？删除后无法撤销。', '删除', () => store.removeMessage(props.m.id));
+
+async function onContinue(): Promise<void> {
+  try { await store.continueMessage(props.m.id); } catch (e) { showToast(`继续生成失败：${(e as Error).message}`, 'error'); }
+}
+
+async function onFork(): Promise<void> {
+  try {
+    const forked = await store.forkFromMessage(props.m.id);
+    if (forked) showToast(`已创建分支「${forked.title}」并切换`, 'success');
+  } catch (e) {
+    showToast(`创建分支失败：${(e as Error).message}`, 'error');
+  }
+}
+
+/** 思考过程文本:流式期优先取临时 reasoning,历史回填取落库 extra.thinking(不参与正文 HTML 缓存键) */
+const thinkingText = computed<string>(() => {
+  if (typeof props.m.reasoning === 'string' && props.m.reasoning.trim()) {
+    return props.m.reasoning.trim();
+  }
+  const persisted = props.m.extra?.thinking;
+  return typeof persisted === 'string' ? persisted.trim() : '';
+});
+
 /** 三分支各自的根元素(v-if 同时仅一个挂载),供虚拟滚动观察器定位 */
 const rootEl = ref<HTMLElement | null>(null);
 defineExpose({ rootEl });
@@ -389,8 +565,12 @@ defineExpose({ rootEl });
     </div>
     <!-- 展示态 -->
     <template v-else>
-      <div class="sv-msg-bubble" :class="{ 'sv-stream-cursor': m.streaming }">
-        {{ messagePlain(displayText(m)) }}
+      <div class="sv-msg-name">你</div>
+      <!-- UIVIS-2/UI-A3:用户正文改走 markdown(与助手同一排版语言)。
+           html:false 保证原始标签转义,故可直接 v-html,不经 sanitizeHtml 白名单。
+           图像附件仍留在气泡内、文本之后(不能与 v-html 同元素,故文本单独一层)。 -->
+      <div class="sv-msg-bubble sv-msg-md sv-chat-reply" :class="{ 'sv-stream-cursor': m.streaming }">
+        <div v-html="userHtml" />
         <!-- 图像附件(视觉能力包 D2):extra.image_refs 只存引用,渲染走 /api/images(免 Bearer)。
              放在气泡内、文本之后;模板层渲染,不进 v-html 渲染缓存(缓存键不含 extra)。 -->
         <div v-if="userImages.length" class="sv-msg-images">
@@ -407,11 +587,15 @@ defineExpose({ rootEl });
         </div>
       </div>
       <div v-if="!m.streaming" class="sv-msg-actions">
-        <button class="sv-msg-action" @click="emit('start-edit', m)">编辑</button>
-        <button class="sv-msg-action" title="丢弃其后所有消息,以本条内容重新生成" @click="store.resendMessage(m.id)">
+        <button class="sv-msg-action" @click="copyMessage(displayText(m))">{{ copied ? '已复制' : '复制' }}</button>
+        <button class="sv-msg-action" :disabled="store.generating" @click="emit('start-edit', m)">编辑</button>
+        <button class="sv-msg-action" :disabled="store.generating" title="丢弃其后所有消息,以本条内容重新生成" @click="onResend">
           重发
         </button>
-        <button class="sv-msg-action" @click="store.removeMessage(m.id)">删除</button>
+        <button v-if="canFork" class="sv-msg-action" :disabled="store.generating" title="保留至本楼并创建新分支会话" @click="onFork">
+          从此分支
+        </button>
+        <button class="sv-msg-action" :disabled="store.generating" @click="onRemove">删除</button>
       </div>
     </template>
   </div>
@@ -437,24 +621,35 @@ defineExpose({ rootEl });
 
       <!-- 展示态 -->
       <template v-else>
+        <ThinkingBubble
+          v-if="thinkingText"
+          :text="thinkingText"
+          :streaming="Boolean(m.streaming)"
+          :has-content="Boolean(displayText(m).trim())"
+        />
         <div
+          v-if="!m.streaming || displayText(m).length > 0 || !thinkingText"
           class="sv-msg-bubble sv-msg-md"
-          :class="{ 'sv-stream-cursor': m.streaming, 'sv-msg-html': renderHtml }"
+          :class="{
+            'sv-stream-cursor': m.streaming,
+            'sv-chat-prose': !renderHtml,
+            'sv-msg-html': renderHtml,
+          }"
           v-html="html"
         ></div>
         <!-- 截断提示(可观测性问题①,2026-09-15):上游 finish_reason=length 表示
              触达 max_tokens、正文被腰斩。任务模式的调用情况面板早有「截断」徽标,
              聊天此前完全静默,用户会把半截回复当完整内容。标记取自 extra.truncated
              (finish 事件即时写入 + 后端落库,刷新后仍在)。 -->
-        <div v-if="truncated(m)" class="sv-trunc-note">
-          <span class="sv-badge trunc">截断</span>
-          <span class="sv-trunc-text">回复达到输出上限被截断,内容可能不完整;可增大「最大生成长度」后重发。</span>
-        </div>
-        <!-- 中断提示(HB-3,2026-09-18):停止生成时保留已生成的部分正文并标记,
-             与「截断」同款呈现;重新生成入口复用既有「生成新版本」按钮 -->
-        <div v-if="interrupted(m)" class="sv-trunc-note">
-          <span class="sv-badge trunc">已中断</span>
-          <span class="sv-trunc-text">本次生成被手动停止,以上为已生成的部分内容;可用「生成新版本」重试。</span>
+        <div v-if="truncNotice" class="sv-trunc-note">
+          <span class="sv-badge trunc">{{ truncNotice.tag }}</span>
+          <span class="sv-trunc-text">{{ truncNotice.text }}</span>
+          <button
+            v-if="canContinue && !store.generating"
+            type="button"
+            class="sv-btn primary sv-btn-sm sv-trunc-act"
+            @click="onContinue"
+          >继续生成</button>
         </div>
         <div v-if="statusBarVisible" class="sv-status-bar">{{ statusBar(m) }}</div>
         <div v-if="!m.streaming" class="sv-msg-actions">
@@ -474,13 +669,30 @@ defineExpose({ rootEl });
               @click="onSwipe(swipePosition(m))"
             >▶</button>
           </template>
+          <button class="sv-msg-action" @click="copyMessage(displayText(m))">{{ copied ? '已复制' : '复制' }}</button>
           <button
+            v-if="canContinue"
             class="sv-msg-action"
+            :disabled="store.generating"
+            title="紧接本条末尾继续生成"
+            @click="onContinue"
+          >继续生成</button>
+          <button
+            v-if="canRegenerate"
+            class="sv-msg-action"
+            :disabled="store.generating"
             title="保留本条,生成新版本(原内容并入版本列表)"
-            @click="store.regenerateMessage(m.id)"
+            @click="onRegenerate"
           >生成新版本</button>
-          <button class="sv-msg-action" @click="emit('start-edit', m)">编辑</button>
-          <button class="sv-msg-action" @click="store.removeMessage(m.id)">删除</button>
+          <button
+            v-if="canFork"
+            class="sv-msg-action"
+            :disabled="store.generating"
+            title="保留至本楼并创建新分支会话"
+            @click="onFork"
+          >从此分支</button>
+          <button class="sv-msg-action" :disabled="store.generating" @click="emit('start-edit', m)">编辑</button>
+          <button class="sv-msg-action" :disabled="store.generating" @click="onRemove">删除</button>
         </div>
       </template>
     </div>
@@ -488,7 +700,7 @@ defineExpose({ rootEl });
 
   <!-- system 消息 -->
   <div v-else ref="rootEl" class="sv-msg system" :data-kd-vm-id="m.id">
-    <div class="sv-msg-bubble">{{ displayText(m) }}</div>
+    <div class="sv-msg-bubble">{{ messagePlain(displayText(m)) }}</div>
   </div>
 </template>
 
@@ -511,6 +723,10 @@ defineExpose({ rootEl });
   line-height: 1.5;
   color: var(--sv-ink-soft);
   min-width: 0;
+  flex: 1;
+}
+.sv-trunc-note .sv-trunc-act {
+  flex-shrink: 0;
 }
 .sv-trunc-note .sv-badge {
   flex-shrink: 0;
@@ -531,5 +747,76 @@ defineExpose({ rootEl });
   max-height: 220px;
   border: var(--bw-thin) solid var(--sv-line-strong);
   background: var(--sv-white);
+}
+
+/* 头像槽位和页眉缩进由 ChatWindow 共用；这里不另设一组手机尺寸。 */
+.sv-msg { margin-bottom: var(--space-5); }
+.sv-msg.assistant { gap: var(--chat-avatar-gap); }
+.sv-msg .sv-avatar.char {
+  width: var(--chat-avatar-size);
+  height: var(--chat-avatar-size);
+  font: 620 var(--text-base)/1 var(--font-reading-title);
+}
+.sv-msg-name {
+  color: var(--sv-ink);
+  font: 600 var(--text-sm)/1.5 var(--font-reading-body);
+  letter-spacing: .02em;
+  margin: 0 0 var(--space-1);
+}
+/* 去框只用于普通 Markdown。HTML 模式的自定义内容仍保留原容器和尺寸规则。 */
+.sv-msg.assistant .sv-chat-prose {
+  max-width: min(100%, 35em);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 400 var(--text-lg)/var(--lh-prose) var(--font-reading-body);
+  line-break: strict;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.sv-msg.user {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+}
+.sv-msg.user .sv-msg-name { color: var(--sv-ink-faint); }
+.sv-msg.user .sv-chat-reply {
+  max-width: min(84%, 35em);
+  padding: var(--space-2-5) var(--space-4);
+  border-inline-end: 3px solid var(--chat-reply-accent);
+  background: color-mix(in srgb, var(--chat-reply-accent) 6%, var(--sv-surface-elevated));
+  color: var(--sv-ink);
+  font: 400 1rem/var(--lh-body) var(--font-reading-body);
+  line-break: strict;
+}
+.sv-chat-reply { --chat-reply-accent: var(--sv-pink-dark); }
+.sv-chat-prose :deep(> p), .sv-chat-reply :deep(> div > p) { margin: 0; text-wrap: pretty; }
+.sv-chat-prose :deep(> p + p), .sv-chat-reply :deep(> div > p + p) { margin-block-start: .55em; }
+.sv-msg-actions { margin-block-start: var(--space-1); }
+.sv-msg:focus-within .sv-msg-actions { opacity: 1; }
+
+@media (max-width: 767px) {
+  .sv-msg { margin-bottom: var(--space-3); }
+  .sv-msg.assistant .sv-chat-prose { font-size: 1rem; }
+  .sv-msg.user .sv-chat-reply { max-width: 92%; padding: var(--space-2) var(--space-3); }
+  .sv-msg.assistant .sv-msg-html, .sv-msg.system .sv-msg-bubble {
+    max-width: none;
+    padding: var(--space-3) var(--space-3-5);
+    font-size: var(--text-md);
+  }
+  .sv-msg.assistant .sv-msg-html {
+    border-width: var(--bw-thin);
+    border-top-width: 2px;
+  }
+  /* 保留触屏操作：另起一行，长按钮不挤正文列，触达仍为 44px。 */
+  .sv-msg-actions { align-items: center; flex-wrap: wrap; gap: var(--space-2-5); }
+  .sv-msg.user .sv-msg-actions { justify-content: flex-end; }
+  .sv-msg .sv-msg-action {
+    min-width: 44px;
+    padding: 0 var(--space-1);
+    white-space: nowrap;
+    font-size: var(--text-2xs);
+  }
+  .sv-msg-images img { max-width: 100%; max-height: 260px; }
 }
 </style>

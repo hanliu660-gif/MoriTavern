@@ -3,9 +3,10 @@
 // 采集在 store.onSseEvent 一处埋点(100% 事件流经此处,含本地合成事件);
 // 本面板仅消费:类型过滤 / 暂停-恢复实时采集 / 清空 / 当前会话过滤。
 // 后端 recent API(环形缓冲 + send_event 全链路透传)留扩展位,见 plan6 6c 记录。
-import { ref, computed, watch } from 'vue';
+import { ref, computed } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { useDialogFocus } from '../composables/useDialogFocus';
 import {
   EVENT_TYPES,
   eventTypeLabel,
@@ -29,18 +30,16 @@ const frozen = ref<ApiEventLogEntry[]>([]);
 const expandedTs = ref<number | null>(null);
 
 const shown = computed<ApiEventLogEntry[]>(() => {
-  return paused.value
+  const src = paused.value
     ? frozen.value
     : filterEventLog(
         eventLog.value,
         typeFilter.value,
         sessionOnly.value ? (currentSessionId.value ?? '') : '',
       );
-});
-
-// 过滤条件或会话变化时折叠展开项(不在 computed 内做响应式写副作用)
-watch([typeFilter, sessionOnly, currentSessionId, () => eventLog.value.length], () => {
-  if (!paused.value) expandedTs.value = null;
+  // 新增事件默认折叠(重置展开态,避免长载荷自动铺开)
+  expandedTs.value = null;
+  return src;
 });
 
 function togglePause(): void {
@@ -81,13 +80,15 @@ function timeText(ts: number): string {
   return `${hh}:${mm}:${ss}.${String(d.getMilliseconds()).padStart(3, '0')}`;
 }
 
+const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
   store.eventsOpen = false;
 };
+useDialogFocus(modalMask, close);
 </script>
 
 <template>
-  <div class="sv-modal-mask" @click.self="close">
+  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal wb-modal">
       <!-- 头部 -->
       <div class="sv-modal-head">
@@ -102,12 +103,12 @@ const close = (): void => {
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme blue" /> 说明</div>
           <p class="sv-note" style="margin: 0; line-height: 1.8">
-            SSE 事件日志:全部事件在 <code>store.onSseEvent</code> 一处采集(含本地合成事件,
-            如手动中断;任务模式的创建/执行/状态变化由后端 <code>/api/tasks/events</code> 实时推送
-            「任务」事件,<b>会话过滤下始终可见</b>),
+            SSE 事件日志：全部事件在 <code>store.onSseEvent</code> 一处采集(含本地合成事件，
+            如手动中断；任务模式的创建/执行/状态变化由后端 <code>/api/tasks/events</code> 实时推送
+            「任务」事件，<b>会话过滤下始终可见</b>),
             <b>cap 500 条丢最旧</b>。<br />
             <b>刷新页面后日志清空</b>(仅当前会话期内有效);后端 recent API 留扩展位。
-            长载荷(完成正文/工具输出)默认折叠,点击行展开。
+            长载荷(完成正文/工具输出)默认折叠，点击行展开。
           </p>
         </div>
 

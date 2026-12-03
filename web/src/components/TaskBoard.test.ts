@@ -32,6 +32,11 @@ vi.mock('../api', async (importOriginal) => {
     runTask: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
     deleteTask: vi.fn().mockResolvedValue(undefined),
+    getSettings: vi.fn().mockResolvedValue({
+      connections: [
+        { id: 'conn-pro', name: '主力推理', model: 'deepseek-r1', enabled: true },
+      ],
+    }),
   };
 });
 
@@ -65,18 +70,6 @@ function mountBoard() {
   return mount(TaskBoard, { global: { plugins: [] } });
 }
 
-/**
- * 等异步面板落地。
- * 批准 / 执行 / 成果三块自 2026-10-30 起改为 defineAsyncComponent(首屏预算),
- * 其 chunk 在 vitest 下要经过多轮动态 import + 异步 transform,单次 flushPromises
- * 不够(实测仍拿到空 DOM);必须等 dynamicImportSettled 后再冲一次微任务。
- */
-async function settlePanels(): Promise<void> {
-  await flushPromises();
-  await vi.dynamicImportSettled();
-  await flushPromises();
-}
-
 describe('TaskBoard 组件(M5 补测)', () => {
   beforeEach(() => {
     memStorage.clear();
@@ -89,6 +82,14 @@ describe('TaskBoard 组件(M5 补测)', () => {
     expect(wrapper.find('.sv-task-head-title').exists()).toBe(false);
   });
 
+  it('空态次级按钮打开任务面板(移动端入口,P1-1 降级为 ghost)', async () => {
+    const wrapper = mountBoard();
+    const store = useAppStore();
+    await wrapper.find('.sv-task-start-actions .sv-btn.ghost').trigger('click');
+    expect(store.sidebarOpen).toBe(true);
+    wrapper.unmount();
+  });
+
   it('有任务时渲染标题、状态标签与执行模式徽标', () => {
     const store = useAppStore();
     store.currentTask = makeTaskDetail({ title: '写一份周报', status: 'done', task_mode: 'solo' });
@@ -97,7 +98,7 @@ describe('TaskBoard 组件(M5 补测)', () => {
     expect(wrapper.find('.sv-task-head-title').text()).toContain('写一份周报');
     // 状态经 taskStatusLabel 中文化(M0 的 TaskStatus 枚举消费点)
     const statusLine = wrapper.find('.sv-task-status-line').text();
-    expect(statusLine).toContain('模式:');
+    expect(statusLine).toContain('模式：');
     expect(statusLine.length).toBeGreaterThan(0);
   });
 
@@ -115,12 +116,12 @@ describe('TaskBoard 组件(M5 补测)', () => {
       store.currentTask = makeTaskDetail({ task_mode: mode });
       const wrapper = mount(TaskBoard);
       const line = wrapper.find('.sv-task-status-line').text();
-      expect(line).toContain(`模式:${label}`);
+      expect(line).toContain(`模式：${label}`);
       wrapper.unmount();
     }
   });
 
-  it('plan 批准区渲染执行方式下拉,默认「按计划逐步执行」(2026-09-17 新增)', async () => {
+  it('plan 批准区渲染执行方式下拉,默认「按计划逐步执行」(2026-09-17 新增)', () => {
     const store = useAppStore();
     store.currentTask = makeTaskDetail({
       status: 'planned',
@@ -128,8 +129,6 @@ describe('TaskBoard 组件(M5 补测)', () => {
       plan: [{ name: '步骤一', goal: '目标一', status: 'pending', result: '' }],
     });
     const wrapper = mount(TaskBoard);
-    // 批准/执行/成果三块自 2026-10-30 起为异步组件(首屏预算),需等 chunk 落地
-    await settlePanels();
 
     const select = wrapper.find('.sv-task-approve-exec select');
     expect(select.exists(), '批准区应有执行方式下拉').toBe(true);
@@ -155,8 +154,6 @@ describe('TaskBoard 组件(M5 补测)', () => {
     });
     const spy = vi.spyOn(store, 'approveTask').mockResolvedValue(undefined);
     const wrapper = mount(TaskBoard);
-    // 异步面板需先落地,否则选择器是空的
-    await settlePanels();
 
     // 选团队协作后批准
     await wrapper.find('.sv-task-approve-exec select').setValue('team');
@@ -179,7 +176,6 @@ describe('TaskBoard 组件(M5 补测)', () => {
       plan: [{ name: '步骤一', goal: '目标一', status: 'pending', result: '' }],
     });
     const wrapper = mount(TaskBoard);
-    await settlePanels();
     store.currentTaskId = 't1';
     await wrapper.find('.sv-task-approve-exec select').setValue('solo');
     expect((wrapper.find('.sv-task-approve-exec select').element as HTMLSelectElement).value).toBe('solo');
@@ -306,6 +302,30 @@ describe('TaskBoard 组件(M5 补测)', () => {
   });
 });
 
+// C-2-0:详情加载失败时 selectTask 会回退到上一个任务;若只 console.error,
+// 用户只看到「点了没反应」。错误条必须可见且可关闭。
+describe('TaskBoard 详情加载失败错误条(C-2-0)', () => {
+  beforeEach(() => {
+    memStorage.clear();
+    setActivePinia(createPinia());
+  });
+
+  it('taskLoadError 渲染为可见错误条,关闭按钮清空', async () => {
+    const store = useAppStore();
+    store.taskLoadError = '加载任务详情失败:网络错误';
+    const wrapper = mount(TaskBoard);
+
+    const bar = wrapper.find('.sv-task-error');
+    expect(bar.exists()).toBe(true);
+    expect(bar.text()).toContain('加载任务详情失败:网络错误');
+
+    await bar.find('button').trigger('click');
+    expect(store.taskLoadError).toBeNull();
+    expect(wrapper.find('.sv-task-error').exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
 // 多缓冲的标签中文化(遗留.md IFW-7③):liveBuffers 的 key 是内部键
 // (`${phase}:${step_index ?? ''}`),多缓冲兜底(team 并行 / 静态子图)时曾把它直接插值给
 // 用户看(如 `【subflow.1:0】`)。现在统一走 utils/phaseLabel 的中文标签。
@@ -314,7 +334,7 @@ describe('TaskBoard 多缓冲「正在生成」块(IFW-7③)', () => {
     memStorage.clear();
   });
 
-  it('多缓冲前缀用中文阶段标签,不裸露内部 key;step 阶段补步骤名', async () => {
+  it('多缓冲前缀用中文阶段标签,不裸露内部 key;step 阶段补步骤名', () => {
     const store = useAppStore();
     store.currentTaskId = 't1';
     store.currentTask = makeTaskDetail({
@@ -328,8 +348,6 @@ describe('TaskBoard 多缓冲「正在生成」块(IFW-7③)', () => {
       ['subflow.1:0', '第二条增量'],
     ]);
     const wrapper = mount(TaskBoard);
-    // 流式块本身同步渲染,但其容器 TaskExecutionPanel 是异步组件
-    await settlePanels();
     const text = wrapper.text();
 
     // 前缀可读:step 带步骤名、子图带挂载路径
@@ -341,16 +359,30 @@ describe('TaskBoard 多缓冲「正在生成」块(IFW-7③)', () => {
     wrapper.unmount();
   });
 
-  it('单缓冲不画前缀(纯文本流式块与改造前一致)', async () => {
+  it('单缓冲不画前缀(纯文本流式块与改造前一致)', () => {
     const store = useAppStore();
     store.currentTaskId = 't1';
     store.currentTask = makeTaskDetail({ id: 't1', status: 'running', task_mode: 'solo', plan: [] });
     store.liveBuffers = new Map([['step:0', '唯一一条增量']]);
     const wrapper = mount(TaskBoard);
-    await settlePanels();
     const text = wrapper.text();
     expect(text).toContain('唯一一条增量');
     expect(text).not.toContain('【步骤');
+    wrapper.unmount();
+  });
+
+  it('P1-4:任务绑定独立 connection_id 时顶栏优先展示该连接名称与模型', async () => {
+    const store = useAppStore();
+    store.model = 'global-default-model';
+    store.currentTaskId = 't-conn';
+    store.currentTask = makeTaskDetail({ id: 't-conn', connection_id: 'conn-pro' });
+    const wrapper = mount(TaskBoard);
+    await flushPromises();
+    const sub = wrapper.find('.sv-topbar-sub');
+    expect(sub.exists()).toBe(true);
+    expect(sub.text()).toContain('主力推理');
+    expect(sub.text()).toContain('deepseek-r1');
+    expect(sub.text()).not.toBe('global-default-model');
     wrapper.unmount();
   });
 });

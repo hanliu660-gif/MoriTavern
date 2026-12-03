@@ -6,8 +6,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { computeHitRate } from '../contextStats';
-import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
-import { confirmAction } from '../composables/useConfirm';
+import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
 
 const emit = defineEmits<{
   /** 打开开场选择器(new=新建会话时选择;switch=当前会话内重置开场) */
@@ -16,7 +15,7 @@ const emit = defineEmits<{
 
 const store = useAppStore();
 const {
-  model, currentSessionId, currentCharacterId, sessions, currentCharacter, currentCharacterName,
+  currentSessionId, currentCharacterId, sessions, currentCharacter, currentCharacterName,
   currentGreetings, renderHtml, currentScriptAuthorized,
 } = storeToRefs(store);
 
@@ -72,38 +71,59 @@ function dismissJsAuthHint(): void {
   jsHintDismissed.value = next;
 }
 
+import { askConfirm, askPrompt, showToast } from '../composables/useFeedback';
+
 // 会话切换
 async function onSessionChange(e: Event): Promise<void> {
   const id = (e.target as HTMLSelectElement).value;
   if (id) await store.switchSession(id);
 }
 
-/**
- * 脚本授权的确认（撤销 / 授予两条路径）。
- *
- * 2026-10-30 起改用 `confirmAction` 统一入口，原先那套「探测返回值是否为 Promise」
- * 的 Promise-safe 补丁已删除——它只在 Tauri 注入异步覆写时才生效，且每个调用点都要
- * 复制一遍同样的分支；现在桌面端由应用内对话框结算，浏览器端走原生同步 confirm，
- * 调用点只写 `await` 一条路径即可（详见 composables/useConfirm.ts 头注释）。
- * 模板 @click 不关心返回值，故改 async 无影响。
- */
-async function confirmScriptAuthorization(): Promise<void> {
-  if (currentScriptAuthorized.value) {
-    const ok = await confirmAction(`撤销“${currentCharacterName.value}”当前脚本版本的执行授权？\n\n安全 HTML 仍可显示，但角色卡 JavaScript 将停止执行。`,
-      { danger: true, confirmLabel: '撤销授权' },
-    );
-    if (ok) {
-      store.revokeCharacterScripts(currentCharacter.value?.id ?? '');
-    }
+/** 重命名当前会话(Phase 3) */
+async function onRenameCurrentSession(): Promise<void> {
+  const sid = currentSessionId.value;
+  if (!sid) return;
+  const cur = sessions.value.find((s) => s.id === sid);
+  const next = await askPrompt({
+    title: '重命名会话',
+    defaultValue: cur?.title ?? '',
+    placeholder: '输入新的会话标题',
+    confirmText: '保存',
+  });
+  if (next === null) return;
+  const trimmed = next.trim();
+  if (!trimmed) {
+    showToast('会话标题不能为空', 'error');
     return;
   }
-  const accepted = await confirmAction(
-    `允许“${currentCharacterName.value}”执行角色卡 JavaScript？\n\n` +
-    '脚本可能修改消息卡片并读取当前会话变量。Kedai 会隔离宿主 window/document,并遮蔽网络、存储与 API token，' +
-    '但兼容执行器不是浏览器级安全沙箱。仅在信任角色卡来源时开启。\n\n' +
-    '授权仅适用于此角色与当前脚本内容；脚本变化后会自动失效。',
-    { confirmLabel: '允许执行' },
-  );
+  try {
+    await store.renameSession(sid, trimmed);
+    showToast('会话已重命名', 'success');
+  } catch (e) {
+    showToast(`重命名失败：${(e as Error).message}`, 'error');
+  }
+}
+
+async function confirmScriptAuthorization(): Promise<void> {
+  if (currentScriptAuthorized.value) {
+    const ok = await askConfirm({
+      title: '撤销脚本授权',
+      message: `撤销“${currentCharacterName.value}”当前脚本版本的执行授权？\n\n安全 HTML 仍可显示，但角色卡 JavaScript 将停止执行。`,
+      confirmText: '撤销授权',
+      danger: true,
+    });
+    if (ok) store.revokeCharacterScripts(currentCharacter.value?.id ?? '');
+    return;
+  }
+  const accepted = await askConfirm({
+    title: '授权角色卡脚本',
+    message:
+      `允许“${currentCharacterName.value}”执行角色卡 JavaScript？\n\n` +
+      '脚本可能修改消息卡片并读取当前会话变量。Kedai 会隔离宿主 window/document,并遮蔽网络、存储与 API token，' +
+      '但兼容执行器不是浏览器级安全沙箱。仅在信任角色卡来源时开启。\n\n' +
+      '授权仅适用于此角色与当前脚本内容；脚本变化后会自动失效。',
+    confirmText: '允许执行',
+  });
   if (accepted) store.authorizeCurrentCharacterScripts();
 }
 
@@ -172,11 +192,10 @@ onBeforeUnmount(() => {
     <span class="sv-topbar-identity">
       <span class="sv-supreme blue sm" />
       <span class="sv-topbar-title truncate min-w-0" :title="currentCharacterName">{{ currentCharacterName }}</span>
-      <span v-if="model" class="sv-topbar-sub truncate" :title="model">{{ model }}</span>
     </span>
 
     <span class="sv-topbar-right">
-      <!-- 会话操作:会话切换 + 开场切换 -->
+      <!-- 会话操作:会话切换 + 新建会话 + 开场切换 -->
       <div class="sv-topbar-group">
         <template v-if="sessions.length > 1">
           <label class="sv-topbar-sub" for="session-select">会话</label>
@@ -190,12 +209,20 @@ onBeforeUnmount(() => {
               {{ s.title }} · {{ new Date(s.updated_at).toLocaleString('zh-CN', { hour12: false }) }}
             </option>
           </select>
-          <button
-            class="sv-icon-btn"
-            title="新建会话(多开场角色可先选开场)"
-            @click="currentGreetings.length > 1 ? emit('open-greeting-picker', 'new') : store.newSession()"
-          >＋</button>
         </template>
+        <button
+          v-if="currentSessionId"
+          type="button"
+          class="sv-btn ghost sv-btn-sm"
+          title="重命名当前会话"
+          @click="onRenameCurrentSession"
+        >重命名</button>
+        <button
+          v-if="currentCharacterId"
+          class="sv-icon-btn"
+          title="新建会话(多开场角色可先选开场)"
+          @click="currentGreetings.length > 1 ? emit('open-greeting-picker', 'new') : store.newSession()"
+        >＋</button>
         <!-- 开场切换(多开场角色:重置当前会话并以所选开场重新开始) -->
         <button
           v-if="currentGreetings.length > 1"
@@ -310,7 +337,7 @@ onBeforeUnmount(() => {
 
   <!-- 渲染引导条:角色卡含界面脚本但当前纯文本显示时,给一键开启入口(bug 4 可发现性修复) -->
   <div v-if="renderHintVisible" class="sv-render-hint" role="status">
-    <span class="sv-render-hint-text">此角色卡带有界面脚本,当前以纯文本显示,可能看不到状态栏/开场界面。</span>
+    <span class="sv-render-hint-text">此角色卡带有界面脚本，当前以纯文本显示，可能看不到状态栏/开场界面。</span>
     <button type="button" class="sv-btn ghost sv-btn-sm" @click="enableRenderFromHint">开启 HTML 渲染</button>
     <button type="button" class="sv-btn ghost sv-btn-sm" title="查看风险后为当前角色卡启用 JavaScript" @click="confirmScriptAuthorization">授权 JS</button>
     <button type="button" class="sv-icon-btn" title="不再提示(仅此角色)" @click="dismissRenderHint">✕</button>
@@ -472,6 +499,46 @@ onBeforeUnmount(() => {
   .sv-session-select { max-width: 38vw; }
 }
 @media (max-width: 767px) {
-  .sv-topbar-title { max-width: 42vw; }
+  /* 手机顶栏:只保留「品牌方块 + 角色名 + 会话 + 一个 ⋯」。
+     会话下拉、新建、开场全部去框,变成一条安静的文字行;2px 黑杠+4px 粉影
+     收到 1px/2px,让顶栏从「四个盒子」变成一条标题栏。 */
+  .sv-topbar {
+    padding: var(--space-2-5) var(--space-4) var(--space-2-5) var(--space-8);
+    gap: var(--space-2);
+    border-bottom-width: 1px;
+    box-shadow: 0 2px 0 0 var(--sv-pink);
+  }
+  .sv-topbar-title { max-width: 42vw; font-size: var(--text-md); font-weight: 800; letter-spacing: 0; }
+  /* 蓝方块与左侧红方块叠在一起像两个坏掉的徽标;手机只留红方块作品牌记号 */
+  .sv-topbar-identity .sv-supreme.blue { display: none; }
+  .sv-topbar-right { gap: var(--space-1); }
+  .sv-topbar-group { gap: var(--space-1); }
+  .sv-session-select {
+    max-width: 36vw;
+    padding: 0 var(--space-4) 0 0;
+    border: 0;
+    background-color: transparent;
+    font-size: var(--text-xs);
+    color: var(--sv-ink-faint);
+  }
+  .sv-session-select:focus { border-color: transparent; }
+  .sv-topbar-group .sv-icon-btn,
+  .sv-topbar-group > .sv-btn {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 var(--space-1);
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--text-sm);
+  }
+  .sv-topbar-more-btn {
+    min-width: 36px;
+    min-height: 36px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: 18px;
+  }
 }
 </style>

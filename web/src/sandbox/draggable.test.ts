@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyDraggable, bindGlobalEvents, destroyDraggable, type DomEventContext } from './draggable';
 // 高频事件(pointermove / drag 回调)在宿主侧合帧,测试里手动跑一帧再断言
-import { flushPendingSandboxEvents, resetPendingSandboxEvents } from './host-events';
+import { flushPendingSandboxEvents } from './host-events';
 
 /** 最小事件目标桩:记录监听器并可派发 */
 class StubTarget {

@@ -4,13 +4,15 @@ import { ref, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
-import { confirmAction } from '../composables/useConfirm';
 import { saveExportFile } from '../exportFile';
+import { useDialogFocus } from '../composables/useDialogFocus';
+import { askConfirm, askPrompt } from '../composables/useFeedback';
 import SkeletonBlock from './SkeletonBlock.vue';
 
 const store = useAppStore();
 const { characters, currentSessionId, currentCharacterId } = storeToRefs(store);
 
+const modalMask = ref<HTMLElement | null>(null);
 const sessions = ref<api.SessionWithCharacter[]>([]);
 const loading = ref(false);
 const feedback = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -19,6 +21,7 @@ const busy = ref(false);
 const close = (): void => {
   store.chatRecordsOpen = false;
 };
+useDialogFocus(modalMask, close);
 
 function charName(s: api.SessionWithCharacter): string {
   return s.character_name ?? '未知角色';
@@ -90,9 +93,41 @@ async function newSession(): Promise<void> {
   }
 }
 
+async function renameSessionRow(s: api.SessionWithCharacter): Promise<void> {
+  if (busy.value) return;
+  const next = await askPrompt({
+    title: '重命名会话',
+    defaultValue: s.title,
+    placeholder: '输入新的会话标题',
+    confirmText: '保存',
+  });
+  if (next === null) return;
+  const trimmed = next.trim();
+  if (!trimmed) {
+    feedback.value = { kind: 'err', text: '会话标题不能为空' };
+    return;
+  }
+  busy.value = true;
+  try {
+    await store.renameSession(s.id, trimmed);
+    await load();
+    feedback.value = { kind: 'ok', text: `已重命名为「${trimmed}」` };
+  } catch (e) {
+    feedback.value = { kind: 'err', text: `重命名失败:${(e as Error).message}` };
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function removeSession(s: api.SessionWithCharacter): Promise<void> {
   if (busy.value) return;
-  if (!(await confirmAction(`确定删除会话「${s.title}」?其全部消息将一并删除,不可恢复。`, { danger: true, confirmLabel: '删除' }))) return;
+  const ok = await askConfirm({
+    title: '删除会话',
+    message: `确定删除会话「${s.title}」？其全部消息将一并删除，不可恢复。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
   busy.value = true;
   try {
     await api.deleteSession(s.id);
@@ -103,6 +138,8 @@ async function removeSession(s: api.SessionWithCharacter): Promise<void> {
       } else {
         await store.loadCharacters();
       }
+    } else if (currentCharacterId.value === s.character_id) {
+      await store.loadSessions(s.character_id);
     }
     await load();
   } catch (e) {
@@ -142,6 +179,9 @@ async function onImportFile(e: Event): Promise<void> {
     if (!Array.isArray(arr)) throw new Error('文件须为 SillyTavern 消息数组或 {messages:[...]}');
     const target = importTarget.value;
     await api.importChat(target.id, arr as api.StMessage[]);
+    if (currentSessionId.value === target.id) {
+      await store.loadHistory(target.id);
+    }
     feedback.value = { kind: 'ok', text: `已导入 ${arr.length} 条消息到「${target.title}」` };
     importTarget.value = null;
   } catch (err) {
@@ -155,7 +195,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="sv-modal-mask" @click.self="close">
+  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal wb-modal">
       <!-- 头部 -->
       <div class="sv-modal-head">
@@ -171,7 +211,7 @@ onMounted(() => {
       <div class="sv-modal-body">
         <div v-if="feedback" class="sv-feedback" :class="feedback.kind" style="margin-bottom: var(--space-2-5)">{{ feedback.text }}</div>
         <p class="sv-note" style="margin-top: 0">
-          全部会话列表(按最近活动排序)。选择切换会话、新建当前角色会话、删除会话,或对单个会话导出 / 导入 JSON(导入将替换该会话全部内容)。
+          全部会话列表(按最近活动排序)。选择切换会话、新建当前角色会话、删除会话，或对单个会话导出 / 导入 JSON(导入将替换该会话全部内容)。
         </p>
 
         <!-- UIP-15:骨架只在无内容时占位;有列表时刷新保持可见(删除后由 sv-list 播放退场/重排) -->
@@ -179,7 +219,7 @@ onMounted(() => {
           <SkeletonBlock :lines="5" />
         </div>
         <div v-else-if="sessions.length === 0" class="sv-empty" style="padding: 30px var(--space-3)">
-          <p style="font-size: 12px">暂无会话记录。选择角色后发送第一条消息,或点击「新建」。</p>
+          <p style="font-size: 12px">暂无会话记录。选择角色后发送第一条消息，或点击「新建」。</p>
         </div>
         <!-- UIP-15:会话删除/新建走 sv-list 过渡(删除入口见行内「删除」) -->
         <TransitionGroup v-else name="sv-list" tag="div" class="sv-datalist" @before-leave="pinLeavingRow">
@@ -202,6 +242,7 @@ onMounted(() => {
             </div>
             <div class="sv-wb-ops">
               <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="openSession(s)">打开</button>
+              <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="renameSessionRow(s)">重命名</button>
               <button class="sv-btn ghost sv-btn-sm" @click="exportSession(s)">导出</button>
               <button class="sv-btn ghost sv-btn-sm" @click="importTarget = s; importInput?.click()">导入</button>
               <button class="sv-btn danger sv-btn-sm" :disabled="busy" @click="removeSession(s)">删除</button>

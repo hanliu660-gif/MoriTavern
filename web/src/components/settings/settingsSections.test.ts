@@ -6,6 +6,7 @@ import { useApiSettings } from '../../composables/useApiSettings';
 import { useConnectionProfiles } from '../../composables/useConnectionProfiles';
 import { useDataManager } from '../../composables/useDataManager';
 import { useTaskStore } from '../../stores/task';
+import { useGenSettingsStore } from '../../stores/genSettings';
 import ConnectionProfilesSection from './ConnectionProfilesSection.vue';
 import ConnectionSection from './ConnectionSection.vue';
 import McpSection from './McpSection.vue';
@@ -15,6 +16,7 @@ import VisionScreenshotSection from './VisionScreenshotSection.vue';
 import DataManagementSection from './DataManagementSection.vue';
 import AgentSettingsSection from './AgentSettingsSection.vue';
 import GenParamsSection from './GenParamsSection.vue';
+import UiSection from './UiSection.vue';
 import UserPersonaSection from './UserPersonaSection.vue';
 import SettingsModal from '../SettingsModal.vue';
 
@@ -150,7 +152,7 @@ describe('ConnectionProfilesSection(连接配置区)', () => {
     expect(html).toContain('大图自动拆分');
     // VISION-L6 收口(2026-10-03):三项预留位接入引擎,唯一仍预留的是前缀续写;
     // tooltip 如实标注「已接入连接构建与指纹,无生成路径」
-    expect(html).toContain('预留能力位:已接入连接构建与指纹');
+    expect(html).toContain('预留能力位：已接入连接构建与指纹');
     expect(html).not.toContain('当前版本仅记录');
     // 逐连接三件套(2026-10-03 API 设置补全)进入模板
     expect(html).toContain('测试连接');
@@ -202,6 +204,18 @@ describe('SettingsModal(壳 · 单模式)', () => {
     expect(html).toContain('「重连」即生效');
   });
 
+  it('API 分区含生成参数(2026-11-07 分区合并):连接三段与生成参数同屏', async () => {
+    const html = stripComments(await render(SettingsModal, { activeSection: 'api' }));
+    // 连接侧(API 设置 / 后端连接 / 生成参数)三块都在同一分区里
+    expect(html).toContain('API 设置');
+    expect(html).toContain('BASE URL');
+    expect(html).toContain('生成参数');
+    expect(html).toContain('随机性(Temperature)');
+    // 合并后旧的 `model` 分区键不再单独挂载生成参数——它已被重定向到 api
+    const viaRetiredKey = stripComments(await render(SettingsModal, { activeSection: 'model' }));
+    expect(viaRetiredKey).not.toContain('随机性(Temperature)');
+  });
+
   it('装配:能力包分区按 activeSection 挂载(编码 / 文学;LIT-1)', async () => {
     const coding = await render(SettingsModal, { activeSection: 'coding' });
     expect(coding).toContain('编码能力包');
@@ -227,9 +241,10 @@ describe('UserPersonaSection(用户设定区,角色扮演专属;USERPERSONA-1)',
   it('渲染启用开关 / 称呼 / 角色设定与三处口径说明(默认未启用)', async () => {
     const html = await render(UserPersonaSection);
     expect(html).toContain('用户设定');
-    expect(html).toContain('已关闭');
+    expect(html).toContain('已关闭'); // 默认 enabled=false
     expect(html).toContain('称呼');
     expect(html).toContain('角色设定');
+    // 三处口径必须在界面上说清:仅角色扮演生效、宏替换、system 追加
     expect(html).toContain('仅角色扮演模式生效');
     expect(html).toContain('任务模式不注入、不替换称呼');
     expect(html).toContain('系统提示词追加【用户角色】段');
@@ -301,7 +316,7 @@ describe('任务模式隐藏清单(TM-SET-3)', () => {
     return stripComments(await render(comp, props, pinia));
   }
 
-  it('生成参数:任务模式隐藏最大上下文窗口/压缩/记忆;保留子代理与任务缺省块', async () => {
+  it('生成参数:任务模式隐藏最大上下文窗口/压缩/记忆;保留子代理与任务参数档位块', async () => {
     const taskHtml = await renderTask(GenParamsSection);
     expect(taskHtml).not.toContain('最大上下文窗口(Token)');
     expect(taskHtml).not.toContain('压缩模式');
@@ -311,7 +326,7 @@ describe('任务模式隐藏清单(TM-SET-3)', () => {
     expect(taskHtml).not.toContain('剧情推演同步角色词条');
     expect(taskHtml).not.toContain('剧情推演同步全局词条');
     expect(taskHtml).toContain('子代理深度');
-    expect(taskHtml).toContain('任务模式缺省');
+    expect(taskHtml).toContain('任务参数档位');
     expect(taskHtml).toContain('已在任务模式下隐藏');
 
     // 角色扮演视图照常
@@ -369,6 +384,66 @@ describe('AgentSettingsSection(Agent 设置区)', () => {
     expect(html).toContain('反思提示词');
     expect(html).toContain('保存 Agent 设置');
   });
+
+  // ===== RTSPLIT-1/2:运行时主提示词按模式分两份 + 切换可见性 =====
+
+  it('运行时主提示词区随模式标注归属,并说明两份文件(RTSPLIT-1)', async () => {
+    const rpHtml = stripComments(await render(AgentSettingsSection));
+    expect(rpHtml).toContain('主 Agent 提示词(运行时，注入模型)');
+    expect(rpHtml).toContain('AGENTS_RUNTIME.md');
+    // 徽标跟着模式走(两个模式各一处:系统提示词 + 运行时主提示词)
+    expect(rpHtml.match(/角色扮演专属/g)?.length).toBe(2);
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useTaskStore().appMode = 'task';
+    const taskHtml = stripComments(await render(AgentSettingsSection, {}, pinia));
+    expect(taskHtml).toContain('AGENTS_RUNTIME.task.md');
+    expect(taskHtml.match(/任务模式专属/g)?.length).toBe(2);
+    // 任务侧必须点明「缺省为空 = 不额外注入」,否则用户会以为留空等于坏了;
+    // 且 textarea 的占位符要按模式换成任务语义(SSR 下 placeholder 进属性)
+    expect(taskHtml).toContain('任务模式不额外注入');
+    expect(taskHtml).toContain('留空 = 任务模式不额外注入运行时主提示词');
+  });
+
+  it('设置仍属于上一模式时渲染切换中提示(RTSPLIT-2)', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const store = useTaskStore();
+    store.appMode = 'task';
+    useGenSettingsStore().settingsMode = 'roleplay';
+
+    const html = stripComments(await render(AgentSettingsSection, {}, pinia));
+    expect(html).toContain('正在切换为任务模式');
+  });
+
+  it('设置加载失败时渲染错误条,而非静默(RTSPLIT-2)', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useGenSettingsStore().settingsError = '设置加载失败:网络断开';
+    useGenSettingsStore().settingsMode = 'roleplay';
+
+    const html = stripComments(await render(AgentSettingsSection, {}, pinia));
+    expect(html).toContain('设置加载失败:网络断开');
+  });
+
+  // RTSPLIT-4:说明文案必须按模式分叉——任务侧是**追加**,不是替换
+  it('系统提示词说明按模式分叉:角色扮演说「替换」,任务说「追加」(RTSPLIT-4)', async () => {
+    const rpHtml = stripComments(await render(AgentSettingsSection));
+    expect(rpHtml).toContain('会完整替换内置模板，不是追加');
+    expect(rpHtml).not.toContain('任务模式是追加，不是替换');
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useTaskStore().appMode = 'task';
+    const taskHtml = stripComments(await render(AgentSettingsSection, {}, pinia));
+    expect(taskHtml).toContain('任务模式是追加，不是替换');
+    // 角色扮演那句绝不得出现在任务模式(它把语义说反了)
+    expect(taskHtml).not.toContain('会完整替换内置模板，不是追加');
+    // 任务侧应点名内置指令保留 + 支持的占位符
+    expect(taskHtml).toContain('内置指令始终保留');
+    expect(taskHtml).toContain('{{lastUserMessage}}');
+  });
 });
 
 describe('GenParamsSection(生成参数区:记忆槽预算/容量上限)', () => {
@@ -396,18 +471,41 @@ describe('GenParamsSection(生成参数区:记忆槽预算/容量上限)', () =>
     expect(html).toMatch(/display:\s*none/);
   });
 
-  it('任务模式渲染「任务缺省」块与「写入任务推荐值」;角色扮演模式不渲染(TM-SET-1)', async () => {
+  it('任务模式渲染「任务参数档位」下拉与应用按钮;角色扮演模式不渲染(TPROF-2)', async () => {
     const rpHtml = stripComments(await render(GenParamsSection));
-    expect(rpHtml).not.toContain('任务模式缺省');
+    expect(rpHtml).not.toContain('任务参数档位');
 
     // 组件内部读 store.appMode:pinia 必须与设定状态的实例同一个
     const pinia = createPinia();
     setActivePinia(pinia);
     useTaskStore().appMode = 'task';
     const html = stripComments(await render(GenParamsSection, {}, pinia));
-    expect(html).toContain('任务模式缺省');
-    expect(html).toContain('写入任务推荐值');
-    expect(html).toContain('温度 0.3');
+    expect(html).toContain('任务参数档位');
+    expect(html).toContain('保守档');
+    expect(html).toContain('任务优先档（默认）');
+    expect(html).toContain('应用档位');
+    expect(html).toContain('温度 1.0');
+    expect(html).toContain('输出上限 65536');
+    expect(html).not.toContain('写入任务推荐值');
+  });
+
+  it('档位区是同排布局:下拉与应用按钮同属一行,不再是全宽按钮独占一段(UIFIX-8)', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useTaskStore().appMode = 'task';
+    const html = stripComments(await render(GenParamsSection, {}, pinia));
+    // 下拉与按钮在同一容器内(按内容而非整段 HTML 结构断言,避免被 SSR 空白干扰)
+    expect(html).toContain('sv-tier-row');
+    const rowStart = html.indexOf('sv-tier-row');
+    const buttonAt = html.indexOf('应用档位');
+    expect(buttonAt).toBeGreaterThan(rowStart);
+    // 档位区的按钮不再用 sv-btn-fill 撑成整行(页面下方「保存为默认参数」仍可用它,
+    // 故只断言档位区那一段)
+    const tierBlock = html.slice(rowStart, html.indexOf('sv-feedback', rowStart) + 200);
+    expect(tierBlock).not.toContain('sv-btn-fill');
+    // 说明合并为一段,「当前识别」作为该段的结论而不是行尾第三列
+    expect(html).toContain('sv-tier-current');
+    expect(html).toContain('当前识别');
   });
 });
 
@@ -431,5 +529,37 @@ describe('SettingsModal 装配 · 视觉与截图', () => {
   it('切到 vision 分区时渲染「视觉与截图」(挂进壳)', async () => {
     const html = await render(SettingsModal, { activeSection: 'vision' });
     expect(html).toContain('视觉与截图');
+  });
+});
+
+describe('P1-2 双模式字段分流与界面角标', () => {
+  it('GenParamsSection:任务模式隐藏聊天专属轮次/保留轮数，角色模式隐藏任务专属流程与墙钟预算', async () => {
+    const rpHtml = stripComments(await render(GenParamsSection));
+    expect(rpHtml).toContain('聊天 AGENT 工具轮次上限');
+    expect(rpHtml).toContain('聊天工具历史保留轮数');
+    expect(rpHtml).not.toContain('流程调用深度');
+    expect(rpHtml).not.toContain('每任务调用上限');
+    expect(rpHtml).not.toContain('节点默认上下文');
+    expect(rpHtml).not.toContain('步骤墙钟预算');
+    expect(rpHtml).not.toContain('任务总预算');
+    expect(rpHtml).not.toContain('团队总预算');
+    expect(rpHtml).not.toContain('任务空闲超时');
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useTaskStore().appMode = 'task';
+    const taskHtml = stripComments(await render(GenParamsSection, {}, pinia));
+    expect(taskHtml).not.toContain('聊天 AGENT 工具轮次上限');
+    expect(taskHtml).not.toContain('聊天工具历史保留轮数');
+    expect(taskHtml).toContain('流程调用深度');
+    expect(taskHtml).toContain('步骤墙钟预算');
+    expect(taskHtml).toContain('团队总预算');
+  });
+
+  it('UiSection:标注模式角标并明确 Agent 面板为双模式通用', async () => {
+    const state = useDataManager();
+    const html = stripComments(await render(UiSection, { state }));
+    expect(html).toContain('角色扮演与任务模式共用');
+    expect(html).toContain('sv-mode-badge');
   });
 });

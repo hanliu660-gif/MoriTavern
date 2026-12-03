@@ -34,6 +34,7 @@ export interface MessageScriptSchedulerOptions<TMessage extends SchedulableMessa
     scripts: TScript[],
     scopeId: string,
     depth: number,
+    framePages?: boolean,
   ) => { blocks: ScriptBlock[] } | null;
   runMessageScripts: (
     root: HTMLElement,
@@ -64,6 +65,7 @@ export async function executeCurrentMessageScripts<TMessage extends SchedulableM
       options.scripts,
       `msg-${message.id}`,
       depth,
+      true,
     );
     if (!scoped || scoped.blocks.length === 0) continue;
     try {

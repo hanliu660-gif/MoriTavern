@@ -111,7 +111,7 @@ const __kdFindControl=function(sel){
     const id=idM[1];
     for(let i=0;i<C.length;i++){const c=C[i];if(c&&c.id===id)return c;}
   } else if(sel.indexOf('[name=')>=0){
-    const m=/\[name=["']?([^"'\]]+)["']?\]/.exec(sel);
+    const m=/\\[name=["']?([^"'\\]]+)["']?\\]/.exec(sel);
     if(m){const nm=m[1];for(let i=0;i<C.length;i++){const c=C[i];if(c&&c.name===nm)return c;}}
   }
   return null;

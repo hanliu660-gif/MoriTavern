@@ -40,17 +40,22 @@ export function createScriptBlocksRender(
   scripts: Parameters<ScopedRenderer>[1],
   scopeId: string,
   depth: number,
+  framePages?: boolean,
 ) => ReturnType<ScopedRenderer> {
-  return (text, scripts, scopeId, depth) => {
+  return (text, scripts, scopeId, depth, framePages) => {
     // depth 参与缓存键:同一条消息在不同楼层深度下脚本适用性不同(实跑问题 7 R2)
     const userName = deps.userName();
-    const key = buildScriptBlocksKey(scopeId, deps.scriptHash(), depth, text, userName);
+    const key = buildScriptBlocksKey(scopeId, deps.scriptHash(), depth, text, userName, framePages);
     const hit = scriptBlocksCache.get(key);
     if (hit !== undefined) return hit;
-    const scoped = render(text, scripts, scopeId, depth, {
+    const macros = {
       charName: deps.charName(),
       userName,
-    });
+    };
+    const scoped =
+      framePages === undefined
+        ? render(text, scripts, scopeId, depth, macros)
+        : render(text, scripts, scopeId, depth, macros, framePages);
     scriptBlocksCache.set(key, scoped ?? null);
     return scoped;
   };

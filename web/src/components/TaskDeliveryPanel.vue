@@ -1,14 +1,6 @@
 <script setup lang="ts">
 // 任务「交付校验」卡片（TMR-6）：必需 / 已生成 / 缺失 / 变更数。
 //
-// ⚠️ 来源与适配状态（2026-10-30 补注，改本文件前先读这段）：
-//   本组件随上游 UIQ-4 / TMR-6（任务交付校验）引入，是上游特性，不是 Kedai-Dark 分支
-//   自研的卡牌层功能。本机基线是上游 tag `0.4.2`，其 server-rs **没有** delivery 字段
-//   （`grep -rn "delivery" server-rs/src` 为空），因此当前所有任务都只落到上面第 ② 条
-//   降级分支——「摘要不可用」，永远不会显示真实校验结果。
-//   等本分支合流到带 TMR-6 后端的上游版本（R3 合流）后，本卡才会自然变成活跃功能；
-//   在此之前它既不报假数据，也不该被当作已交付能力对外宣称。
-//
 // 四条展示纪律：
 //  ① 未绑定工作区 → 明说「不做交付校验」，不显示 0/0 假装已校验；
 //  ② 已绑定但 `delivery` 缺失（旧服务端）→ 明说摘要不可用；
@@ -21,6 +13,12 @@ import type { TaskDeliverySummary } from '../api';
 const props = defineProps<{
   delivery: TaskDeliverySummary | null;
   workspaceBound: boolean;
+  /** 终态任务允许一键填充修复追问指令 */
+  canFix?: boolean;
+}>();
+
+const emit = defineEmits<{
+  fix: [instruction: string];
 }>();
 
 // 旧服务端不下发这两个字段（SKY-6 新增）：按「无问题」容错。
@@ -30,6 +28,32 @@ const truncatedSteps = computed(() => props.delivery?.truncated ?? []);
 const hygieneIssues = computed(() => props.delivery?.hygiene_issues ?? []);
 // SKY-9-L1（2026-10-25）：运行期自检问题由后端持久化后下发，与错误条同源。
 const runtimeIssues = computed(() => props.delivery?.runtime_issues ?? []);
+const hasFixableIssues = computed(
+  () =>
+    !!props.delivery &&
+    (props.delivery.missing.length > 0 ||
+      contentIssues.value.length > 0 ||
+      runtimeIssues.value.length > 0 ||
+      truncatedSteps.value.length > 0),
+);
+
+function requestFix(): void {
+  const d = props.delivery;
+  if (!d) return;
+  const parts: string[] = ['请修复以下交付校验问题并完成验证：'];
+  if (d.missing.length > 0) parts.push(`- 补齐缺失文件：${d.missing.join('、')}`);
+  for (const item of contentIssues.value) parts.push(`- 交付内容问题：${item}`);
+  for (const item of runtimeIssues.value) parts.push(`- 运行期自检问题：${item}`);
+  if (truncatedSteps.value.length > 0) parts.push(`- 补完未完成子目标：${truncatedSteps.value.join('、')}`);
+  emit('fix', parts.join('\n'));
+}
+const verification = computed(() => props.delivery?.verification);
+const verificationLabels = {
+  passed: '验收通过',
+  failed: '验收失败',
+  not_run: '未执行验收',
+  unavailable: '验收环境不可用',
+};
 </script>
 
 <template>
@@ -41,6 +65,47 @@ const runtimeIssues = computed(() => props.delivery?.runtime_issues ?? []);
       <div class="sv-delivery-hint">交付摘要不可用（旧服务端未下发，或任务详情尚未加载）。</div>
     </template>
     <template v-else>
+      <template v-if="verification">
+        <div class="sv-delivery-row">
+          <span
+            data-testid="verification-status"
+            class="sv-delivery-chip"
+            :class="{
+              ok: verification.status === 'passed' && verification.current,
+              bad: verification.status === 'failed',
+            }"
+            >{{
+              verification.status === 'passed' && !verification.current
+                ? '证据已失效'
+                : verificationLabels[verification.status]
+            }}</span
+          >
+          <time v-if="verification.checked_at">{{ verification.checked_at }}</time>
+        </div>
+        <div class="sv-delivery-hint">{{ verification.detail }}</div>
+        <details v-if="verification.checks.length">
+          <summary>实际验收范围</summary>
+          <ul>
+            <li v-for="check in verification.checks" :key="check">{{ check }}</li>
+          </ul>
+        </details>
+        <div v-if="verification.screenshots.length" class="sv-delivery-row">
+          <a
+            v-for="shot in verification.screenshots"
+            :key="shot.id"
+            :href="`/api/images/${encodeURIComponent(shot.id)}`"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <img
+              class="sv-delivery-screenshot"
+              :src="`/api/images/${encodeURIComponent(shot.id)}`"
+              :alt="shot.name"
+              loading="lazy"
+            />
+          </a>
+        </div>
+      </template>
       <div class="sv-delivery-row">
         <span class="sv-delivery-chip">必需 {{ props.delivery.required.length }}</span>
         <span class="sv-delivery-chip" :class="{ ok: props.delivery.missing.length === 0 }">
@@ -54,25 +119,26 @@ const runtimeIssues = computed(() => props.delivery?.runtime_issues ?? []);
           v-if="truncatedSteps.length"
           class="sv-delivery-chip bad"
         >未完成 {{ truncatedSteps.length }}</span>
+        <button
+          v-if="props.canFix && hasFixableIssues"
+          type="button"
+          class="sv-btn primary sv-btn-sm sv-delivery-fix"
+          title="把缺失文件与校验问题填入底部追问栏一键修复"
+          @click="requestFix"
+        >一键补齐/修复</button>
       </div>
       <div v-if="truncatedSteps.length" class="sv-delivery-warn">
         未完成的子目标：{{ truncatedSteps.join('、') }}（成果可能不完整，可追加指令继续完成）
       </div>
-      <div
-        v-for="issue in contentIssues"
-        :key="issue"
-        class="sv-delivery-warn"
-      >交付内容校验：{{ issue }}</div>
-      <div
-        v-for="issue in runtimeIssues"
-        :key="`runtime-${issue}`"
-        class="sv-delivery-warn"
-      >运行期自检：{{ issue }}</div>
-      <div
-        v-for="issue in hygieneIssues"
-        :key="issue"
-        class="sv-delivery-hint"
-      >交付卫生：{{ issue }}</div>
+      <div v-for="issue in contentIssues" :key="issue" class="sv-delivery-warn">
+        交付内容校验：{{ issue }}
+      </div>
+      <div v-for="issue in runtimeIssues" :key="`runtime-${issue}`" class="sv-delivery-warn">
+        运行期自检：{{ issue }}
+      </div>
+      <div v-for="issue in hygieneIssues" :key="issue" class="sv-delivery-hint">
+        交付卫生：{{ issue }}
+      </div>
       <div v-if="!props.delivery.workspace_available" class="sv-delivery-warn">
         工作区当前不可访问，缺失判定不可信。
       </div>
@@ -80,11 +146,7 @@ const runtimeIssues = computed(() => props.delivery?.runtime_issues ?? []);
         本任务未声明必需文件；仅按「本次是否产生文件变更」校验。
       </div>
       <ul v-if="props.delivery.required.length" class="sv-delivery-files">
-        <li
-          v-for="file in props.delivery.required"
-          :key="file.path"
-          :class="{ bad: !file.exists }"
-        >
+        <li v-for="file in props.delivery.required" :key="file.path" :class="{ bad: !file.exists }">
           <span class="sv-delivery-mark">{{ file.exists ? '✓' : '✗' }}</span>
           <code class="sv-delivery-path">{{ file.path }}</code>
           <span class="sv-delivery-owner">{{ file.owner }}</span>
@@ -95,6 +157,11 @@ const runtimeIssues = computed(() => props.delivery?.runtime_issues ?? []);
 </template>
 
 <style scoped>
+.sv-delivery-screenshot {
+  max-width: 192px;
+  max-height: 120px;
+  object-fit: contain;
+}
 .sv-delivery {
   display: flex;
   flex-direction: column;
@@ -123,6 +190,9 @@ const runtimeIssues = computed(() => props.delivery?.runtime_issues ?? []);
 .sv-delivery-chip.bad {
   border-color: var(--sv-red);
   color: var(--sv-red-deep);
+}
+.sv-delivery-fix {
+  margin-left: auto;
 }
 .sv-delivery-hint {
   font-size: var(--text-xs);

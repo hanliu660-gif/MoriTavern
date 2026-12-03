@@ -21,11 +21,12 @@ import {
   type TaskFileChange,
 } from '../api';
 import { saveTextFile } from '../exportFile';
+import { askConfirm } from '../composables/useFeedback';
 
 const store = useAppStore();
 const { appMode, currentTaskId, taskFileChanges, taskChangesUndected } = storeToRefs(store);
 
-/** 每行的 diff 状态(按 path 缓存;失败也缓存,避免反复点反复请求) */
+/** 每行的 diff 状态(按 row.id 缓存,避免同名路径多行同时展开/串位;变更刷新时失效) */
 interface DiffState {
   loading: boolean;
   /** 展示正文:有基线是 unified diff;新建是「全量新增行 + note」;「改动过大…」说明文本也在本字段 */
@@ -33,11 +34,22 @@ interface DiffState {
   note: string | null;
   reason: string | null;
 }
-const diffs = ref(new Map<string, DiffState>());
+const diffs = ref(new Map<number, DiffState>());
 /** 模板取用:未请求过的行返回空态(避免非空断言——前端 lint ratchet 只降不升) */
 const EMPTY_DIFF: DiffState = { loading: false, text: '', note: null, reason: null };
-function diffOf(path: string): DiffState {
-  return diffs.value.get(path) ?? EMPTY_DIFF;
+function diffOf(id: number): DiffState {
+  return diffs.value.get(id) ?? EMPTY_DIFF;
+}
+/** 仅当正文像标准 unified diff 时启用逐行红绿着色(超限说明文本等原样纯文本显示) */
+function isUnifiedDiffText(text: string): boolean {
+  return text.startsWith('--- ') || text.includes('\n@@ ') || text.startsWith('@@ ');
+}
+function diffLineClass(line: string): string {
+  if (line.startsWith('@@')) return 'is-hunk';
+  if (line.startsWith('+++') || line.startsWith('---')) return 'is-meta';
+  if (line.startsWith('+')) return 'is-add';
+  if (line.startsWith('-')) return 'is-del';
+  return '';
 }
 /** 正在回滚的 path(防重复点击;也为按钮禁用提供依据) */
 const busy = ref<string | null>(null);
@@ -76,29 +88,40 @@ function ensureLoaded(): void {
   }
 }
 onMounted(ensureLoaded);
-watch(currentTaskId, ensureLoaded);
+watch(currentTaskId, () => {
+  diffs.value = new Map();
+  feedback.value = null;
+  bulkFeedback.value = null;
+  patchFeedback.value = null;
+  ensureLoaded();
+});
+// 变更清单刷新(如 followup 再次改写文件)时清空旧 diff 缓存,避免展开看到过期内容
+watch(taskFileChanges, () => {
+  if (diffs.value.size > 0) diffs.value = new Map();
+});
 // 启动时 appMode 已是 task 而 currentTaskId 由 restoreSelectedTask 稍后恢复:
 // 与 CallTracePanel 同款补拉,避免 ensureLoaded 早于 currentTaskId 就绪
 watch(appMode, ensureLoaded);
 
 async function toggleDiff(row: TaskFileChange): Promise<void> {
-  const existing = diffs.value.get(row.path);
+  const existing = diffs.value.get(row.id);
   if (existing) {
     const next = new Map(diffs.value);
-    next.delete(row.path);
+    next.delete(row.id);
     diffs.value = next;
     return;
   }
   if (!canDiff(row)) return;
   const next = new Map(diffs.value);
-  next.set(row.path, { loading: true, text: '', note: null, reason: null });
+  next.set(row.id, { loading: true, text: '', note: null, reason: null });
   diffs.value = next;
   const taskId = currentTaskId.value;
   if (!taskId) return;
   try {
     const d = await getTaskChangeDiff(taskId, row.path);
+    if (currentTaskId.value !== taskId) return; // 迟到守卫
     const updated = new Map(diffs.value);
-    updated.set(row.path, {
+    updated.set(row.id, {
       loading: false,
       text: d.available ? (d.diff ?? '') : '',
       note: d.note ?? null,
@@ -107,8 +130,9 @@ async function toggleDiff(row: TaskFileChange): Promise<void> {
     });
     diffs.value = updated;
   } catch (e) {
+    if (currentTaskId.value !== taskId) return;
     const updated = new Map(diffs.value);
-    updated.set(row.path, {
+    updated.set(row.id, {
       loading: false,
       text: '',
       note: null,
@@ -121,7 +145,12 @@ async function toggleDiff(row: TaskFileChange): Promise<void> {
 async function doRollback(row: TaskFileChange): Promise<void> {
   const taskId = currentTaskId.value;
   if (!taskId || busy.value || !canDiff(row)) return;
-  const ok = window.confirm(`把 ${row.path} 恢复到本任务内它上一次改动前的状态?`);
+  const ok = await askConfirm({
+    title: '回滚文件',
+    message: `把 ${row.path} 恢复到本任务内它上一次改动前的状态？`,
+    confirmText: '回滚',
+    danger: true,
+  });
   if (!ok) return;
   busy.value = row.path;
   feedback.value = null;
@@ -154,10 +183,14 @@ async function doRollbackAll(): Promise<void> {
   const taskId = currentTaskId.value;
   if (!taskId || bulkBusy.value) return;
   const paths = new Set(taskFileChanges.value.map((r) => r.path)).size;
-  const ok = window.confirm(
-    `把本任务涉及的 ${paths} 个文件逐项回滚到各自的上一次改动前?` +
-      '(无基线的项会跳过并逐项报告)',
-  );
+  const ok = await askConfirm({
+    title: '全部回滚',
+    message:
+      `把本任务涉及的 ${paths} 个文件逐项回滚到各自的上一次改动前？` +
+      '（无基线的项会跳过并逐项报告）',
+    confirmText: '全部回滚',
+    danger: true,
+  });
   if (!ok) return;
   bulkBusy.value = true;
   bulkFeedback.value = null;
@@ -218,7 +251,7 @@ async function exportPatch(): Promise<void> {
   <div class="sv-task-file-changes">
     <!-- 扫描缺项横幅:文案用后端给的原因原文(前端不许用固定文案冒充) -->
     <div v-if="taskChangesUndected" class="sv-fc-undected">
-      本轮命令产生的改动未能完整检出:{{ taskChangesUndected }}
+      本轮命令产生的改动未能完整检出：{{ taskChangesUndected }}
     </div>
 
     <!-- 整任务操作(CODE-2):仅清单非空时出现;「全部回滚」= 逐项报告,「导出 patch」= 文本通道 -->
@@ -239,7 +272,7 @@ async function exportPatch(): Promise<void> {
 
     <!-- 空清单:缺项时不许宣称「没有改动」(那正是本卡片要区分掉的歧义) -->
     <p v-if="!taskFileChanges.length" class="sv-note-mini">
-      <template v-if="taskChangesUndected">清单为空不代表没有改动——本轮扫描不完整,请以上方说明为准。</template>
+      <template v-if="taskChangesUndected">清单为空不代表没有改动——本轮扫描不完整，请以上方说明为准。</template>
       <template v-else>本轮未改动文件</template>
     </p>
 
@@ -258,7 +291,7 @@ async function exportPatch(): Promise<void> {
             class="sv-fc-btn"
             :disabled="busy === row.path"
             @click="toggleDiff(row)"
-          >{{ diffs.get(row.path) ? '收起 diff' : '查看 diff' }}</button>
+          >{{ diffs.get(row.id) ? '收起 diff' : '查看 diff' }}</button>
           <button
             class="sv-fc-btn"
             :disabled="!canDiff(row) || busy === row.path"
@@ -270,18 +303,51 @@ async function exportPatch(): Promise<void> {
         <div v-if="feedback && feedback.path === row.path" class="sv-feedback" :class="feedback.ok ? 'ok' : 'err'">
           {{ feedback.text }}
         </div>
-        <div v-if="diffs.has(row.path)" class="sv-fc-diff-wrap">
-          <div v-if="diffOf(row.path).loading" class="sv-note-mini">diff 加载中…</div>
-          <div v-else-if="diffOf(row.path).reason" class="sv-fc-unavailable">
-            {{ diffOf(row.path).reason }}
+        <div v-if="diffs.has(row.id)" class="sv-fc-diff-wrap">
+          <div v-if="diffOf(row.id).loading" class="sv-note-mini">diff 加载中…</div>
+          <div v-else-if="diffOf(row.id).reason" class="sv-fc-unavailable">
+            {{ diffOf(row.id).reason }}
           </div>
           <template v-else>
-            <div v-if="diffOf(row.path).note" class="sv-note-mini">{{ diffOf(row.path).note }}</div>
-            <!-- 原样展示:超预算时这里是「改动过大…」说明文本,不做 diff 解析/着色 -->
-            <pre class="sv-fc-diff">{{ diffOf(row.path).text }}</pre>
+            <div v-if="diffOf(row.id).note" class="sv-note-mini">{{ diffOf(row.id).note }}</div>
+            <pre v-if="isUnifiedDiffText(diffOf(row.id).text)" class="sv-fc-diff sv-fc-diff-colored"><span
+              v-for="(line, li) in diffOf(row.id).text.split('\n')"
+              :key="li"
+              class="sv-fc-diff-line"
+              :class="diffLineClass(line)"
+            >{{ line }}</span></pre>
+            <!-- 非 unified diff 说明文本(如超预算提示):原样展示,不做着色 -->
+            <pre v-else class="sv-fc-diff">{{ diffOf(row.id).text }}</pre>
           </template>
         </div>
       </li>
     </ul>
   </div>
 </template>
+
+<style scoped>
+.sv-fc-diff-colored {
+  display: flex;
+  flex-direction: column;
+}
+.sv-fc-diff-line {
+  display: block;
+  padding: 0 var(--space-1);
+}
+.sv-fc-diff-line.is-add {
+  background: color-mix(in srgb, var(--sv-green) 14%, transparent);
+  color: var(--sv-green-deep);
+}
+.sv-fc-diff-line.is-del {
+  background: color-mix(in srgb, var(--sv-red) 12%, transparent);
+  color: var(--sv-red-deep);
+}
+.sv-fc-diff-line.is-hunk {
+  color: var(--sv-ink-faint);
+  font-weight: 700;
+}
+.sv-fc-diff-line.is-meta {
+  color: var(--sv-ink-dim);
+  font-weight: 700;
+}
+</style>

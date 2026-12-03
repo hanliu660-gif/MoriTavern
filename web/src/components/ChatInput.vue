@@ -8,10 +8,13 @@ import { storeToRefs } from 'pinia';
 import * as api from '../api';
 import type { AgentMode } from '../api';
 import { filterCommands, wordBeforeCursor } from './slashSuggest';
-import { alertAction } from '../composables/useConfirm';
+import { useComposerDraftsStore } from '../stores/composerDrafts';
+import { showToast } from '../composables/useFeedback';
 
 const store = useAppStore();
-const { generating, stopping, currentCharacterId, agentMode, authorizationMode, model, models } = storeToRefs(store);
+const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models } = storeToRefs(store);
+const drafts = useComposerDraftsStore();
+const draft = computed(() => drafts.chatDraft(currentCharacterId.value, currentSessionId.value));
 
 /** 授权三档:严格(读/写/删都需授权)/ 宽松(读/写放行,删需授权)/ 放行(仅系统路径写删需授权) */
 const AUTH_MODES = [
@@ -19,8 +22,22 @@ const AUTH_MODES = [
   { key: 'loose' as const, label: '宽松', title: '宽松:读/写文件自动放行,删文件需授权' },
   { key: 'bypass' as const, label: '放行', title: '放行:仅写/删系统路径(如 C 盘)需授权,其余自动放行' },
 ];
-const text = ref('');
+const text = computed({ get: () => draft.value.text, set: (value: string) => drafts.setChatText(draft.value, value) });
+const sending = computed(() => draft.value.sending);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
+
+/** 窄屏占位语(移动端观感复排 2026-11-06):桌面那句含 Enter/Shift+Enter 键盘语义,
+ *  在手机上会折成两行长提示并占掉输入卡首屏高度;窄屏只保留发现性最强的 `/` 命令提示。 */
+const narrowViewport = ref(false);
+const composerPlaceholder = computed(() =>
+  narrowViewport.value
+    ? '输入消息…（/ 触发命令联想）'
+    : '输入消息...(Enter 发送,Shift+Enter 换行;/ 触发命令联想)',
+);
+let narrowMq: MediaQueryList | null = null;
+function syncNarrow(): void {
+  narrowViewport.value = narrowMq?.matches ?? false;
+}
 
 /** 输入框自动增高:随内容撑开,上限 160px,超出后内部滚动;清空后回落 rows=2 初始高 */
 function autoGrow(): void {
@@ -31,6 +48,9 @@ function autoGrow(): void {
 }
 // watch 覆盖全部 text 变更入口(手动输入、发送清空、快速回复填入、slash 补全)
 watch(text, () => void nextTick(autoGrow));
+// 窄屏初始 rows 由 2 收到 1(桌面键盘语义在手机上只是两行空高);断点切换后
+// 重新量一次高度,避免横竖屏切换留下上一次的内联 height。
+watch(narrowViewport, () => void nextTick(autoGrow));
 
 /** 四档模式按钮(自定义模式需先在设置中启用执行流程) */
 const MODES: Array<{ key: AgentMode; label: string; title: string }> = [
@@ -46,25 +66,60 @@ const MODES: Array<{ key: AgentMode; label: string; title: string }> = [
 ];
 
 /** 附件 */
-const attachments = ref<File[]>([]);
+const attachments = computed(() => draft.value.attachments);
 const fileInput = ref<HTMLInputElement | null>(null);
+const UNSUPPORTED_BINARY_EXT = /\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|exe|dll|bin)$/i;
+const composing = ref(false);
 
-function onFilePicked(e: Event): void {
-  const input = e.target as HTMLInputElement;
-  const files = input.files;
-  input.value = '';
-  if (!files?.length) return;
+function appendPickedFiles(files: File[]): void {
+  if (!files.length) return;
+  const accepted: File[] = [];
   for (const f of files) {
     if (f.size > 10 * 1024 * 1024) {
-      void alertAction(`文件「${f.name}」超过 10MB 限制`);
+      showToast(`文件「${f.name}」超过 10MB 限制`, 'error');
       continue;
     }
-    attachments.value.push(f);
+    if (!isImage(f) && UNSUPPORTED_BINARY_EXT.test(f.name)) {
+      showToast(`暂不支持直接读取二进制文档「${f.name}」，请先转为纯文本/Markdown 或图片后再发送`, 'error');
+      continue;
+    }
+    accepted.push(f);
+  }
+  if (accepted.length) {
+    drafts.setChatAttachments(draft.value, [...attachments.value, ...accepted]);
   }
 }
 
+function onFilePicked(e: Event): void {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  appendPickedFiles(files);
+}
+
+function onPaste(e: ClipboardEvent): void {
+  const items = Array.from(e.clipboardData?.items ?? []);
+  const imgs: File[] = [];
+  for (const item of items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) imgs.push(f);
+    }
+  }
+  if (imgs.length) {
+    e.preventDefault();
+    appendPickedFiles(imgs);
+  }
+}
+
+function onDropFiles(e: DragEvent): void {
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length) appendPickedFiles(files);
+}
+
 function removeAttachment(index: number): void {
-  const [removed] = attachments.value.splice(index, 1);
+  const removed = attachments.value[index];
+  drafts.setChatAttachments(draft.value, attachments.value.filter((_, i) => i !== index));
   if (removed) releasePreviews([removed]);
 }
 
@@ -96,6 +151,9 @@ function releasePreviews(files: readonly File[]): void {
   }
 }
 
+// 迟到回执可能由已卸载的输入组件处理；当前组件也回收被移除附件的本地预览。
+watch(attachments, (files, previous) => releasePreviews(previous.filter((file) => !files.includes(file))));
+
 /** 读取非图片文件为文本(既有「[文件: 名称]+正文」内联形态不变) */
 function readFileText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -117,48 +175,44 @@ function readImageDataUrl(file: File): Promise<string> {
 }
 
 async function send(): Promise<void> {
-  const value = text.value.trim();
-  if ((!value && attachments.value.length === 0) || generating.value) return;
-
-  // 视觉能力包 D2:图片正文只保留 `[图片: 名称]` 标记(可读性 + 旧渲染降级),
-  // 像素经 attachments(data URL)单独提交;非图片文件维持既有内联形态。
-  const images = attachments.value.filter(isImage);
-  const others = attachments.value.filter((f) => !isImage(f));
-  const parts: string[] = [];
-  for (const f of images) {
-    parts.push(`[图片: ${f.name}]`);
-  }
-  for (const f of others) {
-    const data = await readFileText(f);
-    parts.push(`[文件: ${f.name}]\n${data}`);
-  }
-  let content = value;
-  if (parts.length) {
-    content = content ? `${content}\n\n${parts.join('\n\n')}` : parts.join('\n\n');
-  }
-
-  const payload: api.ChatAttachment[] = [];
-  for (const f of images) {
-    try {
-      payload.push({
-        name: f.name,
-        mime: f.type || 'application/octet-stream',
-        data_url: await readImageDataUrl(f),
-      });
-    } catch {
-      void alertAction(`读取图片「${f.name}」失败,已跳过该附件`);
+  const source = draft.value;
+  const originalText = source.text;
+  const value = originalText.trim();
+  const files = [...source.attachments];
+  const characterId = currentCharacterId.value;
+  const sessionId = currentSessionId.value;
+  if ((!value && !files.length) || generating.value || source.sending || !characterId) return;
+  drafts.setSending(source, true);
+  try {
+    const parts: string[] = [];
+    const payload: api.ChatAttachment[] = [];
+    const sentFiles: File[] = [];
+    for (const f of files.filter(isImage)) {
+      try {
+        payload.push({ name: f.name, mime: f.type || 'application/octet-stream', data_url: await readImageDataUrl(f) });
+        parts.push(`[图片: ${f.name}]`);
+        sentFiles.push(f);
+      } catch {
+        showToast(`读取图片「${f.name}」失败，已中止发送并保留草稿与附件，请重试`, 'error');
+        return;
+      }
     }
+    for (const f of files.filter((file) => !isImage(file))) {
+      parts.push(`[文件: ${f.name}]\n${await readFileText(f)}`);
+      sentFiles.push(f);
+    }
+    const content = [value, ...parts].filter(Boolean).join('\n\n');
+    // 文件读取期间切换会话时不向新会话误发；原会话草稿仍保留。
+    if (!content || characterId !== currentCharacterId.value || sessionId !== currentSessionId.value) return;
+    const outcome = await store.sendMessage(content, payload);
+    if (!outcome.accepted) return;
+    drafts.acceptChatSend(source, originalText, sentFiles);
+    releasePreviews(sentFiles);
+  } catch (err) {
+    showToast(`发送失败，草稿已保留：${err instanceof Error ? err.message : '读取附件或提交消息失败'}`, 'error');
+  } finally {
+    drafts.setSending(source, false);
   }
-
-  const released = [...attachments.value];
-  // SENDFIX-2:先不清空——等 HTTP 层受理结果;未受理(400/409/网络不可达)时原文与附件
-  // 留在输入框、由对话区错误条说明原因,避免「消息与输入文本一起消失」。
-  const outcome = await store.sendMessage(content, payload);
-  if (!outcome.accepted) return;
-  // 受理成功才清空;若等待期间用户已输入新内容则不动(极短窗口,防御性判定)
-  if (text.value === value) text.value = '';
-  attachments.value = [];
-  releasePreviews(released);
 }
 
 function onKeydown(e: KeyboardEvent): void {
@@ -188,7 +242,7 @@ function onKeydown(e: KeyboardEvent): void {
       }
     }
   }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !composing.value && e.keyCode !== 229) {
     e.preventDefault();
     void send();
   }
@@ -256,14 +310,23 @@ function applySlash(name: string): void {
 }
 
 onMounted(() => {
+  void nextTick(autoGrow);
   // 联想数据与快速回复列表:加载失败静默(输入功能不受影响)
   void api.listSlashCommands().then((cmds) => (slashCommands.value = cmds)).catch(() => {});
   void api.listQuickReplies().then((rs) => (quickReplies.value = rs)).catch(() => {});
+  // 窄屏占位语:监听断点变化(桌面缩窗/手机横竖屏切换都可跟随)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    narrowMq = window.matchMedia('(max-width: 767px)');
+    syncNarrow();
+    narrowMq.addEventListener('change', syncNarrow);
+  }
 });
 
 onUnmounted(() => {
   // 卸载时回收未发送附件的预览 URL(视觉能力包 D2 的 blob 泄漏收口)
-  releasePreviews([...attachments.value]);
+  releasePreviews([...previewUrls.keys()]);
+  narrowMq?.removeEventListener('change', syncNarrow);
+  narrowMq = null;
 });
 
 /** 模型切换 */
@@ -275,7 +338,7 @@ async function onModelChange(e: Event): Promise<void> {
   try {
     await store.switchModel(value);
   } catch (err) {
-    void alertAction(`切换模型失败:${(err as Error).message}`);
+    showToast(`切换模型失败：${(err as Error).message}`, 'error');
   } finally {
     switchingModel.value = false;
   }
@@ -294,14 +357,17 @@ async function onModelChange(e: Event): Promise<void> {
     </div>
 
     <!-- 输入框 -->
-    <div class="sv-inputbox">
+    <div class="sv-inputbox" @dragover.prevent @drop.prevent="onDropFiles">
       <textarea
         ref="textareaRef"
         v-model="text"
-        rows="2"
-        placeholder="输入消息...(Enter 发送,Shift+Enter 换行;/ 触发命令联想)"
+        :rows="narrowViewport ? 1 : 2"
+        :placeholder="composerPlaceholder"
         @input="updateSlashMenu"
         @blur="closeSlashMenu"
+        @compositionstart="composing = true"
+        @compositionend="composing = false"
+        @paste="onPaste"
         @keydown="onKeydown"
       />
 
@@ -342,8 +408,9 @@ async function onModelChange(e: Event): Promise<void> {
       <button
         v-else
         class="sv-btn-send"
-        :disabled="(!text.trim() && !attachments.length) || !currentCharacterId"
-        title="发送"
+        :disabled="sending || (!text.trim() && !attachments.length) || !currentCharacterId"
+        :title="sending ? '正在发送…' : '发送'"
+        :aria-label="sending ? '正在发送' : '发送'"
         @click="send()"
       >
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
@@ -367,9 +434,9 @@ async function onModelChange(e: Event): Promise<void> {
         </button>
       </div>
 
-      <!-- 授权模式(三档) -->
-      <div class="sv-auth-mode">
-        <span class="sv-auth-mode-label">授权</span>
+      <!-- 文件工具权限(三档;P1-4 仅 AGENT/CUSTOM 模式展示，与顶栏「JS 授权」去歧义) -->
+      <div v-if="agentMode === 'agent' || agentMode === 'custom'" class="sv-auth-mode">
+        <span class="sv-auth-mode-label">工具权限</span>
         <div class="sv-auth-toggle">
           <button
             v-for="m in AUTH_MODES"
@@ -394,59 +461,111 @@ async function onModelChange(e: Event): Promise<void> {
         <option v-for="m in [...new Set([model, ...models])].filter(Boolean)" :key="m" :value="m">{{ m }}</option>
       </select>
 
-      <!-- 上下文提示 -->
-      <span class="sv-hint sv-tnum sv-ml-auto">CTX {{ store.contextTokens.toLocaleString() }} · {{ agentMode.toUpperCase() }}</span>
-
-      <!-- 快速回复按钮(最右,选择文件前):弹出启用列表→点击填入输入框 -->
-      <div class="sv-rel">
-        <button class="sv-btn-attach" title="快速回复:选择常用回复填入输入框(不自动发送)" @click="toggleQuickMenu">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-          快速回复
-        </button>
-        <!-- 快速回复下拉(向上弹出) -->
-        <div
-          v-if="quickMenuOpen"
-          class="sv-slash-menu sv-popover sv-popover-right"
-          @mousedown.stop.prevent
-        >
-          <button
-            v-for="r in enabledQuickReplies"
-            :key="r.id"
-            class="sv-slash-item"
-            title="点击填入输入框"
-            @mousedown.prevent="fillQuickReply(r)"
-          >
-            <b>{{ r.label || r.name }}</b>
-            <span class="sv-slash-desc">{{ r.content }}</span>
+      <!-- 两个快捷入口整体换行，避免附件单独掉到下一行。 -->
+      <div class="sv-composer-actions">
+        <div class="sv-rel">
+          <button class="sv-btn-attach" aria-label="快速回复" title="快速回复:选择常用回复填入输入框(不自动发送)" @click="toggleQuickMenu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span class="sv-btn-label">回复</span>
           </button>
-          <div v-if="enabledQuickReplies.length === 0" class="sv-slash-empty">
-            <span>暂无启用的快速回复(可在「快速回复」管理中创建)</span>
+          <!-- 快速回复下拉(向上弹出) -->
+          <div
+            v-if="quickMenuOpen"
+            class="sv-slash-menu sv-popover sv-popover-right"
+            @mousedown.stop.prevent
+          >
+            <button
+              v-for="r in enabledQuickReplies"
+              :key="r.id"
+              class="sv-slash-item"
+              title="点击填入输入框"
+              @mousedown.prevent="fillQuickReply(r)"
+            >
+              <b>{{ r.label || r.name }}</b>
+              <span class="sv-slash-desc">{{ r.content }}</span>
+            </button>
+            <div v-if="enabledQuickReplies.length === 0" class="sv-slash-empty">
+              <span>暂无启用的快速回复(可在「快速回复」管理中创建)</span>
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- 选择文件按钮(最右) -->
-      <button class="sv-btn-attach" title="选择文件发送给模型" @click="fileInput?.click()">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-        </svg>
-        选择文件
-      </button>
-      <input
-        ref="fileInput"
-        type="file"
-        multiple
-        accept="image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.pdf,.doc,.docx"
-        class="hidden"
-        @change="onFilePicked"
-      />
+        <!-- 选择文件按钮(最右) -->
+        <button class="sv-btn-attach" aria-label="选择文件" title="选择文件发送给模型" @click="fileInput?.click()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+          </svg>
+          <span class="sv-btn-label">附件</span>
+        </button>
+        <input
+          ref="fileInput"
+          type="file"
+          multiple
+          accept="image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.pdf,.doc,.docx"
+          class="hidden"
+          @change="onFilePicked"
+        />
+      </div>
     </div>
   </footer>
 </template>
 
 <style scoped>
+.sv-composer-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: none; margin-left: auto; }
+/* 桌面工具栏：统一控件高度，框线退后，只有选中态承担强调。 */
+@media (min-width: 768px) {
+  .sv-mode, .sv-auth-toggle { border-width: var(--bw-thin); box-shadow: none; }
+  .sv-mode button, .sv-auth-toggle button { min-height: var(--control-h-sm); }
+  .sv-mode button:not(.active), .sv-auth-toggle button:not(.active) { background: transparent; }
+  .sv-mode-idx { display: none; }
+  .sv-composer-actions .sv-btn-attach { border-color: var(--sv-line-strong); box-shadow: none; }
+}
+/* ===== 输入卡(UIQ-4):白色 composer + 2px 黑框;聚焦时顶线转红 =====
+   输入区整体仍是粉色平面(surface),但真正的输入面是一张白卡;
+   这样文字、光标、发送键都在同一张「纸」上,不再与粉色底混层。 */
+.sv-inputbox {
+  align-items: flex-end;
+  gap: var(--space-3);
+  position: relative;
+}
+.sv-inputbox textarea {
+  border: var(--bw) solid var(--sv-ink);
+  background: var(--sv-white);
+  line-height: var(--lh-ui);
+  padding: var(--space-3-5) var(--space-4);
+  transition: border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+.sv-inputbox textarea:focus,
+.sv-inputbox textarea:focus-visible {
+  border-color: var(--sv-ink);
+  border-top: 3px solid var(--sv-red);
+  box-shadow: var(--shadow-pink);
+  outline: none;
+}
+.sv-inputbox textarea::placeholder {
+  color: var(--sv-ink-faint);
+}
+/* 发送键:黑方块;hover 抬 2px + 硬影,active 压回纸面 */
+.sv-btn-send {
+  box-shadow: var(--shadow-card);
+  transition: transform var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard);
+}
+.sv-btn-send:hover:not(:disabled) {
+  background: var(--sv-ink);
+  border-color: var(--sv-ink);
+  box-shadow: var(--shadow-hover);
+  transform: translate(-2px, -2px);
+}
+.sv-btn-send:active:not(:disabled) {
+  box-shadow: var(--shadow-press);
+  transform: translate(2px, 2px);
+}
+
 /* 模型选择:去原生外观 + 自绘直角黑三角下拉箭头。
    2026-09-27 UIFIX-2:本节 3 条规则原在 styles/task.css(含末尾的 flex/width 工具规则)与
    styles/mobile.css(窄屏限宽),按 MAINTENANCE D-5「改到谁拆谁」随本次修复一并搬进 scoped
@@ -454,31 +573,117 @@ async function onModelChange(e: Event): Promise<void> {
    background-size 必须显式给像素对:三角是只有 viewBox、没有 width/height 的 SVG,
    `auto` 会按定位区高度渲染(实测 35×35px,而右侧只预留 22px → 三角压住模型名)。 */
 .sv-model-select {
+  height: calc(var(--control-h-sm) + 2px);
   -webkit-appearance: none;
   appearance: none;
-  min-height: var(--control-h-sm);
-  height: var(--control-h-sm);
-  border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border: var(--bw-thin) solid var(--sv-ink);
   background: var(--sv-white);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpolygon points='0,1 8,1 4,7' fill='%2378756f'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpolygon points='0,0 8,0 4,8' fill='%2378756f'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 8px center;
+  background-position: right 7px center;
   background-size: 10px 10px;
-  padding: 0 24px 0 var(--space-2-5);
+  padding: 5px 22px 5px var(--space-2);
   font-size: 12px;
-  font-weight: 500;
   color: var(--sv-ink);
   cursor: pointer;
-  flex: none;
+  /* UIVIS-2/UI-B1:工具栏里唯一可让位的控件——吃掉剩余宽,最小 180px。
+     改前 `flex: none` 使它在窄主区下也被钉在原宽,只能整块掉行,把工具栏拆成三行。
+     180px 是模型名的可读下限(少于它就只能看到几个字符,等于没有选择器)。 */
+  flex: 1 1 180px;
+  min-width: 0;
   width: auto;
-  min-width: 128px;
+}
+.sv-model-select:focus-visible {
+  border-color: var(--sv-red);
 }
 
 /* 窄屏(<768px):工具栏拥挤,模型名限宽 */
 @media (max-width: 767px) {
   .sv-model-select {
     max-width: 132px;
+  }
+}
+
+/* 移动端输入区观感复排(2026-11-06):实机反馈「输入框与发送键各占一块硬框、
+   工具条三层黑边叠在一起」。只改窄屏:
+   ① 输入卡是唯一的主表面(1px 墨线);发送键压在卡内右下,不再单独长一个框;
+      窄屏初始只留一行高度,输入后再由 autoGrow 撑开;
+   ② 工具条只留一条发丝顶线:模式/授权/模型/附件都去边框,选中态才落墨块/粉块;
+      这样第二行不再是「仪表盘」,而是一条安静的设置行;
+   ③ 模型下拉的 40px 来自全局 .sv-select 的 height,必须显式覆盖。
+   放在组件 scoped 块:输入区 DOM 全部由本组件渲染,不占全局域行数。 */
+@media (max-width: 767px) {
+  .sv-inputbar {
+    padding: var(--space-2-5) var(--space-4) var(--space-3);
+    border: 0;
+    border-top: 1px solid var(--sv-line-strong);
+    background: var(--sv-paper);
+  }
+  .sv-inputbox { display: block; position: relative; }
+  .sv-inputbox textarea {
+    /* inline-block 会在基线下方留 4~6px 缝隙,绝对定位的发送键按更高的 inputbox
+       算 bottom,实测中心比输入框低 5.73px;改块级后两者同高同心。 */
+    display: block;
+    width: 100%;
+    min-height: 52px;
+    padding: var(--space-3) calc(var(--space-6) * 2) var(--space-3) var(--space-3-5);
+    border: 1px solid var(--sv-ink);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .sv-inputbox textarea:focus,
+  .sv-inputbox textarea:focus-visible {
+    border: 1px solid var(--sv-ink);
+    box-shadow: 0 0 0 2px var(--sv-pink-light);
+  }
+  .sv-btn-send {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px; /* 触摸目标下限(原 36px 只有视觉尺寸达标) */
+    padding: 0;
+    border: 1px solid var(--sv-ink);
+    background: var(--sv-ink);
+    color: var(--sv-white);
+    box-shadow: none;
+  }
+  .sv-btn-send:disabled {
+    background: transparent;
+    border-color: var(--sv-line-strong);
+    color: var(--sv-ink-faint);
+  }
+  .sv-input-toolbar {
+    padding: var(--space-2-5) 0 0;
+    gap: var(--space-1-5);
+    border-top: 1px solid var(--sv-line);
+    background: transparent;
+  }
+  /* 选中态保留墨块/粉块(content.css 用 !important 固定白字),其余段落下沉为文本 */
+  .sv-mode { border: 0; box-shadow: none; }
+  .sv-mode button { min-height: 30px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--sv-ink-faint); font-size: var(--text-xs); letter-spacing: 0.04em; }
+  .sv-mode button.active { background: var(--sv-ink); color: var(--sv-white); }
+  .sv-auth-toggle { border: 0; box-shadow: none; }
+  .sv-auth-toggle button { min-height: 30px; padding: 0 var(--space-2); background: transparent; color: var(--sv-ink-faint); }
+  .sv-auth-toggle button.active { background: var(--sv-pink-dark); color: var(--sv-white); }
+  /* 全局 .sv-select 固定 height:40px,只写 min-height 压不住(实测第二行比第一行高 9px) */
+  .sv-model-select {
+    height: 30px;
+    min-height: 30px;
+    padding: 0 var(--space-5) 0 var(--space-1);
+    border: 0;
+    background-color: transparent;
+    font-size: var(--text-xs);
+    color: var(--sv-ink-soft);
+  }
+  .sv-input-toolbar .sv-btn-attach {
+    min-width: 32px;
+    min-height: 32px;
+    height: 32px;
+    border: 0;
+    background: transparent;
+    color: var(--sv-ink-soft);
   }
 }
 </style>

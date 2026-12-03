@@ -184,7 +184,7 @@ describe('SettingsHub 分区定位(新手教程「带我去设置」)', () => {
     await nextTick();
     const second = mount(SettingsHub);
     await nextTick();
-    expect(second.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 连接');
+    expect(second.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
   });
 
   it('连续两次请求同一分区都生效(nonce 递增,不因值相同被跳过)', async () => {
@@ -274,7 +274,8 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
       (id) => STEP_COPY[id].nav,
     );
     // 断言「有落点的步骤」数量本身也是信号:落点集合变动时这里会提醒复核教程
-    expect(navSteps.length).toBe(10);
+    // 2026-11-05 0.4.5:新增「用户设定」步骤(11 = 原 10 + r-userpersona)
+    expect(navSteps.length).toBe(11);
 
     for (const id of navSteps) {
       setActivePinia(createPinia());
@@ -303,5 +304,86 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
       }
       wrapper.unmount();
     }
+  });
+
+  /**
+   * 设置分区合并(2026-11-07):`model`(模型与生成)并入 `api`(现名「API 与模型」)。
+   *
+   * 两条都要锁:(a) 新标签存在且旧标签消失;(b) 按**旧键**定位仍能落到内容上——
+   * 教程历史落点、`uiPrefs.settingsNav` 残留目标、按旧键写死的深链接都属于后者。
+   * 缺 (b) 会让用户「设置打开了但停在默认分区」,比不合并更难自查。
+   */
+  it('分区合并:API 与模型取代模型与生成,旧 model 键重定向到新分区', async () => {
+    const { store, wrapper } = mountHub();
+    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(labels.some((l) => l.includes('API 与模型'))).toBe(true);
+    expect(labels.some((l) => l.includes('模型与生成'))).toBe(false);
+
+    // 旧键定位:必须落到「连接与模型 · API 与模型」
+    store.openSettingsAt('model');
+    await nextTick();
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
+  });
+
+  it('P1-2:任务模式隐藏角色专属 action（含清空会话），保留世界书并轻标注资料库', async () => {
+    const { store, wrapper } = mountHub();
+    store.appMode = 'task';
+    await nextTick();
+
+    const toolsDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('界面与工具'));
+    expect(toolsDomain).toBeTruthy();
+    await toolsDomain?.trigger('click');
+
+    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    for (const hidden of ['清空会话', '聊天记录', '快速回复', '契约编辑', '提示词管理', '脚本管理', '宏调试', '事件监控', '优化面板']) {
+      expect(labels.some((l) => l.includes(hidden)), `任务模式不应显示 ${hidden}`).toBe(false);
+    }
+    const wb = labels.find((l) => l.includes('世界书'));
+    expect(wb).toBeTruthy();
+    expect(wb).toContain('资料库');
+    expect(labels.some((l) => l.includes('仓库索引'))).toBe(true);
+  });
+
+  it('P1-2:任务模式点击纯工具域「对话与提示词」展示动作引导，不再图文错位显示 API 设置', async () => {
+    const { store, wrapper } = mountHub();
+    store.appMode = 'task';
+    await nextTick();
+
+    const dialogDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('对话与提示词'));
+    await dialogDomain?.trigger('click');
+
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('对话与提示词');
+    expect(wrapper.find('.sv-hub-action-stage').exists()).toBe(true);
+    expect(wrapper.find('.sv-hub-action-stage').text()).toContain('综合导入 / 导出');
+    expect(wrapper.find('.sv-hub-action-stage').text()).toContain('附件管理');
+    // SettingsModal 在纯动作域下应隐藏(v-show=false)，杜绝标题与正文错位
+    const embedded = wrapper.find('.sv-settings-embedded');
+    expect(embedded.attributes('style')).toContain('display: none');
+  });
+
+  it('P1-2:弹窗模式上下文条可切模式预览且不改写 defaultAppMode，并统一承载 settingsMode/settingsError', async () => {
+    const { store, wrapper } = mountHub();
+    store.setAppMode = vi.fn((m) => { store.appMode = m; });
+    store.defaultAppMode = 'roleplay';
+    store.appMode = 'roleplay';
+    await nextTick();
+
+    const modeBar = wrapper.find('.sv-hub-context-bar');
+    expect(modeBar.exists()).toBe(true);
+    const taskBtn = modeBar.findAll('button').find((b) => b.text().includes('任务'));
+    expect(taskBtn).toBeTruthy();
+    await taskBtn?.trigger('click');
+    expect(store.setAppMode).toHaveBeenCalledWith('task');
+    expect(store.defaultAppMode).toBe('roleplay');
+
+    store.settingsMode = 'roleplay';
+    store.settingsError = '设置加载失败：网络中断';
+    await nextTick();
+    expect(wrapper.text()).toContain('正在切换为任务模式');
+    expect(wrapper.text()).toContain('设置加载失败：网络中断');
   });
 });
