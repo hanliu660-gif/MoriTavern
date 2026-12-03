@@ -1,4 +1,4 @@
-// API 类型 · 音频与声道（自 api/types.ts 按域搬移，声明原样、不改线格式）。
+// 音频播放器域类型(阶段五 5a;契约对齐酒馆助手 audio.d.ts)。
 
 /** 音频曲目(仅 URL 播放,本地文件上传留扩展位) */
 export interface AudioTrack {

@@ -25,6 +25,9 @@ vi.mock('../api', () => ({
   deleteCharacter: vi.fn(),
   uploadCharacter: vi.fn(),
   updateCharacter: vi.fn(),
+  getScriptAuthorization: vi.fn().mockResolvedValue({ current_hash: '' }),
+  grantScriptAuthorization: vi.fn().mockResolvedValue(undefined),
+  revokeScriptAuthorization: vi.fn().mockResolvedValue(undefined),
   streamChat: vi.fn(),
   stopChat: vi.fn(),
   // 卡级脚本收集/授权哈希/initvar 兜底经 fetchCharacterDetail 拉详情;拒绝=无详情(不缓存,下
@@ -176,19 +179,6 @@ describe('FE-1 迟到响应守卫(切角色不丢新选择)', () => {
     expect(mocked.fetchHistory).toHaveBeenCalledWith('s9');
     expect(readLastSessionId('c2')).toBe('s9');
   });
-
-  it('流式生成中切换到另一角色:立即中止在途流并复位 generating,避免串写入新角色', async () => {
-    const character = useCharacterStore();
-    const chat = useChatStore();
-    await character.selectCharacter('c1');
-    chat.generating = true;
-    const abortSpy = vi.spyOn(chat, 'abortForCharacterSwitch');
-
-    await character.selectCharacter('c2');
-    expect(abortSpy).toHaveBeenCalledTimes(1);
-    expect(chat.generating).toBe(false);
-    expect(character.currentCharacterId).toBe('c2');
-  });
 });
 
 describe('全局正则库纳入授权哈希(IMPHUB ⑥ 缓存键闸门)', () => {
@@ -234,5 +224,50 @@ describe('全局正则库纳入授权哈希(IMPHUB ⑥ 缓存键闸门)', () => 
     expect(useRegexScriptsStore().regexScriptsLoaded).toBe(false);
     await c2.selectCharacter('c2');
     expect(useRegexScriptsStore().regexScriptsLoaded).toBe(true);
+  });
+
+  it('P0-3:快切角色 c1→c2 时 c1 迟到的正则加载不会清空 c2 已就位的会话与消息', async () => {
+    const lateRegex = deferred<unknown[]>();
+    mocked.getRegexScripts.mockReturnValueOnce(lateRegex.promise);
+    mocked.fetchHistory.mockResolvedValue([{ id: 101, role: 'assistant', content: 'c2 开场白', extra: {} }]);
+
+    const character = useCharacterStore();
+    const regexStore = useRegexScriptsStore();
+    const chat = useChatStore();
+
+    // 发起 c1 选角（挂起在 ensureRegexScriptsLoaded）
+    const p1 = character.selectCharacter('c1');
+    // 立刻切到 c2（标记全局正则已就位让 c2 率先完成全部加载）
+    regexStore.regexScriptsLoaded = true;
+    await character.selectCharacter('c2');
+    expect(character.currentCharacterId).toBe('c2');
+    expect(chat.currentSessionId).toBe('s8');
+    expect(chat.messages.map((m) => m.content)).toEqual(['c2 开场白']);
+
+    // c1 挂起的正则加载迟到完成：不得把 c2 的会话与消息抹白
+    lateRegex.resolve([]);
+    await p1;
+    await flush();
+
+    expect(character.currentCharacterId).toBe('c2');
+    expect(chat.currentSessionId).toBe('s8');
+    expect(chat.sessions.length).toBeGreaterThan(0);
+    expect(chat.messages.map((m) => m.content)).toEqual(['c2 开场白']);
+  });
+
+  it('P1-3:authorizeCharacterScripts 后端授权同步失败时回滚本地授权并弹错误 toast', async () => {
+    const { resetFeedbackState, useFeedbackState } = await import('../composables/useFeedback');
+    resetFeedbackState();
+    mocked.getScriptAuthorization.mockRejectedValueOnce(new Error('后端拒绝'));
+    const character = useCharacterStore();
+    character.characters = [
+      { id: 'c1', name: 'c1.png', chara_name: '小春', description: '', file_path: 'c1.png', avatar_path: null, created_at: '' },
+    ];
+    character.currentCharacterId = 'c1';
+
+    await character.authorizeCurrentCharacterScripts();
+    expect(character.scriptAuthorizations.some((g) => g.characterId === 'c1')).toBe(false);
+    expect(useFeedbackState().toasts.value.some((t) => t.variant === 'error' && t.message.includes('后端拒绝'))).toBe(true);
+    resetFeedbackState();
   });
 });

@@ -4,8 +4,8 @@
 // DELETE /api/tasks/{id} → 204;GET /api/tasks/events → SSE(KeepAlive 30s)。
 import { BASE, authorizedFetch, request, requestText } from './client';
 import { requireArrayField, requireBoolField, requireObject, requireObjectField, requireStringField } from './shape';
-import { pumpSseFrames, toApiError } from './stream';
-import type { TaskApproveExecMode, TaskChangeDiff, TaskChangeRollback, TaskChangeRollbackAll, TaskChangeRollbackItem, TaskChangesPayload, TaskDetail, TaskEvent, TaskEventsPull, TaskFileChange, TaskLlmCall, TaskRecord, TaskRunMode, TaskScratchCleanup, TaskStep, TaskUsageTotal } from './types';
+import { pumpSseFrames, toApiError, uploadFormMultiple } from './stream';
+import type { TaskApproveExecMode, TaskAuthorizationTier, TaskChangeDiff, TaskChangeRollback, TaskChangeRollbackAll, TaskChangeRollbackItem, TaskChangesPayload, TaskDetail, TaskEvent, TaskEventsPull, TaskFileChange, TaskLlmCall, TaskAttachment, TaskRecord, TaskRunMode, TaskScratchCleanup, TaskStep, TaskToolAuthorization, TaskTrace, TaskTracePage, TaskUsageTotal } from './types';
 
 /** 读取任务列表(最新在前) */
 export async function listTasks(): Promise<TaskRecord[]> {
@@ -32,6 +32,8 @@ export async function listTasks(): Promise<TaskRecord[]> {
  * - `workspace`:CODE-1 的**任务工作区**(可选;项目目录的绝对路径)。非空时随请求下发,
  *   后端创建期 canonical 化并冻结(**不存在 / 指向数据目录 → 400 点名原因**);空/缺省
  *   = 未绑定(任务在草稿目录工作)。仅在显式给出时下发,旧调用方请求体逐字节不变。
+ * - `toolAuthorization`:2026-11-06 三档授权(step/workspace/auto)。缺省不下发
+ *   (= 后端旧行为 deny_dangerous);给出即随请求下发 `tool_authorization`。
  */
 export async function createTask(
   title: string,
@@ -42,6 +44,7 @@ export async function createTask(
   flowIds?: string[],
   connectionId?: string,
   workspace?: string,
+  toolAuthorization?: TaskAuthorizationTier,
 ): Promise<TaskRecord> {
   const data = await request<unknown>('/tasks', {
     method: 'POST',
@@ -59,6 +62,8 @@ export async function createTask(
       ...(connectionId ? { connection_id: connectionId } : {}),
       // 工作区(CODE-1):仅非空下发(空/纯空白 = 未绑定,不下发该键);值去两端空白
       ...(workspace && workspace.trim() ? { workspace: workspace.trim() } : {}),
+      // 三档授权(2026-11-06):仅显式给出时下发(缺省 = 后端旧行为 deny_dangerous)
+      ...(toolAuthorization ? { tool_authorization: toolAuthorization } : {}),
     }),
   });
   return requireObjectField<TaskRecord>(data, 'task', '任务');
@@ -202,6 +207,53 @@ export async function getTaskEvents(
 }
 
 /**
+ * 任务执行轨迹读取(TMSHOW-1;`GET /api/tasks/{id}/trace?after=&limit=`)。
+ *
+ * 轨迹与事件流是**两条独立通道**:本端点是补拉/重载通道(刷新后重建时间线),
+ * SSE 的 `kind=trace` 帧是增量通道。`trace.seq` 是轨迹自己的排序键,与事件 `seq` 不同源。
+ *
+ * `truncated=true` 表示请求起点早于保留窗口(每任务 2000 条),更早条目已被清理;
+ * `after` 超过最新 `seq` 返回空数组,**不是 404**。
+ *
+ * 读失败必须抛出:后端刻意「读失败回 500 而不回空数组」,前端同理不得把失败
+ * 降级成「这个任务没有轨迹」——那会把一次故障显示成一份残缺的"完整过程"。
+ */
+export async function getTaskTrace(
+  taskId: string,
+  after = 0,
+  limit?: number,
+): Promise<TaskTracePage> {
+  const qs = new URLSearchParams({ after: String(after) });
+  if (limit !== undefined) qs.set('limit', String(limit));
+  const data = await request<unknown>(
+    `/tasks/${encodeURIComponent(taskId)}/trace?${qs.toString()}`,
+  );
+  const payload = requireObject<TaskTracePage>(data, '任务执行轨迹');
+  requireArrayField<TaskTrace>(data, 'trace', '任务执行轨迹');
+  requireBoolField(data, 'truncated', '任务执行轨迹');
+  return payload;
+}
+
+/**
+ * 任务当前待确认的工具调用(2026-11-06 三档授权;`GET /api/tasks/{id}/tool-authorizations`)。
+ *
+ * 为什么需要它:待授权事件是**瞬态广播**(不落 `task_events`)——重放旧的待授权会让
+ * 用户对早已超时的调用点头。刷新 / 断线重连 / 切换任务后,前端靠本端点恢复队列;
+ * 决议仍走 `POST /api/agent/tool-permissions/resolve`。
+ *
+ * 任务不存在时后端回 404(不是空数组):调用方必须把「任务没了」与「没有待确认」
+ * 区分开,故这里让错误照常抛出。
+ */
+export async function getTaskToolAuthorizations(
+  taskId: string,
+): Promise<TaskToolAuthorization[]> {
+  const data = await request<unknown>(
+    `/tasks/${encodeURIComponent(taskId)}/tool-authorizations`,
+  );
+  return requireArrayField<TaskToolAuthorization>(data, 'pending', '任务待确认调用');
+}
+
+/**
  * 任务文件变更清单(批次 4 / 4b,PRODCAP-4)。
  * 响应除 `changes` 数组外还有**顶层** `undected`/`undected_reason`(扫描是否完整),
  * 故这里返回整个载荷而不是数组——调用方一次性拿全语义
@@ -338,4 +390,45 @@ export function streamTaskEvents(
   })();
 
   return close;
+}
+
+// ==================== 任务附件(ATTACH-1,2026-11-03) ====================
+
+/**
+ * 上传一个或多个附件到指定任务(POST /api/tasks/{id}/attachments)。
+ *
+ * 一次请求带多文件:后端按 part 逐个入库,整批要么全成功、要么 400 点名原因
+ * (部分成功会让「我传了 3 个怎么只有 2 个」变成静默数据丢失,故按批返回)。
+ * 响应只含**本次**新入库的条目——调用方把它并入本地清单,不必重拉详情。
+ */
+export async function uploadTaskAttachments(
+  taskId: string,
+  files: File[],
+): Promise<TaskAttachment[]> {
+  if (files.length === 0) return [];
+  const data = await uploadFormMultiple<unknown>(
+    `/tasks/${encodeURIComponent(taskId)}/attachments`,
+    files,
+  );
+  // 形状闸门:清单直接进渲染,缺字段不该静默变成 undefined 行
+  return requireArrayField<TaskAttachment>(data, 'attachments', '任务附件');
+}
+
+/** 任务附件清单(GET /api/tasks/{id}/attachments;按上传顺序)。 */
+export async function listTaskAttachments(taskId: string): Promise<TaskAttachment[]> {
+  const data = await request<unknown>(`/tasks/${encodeURIComponent(taskId)}/attachments`);
+  return requireArrayField<TaskAttachment>(data, 'attachments', '任务附件');
+}
+
+/**
+ * 删除单个附件(DELETE /api/tasks/{id}/attachments/{aid})。
+ *
+ * 后端对该任务下不存在的附件回 404(不伪装成功——静默 204 会让前端清单过期
+ * 却以为删掉了别的东西)。调用方据此刷新清单,而不是本地直接 splice。
+ */
+export async function deleteTaskAttachment(taskId: string, attachmentId: string): Promise<void> {
+  await request<void>(
+    `/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    { method: 'DELETE' },
+  );
 }

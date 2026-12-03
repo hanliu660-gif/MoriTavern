@@ -48,6 +48,7 @@ export const useChatStore = defineStore('app.chat', () => {
   const currentSessionId = ref<string | null>(null);
   const sessions = ref<api.SessionInfo[]>([]);
   const messages = ref<UiMessage[]>([]);
+  const loadingHistory = ref(false);
   const generating = ref(false);
   const agent = ref<AgentActivity>(idleAgent());
   const lastUsage = ref<api.TokenUsage | null>(null);
@@ -94,6 +95,10 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 停止兜底时长:服务端终态迟迟未达(流已断/后端异常)时本地收尾,避免「停止中」卡死 */
   const STOP_FALLBACK_MS = 6000;
   let stopFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 活跃流代际序号:切角/新建会话/主动断流递增,丢弃旧流残留 SSE 事件防串台 */
+  let activeStreamSeq = 0;
+  /** 重发/重生成时间线写锁:防连点重入导致截断与发流交错 */
+  let timelineMutationLock = false;
 
   /** 清掉停止兜底计时器(终态到达或新一轮生成时调用) */
   function clearStopFallback(): void {
@@ -101,6 +106,25 @@ export const useChatStore = defineStore('app.chat', () => {
       clearTimeout(stopFallbackTimer);
       stopFallbackTimer = null;
     }
+  }
+
+  /** 主动中止当前活跃流并递增流序号(切角色/新建会话用,防旧流回流污染新上下文) */
+  function abortActiveStream(notifyBackend = false): void {
+    activeStreamSeq += 1;
+    const sid = currentSessionId.value;
+    if (notifyBackend && (generating.value || stopping.value) && sid) {
+      void chatStream.stop(sid).catch(() => {});
+    }
+    chatStream.abortLocal();
+    clearStopFallback();
+    generating.value = false;
+    stopping.value = false;
+  }
+
+  /** 兼容别名:切角色卡时若处于生成或停止中,立即中断流并通知后端 */
+  function abortForCharacterSwitch(): void {
+    if (!generating.value && !stopping.value) return;
+    abortActiveStream(true);
   }
 
   /** 关闭错误条(用户主动 dismiss;新一轮发送/成功 finish 也会自动清) */
@@ -120,32 +144,52 @@ export const useChatStore = defineStore('app.chat', () => {
   async function newSession(greetingIndex = 0): Promise<void> {
     const cid = currentCharacterIdValue();
     if (!cid) return;
+    if (generating.value) abortActiveStream(true);
     const session = await api.createSession(cid, undefined, greetingIndex);
+    if (currentCharacterIdValue() !== cid) return;
     sessions.value.unshift(session);
     currentSessionId.value = session.id;
     writeLastSessionId(cid, session.id);
+    contextTokens.value = 0;
+    sessionTotalTokens.value = 0;
+    cacheZeroStreak.value = 0;
     lastUsage.value = null;
     lastError.value = null;
+    mvuVariables.value = { stat_data: {}, display_data: {} };
     agent.value = idleAgent();
     // 新会话恢复自动展开语义
     useUiPrefsStore().resetAgentPanelAutoSuppress();
     await loadHistory(session.id);
+    // C9:新建会话选备用开场时同步派发 MESSAGE_SWIPED(楼层 0),使舰娘卡世界书开关联动生效
+    if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
   }
 
   /** 会话内切换开场:清空当前会话消息后,按 greetingIndex 重新播种开场并刷新历史 */
   async function switchGreeting(greetingIndex: number): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || generating.value) return;
     await api.regreetSession(sid, greetingIndex);
     messages.value = [];
     contextTokens.value = 0;
+    sessionTotalTokens.value = 0;
+    cacheZeroStreak.value = 0;
     lastUsage.value = null;
+    lastError.value = null;
+    mvuVariables.value = { stat_data: {}, display_data: {} };
+    agent.value = idleAgent();
     await loadHistory(sid);
+    if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
   }
 
   async function switchSession(id: string): Promise<void> {
     if (generating.value) return;
     currentSessionId.value = id;
+    lastError.value = null;
+    lastUsage.value = null;
+    contextTokens.value = 0;
+    sessionTotalTokens.value = 0;
+    cacheZeroStreak.value = 0;
+    agent.value = idleAgent();
     // 新会话恢复自动展开语义(上一会话的「不再自动弹」不跨越会话边界)
     useUiPrefsStore().resetAgentPanelAutoSuppress();
     const cid = currentCharacterIdValue();
@@ -154,6 +198,7 @@ export const useChatStore = defineStore('app.chat', () => {
   }
 
   async function loadHistory(sessionId: string): Promise<void> {
+    loadingHistory.value = true;
     try {
       const msgs = await api.fetchHistory(sessionId);
       // 会话已切换:迟到的响应不得覆盖当前会话(与 restoreAgentTrace 同款守卫)。
@@ -162,6 +207,7 @@ export const useChatStore = defineStore('app.chat', () => {
       if (currentSessionId.value !== sessionId) return;
       messages.value = msgs.map((m) => ({ ...m, streaming: false }));
       mvuVariables.value = withInitVarSeed(replayMvuVariables(msgs), initVarEntries.value);
+      broadcastMvuUpdate(mvuVariables.value);
       updateContextTokens(msgs);
       void loadTokenTotals(sessionId);
       // 恢复该会话的 Agent 记录(实跑问题 4:此前 agent 纯内存,切会话/重启即丢;
@@ -172,6 +218,8 @@ export const useChatStore = defineStore('app.chat', () => {
       // 历史加载失败必须可见:静默失败 + sendMessage 自动新建会话会把旧会话「藏」起来,
       // 表现为聊天记录丢失
       useUiPrefsStore().dataLoadError = `加载聊天记录失败:${(e as Error).message ?? e}`;
+    } finally {
+      if (currentSessionId.value === sessionId) loadingHistory.value = false;
     }
   }
 
@@ -188,8 +236,8 @@ export const useChatStore = defineStore('app.chat', () => {
   async function restoreAgentTrace(sessionId: string): Promise<void> {
     try {
       const trace = await api.fetchAgentTrace(sessionId);
-      // 会话已切换:迟到的响应不得覆盖当前会话(loadHistory 并发可重入)
-      if (currentSessionId.value !== sessionId) return;
+      // 会话已切换或后台延迟归档正在推送实时事件:不得用旧快照覆写当前面板状态
+      if (currentSessionId.value !== sessionId || agent.value.archiving) return;
       const failed = trace?.state === 'error' || trace?.state === 'interrupted';
       if (!trace || (!failed && trace.tool_calls.length === 0)) {
         agent.value = idleAgent();
@@ -200,11 +248,18 @@ export const useChatStore = defineStore('app.chat', () => {
       if (trace.state === 'error') base.stepText = '执行出错';
       if (trace.state === 'interrupted') base.stepText = '已中断';
       base.toolCalls = trace.tool_calls.map((c) => ({
+        // UI 稳定键(callKey)用落库行 id(codex 复审 P1-2):此前不映射 callId,
+        // 同名历史调用会一起退化到 `name#0` 共享 undoBusy/undoneKeys——点其中一张
+        // 会把另一张也标成「已回退」。行 id 仅作前端键,不冒充线上 call_id。
+        callId: c.id,
         name: c.name,
         input: c.input,
         output: c.output,
         status: 'done' as const,
         origin: c.origin,
+        // 批 D-1:历史重载后仍按快照绑定精确匹配「回退到此处」
+        //(旧记录无该字段 → undefined,按钮禁用并解释,不伪造对应)
+        snapshotId: c.snapshot_id ?? undefined,
       }));
       agent.value = base;
     } catch {
@@ -231,15 +286,13 @@ export const useChatStore = defineStore('app.chat', () => {
   async function applyMvuUpdate(m: { id: number; content: string; extra?: Record<string, unknown> }): Promise<void> {
     const parsed = parseUpdateVariable(m.content);
     if (parsed.commands.length === 0 && !parsed.initvar) return;
-    // initvar 仅在变量树为空时播种(开场初始化),随后按序应用 _.set/JSONPatch 命令。
-    // 先补世界书 [InitVar] 播种:整页前端卡的首轮常常既无 <initvar> 也无声明的初始值,
-    // 初始变量只存在世界书条目里(露出日记-0615 即如此)。
+    // 先补世界书 [InitVar] 播种,再按序应用 _.set/JSONPatch 命令
     mvuVariables.value = applyMvuCommands(
       withInitVarSeed(mvuVariables.value, initVarEntries.value),
       parsed.commands,
       parsed.initvar,
     );
-    // 兼容原版 MagVarUpdate:变量更新后触发 mag_variable_updated 事件
+    // 对齐酒馆 Mvu.events.VARIABLE_UPDATE_ENDED('mag_variable_update_ended')
     emitMvuEvent('mag_variable_update_ended', {
       stat_data: mvuVariables.value.stat_data,
       display_data: mvuVariables.value.display_data,
@@ -290,7 +343,8 @@ export const useChatStore = defineStore('app.chat', () => {
     opts: {
       resendMessageId?: number;
       regenerateAssistantId?: number;
-      /** 图像附件(仅常规发送路径;重发/重生成不携带,见 ChatStreamPayload.attachments) */
+      continueAssistantId?: number;
+      /** 图像附件(仅常规发送路径;重发/重生成/续写不携带,见 ChatStreamPayload.attachments) */
       attachments?: api.ChatAttachment[];
     } = {},
   ): Promise<api.SendOutcome> {
@@ -309,9 +363,11 @@ export const useChatStore = defineStore('app.chat', () => {
     }
 
     const genSettings = useGenSettingsStore();
+    const streamSeq = ++activeStreamSeq;
+    const streamSid = currentSessionId.value;
     const outcome = await chatStream.start(
       {
-        session_id: currentSessionId.value ?? undefined,
+        session_id: streamSid ?? undefined,
         character_id: cid,
         message: text,
         agent_mode: agentMode.value,
@@ -320,22 +376,30 @@ export const useChatStore = defineStore('app.chat', () => {
         max_tokens: genSettings.maxTokens,
         resend_message_id: opts.resendMessageId,
         regenerate_assistant_id: opts.regenerateAssistantId,
+        continue_assistant_id: opts.continueAssistantId,
         attachments: opts.attachments,
       },
-      onSseEvent,
+      (event) => {
+        if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) return;
+        onSseEvent(event);
+      },
     );
-    // HTTP 层未受理(400/409/网络不可达等):标「发送失败」并抑制重试按钮——此时没有
-    // 已落库的消息可作重发锚点,原文由输入框保留,用户改完原因直接在输入框重发。
-    // 文案与 api 层发出的 error 事件同源(api/chat.ts 的同一 message 交两条通道),此处
-    // 只补 rejected 标记;写法上不读 lastError.value,避免上文置 null 造成的控制流收窄。
-    if (!outcome.accepted) {
-      lastError.value = {
-        code: outcome.code ?? `http_${outcome.status ?? 0}`,
-        message: outcome.message ?? '发送未被受理',
-        retryable: false,
-        rejected: true,
-        at: Date.now(),
-      };
+    // HTTP 层未受理(400/409/网络不可达等):仅全新发送时原文留在输入框(rejected=true),
+    // 重生成/继续/重发原文不在输入框,应标 rejected=false 且允许直接点「重试」。
+    // 若为主动取消/切流(aborted)或已切到新流,则静默收尾不弹红条。
+    if (!outcome.accepted && streamSeq === activeStreamSeq) {
+      generating.value = false;
+      stopping.value = false;
+      if (outcome.code !== 'aborted') {
+        const isNewSend = !opts.resendMessageId && !opts.regenerateAssistantId && !opts.continueAssistantId;
+        lastError.value = {
+          code: outcome.code ?? `http_${outcome.status ?? 0}`,
+          message: outcome.message ?? '发送未被受理',
+          retryable: !isNewSend,
+          rejected: isNewSend,
+          at: Date.now(),
+        };
+      }
     }
     return outcome;
   }
@@ -349,61 +413,69 @@ export const useChatStore = defineStore('app.chat', () => {
    */
   async function resendMessage(id: number, newText?: string): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
-
-    // 1) 刷新历史,拿到该消息落库后的真实 id(流式临时消息 id 为负,未落库)
-    await loadHistory(sid);
-    const msg = messages.value.find((m) => m.id === id);
-    if (!msg) {
-      console.warn('重发目标消息不存在(刷新历史后仍未找到),已中止');
-      return;
-    }
-    const anchorId = msg.id;
-    if (anchorId <= 0) {
-      // 刷新后仍未落库(如 loadHistory 失败):拒绝操作,绝不能拿负 id 截断
-      console.warn('重发目标消息尚未落库,请稍后重试');
-      return;
-    }
-
-    if (newText !== undefined && newText !== null && newText.trim() !== '') {
-      const updated = await api.updateMessage(sid, anchorId, newText);
-      const idx = messages.value.findIndex((m) => m.id === anchorId);
-      if (idx >= 0) {
-        messages.value[idx].content = updated.content;
-        messages.value[idx].extra = updated.extra;
-        delete messages.value[idx].content_display; // 同 updateMessage:清除陈旧宏展开文本
-      }
-    }
-
-    const idx = messages.value.findIndex((m) => m.id === anchorId);
-    if (idx < 0) return;
-    const text = messages.value[idx].content;
-    if (!text.trim()) return;
-
-    // 丢弃该消息之后的所有上下文(前端 + 后端);anchor 为落库后的真实 id,恒为正
-    await api.truncateMessages(sid, anchorId);
-    // 变量树回滚:取 anchor 前最近一条 assistant 消息的 extra.mvu 快照推回后端
-    // 覆盖会话树,新分支基于截断点的变量状态(而非旧分支的当前值);
-    // 无快照则推空树,引擎下次请求时从 [InitVar] 重新初始化
-    const kept = messages.value.slice(0, idx + 1);
+    if (!sid || generating.value || timelineMutationLock) return;
+    timelineMutationLock = true;
     try {
-      let snap: api.MvuSnapshot | undefined;
-      for (let i = kept.length - 1; i >= 0; i--) {
-        const m = kept[i];
-        if (m.role === 'assistant') {
-          snap = (m.extra as { mvu?: api.MvuSnapshot } | undefined)?.mvu;
-          if (snap?.stat_data) break;
+      // 1) 刷新历史,拿到该消息落库后的真实 id(流式临时消息 id 为负,未落库)
+      await loadHistory(sid);
+      if (currentSessionId.value !== sid) return;
+      const msg = messages.value.find((m) => m.id === id);
+      if (!msg) {
+        console.warn('重发目标消息不存在(刷新历史后仍未找到),已中止');
+        return;
+      }
+      const anchorId = msg.id;
+      if (anchorId <= 0) {
+        // 刷新后仍未落库(如 loadHistory 失败):拒绝操作,绝不能拿负 id 截断
+        console.warn('重发目标消息尚未落库,请稍后重试');
+        return;
+      }
+
+      if (newText !== undefined && newText !== null && newText.trim() !== '') {
+        const updated = await api.updateMessage(sid, anchorId, newText);
+        if (currentSessionId.value !== sid) return;
+        const idx = messages.value.findIndex((m) => m.id === anchorId);
+        if (idx >= 0) {
+          messages.value[idx].content = updated.content;
+          messages.value[idx].extra = updated.extra;
+          delete messages.value[idx].content_display; // 同 updateMessage:清除陈旧宏展开文本
         }
       }
-      await api.saveAssistantVars(sid, snap?.stat_data ?? {});
-      mvuVariables.value = withInitVarSeed(replayMvuVariables(kept), initVarEntries.value);
-      broadcastMvuUpdate(mvuVariables.value);
-    } catch (e) {
-      console.warn('回滚变量树失败(仅影响变量状态,不影响重发)', e);
+
+      const idx = messages.value.findIndex((m) => m.id === anchorId);
+      if (idx < 0) return;
+      const text = messages.value[idx].content;
+      if (!text.trim()) return;
+
+      // 丢弃该消息之后的所有上下文(前端 + 后端);anchor 为落库后的真实 id,恒为正
+      await api.truncateMessages(sid, anchorId);
+      if (currentSessionId.value !== sid) return;
+      // 变量树回滚:取 anchor 前最近一条 assistant 消息的 extra.mvu 快照推回后端
+      // 覆盖会话树,新分支基于截断点的变量状态(而非旧分支的当前值);
+      // 无快照则推空树,引擎下次请求时从 [InitVar] 重新初始化
+      const kept = messages.value.slice(0, idx + 1);
+      try {
+        let snap: api.MvuSnapshot | undefined;
+        for (let i = kept.length - 1; i >= 0; i--) {
+          const m = kept[i];
+          if (m.role === 'assistant') {
+            snap = (m.extra as { mvu?: api.MvuSnapshot } | undefined)?.mvu;
+            if (snap?.stat_data) break;
+          }
+        }
+        await api.saveAssistantVars(sid, snap?.stat_data ?? {});
+        if (currentSessionId.value !== sid) return;
+        mvuVariables.value = withInitVarSeed(replayMvuVariables(kept), initVarEntries.value);
+        broadcastMvuUpdate(mvuVariables.value);
+      } catch (e) {
+        console.warn('回滚变量树失败(仅影响变量状态,不影响重发)', e);
+      }
+      messages.value = kept;
+      // 服务端验证锚点仍为当前会话最后一条 user 消息且正文一致。
+      await startStream(text, { resendMessageId: anchorId });
+    } finally {
+      timelineMutationLock = false;
     }
-    messages.value = kept;
-    // 服务端验证锚点仍为当前会话最后一条 user 消息且正文一致。
-    await startStream(text, { resendMessageId: anchorId });
   }
 
   /**
@@ -414,75 +486,173 @@ export const useChatStore = defineStore('app.chat', () => {
    */
   async function regenerateMessage(id: number): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
-
-    // 先刷新历史取落库后的真实 id(与 resendMessage 同理由:流式临时消息为负 id)
-    await loadHistory(sid);
-    const idx = messages.value.findIndex((m) => m.id === id);
-    if (idx < 0) {
-      console.warn('重生成目标消息不存在(刷新历史后仍未找到),已中止');
-      return;
-    }
-    const msg = messages.value[idx];
-    if (msg.role !== 'assistant' || id <= 0) {
-      console.warn('重生成目标消息尚未落库或不是 assistant 消息,已中止');
-      return;
-    }
-    // 服务端锚点要求目标为最后一条消息;其后若还有消息(异常状态)先截断
-    if (idx !== messages.value.length - 1) {
-      await api.truncateMessages(sid, id);
-      messages.value = messages.value.slice(0, idx + 1);
-    }
-    // 取该消息之前最近一条 user 消息作为生成输入
-    let userText = '';
-    for (let i = idx - 1; i >= 0; i--) {
-      const m = messages.value[i];
-      if (m.role === 'user') {
-        userText = m.content;
-        break;
-      }
-    }
-    if (!userText.trim()) {
-      console.warn('重生成目标消息前没有可用的用户消息,已中止');
-      return;
-    }
-    // 变量树回滚:取该消息之前最近一条 assistant 消息的 extra.mvu 快照推回后端
-    // 覆盖会话树,新分支基于旧分支此点的变量状态(不含本条旧快照)
-    const kept = messages.value.slice(0, idx);
+    if (!sid || generating.value || timelineMutationLock) return;
+    timelineMutationLock = true;
     try {
-      let snap: api.MvuSnapshot | undefined;
-      for (let i = kept.length - 1; i >= 0; i--) {
-        const m = kept[i];
-        if (m.role === 'assistant') {
-          snap = (m.extra as { mvu?: api.MvuSnapshot } | undefined)?.mvu;
-          if (snap?.stat_data) break;
+      // 先刷新历史取落库后的真实 id(与 resendMessage 同理由:流式临时消息为负 id)
+      await loadHistory(sid);
+      if (currentSessionId.value !== sid) return;
+      const idx = messages.value.findIndex((m) => m.id === id);
+      if (idx < 0) {
+        console.warn('重生成目标消息不存在(刷新历史后仍未找到),已中止');
+        return;
+      }
+      const msg = messages.value[idx];
+      if (msg.role !== 'assistant' || id <= 0) {
+        console.warn('重生成目标消息尚未落库或不是 assistant 消息,已中止');
+        return;
+      }
+      // 服务端锚点要求目标为最后一条消息;其后若还有消息(异常状态)先截断
+      if (idx !== messages.value.length - 1) {
+        await api.truncateMessages(sid, id);
+        if (currentSessionId.value !== sid) return;
+        messages.value = messages.value.slice(0, idx + 1);
+      }
+      // 取该消息之前最近一条 user 消息作为生成输入
+      let userText = '';
+      for (let i = idx - 1; i >= 0; i--) {
+        const m = messages.value[i];
+        if (m.role === 'user') {
+          userText = m.content;
+          break;
         }
       }
-      await api.saveAssistantVars(sid, snap?.stat_data ?? {});
-      mvuVariables.value = withInitVarSeed(replayMvuVariables(kept), initVarEntries.value);
-      broadcastMvuUpdate(mvuVariables.value);
-    } catch (e) {
-      console.warn('回滚变量树失败(仅影响变量状态,不影响重生成)', e);
+      if (!userText.trim()) {
+        console.warn('重生成目标消息前没有可用的用户消息,已中止');
+        return;
+      }
+      // 变量树回滚:取该消息之前最近一条 assistant 消息的 extra.mvu 快照推回后端
+      // 覆盖会话树,新分支基于旧分支此点的变量状态(不含本条旧快照)
+      const kept = messages.value.slice(0, idx);
+      try {
+        let snap: api.MvuSnapshot | undefined;
+        for (let i = kept.length - 1; i >= 0; i--) {
+          const m = kept[i];
+          if (m.role === 'assistant') {
+            snap = (m.extra as { mvu?: api.MvuSnapshot } | undefined)?.mvu;
+            if (snap?.stat_data) break;
+          }
+        }
+        await api.saveAssistantVars(sid, snap?.stat_data ?? {});
+        if (currentSessionId.value !== sid) return;
+        mvuVariables.value = withInitVarSeed(replayMvuVariables(kept), initVarEntries.value);
+        broadcastMvuUpdate(mvuVariables.value);
+      } catch (e) {
+        console.warn('回滚变量树失败(仅影响变量状态,不影响重生成)', e);
+      }
+      // 快照原回复:若流请求被拒或未能开启,立即回滚避免气泡留白
+      const prevMsg = { ...msg, extra: { ...msg.extra }, streaming: false };
+      // 清空旧内容、旧宏展开显示文本及旧轮截断/中断/状态栏标记再进入流式,避免气泡死锁旧文案
+      const nextExtra: Record<string, unknown> = { ...msg.extra };
+      delete nextExtra.truncated;
+      delete nextExtra.interrupted;
+      delete nextExtra.status_bar;
+      delete nextExtra.thinking;
+      messages.value[idx] = { id: msg.id, role: msg.role, content: '', reasoning: '', extra: nextExtra, streaming: true };
+      const outcome = await startStream(userText, { regenerateAssistantId: id });
+      if (!outcome.accepted && currentSessionId.value === sid) {
+        const curIdx = messages.value.findIndex((m) => m.id === id);
+        if (curIdx >= 0 && !messages.value[curIdx].content.trim()) {
+          messages.value[curIdx] = prevMsg;
+        }
+      }
+    } finally {
+      timelineMutationLock = false;
     }
-    // 清空旧内容进入流式:保留 id/extra(extra.swipes 为旧版本数组,后端收尾会追加新版本)
-    messages.value[idx] = { ...msg, content: '', streaming: true };
-    await startStream(userText, { regenerateAssistantId: id });
+  }
+
+  /**
+   * 继续生成(Phase 3 Continue):原地衔接末条 assistant 消息末尾继续流式输出,
+   * 保留原文内容与已有思考过程,仅清除 truncated/interrupted 标记。
+   */
+  async function continueMessage(id: number): Promise<void> {
+    const sid = currentSessionId.value;
+    if (!sid || generating.value || timelineMutationLock) return;
+    timelineMutationLock = true;
+    try {
+      await loadHistory(sid);
+      if (currentSessionId.value !== sid) return;
+      const idx = messages.value.findIndex((m) => m.id === id);
+      if (idx < 0 || idx !== messages.value.length - 1) return;
+      const msg = messages.value[idx];
+      if (msg.role !== 'assistant' || id <= 0) return;
+      const nextExtra: Record<string, unknown> = { ...msg.extra };
+      delete nextExtra.truncated;
+      delete nextExtra.interrupted;
+      const prevThinking = typeof nextExtra.thinking === 'string' ? nextExtra.thinking : '';
+      messages.value[idx] = {
+        id: msg.id,
+        role: msg.role,
+        content: msg.content,
+        reasoning: prevThinking,
+        extra: nextExtra,
+        streaming: true,
+      };
+      await startStream('', { continueAssistantId: id });
+    } finally {
+      timelineMutationLock = false;
+    }
+  }
+
+  /**
+   * 分支会话(Phase 3 Fork):从指定楼层(或当前末尾)复制历史/摘要/变量快照新建分支并立即切入。
+   */
+  async function forkFromMessage(
+    uptoMessageId?: number,
+    title?: string,
+  ): Promise<api.SessionInfo | null> {
+    const sid = currentSessionId.value;
+    const cid = currentCharacterIdValue();
+    if (!sid || !cid || generating.value || timelineMutationLock) return null;
+    timelineMutationLock = true;
+    try {
+      const res = await api.forkSession(sid, {
+        ...(uptoMessageId !== undefined ? { upto_message_id: uptoMessageId } : {}),
+        ...(title?.trim() ? { title: title.trim() } : {}),
+      });
+      if (currentCharacterIdValue() !== cid) return res.session;
+      await loadSessions(cid);
+      await switchSession(res.session.id);
+      return res.session;
+    } finally {
+      timelineMutationLock = false;
+    }
+  }
+
+  /** 重命名会话标题并原地刷新当前会话列表 */
+  async function renameSession(sessionId: string, title: string): Promise<api.SessionInfo | null> {
+    const clean = title.trim();
+    if (!sessionId || !clean) return null;
+    const res = await api.renameSession(sessionId, clean);
+    const idx = sessions.value.findIndex((s) => s.id === sessionId);
+    if (idx >= 0) {
+      sessions.value[idx] = { ...sessions.value[idx], ...res.session };
+    }
+    return res.session;
   }
 
   /**
    * 切换消息 swipe 版本(阶段六 6f):调后端切换 content 列并写入 extra.swipe_id,
-   * 前端同步该消息显示内容,清除陈旧宏展开文本。
+   * 前端同步该消息显示内容,清除陈旧宏展开文本并重放变量树。
    */
   async function swipeMessage(id: number, swipeId: number): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
+    if (!sid || generating.value || timelineMutationLock) return;
+    timelineMutationLock = true;
     try {
       const res = await api.swipeMessage(sid, id, swipeId);
+      if (currentSessionId.value !== sid) return;
       const idx = messages.value.findIndex((m) => m.id === id);
       if (idx >= 0) {
         const m = messages.value[idx];
-        messages.value[idx] = { ...m, content: res.content, extra: { ...m.extra, swipe_id: res.swipe_id } };
-        delete messages.value[idx].content_display;
+        const resExtra = (res as { extra?: Record<string, unknown> }).extra;
+        const mergedExtra = resExtra
+          ? { ...m.extra, ...resExtra, swipe_id: res.swipe_id }
+          : { ...m.extra, swipe_id: res.swipe_id };
+        messages.value[idx] = { id: m.id, role: m.role, content: res.content, extra: mergedExtra, streaming: false };
+        updateContextTokens(messages.value);
+        mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
+        broadcastMvuUpdate(mvuVariables.value);
         // 卡级脚本事件流:广播 swipe 切换,payload 为楼层序号(0-based 数组下标,
         // 对齐酒馆 MESSAGE_SWIPED 的 message_id 语义——舰娘卡「随开场白切换世界书」
         // 脚本判定 messageId===0 即第一条开场白)。切会话/历史加载后的状态漂移由
@@ -491,6 +661,8 @@ export const useChatStore = defineStore('app.chat', () => {
       }
     } catch (e) {
       console.warn('切换 swipe 版本失败', e);
+    } finally {
+      timelineMutationLock = false;
     }
   }
 
@@ -562,6 +734,13 @@ export const useChatStore = defineStore('app.chat', () => {
     if (changes.mvuVariables) mvuVariables.value = changes.mvuVariables;
     if (changes.applyMvuOn) void applyMvuUpdate(changes.applyMvuOn);
     if (changes.reloadHistory && currentSessionId.value) void loadHistory(currentSessionId.value);
+    if (
+      event.type === 'step' &&
+      (event.step === '归档与词条同步完成' || event.step === '归档未完成') &&
+      currentSessionId.value
+    ) {
+      void loadTokenTotals(currentSessionId.value);
+    }
   }
 
   /**
@@ -583,22 +762,6 @@ export const useChatStore = defineStore('app.chat', () => {
       chatStream.abortLocal();
       onSseEvent({ type: 'interrupted' });
     }, STOP_FALLBACK_MS);
-  }
-
-  /**
-   * 切换角色卡前立即掐断在途流并复位生成态:防止上一角色 SSE chunk 与 applyMvuUpdate
-   * 串写入新角色会话。通知后端 stop 走异步 best-effort,本地连接立即 abort。
-   */
-  function abortForCharacterSwitch(): void {
-    if (!generating.value && !stopping.value) return;
-    const prevSid = currentSessionId.value;
-    clearStopFallback();
-    chatStream.abortLocal();
-    generating.value = false;
-    stopping.value = false;
-    if (prevSid) {
-      void chatStream.stop(prevSid).catch(() => {});
-    }
   }
 
   // ===== 会话压缩(阶段借鉴 harness) =====
@@ -632,27 +795,26 @@ export const useChatStore = defineStore('app.chat', () => {
 
   // ===== 消息编辑与清空 =====
 
-  /** 删除一条本地消息(同步后端)。负 id 为未落库的临时气泡(如中断残留),从未入库,
-   *  删除接口按 id 必然命中 0 行返回 404;正 id 删除失败(如网络错误)也不阻塞本地移除,
-   *  最终以服务端历史为准。 */
+  /** 删除一条消息(同步后端)。负 id 为未落库的临时气泡(如中断残留),仅本地移除;
+   *  正 id 须等待服务端删除成功后再移除本地消息,避免删除失败后刷新复活(P1-3)。 */
   async function removeMessage(id: number): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || generating.value) return;
     if (id > 0) {
-      try {
-        await api.deleteMessage(sid, id);
-      } catch (e) {
-        console.warn('删除服务端消息失败(本地仍移除,刷新后以服务端为准)', e);
-      }
+      await api.deleteMessage(sid, id);
     }
+    if (currentSessionId.value !== sid) return;
     messages.value = messages.value.filter((m) => m.id !== id);
+    mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
+    broadcastMvuUpdate(mvuVariables.value);
   }
 
   /** 编辑一条消息内容 */
   async function updateMessage(id: number, content: string): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || generating.value) return;
     const updated = await api.updateMessage(sid, id, content);
+    if (currentSessionId.value !== sid) return;
     const idx = messages.value.findIndex((m) => m.id === id);
     if (idx !== -1) {
       messages.value[idx].content = updated.content;
@@ -660,16 +822,12 @@ export const useChatStore = defineStore('app.chat', () => {
       // 清除旧的宏展开显示文本:PUT 端点不重新生成 content_display,
       // 保留旧值会导致气泡继续显示编辑前的文本(下次 loadHistory 才会刷新)
       delete messages.value[idx].content_display;
+      mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
+      broadcastMvuUpdate(mvuVariables.value);
     }
   }
 
-  /**
-   * 角色卡脚本主动写回变量树(整页卡/资源页里 `Mvu.replaceMvuData`)。
-   *
-   * 与 applyMvuUpdate 走同一条「写入 → 事件 → 广播 → 持久化」链路,区别只是数据源来自
-   * 作者脚本而非 AI 回复里的 `<UpdateVariable>`。容量保护:超 512KB 的快照拒收
-   * (作者脚本可能误把整个 DOM 塞进变量树,落库会让会话每次加载都变慢)。
-   */
+  /** 角色卡脚本主动写回变量树(整页卡/沙箱 `Mvu.replaceMvuData`) */
   async function replaceMvuVariables(next: { stat_data?: unknown; display_data?: unknown }): Promise<void> {
     const stat =
       next?.stat_data && typeof next.stat_data === 'object' && !Array.isArray(next.stat_data)
@@ -690,10 +848,6 @@ export const useChatStore = defineStore('app.chat', () => {
       console.warn(`角色卡脚本写回的变量过大(${Math.round(size / 1024)}KB),已忽略`);
       return;
     }
-    // 作者脚本看到/写回的是酒馆同款**裸值树**(帧内已整树解包,见 mvu/unwrap.ts),
-    // 存储侧 stat_data 仍要 MagVarUpdate 的 [值, 原因] 成对约定 ⇒ 写回边界原路包回,
-    // 原因沿用旧树同路径(不抹掉 AI 的更新理由)。display_data 为展示树(帧内未对其做解包),
-    // 不能套 wrapStatTree —— 否则每轮写回都会递归叠一层 [..., '界面写入'] 数组。
     const wrappedStat = wrapStatTree(stat, mvuVariables.value.stat_data) as Record<string, unknown>;
     const clonedDisp = JSON.parse(JSON.stringify(disp)) as Record<string, unknown>;
     mvuVariables.value = {
@@ -722,10 +876,18 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 清空当前会话 */
   async function clearCurrentChat(): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || generating.value) return;
     await api.clearMessages(sid);
+    if (currentSessionId.value !== sid) return;
     messages.value = [];
     contextTokens.value = 0;
+    sessionTotalTokens.value = 0;
+    cacheZeroStreak.value = 0;
+    lastUsage.value = null;
+    lastError.value = null;
+    agent.value = idleAgent();
+    mvuVariables.value = { stat_data: {}, display_data: {} };
+    broadcastMvuUpdate(mvuVariables.value);
     // 清空即回到空会话状态:恢复自动展开语义
     useUiPrefsStore().resetAgentPanelAutoSuppress();
   }
@@ -752,6 +914,7 @@ export const useChatStore = defineStore('app.chat', () => {
     currentSessionId,
     sessions,
     messages,
+    loadingHistory,
     generating,
     /** 停止生成进行中(SENDFIX-2):发送入口据此禁用并显示「停止中…」 */
     stopping,
@@ -782,9 +945,13 @@ export const useChatStore = defineStore('app.chat', () => {
     startStream,
     resendMessage,
     regenerateMessage,
+    continueMessage,
+    forkFromMessage,
+    renameSession,
     swipeMessage,
     onSseEvent,
     stop,
+    abortActiveStream,
     abortForCharacterSwitch,
     compactCurrentChat,
     clearCurrentCompaction,

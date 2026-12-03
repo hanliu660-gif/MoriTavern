@@ -1,4 +1,4 @@
-// API 类型 · 宏与导入包（自 api/types.ts 按域搬移，声明原样、不改线格式）。
+// 宏调试 / 综合导入导出域类型。
 
 /** 历史消息条目({{lastMessage}}/{{firstMessage}} 等宏读取) */
 export interface MacroHistoryItem {
@@ -23,8 +23,6 @@ export interface MacroExpandCtx {
 export interface MacroExpandResult {
   expanded: string;
 }
-
-// ===== 任务模式(task 工作台) =====
 
 /**
  * 综合导出件(bundle v1;与后端 `import_export::ImportBundleEnvelope` 对齐)。

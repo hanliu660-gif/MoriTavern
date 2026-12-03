@@ -1,4 +1,4 @@
-// API 类型 · 工具权限与插件（自 api/types.ts 按域搬移，声明原样、不改线格式）。
+// 工具 / 授权域类型(风险等级、授权模式、插件工具清单)。
 
 export type ToolRisk = 'safe' | 'sensitive' | 'dangerous';
 

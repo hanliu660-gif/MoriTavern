@@ -5,9 +5,14 @@
 //   - 反向注册两个 sink(renderHtml 默认值通知 / task 用的界面偏好能力)。
 // 本 store 不顶层 import 任何其他 store,成为依赖图的汇点。
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { LocalRenderHtmlPreferenceStore } from '../renderHtmlPreference';
 import type { SettingsNavRequest, SettingsSectionKey, TutorialPanelKey } from '../onboarding';
+import {
+  readDefaultTaskTranscriptMode,
+  writeDefaultTaskTranscriptMode,
+} from '../utils/taskTranscriptPreference';
+import type { TranscriptMode } from '../utils/taskTranscript';
 import {
   currentCharacterIdValue,
   queueSettingsSave,
@@ -15,8 +20,27 @@ import {
   registerUiPrefsSink,
 } from './storeBridge';
 
-export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
-  // ===== 弹窗/面板开关 =====
+/**
+ * 双库分叉提示里的单条「另一套库」(DB-7)。
+ *
+ * 结构上与 `api/diagnostics.ts` 的 `SplitDataDir` 同形,但**刻意各自声明**:
+ * 展示层(components, L3)只依赖 store(L2)手里的视图模型,不反向依赖 api 层的
+ * 线格式类型;将来端点形状演进时,适配只发生在 `setSplitDataDirs` 这一处。
+ */
+export interface SplitDataDirItem {
+  /** 另一套库的绝对路径(给用户定位用) */
+  path: string;
+  /** 判定依据的中文说明,如「settings.json + 数据库」 */
+  evidence: string;
+}
+
+/** store 内的分叉提示载荷:当前目录 + 其它库(字段名用 camelCase 与前端惯例一致) */
+export interface SplitDataDirsNotice {
+  dataDir: string;
+  others: SplitDataDirItem[];
+}
+
+export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹窗/面板开关 =====
   // 弹窗开关(settingsOpen…chatRecordsOpen)与 web/src/modals.ts 的 MODALS 注册表一一对应:
   // 逐个声明的目的是保住 store.xxxOpen 的布尔类型与模板绑定;一致性由
   // web/src/modals.test.ts 元测试锁定(解析契约:弹窗开关均为 ref(false) 的具名声明)。
@@ -36,9 +60,13 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
    * 桌面端恒为 false 且不影响布局——CSS 只在 max-width 断点内响应 .open 类。
    */
   const sidebarOpen = ref(false);
-  /** 由任务空态等入口打开左侧抽屉(唯一状态变更入口;组件不直改 sidebarOpen)。 */
+  /** 由任务空态等入口打开左侧抽屉(唯一状态变更入口;组件不直写 sidebarOpen)。 */
   function openSidebar(): void {
     sidebarOpen.value = true;
+  }
+  /** 打开任务执行者管理弹窗(组件不直写 taskExecutorsOpen)。 */
+  function openTaskExecutors(): void {
+    taskExecutorsOpen.value = true;
   }
   const worldBooksOpen = ref(false);
   const quickRepliesOpen = ref(false);
@@ -71,13 +99,35 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
    * 取消则发 kedai://close-cancelled 让壳复位二次关闭兜底标记。
    */
   const exitConfirmOpen = ref(false);
+
   /**
-   * 应用内确认对话框开关（2026-10-30 对话框结构性修复）。
-   * 由 `components/ConfirmDialog.vue` 的 watch 跟随 `composables/useConfirm` 的队首自动开合，
-   * 调用方**不需要**手动置位——只需 `await confirmAction(...)`。
-   * 保留为 flag 是为了复用 modals.ts 注册表那套挂载/懒加载/Android 返回键机制。
+   * 全部模态开关的汇总(不含悬浮音频面板——它不覆盖阅读区)。
+   * App 级环境层据此暂停:模态/抽屉打开后背景冻结,避免 30fps 动画画布
+   * 在遮罩下继续逐帧绘制与合成。
    */
-  const confirmDialogOpen = ref(false);
+  const modalFlags = [
+    settingsOpen,
+    promptsOpen,
+    worldBooksOpen,
+    quickRepliesOpen,
+    assetsOpen,
+    importBundleOpen,
+    contractsOpen,
+    scriptsOpen,
+    macrosOpen,
+    eventsOpen,
+    optimizeOpen,
+    memoryOpen,
+    repoIndexOpen,
+    chatRecordsOpen,
+    taskExecutorsOpen,
+    onboardingOpen,
+    exitConfirmOpen,
+  ];
+  const overlayOpen = computed(
+    () => modalFlags.some((flag) => flag.value) || sidebarOpen.value || agentPanelOpen.value,
+  );
+
   /** 启动动画是否完成 */
   const splashDone = ref(false);
   /** 弹窗懒加载失败提示(defineAsyncComponent onError 写入;flag 为重试所需的面板开关键) */
@@ -91,6 +141,28 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
    * 仅内存态:下次异常覆盖、用户关闭即清除,不持久化。
    */
   const globalError = ref<string | null>(null);
+  /**
+   * 双库分叉提示(DB-7):启动期检测到「另一套数据目录也有用户数据」时的横幅内容
+   * (`null` = 无提示)。
+   *
+   * 与上面两个错误条分开的理由是**语义不同**:dataLoadError/globalError 是故障,
+   * 分叉不是——当前这套库是好的,只是另外还有一套也在被用,用户可能在那边写过东西。
+   * 故它可关闭且不重试(没有「重试」可言,只能由用户决定用哪一套),关掉即置 null。
+   * 仅内存态:下次启动重新检测,不持久化(持久化会让用户永远看不到第二次提示,
+   * 而分叉状态可能变化)。
+   */
+  const splitDataDirs = ref<SplitDataDirsNotice | null>(null);
+  /** 记录双库分叉检测结果(接收方 App.vue 启动时写入;`others` 为空时不设置) */
+  function setSplitDataDirs(report: { data_dir: string; others: SplitDataDirItem[] } | null): void {
+    splitDataDirs.value =
+      report && report.others.length > 0
+        ? { dataDir: report.data_dir, others: report.others }
+        : null;
+  }
+  /** 关闭双库分叉提示(用户已确认;本会话不再显示,下次启动重新检测) */
+  function dismissSplitDataDirs(): void {
+    splitDataDirs.value = null;
+  }
 
   // ===== 设置分区定位请求(新手教程「带我去设置」) =====
   /**
@@ -178,6 +250,28 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
       /* 忽略 */
     }
   });
+
+  // ===== 任务执行过程显示的默认档位(TMSHOW-3) =====
+  // 这是**默认档**;任务详情顶栏写的是单任务覆盖(键 kedai.task-transcript-mode.v1.<taskId>,
+  // 见 utils/taskTranscriptPreference.ts),未覆盖的任务跟随这里。
+  // 刻意不入 settings.json:纯 UI 偏好,进设置链要改后端五处 + 取值域登记 + 双模式继承规则。
+  const taskTranscriptMode = ref<TranscriptMode>(readStoredTaskTranscriptMode());
+  function readStoredTaskTranscriptMode(): TranscriptMode {
+    return readDefaultTaskTranscriptMode(localStorage);
+  }
+  watch(taskTranscriptMode, (v) => {
+    writeDefaultTaskTranscriptMode(localStorage, v);
+  });
+  /**
+   * 设置默认档位(设置页入口)。
+   *
+   * 白名单校验放在存储层(`readDefault...`/`isTranscriptMode`)而不是这里:
+   * 非法值只可能来自外部写入的脏 localStorage,而这条链上唯一的写入方是本函数,
+   * 参数类型已经是 `TranscriptMode`——重复校验只会让两处白名单慢慢漂开。
+   */
+  function setDefaultTaskTranscriptMode(next: TranscriptMode): void {
+    taskTranscriptMode.value = next;
+  }
 
   // ===== 安全 HTML 渲染开关 =====
   /**
@@ -273,11 +367,13 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
     syncRenderHtmlToCurrent();
   });
 
-  // 注册给回调桥(M5 断环):task store 需要的三个界面操作,经桥调用免去
+  // 注册给回调桥(M5 断环):task store 需要的界面操作,经桥调用免去
   // task → uiPrefs 的顶层 import。
   registerUiPrefsSink({
     collapseAgentPanel,
+    hideAgentPanel,
     autoOpenAgentPanel,
+    resetAgentPanelAutoSuppress,
     isCallTraceOpen: () => callTraceOpen.value,
   });
 
@@ -295,6 +391,10 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
     agentPanelOpen.value = false;
     agentPanelAutoSuppressed.value = true;
   }
+  /** 程序性收起(切换模式/移动端遮罩退让):只关闭面板,不置位用户主动抑制标记 */
+  function hideAgentPanel(): void {
+    agentPanelOpen.value = false;
+  }
   /** 切换开合(桌面右缘竖条 / 顶栏开关 / 底部导航共用) */
   function toggleAgentPanel(): void {
     if (agentPanelOpen.value) collapseAgentPanel();
@@ -310,6 +410,69 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
     agentPanelAutoSuppressed.value = false;
   }
 
+  // ===== 角色库置顶与排序偏好(Phase 3) =====
+  type CharacterSortMode = 'default' | 'name' | 'recent';
+  const PINNED_CHARS_KEY = 'kedai.pinnedCharacters';
+  const CHAR_SORT_KEY = 'kedai.characterSort';
+
+  function readPinnedCharacters(): string[] {
+    try {
+      const raw = localStorage.getItem(PINNED_CHARS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function readCharacterSortMode(): CharacterSortMode {
+    try {
+      const raw = localStorage.getItem(CHAR_SORT_KEY);
+      if (raw === 'name' || raw === 'recent' || raw === 'default') return raw;
+    } catch {
+      // 忽略存储不可用
+    }
+    return 'default';
+  }
+
+  const pinnedCharacterIds = ref<string[]>(readPinnedCharacters());
+  const characterSortMode = ref<CharacterSortMode>(readCharacterSortMode());
+
+  function persistPinnedCharacters(ids: string[]): void {
+    try {
+      localStorage.setItem(PINNED_CHARS_KEY, JSON.stringify(ids));
+    } catch {
+      // 忽略存储配额错误
+    }
+  }
+
+  function togglePinCharacter(characterId: string): void {
+    if (!characterId) return;
+    const exists = pinnedCharacterIds.value.includes(characterId);
+    const next = exists
+      ? pinnedCharacterIds.value.filter((id) => id !== characterId)
+      : [characterId, ...pinnedCharacterIds.value];
+    pinnedCharacterIds.value = next;
+    persistPinnedCharacters(next);
+  }
+
+  function removePinnedCharacter(characterId: string): void {
+    if (!pinnedCharacterIds.value.includes(characterId)) return;
+    const next = pinnedCharacterIds.value.filter((id) => id !== characterId);
+    pinnedCharacterIds.value = next;
+    persistPinnedCharacters(next);
+  }
+
+  function setCharacterSortMode(mode: CharacterSortMode): void {
+    characterSortMode.value = mode;
+    try {
+      localStorage.setItem(CHAR_SORT_KEY, mode);
+    } catch {
+      // 忽略存储不可用
+    }
+  }
+
   return {
     settingsOpen,
     promptsOpen,
@@ -317,11 +480,13 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
     agentPanelAutoSuppressed,
     openAgentPanel,
     collapseAgentPanel,
+    hideAgentPanel,
     toggleAgentPanel,
     autoOpenAgentPanel,
     resetAgentPanelAutoSuppress,
     sidebarOpen,
     openSidebar,
+    openTaskExecutors,
     worldBooksOpen,
     quickRepliesOpen,
     audioOpen,
@@ -338,17 +503,22 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
     taskExecutorsOpen,
     onboardingOpen,
     exitConfirmOpen,
-    confirmDialogOpen,
+    overlayOpen,
     splashDone,
     modalLoadError,
     dataLoadError,
     globalError,
+    splitDataDirs,
+    setSplitDataDirs,
+    dismissSplitDataDirs,
     settingsNav,
     openSettingsAt,
     openSettingsPanel,
     clearSettingsNav,
     callTraceOpen,
     taskResultSummaryOpen,
+    taskTranscriptMode,
+    setDefaultTaskTranscriptMode,
     renderHtml,
     defaultRenderHtml,
     renderHtmlOverrides,
@@ -356,5 +526,10 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {
     setRenderHtml,
     toggleRenderHtml,
     removeRenderHtmlOverride,
+    pinnedCharacterIds,
+    characterSortMode,
+    togglePinCharacter,
+    removePinnedCharacter,
+    setCharacterSortMode,
   };
 });

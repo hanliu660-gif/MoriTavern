@@ -51,6 +51,19 @@ describe('reduceSseEvent', () => {
     expect(current.agent.toolCalls[1].origin).toBeUndefined();
   });
 
+  it('tool_result 透传 snapshot_id 到 toolCalls(批 D-1 快照绑定);旧事件缺省不误设', () => {
+    const current = state();
+    reduceSseEvent(current, { type: 'tool_call', name: 'write', input: {}, call_id: 'c1' });
+    reduceSseEvent(current, {
+      type: 'tool_result', name: 'write', output: { ok: true }, call_id: 'c1', snapshot_id: 'snap-1',
+    });
+    expect(current.agent.toolCalls[0]).toMatchObject({ status: 'done', snapshotId: 'snap-1' });
+    // 第二次调用:旧服务端事件无 snapshot_id → 不写字段(不误设、不复用上一条的 id)
+    reduceSseEvent(current, { type: 'tool_call', name: 'write', input: {}, call_id: 'c2' });
+    reduceSseEvent(current, { type: 'tool_result', name: 'write', output: { ok: true }, call_id: 'c2' });
+    expect(current.agent.toolCalls[1].snapshotId).toBeUndefined();
+  });
+
   it('授权事件按 call_id 标记对应的同名工具，不误改其他调用', () => {
     const current = state();
     reduceSseEvent(current, { type: 'tool_call', name: 'write', input: { path: 'a' }, call_id: 'call-a' });
@@ -74,6 +87,58 @@ describe('reduceSseEvent', () => {
     });
     expect(current.agent.toolCalls[1]).toMatchObject({ callId: 'call-b', status: 'running' });
     expect(current.agent.pendingTool).toEqual({ name: 'write', input: { path: 'b' } });
+  });
+
+  /**
+   * 三档授权（2026-11-06）新增 `tool_authorization_resolved` 事件：允许/拒绝/超时/取消
+   * 四条收束路径各发一条。reducer 必须接这个变体——否则 `default` 子句的穷尽性断言
+   * （`const exhaustive: never = event`）会让 vue-tsc 直接编译失败（2026-11-07 CI
+   * `check-ubuntu` 实测 TS2322）。这里同时锁住状态迁移，避免只把类型补上却不改行为。
+   */
+  it('tool_authorization_resolved 按 call_id 收束工具状态并清掉待授权提示', () => {
+    const current = state();
+    reduceSseEvent(current, { type: 'tool_call', name: 'write', input: { path: 'a' }, call_id: 'call-a' });
+    reduceSseEvent(current, {
+      type: 'tool_authorization_required',
+      name: 'write', call_id: 'call-a', run_id: 'run-a',
+      risk: 'dangerous', reason: '需要写入文件',
+    });
+    expect(current.agent.toolCalls[0].status).toBe('authorization_required');
+
+    reduceSseEvent(current, {
+      type: 'tool_authorization_resolved',
+      name: 'write', call_id: 'call-a', run_id: 'run-a', decision: 'allow',
+    });
+
+    // 放行后回到 running:真正的终态(结果/错误/超时文案)由随后的 tool_result 写入,
+    // 这里不能直接判 done——工具还没真正执行。
+    expect(current.agent.toolCalls[0].status).toBe('running');
+    // 待授权提示必须清掉,否则输入区会一直显示「等待授权」
+    expect(current.agent.pendingTool).toBeNull();
+    // 收束事件进推理链,便于事后核对管理员的每一次点头
+    expect(current.agent.chain.some((c) => c.text.includes('授权') && c.text.includes('放行'))).toBe(true);
+  });
+
+  it('tool_authorization_resolved 的拒绝/超时/取消把工具标成 error 并带上原因', () => {
+    for (const [decision, needle] of [
+      ['deny', '拒绝'],
+      ['timeout', '超时'],
+      ['cancelled', '取消'],
+    ] as const) {
+      const current = state();
+      reduceSseEvent(current, { type: 'tool_call', name: 'write', input: {}, call_id: 'c1' });
+      reduceSseEvent(current, {
+        type: 'tool_authorization_required',
+        name: 'write', call_id: 'c1', run_id: 'r1', risk: 'dangerous', reason: '需要写入文件',
+      });
+      reduceSseEvent(current, {
+        type: 'tool_authorization_resolved',
+        name: 'write', call_id: 'c1', run_id: 'r1', decision, detail: '用户没空',
+      });
+      expect(current.agent.toolCalls[0].status, decision).toBe('error');
+      expect(current.agent.toolCalls[0].output, decision).toMatchObject({ error: expect.stringContaining(needle) });
+      expect(current.agent.pendingTool, decision).toBeNull();
+    }
   });
 
   it('interrupted 结束生成并削除未落库的临时草稿气泡', () => {
@@ -349,5 +414,70 @@ describe('retry 事件与 retryable 消费(HB-4)', () => {
       retryable: false,
     });
     expect(current.agent.retryable).toBe(false);
+  });
+
+  it('原地重生成(正 id + streaming)收到反思重试与 token 时清除旧 content_display 与正文', () => {
+    const current = state();
+    current.messages.push({
+      id: 42,
+      role: 'assistant',
+      content: '第一次草稿',
+      content_display: '陈旧宏展示',
+      extra: {},
+      streaming: true,
+    });
+    reduceSseEvent(current, { type: 'step', step: '重新生成' });
+    expect(current.messages[0].content).toBe('');
+    expect(current.messages[0].content_display).toBeUndefined();
+
+    current.messages[0].content_display = '残留展示';
+    reduceSseEvent(current, { type: 'token', text: '新片段' });
+    expect(current.messages[0].content).toBe('新片段');
+    expect(current.messages[0].content_display).toBeUndefined();
+  });
+
+  it('reasoning 实时累加到流式气泡并在 finish 落入 extra.thinking,content_replace 按标志替换或清思考', () => {
+    const current = state();
+    reduceSseEvent(current, { type: 'reasoning', text: '第一步思考' });
+    reduceSseEvent(current, { type: 'reasoning', text: '·第二步' });
+    expect(current.messages).toHaveLength(1);
+    expect(current.messages[0].streaming).toBe(true);
+    expect(current.messages[0].reasoning).toBe('第一步思考·第二步');
+
+    reduceSseEvent(current, { type: 'token', text: '初稿正文' });
+    expect(current.messages[0].content).toBe('初稿正文');
+
+    // 反思定点修正:替换正文但保留原思考
+    reduceSseEvent(current, { type: 'content_replace', content: '修正后正文' });
+    expect(current.messages[0].content).toBe('修正后正文');
+    expect(current.messages[0].reasoning).toBe('第一步思考·第二步');
+
+    // 回退重试清屏:同步清空思考
+    reduceSseEvent(current, { type: 'content_replace', content: '', clear_thinking: true });
+    expect(current.messages[0].content).toBe('');
+    expect(current.messages[0].reasoning).toBe('');
+
+    reduceSseEvent(current, { type: 'reasoning', text: '新思考' });
+    reduceSseEvent(current, { type: 'finish', content: '最终定稿', usage: zeroUsage() });
+    expect(current.messages[0].content).toBe('最终定稿');
+    expect(current.messages[0].extra.thinking).toBe('新思考');
+
+    // 后台延迟归档状态标志跟踪
+    reduceSseEvent(current, { type: 'step', step: '归档与词条同步中…' });
+    expect(current.agent.archiving).toBe(true);
+    reduceSseEvent(current, { type: 'step', step: '归档与词条同步完成' });
+    expect(current.agent.archiving).toBe(false);
+  });
+
+  it('P0-4:正 ID 助手消息重生成首 token 前出错时触发 reloadHistory 避免留下空白气泡', () => {
+    const current = state();
+    current.messages = [
+      { id: 1, role: 'user', content: '问句', extra: {}, streaming: false },
+      { id: 2, role: 'assistant', content: '', reasoning: '', extra: {}, streaming: true },
+    ];
+    const changes = reduceSseEvent(current, { type: 'error', message: '上游超时', code: 'timeout', retryable: true });
+    expect(current.messages[1].streaming).toBe(false);
+    expect(changes.generating).toBe(false);
+    expect(changes.reloadHistory).toBe(true);
   });
 });

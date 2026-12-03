@@ -102,6 +102,27 @@ describe('bundle v1:段序 / 模式过滤 / 版本', () => {
     expect(empty.sections).toEqual([]);
     expect(empty.skipped.some((s) => s.key === 'prompts')).toBe(true);
   });
+
+  // RTSPLIT-1:运行时主提示词自本批起是**两份文件**(角色扮演 / 任务),摘要与载荷都要分开
+  it('④ prompts 段:两份运行时主提示词分别识别并各自进载荷', () => {
+    const section = parseImportBundle(
+      bundleOf({ prompts: { runtime: '创作向', runtime_task: '任务向' } }),
+      'task',
+    ).sections[0];
+    if (section.key !== 'prompts') throw new Error('段形状错误');
+    expect(section.summary).toContain('运行时主提示词(角色扮演)');
+    expect(section.summary).toContain('运行时主提示词(任务)');
+    expect(section.payload.runtime).toBe('创作向');
+    expect(section.payload.runtimeTask).toBe('任务向');
+  });
+
+  it('④ prompts 段:旧导出件没有 runtime_task 键时按未自定义处理(不误判为空段)', () => {
+    const section = parseImportBundle(bundleOf({ prompts: { runtime: '仅角色扮演' } }), 'roleplay').sections[0];
+    if (section.key !== 'prompts') throw new Error('段形状错误');
+    expect(section.payload.runtimeTask).toBe('');
+    expect(section.payload.runtime).toBe('仅角色扮演');
+    expect(section.summary).not.toContain('(任务)');
+  });
 });
 
 describe('酒馆预设(顶层 prompts)', () => {
@@ -232,6 +253,18 @@ describe('流程四形态 / skills 三形态 / 插件 / 文本', () => {
     expect(s.payload.runtime).toContain('# 提示词');
     expect(s.payload.system.roleplay).toBe('');
     expect(() => parseImportBundle('   ', 'roleplay')).toThrow(/为空/);
+  });
+
+  // IMPHUB-L3:摘要曾写「(预览内可切换为系统提示词)」,但该段 option 恒为 null、
+  // 预览把 summary 当纯文本渲染、执行侧只走 runtime——界面承诺了不存在的能力。
+  // 收窄取「删文案」一侧(零行为风险),用例锁死「不得再出现切换承诺」。
+  it('文本段摘要不得承诺不存在的注入位置切换(IMPHUB-L3)', () => {
+    const out = parseImportBundle('# 提示词\n内容', 'roleplay', { fileName: 'p.md' });
+    const s = out.sections[0];
+    if (s.key !== 'prompts') throw new Error('应为 prompts 段');
+    expect(s.summary).not.toContain('可切换');
+    expect(s.summary).toContain('运行时主提示词');
+    expect(s.option).toBeNull();
   });
 
   it('全部不命中 → 抛出,文案列出支持范围', () => {

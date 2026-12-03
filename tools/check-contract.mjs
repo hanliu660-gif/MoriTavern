@@ -79,6 +79,22 @@ const MAPPINGS = [
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskEventKind', kind: 'union' },
   },
   {
+    // 2026-11-06 三档授权:确认卡与快照端点共用的载荷。此前未登记,字段改名
+    // (如 session_id)会让前端决议请求带着 undefined 发出,只在运行期 400。
+    label: '任务待确认工具调用',
+    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskToolAuthorization' },
+    ts: { file: 'web/src/api/types/task.ts', name: 'TaskToolAuthorization', kind: 'type-literal' },
+  },
+  {
+    label: '任务待确认收束结果',
+    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskToolAuthorizationDecision' },
+    ts: {
+      file: 'web/src/api/types/task.ts',
+      name: 'TaskToolAuthorizationDecision',
+      kind: 'type-literal',
+    },
+  },
+  {
     // FE-9(2026-10-06):`SseEvent::Task` 的**载荷字段**此前无守卫——映射表里只有
     // TaskEventKind 的变体名比对,`phase` / `step_index` 改名时检查仍全绿、TS 也全绿,
     // 前端静默读到 undefined(而这两个字段正是流式缓冲 liveBuffers 的 key)。
@@ -199,6 +215,39 @@ const MAPPINGS = [
     ts: { file: 'web/src/api/types/workspace.ts', name: 'ProjectTypeHint', kind: 'interface' },
   },
   {
+    // TMR-6:任务详情顶层 `delivery` 的具名结构体(TaskDetail 本身不在 MAPPINGS,
+    // 故以摘要结构体为机检锚点;漏字段会让成果卡静默读 undefined)。
+    label: '任务交付摘要',
+    rust: {
+      file: 'server-rs/src/services/task_engine/delivery.rs',
+      name: 'TaskDeliverySummary',
+    },
+    ts: {
+      file: 'web/src/api/types/workspace.ts',
+      name: 'TaskDeliverySummary',
+      kind: 'interface',
+    },
+  },
+  {
+    label: '任务版本绑定验收记录',
+    rust: { file: 'server-rs/src/services/task_engine/verification.rs', name: 'VerificationRecord' },
+    ts: { file: 'web/src/api/types/workspace.ts', name: 'TaskVerification', kind: 'interface' },
+  },
+  {
+    label: '独立验收状态',
+    rust: { file: 'server-rs/src/services/task_engine/verification.rs', name: 'VerificationStatus' },
+    ts: { file: 'web/src/api/types/workspace.ts', name: 'VerificationStatus', kind: 'union' },
+  },
+  {
+    // 摘要的必需文件元素(`required[]`)。
+    label: '任务交付必需文件',
+    rust: {
+      file: 'server-rs/src/services/task_engine/delivery.rs',
+      name: 'TaskDeliveryFile',
+    },
+    ts: { file: 'web/src/api/types/workspace.ts', name: 'TaskDeliveryFile', kind: 'interface' },
+  },
+  {
     // SSE 顶层事件判别式联合(Rust `#[serde(tag="type")]` ↔ TS 判别式联合)。
     // 此前**未登记**:新增一个顶层事件要手改 Rust 枚举 + TS 手写 union + 前端两个 switch
     // (sseReducer.ts / stores/task.ts)共 3 处,其中 Rust→TS 这一步完全靠人,漏改不报错。
@@ -233,8 +282,40 @@ const MAPPINGS = [
     // 提示词预览响应(WB-E 批 2,遗留 L31 登记):新增 `warnings` 数组,前后端字段集合
     // 首次机检(响应此前由 json! 手工拼,现改结构体承载,见 PromptPreviewResponse 注释)。
     label: '提示词预览响应',
-    rust: { file: 'server-rs/src/api/settings.rs', name: 'PromptPreviewResponse' },
+    rust: { file: 'server-rs/src/api/settings/prompt.rs', name: 'PromptPreviewResponse' },
     ts: { file: 'web/src/api/types/settings.ts', name: 'PromptPreview', kind: 'interface' },
+  },
+  {
+    // C-2F-4:任务详情响应此前由 api/tasks.rs 的 json! 手工拼(TaskDetail 本身不在
+    // MAPPINGS);收进结构体后顶层字段名/可选性与前端 TaskDetail 首次机检。
+    label: '任务详情响应',
+    rust: { file: 'server-rs/src/api/tasks/detail.rs', name: 'TaskDetailResponse' },
+    ts: { file: 'web/src/api/types/task.ts', name: 'TaskDetail', kind: 'interface' },
+  },
+  {
+    // C-2F-4:任务 / 全局 token 累计。GET /api/tasks/usage/total 的外层信封
+    // (TaskUsageTotalResponse)只是包一层同名键,内层三字段由本条目守护。
+    label: '任务 token 累计',
+    rust: { file: 'server-rs/src/api/tasks/detail.rs', name: 'TaskUsageTotal' },
+    ts: { file: 'web/src/api/types/task.ts', name: 'TaskUsageTotal', kind: 'interface' },
+  },
+  {
+    // TMSHOW-1(2026-11-01):任务执行轨迹(`task_trace` 表)。与「任务 LLM 调用记录」是
+    // **两个视角**:调用记录是每次调用的记账(token/耗时/摘要),轨迹是执行内容的正文
+    // (思考 / 工具入出参 / 节点产出)。前端三档显示的档 2 与档 3 都直接消费本组字段。
+    label: '任务执行轨迹条目',
+    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskTraceRecord' },
+    ts: { file: 'web/src/api/types/task.ts', name: 'TaskTrace', kind: 'interface' },
+  },
+  {
+    // TMSHOW-4(2026-11-04):轨迹条目的**分类取值**。上一组只守护字段名,挡不住
+    // `reasoning` 被改成 `thinking` 这类取值漂移——而前端 `TRACE_KIND_LABELS` 是按
+    // kind 查表的中文字典,查不到即渲染 undefined(整类条目的标签静默消失)。
+    // 后端还有 `as_str` / `from_wire` 两处手写映射进 `task_trace.kind` 列,漂移会
+    // 让「落库的分类」与「前端认识的分类」对不上账。
+    label: '任务轨迹分类枚举',
+    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskTraceKind' },
+    ts: { file: 'web/src/api/types/task.ts', name: 'TaskTraceKind', kind: 'union' },
   },
 ];
 

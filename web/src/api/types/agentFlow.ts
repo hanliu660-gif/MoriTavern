@@ -1,4 +1,4 @@
-// API 类型 · 自定义流程 / Agent 流程（自 api/types.ts 按域搬移，声明原样、不改线格式）。
+// 自定义执行流程域类型(聊天 Agent 计划 / 流程库 / 导入导出)。
 
 export interface AgentPlan {
   plan: {
@@ -155,5 +155,3 @@ export interface AgentFlowBundle {
   root_id?: string | null;
   flows: AgentFlowConfig[];
 }
-
-// ===== 宏调试(阶段六 6b) =====

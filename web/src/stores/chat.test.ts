@@ -24,7 +24,7 @@ vi.mock('../api', () => ({
   countTokens: vi.fn(),
   streamChat: vi.fn(),
   stopChat: vi.fn(),
-  saveMessageVariables: vi.fn(),
+  deleteMessage: vi.fn(),
 }));
 
 vi.mock('../utils/sandboxBroadcast', () => ({
@@ -331,23 +331,176 @@ describe('SENDFIX-2 停止竞态(停止中过渡态)', () => {
   });
 });
 
-describe('replaceMvuVariables: display_data 不得递归嵌套包裹', () => {
-  it('连续多轮写回保持 display_data 平坦展示值,stat_data 保持单层 [值, 原因]', async () => {
+describe('批 D-1 工具调用快照绑定(历史重载映射)', () => {
+  it('restoreAgentTrace 把 tool_calls.snapshot_id 映射为 toolCalls[].snapshotId;旧记录缺省 undefined', async () => {
+    mocked.fetchAgentTrace.mockResolvedValue({
+      state: 'idle',
+      plan: [],
+      step_index: 0,
+      tool_calls: [
+        { id: 't1', name: 'write', input: {}, output: {}, duration_ms: 1, created_at: 'c', snapshot_id: 'snap-1' },
+        { id: 't2', name: 'read', input: {}, output: {}, duration_ms: 1, created_at: 'c' },
+      ],
+    });
     const store = useChatStore();
-    store.mvuVariables = {
-      stat_data: { hp: [100, '初始'] },
-      display_data: { hp: '90->100(初始)' },
+    await store.switchSession('s1');
+    await flush();
+    await flush();
+
+    expect(store.agent.toolCalls[0]).toMatchObject({ name: 'write', snapshotId: 'snap-1' });
+    expect(store.agent.toolCalls[1].snapshotId, '旧记录缺字段时不得伪造绑定').toBeUndefined();
+    // codex 复审 P1-2:UI 键必须用落库行 id——否则同名历史调用会一起退化到 name#0
+    expect(store.agent.toolCalls[0].callId, '行 id 应映射为 UI 稳定键').toBe('t1');
+    expect(store.agent.toolCalls[1].callId).toBe('t2');
+  });
+});
+
+describe('RP 核心修复回归(防串台 + 重生成清缓存 + 取消不锁死)', () => {
+  it('abortActiveStream 后旧流的迟到 token 事件被丢弃,不污染新会话', async () => {
+    const captured: { handler: ((e: api.SseEvent) => void) | null } = { handler: null };
+    mocked.streamChat.mockImplementation((_p: unknown, handler: (e: api.SseEvent) => void) => {
+      captured.handler = handler;
+      return { controller: { abort: vi.fn() }, accepted: Promise.resolve({ accepted: true, status: 200 }) };
+    });
+    const store = useChatStore();
+    await store.switchSession('s-old');
+    await store.sendMessage('旧会话消息');
+    expect(store.generating).toBe(true);
+
+    store.abortActiveStream(false);
+    expect(store.generating).toBe(false);
+    mocked.fetchHistory.mockResolvedValue([{ id: 10, role: 'assistant', content: '新会话开场', extra: {} }]);
+    await store.switchSession('s-new');
+
+    // 旧流残留 token 迟到到达:必须被 activeStreamSeq + sessionId 双重拦截
+    captured.handler?.({ type: 'token', text: '串台内容' });
+    expect(store.messages.map((m) => m.content)).toEqual(['新会话开场']);
+  });
+
+  it('regenerateMessage 清掉旧 content_display 与截断/中断/状态栏标记再进入流式', async () => {
+    mocked.fetchHistory.mockResolvedValue([
+      { id: 1, role: 'user', content: '问句', extra: {} },
+      {
+        id: 2,
+        role: 'assistant',
+        content: '旧回复',
+        content_display: '旧宏展开显示',
+        extra: { truncated: true, interrupted: true, status_bar: 'HP 10' },
+      },
+    ]);
+    mocked.streamChat.mockReturnValue({
+      controller: { abort: vi.fn() },
+      accepted: Promise.resolve({ accepted: true, status: 200 }),
+    });
+    const store = useChatStore();
+    await store.switchSession('s-regen');
+    await store.regenerateMessage(2);
+
+    const slot = store.messages[1];
+    expect(slot.content).toBe('');
+    expect(slot.content_display).toBeUndefined();
+    expect(slot.extra.truncated).toBeUndefined();
+    expect(slot.extra.interrupted).toBeUndefined();
+    expect(slot.extra.status_bar).toBeUndefined();
+    expect(slot.streaming).toBe(true);
+  });
+
+  it('P0-3:switchSession 清空旧会话用量/统计,newSession 切角期间丢弃写入,swipeMessage 互斥并发', async () => {
+    const store = useChatStore();
+    mocked.fetchHistory.mockResolvedValue([{ id: 1, role: 'assistant', content: '旧消息', extra: {} }]);
+    await store.switchSession('s-a');
+    store.lastUsage = {
+      prompt_tokens: 100,
+      completion_tokens: 50,
+      total_tokens: 150,
+      context_tokens: 100,
+      prompt_cache_hit_tokens: 0,
+      prompt_cache_miss_tokens: 0,
     };
+    store.contextTokens = 999;
+    store.sessionTotalTokens = 888;
+    store.cacheZeroStreak = 2;
 
-    // 模拟沙箱 updateVariablesWith 连续三轮读(stat 解包 + display 原值)并写回
-    for (const hp of [80, 65, 50]) {
-      await store.replaceMvuVariables({
-        stat_data: { hp },
-        display_data: store.mvuVariables.display_data,
-      });
-    }
+    // 切到空会话后,在 loadHistory 返回前旧统计不应残留
+    const historyGate: { resolve: ((v: unknown[]) => void) | null } = { resolve: null };
+    mocked.fetchHistory.mockReturnValueOnce(new Promise((r) => { historyGate.resolve = r; }));
+    const pSwitch = store.switchSession('s-b');
+    expect(store.lastUsage).toBeNull();
+    expect(store.contextTokens).toBe(0);
+    expect(store.sessionTotalTokens).toBe(0);
+    expect(store.cacheZeroStreak).toBe(0);
+    historyGate.resolve?.([]);
+    await pSwitch;
 
-    expect(store.mvuVariables.stat_data).toEqual({ hp: [50, '初始'] });
-    expect(store.mvuVariables.display_data).toEqual({ hp: '90->100(初始)' });
+    // swipeMessage 并发连点应被 timelineMutationLock 串行拦截(仅发 1 次)
+    store.messages = [{ id: 10, role: 'assistant', content: 'v0', extra: { swipes: ['v0', 'v1', 'v2'], swipe_id: 0 }, streaming: false }];
+    const swipeGate: { resolve: ((v: unknown) => void) | null } = { resolve: null };
+    mocked.swipeMessage.mockReset().mockReturnValueOnce(new Promise((r) => { swipeGate.resolve = r; }));
+    const p1 = store.swipeMessage(10, 1);
+    const p2 = store.swipeMessage(10, 2);
+    expect(mocked.swipeMessage).toHaveBeenCalledTimes(1);
+    swipeGate.resolve?.({ content: 'v1', swipe_id: 1 });
+    await Promise.all([p1, p2]);
+    expect(store.messages[0].content).toBe('v1');
+  });
+
+  it('P0-4:regenerateMessage 请求被拒时恢复原回复内容,且不误报为「输入框已保留原文」', async () => {
+    mocked.fetchHistory.mockResolvedValue([
+      { id: 1, role: 'user', content: '问句', extra: {} },
+      {
+        id: 2,
+        role: 'assistant',
+        content: '原本完整的回复',
+        content_display: '原本完整的回复',
+        extra: { thinking: '旧思考' },
+      },
+    ]);
+    mocked.streamChat.mockReturnValue({
+      controller: { abort: vi.fn() },
+      accepted: Promise.resolve({ accepted: false, status: 503, code: 'upstream_down', message: '服务暂不可用' }),
+    });
+    const store = useChatStore();
+    await store.switchSession('s-regen-fail');
+    await store.regenerateMessage(2);
+
+    const slot = store.messages[1];
+    expect(slot.content).toBe('原本完整的回复');
+    expect(slot.streaming).toBe(false);
+    expect(store.generating).toBe(false);
+    expect(store.lastError).toMatchObject({
+      code: 'upstream_down',
+      rejected: false,
+      retryable: true,
+    });
+  });
+
+  it('P1-3:removeMessage 正 ID 服务端删除失败时抛错且保留本地消息防刷新复活', async () => {
+    mocked.fetchHistory.mockResolvedValue([
+      { id: 11, role: 'user', content: '你好', extra: {} },
+      { id: 12, role: 'assistant', content: '回复', extra: {} },
+    ]);
+    mocked.deleteMessage.mockRejectedValueOnce(new Error('数据库锁定'));
+    const store = useChatStore();
+    await store.switchSession('s-del-fail');
+
+    await expect(store.removeMessage(12)).rejects.toThrow('数据库锁定');
+    expect(store.messages.map((m) => m.id)).toEqual([11, 12]);
+  });
+
+  it('replaceMvuVariables 对 stat_data 包裹原因但对 display_data 保持原样不递归叠层', async () => {
+    const store = useChatStore();
+    await store.replaceMvuVariables({
+      stat_data: { hp: 80 },
+      display_data: { summary: '健康' },
+    });
+    expect(store.mvuVariables.stat_data).toEqual({ hp: [80, '界面写入'] });
+    expect(store.mvuVariables.display_data).toEqual({ summary: '健康' });
+
+    await store.replaceMvuVariables({
+      stat_data: { hp: 75 },
+      display_data: store.mvuVariables.display_data,
+    });
+    expect(store.mvuVariables.stat_data).toEqual({ hp: [75, '界面写入'] });
+    expect(store.mvuVariables.display_data).toEqual({ summary: '健康' });
   });
 });

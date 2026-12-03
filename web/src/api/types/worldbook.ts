@@ -1,4 +1,4 @@
-// API 类型 · 世界书（自 api/types.ts 按域搬移，声明原样、不改线格式）。
+// 世界书域类型(记录 / 条目 / 上传转换统计)。
 
 /** 世界书上传时的自动转换统计(后端返回;未发生转换时为 null/缺失) */
 export interface WorldBookConversion {
@@ -55,9 +55,9 @@ export interface WorldBookEntry {
   order?: number;
   /** 关键词大小写敏感 */
   case_sensitive?: boolean;
-  /** 粘性(命中后接下来 N 条持续注入) */
+  /** 粘性(酒馆 sticky;当前版本尚未参与注入判定,仅原样保留) */
   sticky?: number;
-  /** 冷却(命中后 N 条内不再次触发) */
+  /** 冷却(酒馆 cooldown;当前版本尚未参与注入判定,仅原样保留) */
   cooldown?: number;
   /** 命中概率%(酒馆 probability) */
   probability?: number;
@@ -66,5 +66,3 @@ export interface WorldBookEntry {
   /** 注入消息角色(system / user / assistant;缺省:常驻→system,激发→user) */
   role?: 'system' | 'user' | 'assistant' | null;
 }
-
-// ---- 用户脚本(ScriptTree,阶段三;对齐 JS-Slash-Runner「酒馆助手」存储格式) ----

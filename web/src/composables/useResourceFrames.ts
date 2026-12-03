@@ -291,15 +291,21 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
   }
 
   function showResourceError(entry: ResourceEntry, message: string): void {
-    const card = entry.frame.closest('[data-kd-resource="1"]');
+    const card = entry.frame.closest('[data-kd-resource="1"]') as HTMLElement | null;
     const note = card?.querySelector<HTMLElement>('.sv-resource-card-note');
     if (!note) return;
-    note.textContent = `资源界面加载失败:${message}。`;
+    if (card) card.dataset.kdResourceError = '1';
+    const isNetworkOrTimeout = /timeout|abort|failed to fetch|network|502|503|504|网络|超时|不可达|连接/i.test(message);
+    const hint = isNetworkOrTimeout
+      ? '（外链资源站当前离线、超时或被网络拦截，可点击重试、检查代理设置，或使用上方「在新窗口打开」查看。）'
+      : '（可点击重试，或使用上方「在新窗口打开」直接访问。）';
+    note.textContent = `资源界面加载失败:${message}。${hint}`;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'sv-btn ghost sv-btn-sm';
     btn.textContent = '重试';
     btn.onclick = () => {
+      if (card) delete card.dataset.kdResourceError;
       note.textContent = DEFAULT_RESOURCE_NOTE;
       entry.attempts = 0;
       entry.booted = false;

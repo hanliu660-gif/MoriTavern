@@ -81,6 +81,7 @@ describe('useUserPersona', () => {
     expect(persona.config.value).toEqual({ enabled: true, name: '林', description: '侦探' });
     expect(persona.userName.value).toBe('林');
 
+    // 失败:不覆盖已保存的 config,草稿与错误保留给用户改
     vi.mocked(api.saveUserPersona).mockRejectedValueOnce(new Error('name 最多 64 个字符'));
     persona.draft.value = { enabled: false, name: '晚', description: '' };
     await expect(persona.save()).resolves.toBe(false);

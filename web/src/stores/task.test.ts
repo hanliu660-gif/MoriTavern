@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
   callsFetchCount: 0,
   /** true 时 getTaskCalls 抛错(验证 loadTaskCalls 失败静默) */
   callsFail: false,
+  /** true 时 getTask 抛错(验证 selectTask 失败不留下旧任务详情) */
+  detailFail: false,
   /** getTaskChanges 调用次数(批次 4c:选任务/进终态驱动刷新断言用) */
   changesFetchCount: 0,
   /** true 时 getTaskChanges 抛错(验证失败静默保留旧值) */
@@ -75,8 +77,15 @@ const h = vi.hoisted(() => ({
   pullTruncated: false,
   /** PRODCAP-1:true 时补拉抛错(验证失败不重试、只留告警) */
   pullFail: false,
+  /** C-2A:详情 usage_total 的可变值(验证用量单独更新不打穿详情引用) */
+  backendUsage: { prompt_tokens: 0, completion_tokens: 0, reasoning_tokens: 0 } as TaskUsageTotal,
   /** FE-1:迟到响应时序控制——命中 (fn,key) 时该 api 返回给定挂起 Promise(旧响应迟到场景) */
   delay: null as PendingApiResponse | null,
+  /** P0-6:true 时 listTasks 抛错,验证 taskListError 可见暴露 */
+  listFail: false,
+  /** P0-6:getTaskToolAuthorizations / getTaskTrace 调用计数(验证断线兜底轮询补拉) */
+  authSnapshotFetchCount: 0,
+  traceFetchCount: 0,
 }));
 
 vi.mock('../api', async (importOriginal) => {
@@ -94,10 +103,20 @@ vi.mock('../api', async (importOriginal) => {
     }),
     listTasks: vi.fn(async (): Promise<TaskRecord[]> => {
       h.listFetchCount += 1;
+      if (h.listFail) throw new Error('任务列表服务异常');
       return [makeTask(h.backendStatus)];
+    }),
+    getTaskToolAuthorizations: vi.fn(async () => {
+      h.authSnapshotFetchCount += 1;
+      return [];
+    }),
+    getTaskTrace: vi.fn(async () => {
+      h.traceFetchCount += 1;
+      return { rows: [], truncated: false };
     }),
     getTask: vi.fn(async (id: string): Promise<TaskDetail> => {
       h.detailFetchCount += 1;
+      if (h.detailFail) throw new Error('任务详情加载失败');
       // FE-1:命中挂起项时返回未决 Promise(迟到响应时序控制)
       if (h.delay?.fn === 'getTask' && h.delay.key === id) return h.delay.promise as Promise<TaskDetail>;
       return makeDetail(h.backendStatus, id);
@@ -189,7 +208,7 @@ function makeDetail(status: TaskStatus, id = 't1'): TaskDetail {
   return {
     task: { ...makeTask(status), id },
     subtasks: [],
-    usage_total: { prompt_tokens: 0, completion_tokens: 0, reasoning_tokens: 0 },
+    usage_total: { ...h.backendUsage },
   };
 }
 
@@ -235,15 +254,24 @@ async function flush(): Promise<void> {
 }
 
 /** 手工控制时序的 Promise(FE-1 迟到响应测试用) */
-function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (v: T) => void;
+  reject: (e: unknown) => void;
+} {
   let resolveFn: ((v: T) => void) | null = null;
-  const promise = new Promise<T>((res) => {
+  let rejectFn: ((e: unknown) => void) | null = null;
+  const promise = new Promise<T>((res, rej) => {
     resolveFn = res;
+    rejectFn = rej;
   });
   return {
     promise,
     resolve: (v: T) => {
       if (resolveFn) resolveFn(v);
+    },
+    reject: (e: unknown) => {
+      if (rejectFn) rejectFn(e);
     },
   };
 }
@@ -259,6 +287,7 @@ describe('任务事件 SSE 订阅(WP5)', () => {
     h.usageFetchCount = 0;
     h.callsFetchCount = 0;
     h.callsFail = false;
+    h.detailFail = false;
     h.autoFailSubscribe = false;
     h.backendStatus = 'pending';
     h.emitEvent = null;
@@ -332,6 +361,42 @@ describe('任务事件 SSE 订阅(WP5)', () => {
     await flush();
     expect(store.currentTaskId).toBeNull();
     expect(store.currentTask).toBeNull();
+    expect(memStorage.get('kedai.currentTaskId.v1'), '删除事件必须清持久化选择').toBeUndefined();
+  });
+
+  it('selectTask 详情加载失败时回退到上一个任务,不把旧详情挂到新 id', async () => {
+    const store = useTaskStore();
+    store.appMode = 'task';
+    await store.selectTask('t1');
+    expect(store.currentTask?.task.id).toBe('t1');
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    h.detailFail = true;
+    await store.selectTask('t2');
+    errorSpy.mockRestore();
+
+    expect(store.currentTaskId, '失败应回退 id').toBe('t1');
+    expect(store.currentTask?.task.id, '失败不得显示旧任务详情冒充新任务').toBe('t1');
+    expect(memStorage.get('kedai.currentTaskId.v1'), '持久化选择也应回退').toBe('t1');
+    expect(store.taskLoadError, '失败必须给可见错误').toContain('加载任务详情失败');
+
+    h.detailFail = false;
+    await store.selectTask('t1');
+    expect(store.taskLoadError, '下一次成功选择清空错误').toBeNull();
+  });
+
+  it('deleteTask 清空 lastAgentStatus 与持久化选择', async () => {
+    const store = useTaskStore();
+    store.appMode = 'task';
+    store.startTaskEvents();
+    await store.selectTask('t1');
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'agent_status', detail: 't1 在动' });
+    await flush();
+    expect(store.lastAgentStatus).toBe('t1 在动');
+
+    await store.deleteTask('t1');
+    expect(store.lastAgentStatus, '删除当前任务必须清最近状态').toBeNull();
+    expect(memStorage.get('kedai.currentTaskId.v1'), '删除当前任务必须清持久化选择').toBeUndefined();
   });
 
   it('连接持续失败时按指数退避重连(1→2→4s),断开期间 5s 兜底轮询生效', async () => {
@@ -471,6 +536,7 @@ describe('llm_call 事件与调用追踪(批次 3 L3)', () => {
     h.usageFetchCount = 0;
     h.callsFetchCount = 0;
     h.callsFail = false;
+    h.detailFail = false;
     h.autoFailSubscribe = false;
     h.backendStatus = 'pending';
     h.emitEvent = null;
@@ -557,6 +623,7 @@ describe('事件风暴签名去重(multi/team 卡顿修复)', () => {
     h.usageFetchCount = 0;
     h.callsFetchCount = 0;
     h.callsFail = false;
+    h.detailFail = false;
     h.autoFailSubscribe = false;
     h.backendStatus = 'pending';
     h.emitEvent = null;
@@ -600,6 +667,22 @@ describe('事件风暴签名去重(multi/team 卡顿修复)', () => {
     expect(store.currentTask?.task.status).toBe('running');
   });
 
+  it('仅用量变化时不替换 currentTask,但 currentTaskUsage 更新(C-2A:markdown 缓存不打穿)', async () => {
+    const store = useTaskStore();
+    store.appMode = 'task';
+    store.startTaskEvents();
+    await store.selectTask('t1');
+    const refBefore = store.currentTask;
+    expect(store.currentTaskUsage?.prompt_tokens).toBe(0);
+
+    h.backendUsage = { prompt_tokens: 120, completion_tokens: 30, reasoning_tokens: 5 };
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'usage' });
+    await flush();
+
+    expect(store.currentTask, 'usage 不属于详情内容签名,引用必须保持').toBe(refBefore);
+    expect(store.currentTaskUsage).toEqual(h.backendUsage);
+  });
+
   it('任务列表内容未变时,status/plan 事件保持 tasks 引用', async () => {
     const store = useTaskStore();
     store.appMode = 'task';
@@ -639,6 +722,7 @@ describe('批次 4 六模式:taskRunMode / approveTask / 新事件分支', () =>
     h.usageFetchCount = 0;
     h.callsFetchCount = 0;
     h.callsFail = false;
+    h.detailFail = false;
     h.autoFailSubscribe = false;
     h.backendStatus = 'pending';
     h.emitEvent = null;
@@ -994,6 +1078,7 @@ describe('plan 模式生命周期:planned → 批准 → done(签名去重不吞
     h.usageFetchCount = 0;
     h.callsFetchCount = 0;
     h.callsFail = false;
+    h.detailFail = false;
     h.autoFailSubscribe = false;
     h.backendStatus = 'pending';
     h.backendPlan = [];
@@ -1103,6 +1188,7 @@ describe('delta 流式缓冲(批次 R4 任务模式流式输出)', () => {
     h.usageFetchCount = 0;
     h.callsFetchCount = 0;
     h.callsFail = false;
+    h.detailFail = false;
     h.autoFailSubscribe = false;
     h.backendStatus = 'pending';
     h.emitEvent = null;
@@ -1163,6 +1249,34 @@ describe('delta 流式缓冲(批次 R4 任务模式流式输出)', () => {
     h.emitEvent!({ type: 'task', task_id: 't1', kind: 'llm_call', detail: '旧格式' });
     await flush();
     expect(store.liveBuffers.get('step:1')).toBe('乙');
+  });
+
+  it('delta_reset 只清对应调用的缓冲,重试轮从空白接续(TMR3-L2)', async () => {
+    const store = useTaskStore();
+    store.appMode = 'task';
+    store.startTaskEvents();
+    await store.selectTask('t1');
+
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'delta', phase: 'agent', detail: '首次尝试的一半' });
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'delta', phase: 'step', step_index: 0, detail: '另一步' });
+    await flush();
+    expect(store.liveBuffers.size).toBe(2);
+
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'delta_reset', phase: 'agent' });
+    await flush();
+    expect(store.liveBuffers.has('agent:'), '被重置的调用缓冲应清空').toBe(false);
+    expect(store.liveBuffers.get('step:0'), '并行调用的缓冲不受影响').toBe('另一步');
+
+    // 重试轮的新增量只保留新正文,不会与首次尝试拼接
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'delta', phase: 'agent', detail: '重试后的正文' });
+    await flush();
+    expect(store.liveBuffers.get('agent:')).toBe('重试后的正文');
+
+    // 其他任务 / 缺 phase 的 reset 不得误清当前任务
+    h.emitEvent!({ type: 'task', task_id: 'other', kind: 'delta_reset', phase: 'agent' });
+    h.emitEvent!({ type: 'task', task_id: 't1', kind: 'delta_reset' });
+    await flush();
+    expect(store.liveBuffers.get('agent:')).toBe('重试后的正文');
   });
 
   it('selectTask 与 deleted 清空流式缓冲', async () => {
@@ -1433,6 +1547,7 @@ describe('FE-1 迟到响应守卫(切任务不丢新选择)', () => {
     h.callsFetchCount = 0;
     h.changesFetchCount = 0;
     h.backendStatus = 'pending';
+    h.detailFail = false;
     h.delay = null;
     h.callsFail = false;
     h.changesFail = false;
@@ -1457,6 +1572,27 @@ describe('FE-1 迟到响应守卫(切任务不丢新选择)', () => {
 
     expect(store.currentTaskId).toBe('B');
     expect(store.currentTask?.task.id, '迟到响应不得覆盖当前选择').toBe('B');
+  });
+
+  it('同 id 在途请求失败时 selectTask 也回退(合并不再立即返回 true)', async () => {
+    const late = deferred<TaskDetail>();
+    h.delay = { fn: 'getTask', key: 'B', promise: late.promise };
+    const store = useTaskStore();
+    await store.selectTask('A');
+    expect(store.currentTask?.task.id).toBe('A');
+
+    const pB = store.loadTaskDetail('B'); // B 的请求先上路(持有者不是 selectTask)
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const selectB = store.selectTask('B'); // 命中 in-flight 合并,等待同一个真实结果
+    await Promise.resolve();
+    late.reject(new Error('B 详情失败'));
+    await Promise.all([pB, selectB]);
+    errorSpy.mockRestore();
+
+    expect(store.currentTaskId, '在途失败也必须回退').toBe('A');
+    expect(store.currentTask?.task.id).toBe('A');
+    expect(store.taskLoadError, '回退同时给出可见错误').toContain('加载任务详情失败');
+    expect(memStorage.get('kedai.currentTaskId.v1')).toBe('A');
   });
 
   it('正常路径:单次 selectTask 仍加载详情(守卫不误伤)', async () => {
@@ -1504,5 +1640,98 @@ describe('FE-1 迟到响应守卫(切任务不丢新选择)', () => {
     await flush();
 
     expect(store.taskFileChanges.map((c) => c.task_id), '迟到响应不得覆盖当前任务变更清单').toEqual(['B']);
+  });
+});
+
+describe('P0-6 / P0-7 双模式切换与 SSE 断线兜底回归', () => {
+  beforeEach(() => {
+    memStorage.clear();
+    setActivePinia(createPinia());
+    h.subscribeCalls = 0;
+    h.closeCalls = 0;
+    h.listFetchCount = 0;
+    h.detailFetchCount = 0;
+    h.usageFetchCount = 0;
+    h.authSnapshotFetchCount = 0;
+    h.traceFetchCount = 0;
+    h.listFail = false;
+    h.detailFail = false;
+    h.autoFailSubscribe = false;
+    h.delay = null;
+    h.emitEvent = null;
+    h.emitClose = null;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    useTaskStore().stopTaskEvents();
+  });
+
+  it('P0-6:SSE 断开进入 reconnecting 且 5s 兜底轮询补拉待确认快照与轨迹,settle 后回到 connected', async () => {
+    vi.useFakeTimers();
+    const store = useTaskStore();
+    store.setAppMode('task');
+    await vi.advanceTimersByTimeAsync(0);
+    await store.selectTask('t1');
+    expect(store.taskEventsState).toBe('connecting');
+
+    // settle 窗口通过 → connected
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(store.taskEventsState).toBe('connected');
+
+    const authBefore = h.authSnapshotFetchCount;
+    const traceBefore = h.traceFetchCount;
+    // 模拟 SSE 断开 → 进入 reconnecting 并启动 5s 兜底轮询
+    h.emitClose?.(new Error('network reset'));
+    expect(store.taskEventsState).toBe('reconnecting');
+
+    // 阻止 1s 后重连自动 settle（只测轮询本身补拉能力）：让重连后立即失败
+    h.autoFailSubscribe = true;
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(h.authSnapshotFetchCount, '5s 兜底轮询必须补拉待确认快照防 300s 超时').toBeGreaterThan(authBefore);
+    expect(h.traceFetchCount, '5s 兜底轮询必须补拉执行轨迹').toBeGreaterThan(traceBefore);
+
+    store.stopTaskEvents();
+    expect(store.taskEventsState).toBe('idle');
+  });
+
+  it('P0-6:loadTasks 失败写入 taskListError,下次成功自动清空', async () => {
+    const store = useTaskStore();
+    h.listFail = true;
+    await store.loadTasks();
+    expect(store.taskListError).toContain('任务列表服务异常');
+
+    h.listFail = false;
+    await store.loadTasks();
+    expect(store.taskListError).toBeNull();
+  });
+
+  it('P0-7:setAppMode 同模式幂等不关抽屉不重拉;切入任务不锁死后续 autoOpenAgentPanel', async () => {
+    const uiPrefs = useUiPrefsStore();
+    const store = useTaskStore();
+    uiPrefs.openAgentPanel();
+
+    // 角色扮演 → 任务：应隐藏抽屉但不置位用户主动抑制
+    store.setAppMode('task');
+    await flush();
+    expect(uiPrefs.agentPanelOpen).toBe(false);
+    expect(uiPrefs.agentPanelAutoSuppressed).toBe(false);
+
+    // 切入任务后执行任务：autoOpenAgentPanel 必须能自动展开
+    await store.runTask('t1');
+    expect(uiPrefs.agentPanelOpen).toBe(true);
+
+    // 重复点击当前模式 'task'：必须幂等早返，不重拉列表、不关掉用户正看着的抽屉
+    const listBefore = h.listFetchCount;
+    store.setAppMode('task');
+    expect(h.listFetchCount).toBe(listBefore);
+    expect(uiPrefs.agentPanelOpen).toBe(true);
+
+    // 切回 roleplay：清掉残留的 taskLoadError 并隐藏抽屉且不锁死抑制位
+    store.taskLoadError = '旧错误';
+    store.setAppMode('roleplay');
+    expect(store.taskLoadError).toBeNull();
+    expect(uiPrefs.agentPanelOpen).toBe(false);
+    expect(uiPrefs.agentPanelAutoSuppressed).toBe(false);
   });
 });

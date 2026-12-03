@@ -109,8 +109,8 @@ describe('缓存键包含用户称呼(USERPERSONA-1)', () => {
   });
 
   it('buildScriptBlocksKey:称呼参与键,缺省按「用户」', () => {
-    const noName = buildScriptBlocksKey('s', 'h', 0, '正文', false);
-    expect(buildScriptBlocksKey('s', 'h', 0, '正文', false, '用户')).toBe(noName);
-    expect(buildScriptBlocksKey('s', 'h', 0, '正文', false, '林')).not.toBe(noName);
+    const noName = buildScriptBlocksKey('s', 'h', 0, '正文');
+    expect(buildScriptBlocksKey('s', 'h', 0, '正文', '用户')).toBe(noName);
+    expect(buildScriptBlocksKey('s', 'h', 0, '正文', '林')).not.toBe(noName);
   });
 });

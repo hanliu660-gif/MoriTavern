@@ -19,6 +19,7 @@ import {
   type ScriptAuthorizationGrant,
 } from '../scriptAuthorization';
 import { mergedRegexScripts } from '../utils/regexMerge';
+import { showToast } from '../composables/useFeedback';
 import {
   readLastCharacterId,
   readLastSessionId,
@@ -108,13 +109,37 @@ export const useCharacterStore = defineStore('app.character', () => {
     void scriptAuthVersion.value;
     return !!id && !!currentScriptHash.value && scriptAuthorizationStore.isAuthorized(id, currentScriptHash.value);
   });
-  /** 角色列表按搜索词过滤 */
+  /** 角色列表按搜索词过滤,并按「置顶优先 → 选定排序(默认/名称/最近)」输出 */
   const filteredCharacters = computed(() => {
     const q = searchQuery.value.trim().toLowerCase();
-    if (!q) return characters.value;
-    return characters.value.filter((c) =>
-      [c.chara_name, c.name, c.description].join(' ').toLowerCase().includes(q),
-    );
+    const list = q
+      ? characters.value.filter((c) =>
+          [c.chara_name, c.name, c.description].join(' ').toLowerCase().includes(q),
+        )
+      : [...characters.value];
+    const prefs = useUiPrefsStore();
+    const pinned = prefs.pinnedCharacterIds;
+    const sortMode = prefs.characterSortMode;
+    const pinnedIndex = new Map<string, number>();
+    pinned.forEach((id, i) => pinnedIndex.set(id, i));
+    const origIndex = new Map<string, number>();
+    characters.value.forEach((c, i) => origIndex.set(c.id, i));
+
+    list.sort((a, b) => {
+      const pa = pinnedIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const pb = pinnedIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      if (pa !== pb) return pa - pb;
+      if (sortMode === 'name') {
+        return a.chara_name.localeCompare(b.chara_name, 'zh-CN');
+      }
+      if (sortMode === 'recent') {
+        const ta = Date.parse(a.created_at ?? '') || 0;
+        const tb = Date.parse(b.created_at ?? '') || 0;
+        if (ta !== tb) return tb - ta;
+      }
+      return (origIndex.get(a.id) ?? 0) - (origIndex.get(b.id) ?? 0);
+    });
+    return list;
   });
 
   // ===== 动作 =====
@@ -145,13 +170,6 @@ export const useCharacterStore = defineStore('app.character', () => {
   }
 
   async function selectCharacter(id: string): Promise<void> {
-    const prevId = currentCharacterId.value;
-    const chat = useChatStore();
-    // 同一角色正在流式生成时重复点击侧栏不重置现场;切换到另一角色则先中止在途流防串写
-    if (prevId === id && chat.generating) return;
-    if (prevId !== id && (chat.generating || chat.stopping)) {
-      chat.abortForCharacterSwitch();
-    }
     currentCharacterId.value = id;
     writeLastCharacterId(id);
     // HTML 渲染开关按角色卡记忆:有记忆用记忆,无记忆回退全局默认
@@ -170,8 +188,9 @@ export const useCharacterStore = defineStore('app.character', () => {
     const regexHash = await hashRegexScripts(
       mergedRegexScripts(regexStore.regexScripts, selected?.regex_scripts ?? []),
     );
-    // 迟到守卫:等待期间已切到别的角色则丢弃(否则旧角色的哈希覆盖新角色的)
-    if (currentCharacterId.value === id) currentScriptHash.value = regexHash;
+    // 迟到守卫:等待期间已切到别的角色则立刻丢弃,不得清空新角色已加载的会话与消息
+    if (currentCharacterId.value !== id) return;
+    currentScriptHash.value = regexHash;
     void fetchCharacterDetail(id).then(async (detail) => {
       if (!detail || currentCharacterId.value !== id) return;
       const cardScripts = collectCardScripts(detail.data_raw as Record<string, unknown> | undefined);
@@ -184,10 +203,17 @@ export const useCharacterStore = defineStore('app.character', () => {
         currentScriptHash.value = next;
       }
     });
+    const chat = useChatStore();
+    chat.abortActiveStream(true);
     chat.currentSessionId = null;
     chat.sessions = [];
     chat.messages = [];
     chat.lastUsage = null;
+    chat.lastError = null;
+    chat.contextTokens = 0;
+    chat.sessionTotalTokens = 0;
+    chat.cacheZeroStreak = 0;
+    chat.stopping = false;
     chat.agent = idleAgent();
     chat.mvuVariables = { stat_data: {}, display_data: {} };
     // 加载该角色 [InitVar] 初始变量条目(mvu 初始化数据)
@@ -253,6 +279,9 @@ export const useCharacterStore = defineStore('app.character', () => {
 
   async function deleteCharacter(id: string): Promise<void> {
     await api.deleteCharacter(id);
+    characterDetails.delete(id);
+    useUiPrefsStore().removePinnedCharacter(id);
+    detailInflight.delete(id);
     scriptAuthorizationStore.revoke(id);
     scriptAuthorizations.value = scriptAuthorizationStore.list();
     scriptAuthVersion.value += 1;
@@ -278,22 +307,28 @@ export const useCharacterStore = defineStore('app.character', () => {
       mergedRegexScripts(regexStore.regexScripts, selected?.regex_scripts ?? []),
       cardScripts,
     );
+    const prevGrant = scriptAuthorizationStore.list().find((g) => g.characterId === id);
     if (currentCharacterId.value === id) currentScriptHash.value = hash;
     scriptAuthorizationStore.grant(id, hash);
     scriptAuthorizations.value = scriptAuthorizationStore.list();
     scriptAuthVersion.value += 1;
-    // **同步后端授权台账(2026-09-14,L12 后端授权门)**:后端角色卡脚本默认
-    // fail-closed,不推送后端授权则后端不会执行该卡脚本。哈希取**后端下发的
-    // current_hash**(前端不自行计算,避免跨语言哈希口径漂移导致永不匹配)。
-    // 失败仅告警不抛出:本地授权已生效(前端沙箱可用),后端门禁失败时应保持
-    // 「前端可用、后端不放行」的安全一侧,并让用户可见(console 提示)。
+    // 同步后端授权台账(L12 后端授权门;P1-3 起后端同步失败时回滚本地授权并 toast 告警,
+    // 避免前端显示「已授权」而后端实际拒执的静默分叉)。
     try {
       const status = await api.getScriptAuthorization(id);
       if (status.current_hash) {
         await api.grantScriptAuthorization(id, status.current_hash);
       }
     } catch (e) {
-      console.warn('[脚本授权] 后端授权同步失败,后端将不执行该卡脚本:', e);
+      if (prevGrant) {
+        scriptAuthorizationStore.grant(id, prevGrant.scriptHash);
+      } else {
+        scriptAuthorizationStore.revoke(id);
+      }
+      scriptAuthorizations.value = scriptAuthorizationStore.list();
+      scriptAuthVersion.value += 1;
+      console.warn('[脚本授权] 后端授权同步失败,已回滚本地授权:', e);
+      showToast(`脚本授权同步失败：${(e as Error).message}`, 'error');
     }
   }
 
@@ -301,9 +336,10 @@ export const useCharacterStore = defineStore('app.character', () => {
     scriptAuthorizationStore.revoke(characterId);
     scriptAuthorizations.value = scriptAuthorizationStore.list();
     scriptAuthVersion.value += 1;
-    // 同步撤销后端授权(失败仅告警:本地已撤销,后端残留授权不应阻塞 UI)
+    // 同步撤销后端授权(本地已撤销保安全;后端失败时给非阻塞提示,不静默吞错)
     void api.revokeScriptAuthorization(characterId).catch((e) => {
       console.warn('[脚本授权] 后端撤销同步失败:', e);
+      showToast(`后端撤销脚本授权失败：${(e as Error).message}`, 'error');
     });
   }
 
@@ -317,6 +353,7 @@ export const useCharacterStore = defineStore('app.character', () => {
     patch: { description?: string; first_mes?: string; alternate_greetings?: string[] },
   ): Promise<void> {
     const updated = await api.updateCharacter(id, patch);
+    characterDetails.delete(id);
     const idx = characters.value.findIndex((c) => c.id === id);
     if (idx !== -1) {
       characters.value[idx].description = updated.description;

@@ -3,7 +3,15 @@ import { computed, ref } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import * as api from '../api';
-import { alertAction, confirmAction } from './useConfirm';
+import { askConfirm, showToast } from './useFeedback';
+import {
+  buildTaskParamTierPatch,
+  identifyTaskParamTier,
+  normalizeTaskTeamBudgetSecs,
+  TASK_PARAM_TIER_LABELS,
+  type TaskParamTier,
+  type TaskParamTierValues,
+} from '../stores/genSettings';
 
 export function useDataManager() {
   const store = useAppStore();
@@ -37,10 +45,14 @@ export function useDataManager() {
     return character?.chara_name ?? character?.name ?? `角色 ${id.slice(0, 8)}`;
   }
 
-  // async:确认走 Promise 化入口（Tauri 覆写 window.confirm 后同步语义不可保）。
-  // 模板 @click 不关心返回值，故改 async 对调用点无影响。
   async function confirmRevokeScriptAuthorization(characterId: string): Promise<void> {
-    if (await confirmAction(`撤销“${characterLabel(characterId)}”的角色卡 JavaScript 授权？\n\n安全 HTML 渲染不受影响。`, { confirmLabel: '撤销授权' })) {
+    const ok = await askConfirm({
+      title: '撤销脚本授权',
+      message: `撤销“${characterLabel(characterId)}”的角色卡 JavaScript 授权？\n\n安全 HTML 渲染不受影响。`,
+      confirmText: '撤销授权',
+      danger: true,
+    });
+    if (ok) {
       store.revokeCharacterScripts(characterId);
     }
   }
@@ -61,7 +73,7 @@ export function useDataManager() {
       }
       await api.importChat(sid, messages);
       await store.loadHistory(sid);
-      void alertAction(`导入成功,共 ${messages.length} 条消息`);
+      showToast(`导入成功，共 ${messages.length} 条消息`, 'success');
     } catch (err) {
       importError.value = (err as Error).message;
     }
@@ -69,7 +81,13 @@ export function useDataManager() {
 
   async function clearAllData(): Promise<void> {
     if (!currentSessionId.value) return;
-    if (!(await confirmAction('确定清空当前会话全部消息?(角色定义保留)', { danger: true, confirmLabel: '清空' }))) return;
+    const ok = await askConfirm({
+      title: '清空当前会话',
+      message: '确定清空当前会话全部消息？（角色定义保留）',
+      confirmText: '清空',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await store.clearCurrentChat();
       clearMsg.value = '已清空当前会话';
@@ -110,7 +128,7 @@ export function useGenerationParams() {
     toolHistoryKeepRounds, toolHistoryBudgetTokens,
     sessionTokenBudget, sessionBudgetAction,
     loopGuardSemanticWindow, loopGuardSemanticMinCalls, loopGuardSemanticMaxDistinct,
-    taskStepBudgetSecs, taskTotalBudgetSecs, taskIdleTimeoutSecs,
+    taskStepBudgetSecs, taskTotalBudgetSecs, taskTeamBudgetSecs, taskIdleTimeoutSecs,
     compactionMode, compactionThreshold, compactionKeepRecent, compactionSnipBytes,
     memoryDistillEnabled, memoryInjectLimit, memoryInjectCharBudget, memoryMaxEntries,
     worldbookSyncCharacterEnabled, worldbookSyncGlobalEnabled,
@@ -131,36 +149,36 @@ export function useGenerationParams() {
     saveParams.value = true;
     paramsMsg.value = '';
     try {
-      // 模式过滤(TM-SET-3):最大上下文窗口/压缩/记忆为聊天专属(任务侧零消费),
-      // 任务模式下已隐藏——批量保存不得把它们写进任务覆盖层(否则是永不生效的死写)。
-      // 子代理三参数与回退快照为全局字段(直写扁平),两模式都保留在 patch 里。
+      // 模式过滤(TM-SET-3 / P1-2):单侧专属字段按当前模式双向隔离，不往对方覆盖层写死值；
+      // 子代理三参数、工具历史预算、单次 token 预算、空转熔断与回退快照为全局共享字段。
       const isTask = store.appMode === 'task';
-      await store.saveSettings({
+      await store.queueSettingsSave({
         default_temperature: temperature.value,
         default_top_p: topP.value,
         default_max_tokens: maxTokens.value,
-        max_tool_rounds: maxToolRounds.value,
-        // 流程调用闸与节点默认上下文(A 批 A3/A4;三者都是任务侧设置)
-        max_flow_call_depth: maxFlowCallDepth.value,
-        max_flow_calls_per_task: maxFlowCallsPerTask.value,
-        default_node_max_context: defaultNodeMaxContext.value,
-        tool_history_keep_rounds: toolHistoryKeepRounds.value,
         tool_history_budget_tokens: toolHistoryBudgetTokens.value,
         session_token_budget: sessionTokenBudget.value,
         session_budget_action: sessionBudgetAction.value,
         loop_guard_semantic_window: loopGuardSemanticWindow.value,
         loop_guard_semantic_min_calls: loopGuardSemanticMinCalls.value,
         loop_guard_semantic_max_distinct: loopGuardSemanticMaxDistinct.value,
-        task_step_budget_secs: taskStepBudgetSecs.value,
-        task_total_budget_secs: taskTotalBudgetSecs.value,
-        task_idle_timeout_secs: taskIdleTimeoutSecs.value,
         subagent_max_depth: subagentMaxDepth.value,
         subagent_max_concurrency: subagentMaxConcurrency.value,
         subagent_result_max_chars: subagentResultMaxChars.value,
         undo_enabled: undoEnabled.value,
         ...(isTask
-          ? {}
+          ? {
+              max_flow_call_depth: maxFlowCallDepth.value,
+              max_flow_calls_per_task: maxFlowCallsPerTask.value,
+              default_node_max_context: defaultNodeMaxContext.value,
+              task_step_budget_secs: taskStepBudgetSecs.value,
+              task_total_budget_secs: taskTotalBudgetSecs.value,
+              task_team_budget_secs: normalizeTaskTeamBudgetSecs(taskTeamBudgetSecs.value),
+              task_idle_timeout_secs: taskIdleTimeoutSecs.value,
+            }
           : {
+              max_tool_rounds: maxToolRounds.value,
+              tool_history_keep_rounds: toolHistoryKeepRounds.value,
               max_context_tokens: maxContextTokens.value,
               compaction_mode: compactionMode.value,
               compaction_threshold: compactionThreshold.value,
@@ -184,25 +202,44 @@ export function useGenerationParams() {
     }
   }
 
-  /** 写入任务推荐值(TM-SET-1):把 0.3 / 1.0 / 8192 显式写为**任务覆盖层**值。
-   *  与后端 `TASK_DEFAULT_TEMPERATURE` / `TASK_DEFAULT_TOP_P` / `TASK_DEFAULT_OUTPUT_TOKENS`
-   *  逐值对应(前端本就有默认值镜像先例,genSettings 的 `?? 0.8` 一族同款);
-   *  仅任务模式调用(按钮仅在任务模式渲染)。用途:历史批量保存冻结过旧值的用户一键采用新缺省。 */
+  /** 当前任务参数(字段与档位定义一一对应;团队预算先按服务端语义归一) */
+  const taskTierValues = computed<TaskParamTierValues>(() => ({
+    temperature: temperature.value,
+    topP: topP.value,
+    maxTokens: maxTokens.value,
+    maxFlowCallDepth: maxFlowCallDepth.value,
+    maxFlowCallsPerTask: maxFlowCallsPerTask.value,
+    defaultNodeMaxContext: defaultNodeMaxContext.value,
+    toolHistoryBudgetTokens: toolHistoryBudgetTokens.value,
+    subagentMaxDepth: subagentMaxDepth.value,
+    subagentMaxConcurrency: subagentMaxConcurrency.value,
+    subagentResultMaxChars: subagentResultMaxChars.value,
+    taskStepBudgetSecs: taskStepBudgetSecs.value,
+    taskTotalBudgetSecs: taskTotalBudgetSecs.value,
+    taskTeamBudgetSecs: normalizeTaskTeamBudgetSecs(taskTeamBudgetSecs.value),
+    taskIdleTimeoutSecs: taskIdleTimeoutSecs.value,
+  }));
+
+  /** 当前识别到的档位;手动改过任一项即 custom(不猜、不自动写回) */
+  const currentTaskTier = computed(() => identifyTaskParamTier(taskTierValues.value));
+
+  /** 应用任务参数档位(TPROF-2):一次整批写 task 覆盖层 + 全局扁平字段。
+   *  走 `queueSettingsSave` 与自动保存串行,避免响应交错回填旧值。 */
   const taskRecSaving = ref(false);
   const taskRecMsg = ref('');
-  async function applyTaskRecommended(): Promise<void> {
+  async function applyTaskTier(tier: TaskParamTier): Promise<void> {
+    if (store.appMode !== 'task') {
+      taskRecMsg.value = '仅任务模式可应用任务参数档位';
+      return;
+    }
     taskRecSaving.value = true;
     taskRecMsg.value = '';
     try {
-      await store.saveSettings({
-        default_temperature: 0.3,
-        default_top_p: 1.0,
-        default_max_tokens: 8192,
-      });
-      taskRecMsg.value = '已写入任务模式显式值:温度 0.3 / Top-P 1.0 / 输出上限 8192';
+      await store.queueSettingsSave(buildTaskParamTierPatch(tier));
+      taskRecMsg.value = `已应用${TASK_PARAM_TIER_LABELS[tier]}`;
       setTimeout(() => (taskRecMsg.value = ''), 3000);
     } catch (e) {
-      taskRecMsg.value = `写入失败:${(e as Error).message}`;
+      taskRecMsg.value = `应用失败:${(e as Error).message}`;
     } finally {
       taskRecSaving.value = false;
     }
@@ -210,6 +247,6 @@ export function useGenerationParams() {
 
   return {
     tempLabel, topPLabel, ctxLabel, saveParams, paramsMsg, saveParamsNow,
-    taskRecSaving, taskRecMsg, applyTaskRecommended,
+    taskRecSaving, taskRecMsg, currentTaskTier, applyTaskTier,
   };
 }

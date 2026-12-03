@@ -120,6 +120,58 @@ describe('createVirtualListState 条数窗口(rowWindow)', () => {
     expect(s.isActive(60, 59, 200)).toBe(false); // 距 50 有 9
   });
 
+  it('稀疏可见集不跨空档误挂载(多段回退逐项判定)', () => {
+    const ids = Array.from({ length: 100 }, (_, i) => i);
+    const s = createVirtualListState({ threshold: 0, tailKeep: 0, rowWindow: 1 });
+    s.syncOrder(ids);
+    s.markVisible(10);
+    s.markVisible(50);
+    // 跨度 40 > 2*rowWindow + visible.size → 回退逐项,不把两簇之间整段挂载
+    expect(s.isActive(30, 30, 100)).toBe(false);
+    expect(s.isActive(11, 11, 100)).toBe(true);
+    expect(s.isActive(49, 49, 100)).toBe(true);
+    // 边界行隐藏后按剩余可见集重算
+    s.markHidden(10, 0);
+    expect(s.isActive(49, 49, 100)).toBe(true);
+    expect(s.isActive(11, 11, 100)).toBe(false);
+  });
+
+  it('快路径是充分条件:近邻空档不得被区间判定误吞(ALGO-6 回归)', () => {
+    const ids = Array.from({ length: 20 }, (_, i) => i);
+    const s = createVirtualListState({ threshold: 0, tailKeep: 0, rowWindow: 1 });
+    s.syncOrder(ids);
+    s.markVisible(0);
+    s.markVisible(4);
+    // span=4 > rowWindow + size = 3 → 回退逐项;下标 2 距两端均为 2,不挂载。
+    // 旧判据 `span <= 2*rowWindow + visible.size` 会把它误判为区间全覆盖。
+    expect(s.isActive(2, 2, 20)).toBe(false);
+    expect(s.isActive(1, 1, 20)).toBe(true);
+    expect(s.isActive(3, 3, 20)).toBe(true);
+  });
+
+  it('条数窗口快路径与逐项判定在小规模可见集上完全一致', () => {
+    const n = 8;
+    const ids = Array.from({ length: n }, (_, i) => i);
+    for (const rowWindow of [1, 2, 3]) {
+      for (let mask = 1; mask < 1 << n; mask++) {
+        const visible: number[] = [];
+        for (let i = 0; i < n; i++) if (mask & (1 << i)) visible.push(i);
+        const s = createVirtualListState({ threshold: 0, tailKeep: 0, rowWindow });
+        s.syncOrder(ids);
+        for (const v of visible) s.markVisible(v);
+        for (let idx = 0; idx < n; idx++) {
+          // 可见行由 `visible.has` 直接挂载,不属于条数窗口快路径的判定面。
+          if (visible.includes(idx)) continue;
+          const expected = visible.some((v) => Math.abs(v - idx) <= rowWindow);
+          expect(
+            s.isActive(idx, idx, n),
+            `rowWindow=${rowWindow} visible=${visible.join(',')} idx=${idx}`,
+          ).toBe(expected);
+        }
+      }
+    }
+  });
+
   it('rowWindow=0 时关闭条数窗口,退化为纯像素窗口行为', () => {
     const ids = Array.from({ length: 200 }, (_, i) => i + 1);
     const s = createVirtualListState({ threshold: 80, tailKeep: 30, rowWindow: 0 });
@@ -161,5 +213,49 @@ describe('createVirtualListState 条数窗口(rowWindow)', () => {
     // 顺序已清空 → 窗口不生效,仅 2 自身挂载
     expect(s.isActive(2, 1, 200)).toBe(true);
     expect(s.isActive(1, 0, 200)).toBe(false);
+  });
+});
+
+// 行 id 泛化到 `string | number`(TMSHOW-2):任务执行轨迹的行键可能带前缀
+// (如 `trace:12`),与聊天消息的数字 id 共用同一套虚拟滚动状态。
+describe('createVirtualListState 字符串行 id', () => {
+  it('字符串 id 的可见/隐藏与高度缓存按 string 键存取', () => {
+    const s = createVirtualListState({ threshold: 10, tailKeep: 5 });
+    const count = 100;
+    // 下标 41 处,默认不挂载(尾部窗口之外)
+    expect(s.isActive('trace:42', 41, count)).toBe(false);
+    s.markVisible('trace:42');
+    expect(s.isActive('trace:42', 41, count)).toBe(true);
+    // 离开缓冲区:实测高度按 string 键回取(键类型走样会退化成角色估算)
+    s.markHidden('trace:42', 240);
+    expect(s.isActive('trace:42', 41, count)).toBe(false);
+    expect(s.placeholderHeight('trace:42', 'assistant')).toBe(240);
+  });
+
+  it('数字 id 与字符串 id 不会互相串键(1 与 "1" 是两行)', () => {
+    const s = createVirtualListState({ threshold: 10, tailKeep: 5 });
+    s.markVisible(1);
+    expect(s.isActive(1, 90, 200)).toBe(true);
+    // 字符串 '1' 未上报过可见 → 不因数字 1 的登记而挂载
+    expect(s.isActive('1', 0, 200)).toBe(false);
+  });
+
+  it('字符串 id 参与条数窗口判定(顺序映射按原值建)', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    const count = 100;
+    const s = createVirtualListState({ threshold: 1, tailKeep: 1, rowWindow: 1 });
+    s.syncOrder(ids);
+    s.markVisible('c'); // 下标 2
+    // 距 1 条 → 窗口内(b, d)
+    expect(s.isActive('b', 1, count)).toBe(true);
+    expect(s.isActive('d', 3, count)).toBe(true);
+    // 距 2 条 → 窗口外(a);e 是尾条但 count 给 100 → 不搭尾部便车
+    expect(s.isActive('a', 0, count)).toBe(false);
+  });
+
+  it('pinnedId 支持字符串(轨迹行也可能被钉住)', () => {
+    const s = createVirtualListState({ threshold: 10, tailKeep: 5 });
+    expect(s.isActive('trace:9', 8, 100, 'trace:9')).toBe(true);
+    expect(s.isActive('trace:8', 7, 100, 'trace:9')).toBe(false);
   });
 });

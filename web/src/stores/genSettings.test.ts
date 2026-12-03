@@ -4,8 +4,16 @@
 // getSettings/saveSettings(保留其余导出),断言调用入参。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { useGenSettingsStore } from './genSettings';
+import {
+  buildTaskParamTierPatch,
+  identifyTaskParamTier,
+  initialPendingTier,
+  TASK_PARAM_DEFAULTS,
+  TASK_PARAM_TIERS,
+  useGenSettingsStore,
+} from './genSettings';
 import { useTaskStore } from './task';
+import { useModelConnStore } from './modelConn';
 import * as api from '../api';
 import type { RuntimeSettings } from '../api';
 
@@ -60,11 +68,14 @@ function makeSettings(overrides: Partial<RuntimeSettings> = {}): RuntimeSettings
     loop_guard_semantic_window: 16,
     loop_guard_semantic_min_calls: 12,
     loop_guard_semantic_max_distinct: 2,
-    // 提交 3:任务侧两道闸(步骤墙钟预算默认 1200 = 开;空闲看守默认 900)
-    task_step_budget_secs: 1200,
+    // 提交 3:任务侧两道闸(步骤墙钟预算默认 3600 = 开;空闲看守默认 2400)
+    task_step_budget_secs: 3600,
+    task_context_offload_enabled: false,
     // PRODCAP-2:任务级总预算(默认 0 = 关)
     task_total_budget_secs: 0,
-    task_idle_timeout_secs: 900,
+    // TMR3-4 / TPROF-1:团队任务执行阶段总预算(默认 0 = 不限;有限档 600-1200)
+    task_team_budget_secs: 0,
+    task_idle_timeout_secs: 2400,
     // HB-7:变量两步生成的独立模型/温度(默认未配置)
     mvu_model: null,
     mvu_temperature: null,
@@ -73,12 +84,12 @@ function makeSettings(overrides: Partial<RuntimeSettings> = {}): RuntimeSettings
     task_tool_policy: 'deny_dangerous',
     task_tool_allowlist: [],
     max_tool_rounds: 32,
-    // 流程调用闸与节点默认上下文(A 批 A3/A4;三者都是任务侧设置)
-    max_flow_call_depth: 2,
-    max_flow_calls_per_task: 8,
+    // 流程调用闸与节点默认上下文(A 批 A3/A4;TPROF-2 起任务侧默认 5/64)
+    max_flow_call_depth: 5,
+    max_flow_calls_per_task: 64,
     default_node_max_context: 0,
-    tool_history_keep_rounds: 4,
-    tool_history_budget_tokens: 16384,
+    tool_history_keep_rounds: 16,
+    tool_history_budget_tokens: 131072,
     render_html: false,
     compaction_mode: 'off',
     compaction_threshold: 0.8,
@@ -99,10 +110,11 @@ function makeSettings(overrides: Partial<RuntimeSettings> = {}): RuntimeSettings
     embedding_model: '',
     embedding_dim: 0,
     skill_progressive_disclosure: true,
-    subagent_max_depth: 2,
-    subagent_max_concurrency: 6,
-    subagent_result_max_chars: 2000,
+    subagent_max_depth: 3,
+    subagent_max_concurrency: 8,
+    subagent_result_max_chars: 8000,
     undo_enabled: true,
+    emit_reasoning: true,
     mcp_enabled: false,
     mcp_servers: [],
     exec_enabled: false,
@@ -186,20 +198,165 @@ describe('genSettings 模式分流:loadSettings/saveSettings 按 appMode 传 mod
   });
 });
 
+// ===== RTSPLIT-2:切模式瞬间的响应时效 =====
+//
+// 共同背景:请求发出时按当时 appMode 取 mode,响应回来时模式可能已经变了。
+// 此前无条件 applyRuntimeSettings(s) —— 旧模式的响应会把新模式的值覆盖掉,
+// 用户看到的就是「切了模式但提示词没变」。
+describe('genSettings 设置回填的模式时效(RTSPLIT-2)', () => {
+  beforeEach(() => {
+    memStorage.clear();
+    setActivePinia(createPinia());
+    getSettingsMock.mockReset().mockResolvedValue(makeSettings());
+    saveSettingsMock.mockReset().mockResolvedValue({ ok: true, settings: makeSettings() });
+  });
+
+  it('loadSettings 响应回来时模式已变:丢弃,不回填', async () => {
+    const task = useTaskStore();
+    task.appMode = 'roleplay';
+    const store = useGenSettingsStore();
+    store.agentSystemPrompt = '当前值';
+
+    let release: (v: RuntimeSettings) => void = () => {};
+    getSettingsMock.mockImplementationOnce(
+      () => new Promise((r) => { release = r as (v: RuntimeSettings) => void; }),
+    );
+
+    const pending = store.loadSettings();
+    // 请求在飞期间切到任务模式
+    task.appMode = 'task';
+    release(makeSettings({ agent_system_prompt: '角色扮演人设词' }));
+    await pending;
+
+    expect(store.agentSystemPrompt).toBe('当前值');
+    expect(store.settingsMode).toBeNull();
+  });
+
+  it('loadSettings 成功时记录这份设置属于哪个模式', async () => {
+    const task = useTaskStore();
+    task.appMode = 'task';
+    const store = useGenSettingsStore();
+    getSettingsMock.mockResolvedValueOnce(makeSettings({ agent_system_prompt: '任务词' }));
+
+    await store.loadSettings();
+
+    expect(store.agentSystemPrompt).toBe('任务词');
+    expect(store.settingsMode).toBe('task');
+  });
+
+  it('loadSettings 失败不再静默:置 settingsError,且不清空已有值', async () => {
+    const task = useTaskStore();
+    task.appMode = 'roleplay';
+    const store = useGenSettingsStore();
+    store.agentSystemPrompt = '保留值';
+    getSettingsMock.mockRejectedValueOnce(new Error('网络断开'));
+
+    await store.loadSettings();
+
+    expect(store.settingsError).toContain('网络断开');
+    expect(store.agentSystemPrompt).toBe('保留值');
+  });
+
+  it('loadSettings 成功会清掉上一次的错误', async () => {
+    const task = useTaskStore();
+    task.appMode = 'roleplay';
+    const store = useGenSettingsStore();
+    store.settingsError = '上一条错误';
+
+    await store.loadSettings();
+
+    expect(store.settingsError).toBe('');
+  });
+
+  it('saveSettings 响应回来时模式已变:只同步模型,不回填整份设置', async () => {
+    const task = useTaskStore();
+    task.appMode = 'roleplay';
+    const store = useGenSettingsStore();
+    store.agentSystemPrompt = '新模式的值';
+
+    let release: (v: { ok: boolean; settings: RuntimeSettings }) => void = () => {};
+    saveSettingsMock.mockImplementationOnce(
+      () => new Promise((r) => { release = r as (v: { ok: boolean; settings: RuntimeSettings }) => void; }),
+    );
+
+    const pending = store.saveSettings({ agent_system_prompt: '角色扮演人设词' });
+    task.appMode = 'task';
+    release({ ok: true, settings: makeSettings({ agent_system_prompt: '角色扮演人设词', model: '新模型' }) });
+    await pending;
+
+    expect(store.agentSystemPrompt).toBe('新模式的值');
+  });
+});
+
+describe('genSettings 保存队列固定提交时的模式', () => {
+  beforeEach(() => {
+    memStorage.clear();
+    setActivePinia(createPinia());
+    getSettingsMock.mockReset().mockResolvedValue(makeSettings());
+    saveSettingsMock.mockReset().mockResolvedValue({
+      ok: true,
+      settings: makeSettings({ agent_system_prompt: '排队保存的旧模式值' }),
+    });
+  });
+
+  it.each([
+    ['task', 'roleplay'],
+    ['roleplay', 'task'],
+  ] as const)('%s 补丁等待前一保存时切到 %s，仍写入提交时模式', async (submittedMode, nextMode) => {
+    const task = useTaskStore();
+    task.appMode = submittedMode;
+    const store = useGenSettingsStore();
+    let release: (value: { ok: boolean; settings: RuntimeSettings }) => void = () => {};
+    saveSettingsMock.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+
+    const first = store.queueSettingsSave({ render_html: true });
+    await Promise.resolve();
+    expect(saveSettingsMock).toHaveBeenCalledTimes(1);
+    const patch = { agent_system_prompt: '排队保存的旧模式值' };
+    const queued = store.queueSettingsSave(patch);
+    task.appMode = nextMode;
+    store.agentSystemPrompt = '切换后的当前模式值';
+    release({ ok: true, settings: makeSettings() });
+    await Promise.all([first, queued]);
+
+    expect(saveSettingsMock).toHaveBeenNthCalledWith(2, patch, submittedMode);
+    expect(store.agentSystemPrompt).toBe('切换后的当前模式值');
+  });
+
+  it('前一保存失败后继续处理排队补丁，并保留其提交模式', async () => {
+    const task = useTaskStore();
+    task.appMode = 'task';
+    const store = useGenSettingsStore();
+    let rejectFirst: (error: Error) => void = () => {};
+    saveSettingsMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }));
+
+    const first = store.queueSettingsSave({ render_html: true });
+    const failed = expect(first).rejects.toThrow('首个保存失败');
+    await Promise.resolve();
+    const patch = { default_temperature: 1, default_max_tokens: 65536 };
+    const queued = store.queueSettingsSave(patch);
+    task.appMode = 'roleplay';
+    rejectFirst(new Error('首个保存失败'));
+    await Promise.all([failed, queued]);
+
+    expect(saveSettingsMock).toHaveBeenNthCalledWith(2, patch, 'task');
+  });
+});
+
 describe('genSettings 流程调用闸与节点默认上下文(A 批 A3/A4)', () => {
   beforeEach(() => {
     memStorage.clear();
     setActivePinia(createPinia());
   });
 
-  it('store 默认值与后端缺省一致(深度 2 / 每任务 8 / 不裁剪 0)', () => {
+  it('store 默认值与后端缺省一致(深度 5 / 每任务 64 / 不裁剪 0)', () => {
     const store = useGenSettingsStore();
-    expect(store.maxFlowCallDepth).toBe(2);
-    expect(store.maxFlowCallsPerTask).toBe(8);
+    expect(store.maxFlowCallDepth).toBe(5);
+    expect(store.maxFlowCallsPerTask).toBe(64);
     expect(store.defaultNodeMaxContext).toBe(0);
   });
 
-  it('loadSettings 回填服务端值;缺字段兜底 2 / 8 / 0', async () => {
+  it('loadSettings 回填服务端值;缺字段兜底 5 / 64 / 0', async () => {
     const store = useGenSettingsStore();
     getSettingsMock.mockReset().mockResolvedValue(
       makeSettings({
@@ -222,8 +379,8 @@ describe('genSettings 流程调用闸与节点默认上下文(A 批 A3/A4)', () 
       ]),
     );
     await store.loadSettings();
-    expect(store.maxFlowCallDepth).toBe(2);
-    expect(store.maxFlowCallsPerTask).toBe(8);
+    expect(store.maxFlowCallDepth).toBe(5);
+    expect(store.maxFlowCallsPerTask).toBe(64);
     expect(store.defaultNodeMaxContext).toBe(0);
   });
 
@@ -254,35 +411,64 @@ describe('genSettings 任务侧两道闸(提交 3 · D3/D7)', () => {
     setActivePinia(createPinia());
   });
 
-  it('store 默认值与后端缺省一致(步骤预算 1200 / 总预算 0 / 空闲超时 900)', () => {
+  it('store 默认值与后端缺省一致(步骤预算 3600 / 总预算 0 / 团队预算 0 / 空闲超时 2400)', () => {
     const store = useGenSettingsStore();
-    expect(store.taskStepBudgetSecs).toBe(1200);
+    expect(store.taskStepBudgetSecs).toBe(3600);
     // PRODCAP-2:总预算缺省关(0);「0 是缺省」故缺字段兜底与真实值不可区分,只断言默认
     expect(store.taskTotalBudgetSecs).toBe(0);
-    expect(store.taskIdleTimeoutSecs).toBe(900);
+    // TPROF-1:团队预算默认 0 = 不限(复杂团队任务不再被 20 分钟截断)
+    expect(store.taskTeamBudgetSecs).toBe(0);
+    // D7:空闲看守后端默认 2400(下限 2101);前端兜底必须与之一致,
+    // 否则设置尚未加载时的保存会提交 900 并被后端 400。
+    expect(store.taskIdleTimeoutSecs).toBe(2400);
   });
 
-  it('loadSettings 回填服务端值;缺字段兜底 1200 / 900', async () => {
+  it('loadSettings 回填服务端值;缺字段兜底 3600 / 0 / 2400', async () => {
     const store = useGenSettingsStore();
     getSettingsMock.mockReset().mockResolvedValue(
       makeSettings({
         task_step_budget_secs: 300,
         task_total_budget_secs: 600,
-        task_idle_timeout_secs: 601,
+        task_team_budget_secs: 900,
+        task_idle_timeout_secs: 2101,
       }),
     );
     await store.loadSettings();
     expect(store.taskStepBudgetSecs).toBe(300);
     expect(store.taskTotalBudgetSecs).toBe(600);
-    expect(store.taskIdleTimeoutSecs).toBe(601);
+    expect(store.taskTeamBudgetSecs).toBe(900);
+    expect(store.taskIdleTimeoutSecs).toBe(2101);
 
     // 旧服务端缺字段:回退默认(而非 0——0 是「关」,不能把缺字段当用户关掉了闸门)
     getSettingsMock.mockReset().mockResolvedValue(
-      withoutFields(makeSettings(), ['task_step_budget_secs', 'task_idle_timeout_secs']),
+      withoutFields(makeSettings(), [
+        'task_step_budget_secs',
+        'task_team_budget_secs',
+        'task_idle_timeout_secs',
+      ]),
     );
     await store.loadSettings();
-    expect(store.taskStepBudgetSecs).toBe(1200);
-    expect(store.taskIdleTimeoutSecs).toBe(900);
+    expect(store.taskStepBudgetSecs).toBe(3600);
+    expect(store.taskTeamBudgetSecs).toBe(0);
+    expect(store.taskIdleTimeoutSecs).toBe(2400);
+  });
+
+  it('团队预算按 600-1200 归一:>1200 = 不限,低于下限抬到 600', async () => {
+    const store = useGenSettingsStore();
+    for (const [raw, expected] of [
+      [0, 0],
+      [300, 600],
+      [600, 600],
+      [1200, 1200],
+      [1201, 0],
+      [3600, 0],
+    ] as const) {
+      getSettingsMock.mockReset().mockResolvedValue(
+        makeSettings({ task_team_budget_secs: raw }),
+      );
+      await store.loadSettings();
+      expect(store.taskTeamBudgetSecs, `服务端返回 ${raw}`).toBe(expected);
+    }
   });
 
   it('saveSettings 响应回填两个字段(与 loadSettings 同口径)', async () => {
@@ -301,8 +487,7 @@ describe('genSettings 任务侧两道闸(提交 3 · D3/D7)', () => {
   });
 });
 
-describe('genSettings 记忆槽预算与容量上限(B2/B3)', () => {
-  beforeEach(() => {
+describe('genSettings 记忆槽预算与容量上限(B2/B3)', () => {  beforeEach(() => {
     memStorage.clear();
     setActivePinia(createPinia());
   });
@@ -337,6 +522,102 @@ describe('genSettings 记忆槽预算与容量上限(B2/B3)', () => {
     await store.saveSettings({ memory_inject_char_budget: 0, memory_max_entries: 0 });
     expect(store.memoryInjectCharBudget).toBe(0);
     expect(store.memoryMaxEntries).toBe(0);
+  });
+});
+
+describe('genSettings 任务参数档位(TPROF-2)', () => {
+  it('保守档 = 旧任务优先参数(1.0 / 32768,流程 3/24,历史预算 64K,子代理 3/8/8000)', () => {
+    const tier = TASK_PARAM_TIERS.steady;
+    expect(tier.temperature).toBe(1.0);
+    expect(tier.topP).toBe(1.0);
+    expect(tier.maxTokens).toBe(32768);
+    expect(tier.maxFlowCallDepth).toBe(3);
+    expect(tier.maxFlowCallsPerTask).toBe(24);
+    expect(tier.defaultNodeMaxContext).toBe(0);
+    expect(tier.toolHistoryBudgetTokens).toBe(65536);
+    expect(tier.subagentMaxDepth).toBe(3);
+    expect(tier.subagentMaxConcurrency).toBe(8);
+    expect(tier.subagentResultMaxChars).toBe(8000);
+    expect(tier.taskStepBudgetSecs).toBe(3600);
+    expect(tier.taskTotalBudgetSecs).toBe(0);
+    expect(tier.taskTeamBudgetSecs).toBe(0);
+    expect(tier.taskIdleTimeoutSecs).toBe(2400);
+  });
+
+  it('任务优先档即后端任务缺省(1.0 / 65536,流程 5/64,历史预算 128K,子代理 4/16/8000)', () => {
+    expect(TASK_PARAM_DEFAULTS.temperature).toBe(1.0);
+    expect(TASK_PARAM_DEFAULTS.topP).toBe(1.0);
+    expect(TASK_PARAM_DEFAULTS.maxTokens).toBe(65536);
+    expect(TASK_PARAM_DEFAULTS.maxFlowCallDepth).toBe(5);
+    expect(TASK_PARAM_DEFAULTS.maxFlowCallsPerTask).toBe(64);
+    expect(TASK_PARAM_DEFAULTS.toolHistoryBudgetTokens).toBe(131072);
+    expect(TASK_PARAM_DEFAULTS.subagentMaxDepth).toBe(4);
+    expect(TASK_PARAM_DEFAULTS.subagentMaxConcurrency).toBe(16);
+    expect(TASK_PARAM_DEFAULTS.subagentResultMaxChars).toBe(8000);
+    expect(TASK_PARAM_DEFAULTS.taskTeamBudgetSecs).toBe(0);
+  });
+
+  it('极限档把输出/流程/历史/子代理拉到上限,保留步骤与空闲安全闸', () => {
+    const tier = TASK_PARAM_TIERS.extreme;
+    expect(tier.maxTokens).toBe(131072);
+    expect(tier.maxFlowCallDepth).toBe(5);
+    expect(tier.maxFlowCallsPerTask).toBe(64);
+    expect(tier.toolHistoryBudgetTokens).toBe(1048576);
+    expect(tier.subagentMaxDepth).toBe(4);
+    expect(tier.subagentMaxConcurrency).toBe(16);
+    expect(tier.subagentResultMaxChars).toBe(8000);
+    expect(tier.taskStepBudgetSecs).toBe(3600);
+    expect(tier.taskTotalBudgetSecs).toBe(0);
+    expect(tier.taskTeamBudgetSecs).toBe(0);
+    expect(tier.taskIdleTimeoutSecs).toBe(2400);
+  });
+
+  it('识别三档与自定义;团队预算 >1200 归一为 0 后仍识别为任务优先档', () => {
+    expect(identifyTaskParamTier(TASK_PARAM_TIERS.steady)).toBe('steady');
+    expect(identifyTaskParamTier(TASK_PARAM_TIERS.task)).toBe('task');
+    expect(identifyTaskParamTier(TASK_PARAM_TIERS.extreme)).toBe('extreme');
+    expect(
+      identifyTaskParamTier({ ...TASK_PARAM_TIERS.task, maxTokens: 1234 }),
+    ).toBe('custom');
+    expect(
+      identifyTaskParamTier({ ...TASK_PARAM_TIERS.task, taskTeamBudgetSecs: 3600 }),
+    ).toBe('task');
+  });
+
+  it('buildTaskParamTierPatch 输出完整档位字段(极限档取上限,且不串改聊天侧保留轮数)', () => {
+    const patch = buildTaskParamTierPatch('extreme');
+    expect(patch.default_temperature).toBe(1.0);
+    expect(patch.default_top_p).toBe(1.0);
+    expect(patch.default_max_tokens).toBe(131072);
+    expect(patch.max_flow_call_depth).toBe(5);
+    expect(patch.max_flow_calls_per_task).toBe(64);
+    expect(patch.default_node_max_context).toBe(0);
+    expect(patch.tool_history_keep_rounds).toBeUndefined();
+    expect(patch.tool_history_budget_tokens).toBe(1048576);
+    expect(patch.subagent_max_depth).toBe(4);
+    expect(patch.subagent_max_concurrency).toBe(16);
+    expect(patch.subagent_result_max_chars).toBe(8000);
+    expect(patch.task_team_budget_secs).toBe(0);
+    expect(patch.task_step_budget_secs).toBe(3600);
+    expect(patch.task_total_budget_secs).toBe(0);
+    expect(patch.task_idle_timeout_secs).toBe(2400);
+  });
+
+  /**
+   * 下拉的**待应用值**必须跟随当前识别结果,而不是恒为任务优先档。
+   *
+   * 缺陷形态(2026-11-07 修前):`pendingTier` 硬编码 `'task'` 且没有任何同步,
+   * 用户即使当前是保守/极限档,下拉也停在「任务优先档（默认）」——看起来像「档位被
+   * 锁死在任务优先档」,点「应用档位」还会把它悄悄降/升回任务优先档。
+   * 自定义档不能硬塞进三档之一(那等于替用户猜),此时回落到默认档但保留提示。
+   */
+  it('待应用档位默认跟随当前识别档,不再恒为任务优先档', () => {
+    expect(initialPendingTier('extreme')).toBe('extreme');
+    expect(initialPendingTier('steady')).toBe('steady');
+    expect(initialPendingTier('task')).toBe('task');
+    // 自定义值不属于任何一档:下拉只能落在某个档上(否则 select 无选中项),
+    // 此时回落到默认档,但「当前识别」文案会如实显示「自定义」。
+    expect(initialPendingTier('custom')).toBe('task');
   });
 });
 
@@ -567,5 +848,31 @@ describe('genSettings 文学包选择型字段(LIT-6/LIT-7)', () => {
     expect(store.literaryStylePreset).toBe('classical');
     // 推荐档写入会顺带改压缩三项,故保存响应必须整份回填(否则 UI 与已落库值分叉)
     expect(store.literaryRecommendPreset).toBe('medium');
+  });
+});
+
+describe('P0-8:saveSettings 模式守卫覆盖模型回写', () => {
+  beforeEach(() => {
+    memStorage.clear();
+    setActivePinia(createPinia());
+  });
+
+  it('saveSettings 在飞期间切模式后,迟到响应不得覆盖当前模式 model', async () => {
+    const task = useTaskStore();
+    const modelConn = useModelConnStore();
+    const store = useGenSettingsStore();
+
+    task.appMode = 'roleplay';
+    modelConn.model = 'current-task-model';
+    const saveGate: { resolve: ((v: { ok: boolean; settings: RuntimeSettings }) => void) | null } = { resolve: null };
+    saveSettingsMock.mockReset().mockReturnValueOnce(new Promise((r) => { saveGate.resolve = r; }));
+
+    const p = store.saveSettings({ default_temperature: 0.7 }, 'roleplay');
+    // 在飞期间切到 task 模式
+    task.appMode = 'task';
+    saveGate.resolve?.({ ok: true, settings: makeSettings({ model: 'stale-roleplay-model' }) });
+    await p;
+
+    expect(modelConn.model, '迟到的旧模式保存响应不得覆盖新模式模型').toBe('current-task-model');
   });
 });

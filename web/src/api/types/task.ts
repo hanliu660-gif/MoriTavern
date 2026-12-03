@@ -1,15 +1,49 @@
-// API 类型 · 任务模式（自 api/types.ts 按域搬移，声明原样、不改线格式）。
+// 任务模式域类型(与后端 models/types.rs、task_core 线格式一一对应)。
 
 import type { AgentFlowConfig } from './agentFlow';
-import type { WorkspaceProfile } from './workspace';
+import type { ToolRisk } from './tools';
+import type { TaskDeliverySummary, WorkspaceProfile } from './workspace';
 
 /** 任务事件分类(WP4 后端推送):创建 / 状态变化 / 计划 / 子任务 / token 累计 / 删除 / LLM 调用落库
  *  批次 4 六模式追加:agent_status(主/子 agent 状态迁移)/ approval_required(plan 模式计划待批准)
  *  批次 R4 流式输出追加:delta(LLM 正文攒批增量,暂态不落库;权威数据以 llm_call 落库行为准)
+ *  TMR3-L2 追加:delta_reset(重试前清空该调用归属的暂态流式缓冲,同样不落库)
  *  PRODCAP-1 追加:file_changed(文件变更台账新增一行,「文件变更」卡片据此实时刷新)
+ *  TMSHOW-1 追加:trace(执行轨迹新增一条,载荷见 `TaskEvent.trace`)
  *  真源为 Rust `models/types.rs` 的 `TaskEventKind`(serde snake_case);改一侧须同步另一侧,
  *  并更新 `tools/check-contract.mjs` 的映射表。 */
-export type TaskEventKind = 'created' | 'status' | 'plan' | 'subtask' | 'usage' | 'deleted' | 'llm_call' | 'agent_status' | 'approval_required' | 'delta' | 'flow_bound' | 'file_changed';
+export type TaskEventKind = 'created' | 'status' | 'plan' | 'subtask' | 'usage' | 'deleted' | 'llm_call' | 'agent_status' | 'approval_required' | 'delta' | 'delta_reset' | 'flow_bound' | 'file_changed' | 'trace' | 'tool_authorization_required' | 'tool_authorization_resolved';
+
+/** 任务模式工具授权档位(2026-11-06;与后端 TaskAuthorizationMode 线格式对齐)。
+ *  step = 写/执行类工具逐条确认;workspace = 工作区内自动放行、越界转确认;
+ *  auto = 任务策略内全部自动执行(屏幕/输入类仍拒)。 */
+export type TaskAuthorizationTier = 'step' | 'workspace' | 'auto';
+
+/** 一条等待用户确认的任务工具调用(后端 TaskToolAuthorization)。 */
+export type TaskToolAuthorization = {
+  name: string;
+  risk: ToolRisk;
+  reason: string;
+  run_id: string;
+  call_id: string;
+  /** 任务虚拟会话 id(`task:{id}` / `task:{id}:main:{n}` / `task:{id}:{phase}:{step}`)。
+   *  决议时必须原样回传——不能用 currentTaskId 拼。 */
+  session_id: string;
+  /** 机器可读原因码:`step_confirm`(逐步档)/ `workspace_escape`(越界转确认)/ 其它裁决码 */
+  code?: string;
+  /** 工具入参预览(截断后的 JSON 文本;不保证完整) */
+  input_preview?: string;
+};
+
+/** 待授权调用的收束结果(后端 TaskToolAuthorizationDecision)。 */
+export type TaskToolAuthorizationDecision = {
+  run_id: string;
+  call_id: string;
+  name: string;
+  session_id: string;
+  decision: 'allow' | 'deny' | 'timeout' | 'cancelled';
+  detail?: string;
+};
 
 /**
  * 任务模式(task 工作台)事件(对齐 server-rs SseEvent::Task):
@@ -23,22 +57,72 @@ export type TaskEvent = {
   title?: string;
   /** 任务状态(snake_case,见 TaskStatus) */
   status?: string;
-  /** 简短中文说明(事件监控面板展示用);kind=delta 时为攒批后的正文增量文本 */
+  /** 简短中文说明(事件监控面板展示用);kind=delta 时为攒批后的正文增量文本,
+   *  kind=delta_reset 时不携带(仅表示重置该调用归属的缓冲) */
   detail?: string;
   /** 上游 finish_reason(仅 kind=llm_call 且成功调用携带,可观测性问题①截断标记;
    *  'length' = max_tokens 截断;缺省 = 不适用/未知,旧客户端直接忽略) */
   finish_reason?: string;
-  /** 调用归属阶段(批次 R4;仅 kind=delta/llm_call 携带,与 task_llm_calls.phase 同口径;
+  /** 调用归属阶段(批次 R4;仅 kind=delta/delta_reset/llm_call 携带,与 task_llm_calls.phase 同口径;
    *  流式缓冲 key 前半:`${phase}:${step_index ?? ''}`) */
   phase?: string;
   /** 调用归属步骤下标(0 起;仅步骤类调用携带;流式缓冲 key 后半) */
   step_index?: number;
   /** 任务内单调事件序号(PRODCAP-1;来源 `task_events.seq`)。前端据
-   *  `seq > lastSeq + 1` 判定丢帧并补拉;kind=delta 为暂态事件不落库,**不携带**本字段。
+   *  `seq > lastSeq + 1` 判定丢帧并补拉;kind=delta/delta_reset 为暂态事件不落库,**不携带**本字段。
    *  缺省 = 未知/不适用(旧服务端,直接忽略) */
   seq?: number;
   /** 事件落库时间(ISO-8601,与 `task_events.created_at` 同源;仅落库事件携带) */
   at?: string;
+  /** 执行轨迹条目(TMSHOW-1;仅 kind=trace 携带)。
+   *  收到即并入本地轨迹缓存,免去为每条轨迹重拉 `/trace` 端点。
+   *  `trace.seq` 是轨迹自己的排序键(**与事件 seq 不同源**)。 */
+  trace?: TaskTrace;
+  /** 待确认的工具调用(2026-11-06 三档授权;仅 kind=tool_authorization_required 携带)。 */
+  tool_authorization?: TaskToolAuthorization;
+  /** 待授权调用的收束结果(仅 kind=tool_authorization_resolved 携带)。 */
+  tool_authorization_decision?: TaskToolAuthorizationDecision;
+};
+
+/**
+ * 任务轨迹条目分类(TMSHOW-1;对齐 server-rs `TaskTraceKind`,serde snake_case)。
+ * 真源为 Rust `models/types.rs::TaskTraceKind`;改一侧须同步另一侧与契约映射表。
+ */
+export type TaskTraceKind = 'reasoning' | 'tool_call' | 'tool_result' | 'step_result';
+
+/**
+ * 任务执行轨迹条目(TMSHOW-1;对齐 server-rs `TaskTraceRecord`)。
+ * 任务模式**中间过程**的结构化记录:思考正文 / 工具入参 / 工具出参 / 节点产出。
+ *
+ * 与 `TaskLlmCall` 的区别:`TaskLlmCall` 是**调用记账**(每次调用一行、token/耗时/摘要),
+ * 本类型是**执行内容**(一条轨迹一行完整正文)。前端三档显示的数据源:
+ * 档 2 按 `seq` 排成扁平时间线,档 3 按 `phase + step_index` 分组后折叠计数。
+ */
+export interface TaskTrace {
+  id: number;
+  task_id: string;
+  /** 任务内单调序号(渲染顺序的唯一依据) */
+  seq: number;
+  /** 调用归属阶段(与 `TaskLlmCall.phase` 同口径,可直接喂 `utils/phaseLabel`) */
+  phase: string;
+  /** 步骤下标(仅步骤类调用携带;非步骤阶段为 null) */
+  step_index: number | null;
+  kind: TaskTraceKind;
+  /** 工具名(仅 tool_call/tool_result 携带) */
+  name: string | null;
+  /** 正文:思考文本 / 工具入参 JSON / 工具出参 JSON / 节点正文产出 */
+  content: string;
+  /** 正文超出写入侧上限被截断 */
+  truncated: boolean;
+  created_at: string;
+}
+
+/** 任务轨迹读取响应(TMSHOW-1;`GET /api/tasks/{id}/trace?after=&limit=`)。
+ *  `truncated=true` 表示请求起点早于保留窗口,更早条目已被清理;
+ *  `after` 超过最新 seq 返回空数组,**不是 404**。 */
+export type TaskTracePage = {
+  trace: TaskTrace[];
+  truncated: boolean;
 };
 
 /**
@@ -53,11 +137,12 @@ export type TaskEventsPull = {
 };
 
 /**
- * 任务计划步骤状态(与 server-rs task_service 实际写入值对齐):
- * pending=待执行(parse 时 serde 默认值) / running=执行中 / done=完成 / error=失败
- * 写入点:executor.rs 步骤循环(running→done|error)、mod.rs/parse.rs(初始 pending)
+ * 任务计划步骤状态(与 server-rs 实际写入值对齐):
+ * pending=待执行(parse 时 serde 默认值) / running=执行中 / done=完成
+ * / partial=被守卫截断(带产出但没跑完,SKY-6 第 2 项) / error=失败
+ * 写入点:executor.rs 步骤循环(running→done|partial|error)、mod.rs/parse.rs(初始 pending)
  */
-export type TaskStepStatus = 'pending' | 'running' | 'done' | 'error';
+export type TaskStepStatus = 'pending' | 'running' | 'done' | 'partial' | 'error';
 
 /** 任务计划步骤 */
 export interface TaskStep {
@@ -72,6 +157,13 @@ export interface TaskStep {
    * 「这一行是哪个节点」只能靠它(遗留.md IFW-5)。
    */
   node_id?: string | null;
+  /**
+   * 本步骤声明负责的工作区相对文件（TMR-4；team 规划器写入，其余模式不下发此键）。
+   *
+   * 运行期按它做文件级所有权拦截；TMR-6 的交付摘要「必需文件」也来自这里。
+   * 后端空数组时整键省略，故消费侧按可选容错。
+   */
+  files?: string[];
 }
 
 /** 任务状态:待执行/规划中/执行中/计划待批准(plan 模式)/完成/部分完成(含失败步骤但成果已产出)/出错/已停止 */
@@ -141,6 +233,8 @@ export interface TaskRecord {
    * 路径闸门根,`bash` 以它为 cwd 缺省与 jail 边界。未绑定的任务不下发该工具族。
    */
   workspace?: string | null;
+  /** 任务模式工具授权档位(2026-11-06;缺省 = 旧任务,保持改动前行为)。 */
+  tool_authorization?: TaskAuthorizationTier | null;
 }
 
 /**
@@ -226,8 +320,36 @@ export interface TaskDetail {
    * 由后端**实时**探测(不落库),故目录内容变化后刷新即得新结果。
    */
   workspace_profile?: WorkspaceProfile | null;
-  delivery?: import('../workspace').TaskDeliverySummary | null;
+  /**
+   * 交付摘要（TMR-6）；未绑定工作区、或旧服务端 → `null`/缺失。
+   * 读时合成，不落库；工作区变化后刷新即反映当前状态。
+   */
+  delivery?: TaskDeliverySummary | null;
+  /**
+   * 任务附件（ATTACH-1，2026-11-03）；旧服务端缺少该字段 → 按空数组容错。
+   * 后端恒为数组（无附件为 `[]`，不是 null）。
+   */
+  attachments?: TaskAttachment[];
 }
+
+/**
+ * 任务附件（ATTACH-1）。落盘在任务的 fs 作用域内，故 `relPath` 是**相对作用域根**的
+ * 路径（绑定工作区 → `.kedai/attachments/…`；未绑定 → `attachments/…`），
+ * 模型侧直接用同一个相对路径 fs_read / view_image。
+ */
+export interface TaskAttachment {
+  id: string;
+  task_id: string;
+  /** 用户原始文件名（展示用；不是磁盘名） */
+  name: string;
+  /** 相对任务作用域根的落盘路径（统一 `/` 分隔） */
+  rel_path: string;
+  size: number;
+  /** 按扩展名保守推断；未知为 null（后端不猜） */
+  mime: string | null;
+  created_at: string;
+}
+
 
 /**
  * 任务单次 LLM 调用记录(批次 3 L3 调用追踪;GET /api/tasks/{id}/calls,按 created_at,id 升序)。
@@ -371,5 +493,3 @@ export interface TaskChangeRollbackAll {
   failed: number;
   results: TaskChangeRollbackItem[];
 }
-
-// ===== 综合导入 / 综合导出(IMPHUB,bundle v1)=====
