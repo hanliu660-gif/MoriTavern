@@ -456,19 +456,23 @@ async function onModelChange(e: Event): Promise<void> {
 .sv-model-select {
   -webkit-appearance: none;
   appearance: none;
-  border: var(--bw) solid var(--sv-ink);
+  min-height: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
   background: var(--sv-white);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpolygon points='0,0 8,0 4,8' fill='%23141414'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpolygon points='0,1 8,1 4,7' fill='%2378756f'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 7px center;
+  background-position: right 8px center;
   background-size: 10px 10px;
-  padding: 5px 22px 5px var(--space-2);
+  padding: 0 24px 0 var(--space-2-5);
   font-size: 12px;
+  font-weight: 500;
   color: var(--sv-ink);
   cursor: pointer;
-  flex: none; /* 工具栏内不拉伸 */
+  flex: none;
   width: auto;
-  min-width: 120px;
+  min-width: 128px;
 }
 
 /* 窄屏(<768px):工具栏拥挤,模型名限宽 */

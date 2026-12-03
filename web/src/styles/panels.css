@@ -6,7 +6,7 @@
    本文件在 style.css 清单里的 @import 位置决定它相对其它域的先後，移动前先读清单里的顺序说明。
    ============================================================================ */
 
-/* ===== 模态框 ===== */
+/* ===== 模态框(编辑室悬浮窗:毛玻璃遮罩 + 柔和微倒角 + 去除红斜线叠印) ===== */
 
 .sv-modal-mask {
   position: fixed;
@@ -15,14 +15,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(15, 15, 18, 0.48);
+  backdrop-filter: blur(4px);
 }
 .sv-modal {
   width: 600px;
   max-width: 92vw;
   max-height: 84vh;
   background: var(--sv-surface);
-  border: var(--bw-heavy) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 8px;
   box-shadow: var(--shadow-modal);
   display: flex;
   flex-direction: column;
@@ -32,54 +34,32 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-4) var(--space-5);
-  border-bottom: var(--bw) solid var(--sv-ink);
-  background: var(--sv-block-bg); /* 黑条头部:放大的黑方块,全站模态统一节奏 */
+  padding: var(--space-3-5) var(--space-5);
+  border-bottom: 1px solid var(--sv-line-strong);
+  background: var(--sv-block-bg);
   color: var(--sv-block-fg);
   position: relative;
 }
-/* 红斜线角标:黑条头部右缘的构成主义签名(纯装饰,不遮关闭按钮);深粉回声成对出现。
-   定位修复(用户实测装饰压 ✕):right 52px 时斜线旋转(-45°)后包围盒右缘 ≈ right 49.6px
-   (半宽 8.1px + 回声阴影随旋转向右下扩 4.2px),而 ✕ 按钮(sv-btn-square ≈34px 宽 +
-   右内边距 20px)左缘 ≈ right 54px,二者相交。改为 calc(space-5 + 62px) = 82px:
-   20px 内边距 + 34px 按钮热区 + 12px 净距 + 16px 旋转/回声余量,✕ 周围留白干净。 */
-.sv-modal-head::after {
-  content: '';
-  position: absolute;
-  right: calc(var(--space-5) + 62px);
-  top: 50%;
-  width: 20px;
-  height: 3px;
-  background: var(--sv-red);
-  box-shadow: 0 6px 0 0 var(--sv-pink-deep);
-  transform: translateY(-50%) rotate(-45deg);
-  pointer-events: none;
-}
-/* 头部右侧带额外控件组的模态(聊天记录「＋ 新建」/脚本管理「导出·导入」):
-   装饰线无论怎么偏移都会与控件组相交,直接隐藏,保持功能控件区干净 */
-.wb-modal .sv-modal-head::after,
-.sv-scripts-modal .sv-modal-head::after { content: none; }
 .sv-modal-head h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 15px;
-  letter-spacing: 0.1em;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   color: var(--sv-block-fg);
 }
-/* 模态头色点:统一 18px,替代各模板的内联尺寸 */
-.sv-modal-head .sv-supreme { width: 18px; height: 18px; flex: none; }
-.sv-modal-head .sv-wb-count { color: rgba(255, 255, 255, 0.65); }
-/* 黑条头部内的次要文字(角色名/说明/标签):白字降透明度保证可读 */
+.sv-modal-head .sv-supreme { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.sv-modal-head .sv-wb-count { color: rgba(255, 255, 255, 0.68); }
 .sv-modal-head .sv-char-desc,
 .sv-modal-head .sv-note {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.76);
 }
 .sv-badge-off {
   flex-shrink: 0;
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 600;
   padding: 2px var(--space-2);
-  border: var(--bw-thin) solid var(--sv-red);
+  border: 1px solid var(--sv-red);
   color: var(--sv-red-deep);
   background: var(--sv-white);
   white-space: nowrap;
@@ -88,22 +68,19 @@
   color: var(--sv-block-fg);
   background: transparent;
 }
-/* 分区分隔线:构成主义双线(粗网格分隔 + 淡粉回声),替换模板内联 border-top */
 .sv-separator {
   margin: var(--space-4) 0 var(--space-3);
   padding-top: var(--space-3);
-  border-top: var(--rule-strong);
-  box-shadow: 0 4px 0 0 var(--sv-pink);
+  border-top: 1px solid var(--sv-line-strong);
 }
-/* 窄容器变体(如设置 Hub 左侧导航内) */
 .sv-separator.tight { margin: var(--space-2-5) var(--space-1); padding-top: var(--space-2-5); }
 .sv-modal-body { flex: 1; overflow-y: auto; padding: var(--space-5); }
 .sv-modal-foot {
-  padding: var(--space-3-5) var(--space-5);
-  border-top: var(--bw) solid var(--sv-ink);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--sv-line-strong);
   display: flex;
   justify-content: flex-end;
-  background: var(--sv-pink-light);
+  background: var(--sv-surface-elevated);
 }
 
 .sv-modal.sm { width: 480px; }
@@ -119,10 +96,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
-  margin-bottom: var(--space-5);
-  border: var(--bw) solid var(--sv-ink);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
   padding: var(--space-4);
-  background: var(--sv-surface);
+  background: var(--sv-surface-elevated);
 }
 /* 设置字段(embedded 模式容器,无边框) */
 .sv-settings-embedded {
@@ -182,27 +160,23 @@
 .sv-input, .sv-select {
   flex: 1;
   min-width: 0;
-  /* 块级父容器下占满整行(textarea 不再塌缩回 cols 默认宽);
-     flex 行内被 flex:1 的 basis:0% 覆盖,无副作用 */
   width: 100%;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
   background: var(--sv-white);
   padding: 9px var(--space-3);
   font-size: 13px;
   font-family: var(--font-body);
   color: var(--sv-ink);
   outline: none;
+  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
 }
 .sv-input:focus, .sv-select:focus {
   border-color: var(--sv-pink-deep);
   box-shadow: var(--shadow-pink-strong);
 }
-/* 输入模态收窄(R-UIP1 落地 / UIP-12,消费 web/src/inputModality.ts 的标记):
-   Chromium 对 select 的点选也命中 :focus-visible(纯 CSS 不可分型),故按输入模态收窄——
-   指针点选不显粉框;键盘聚焦与「尚无交互」(无属性)维持上面的现状样式。
-   只收窄 select;文本框的焦点粉框=打字反馈,保留(UIP-7 口径)。 */
 html[data-input-mode='pointer'] .sv-select:focus {
-  border-color: var(--sv-ink);
+  border-color: var(--sv-line-strong);
   box-shadow: none;
 }
 /* 单行控件显式高度(UIP-10 控件高度档位):与按钮同档 40px、同排天然等高;
@@ -339,7 +313,7 @@ input[type="range"].sv-range::-moz-range-thumb {
 .sv-btn-attach:hover,
 .sv-icon-btn:hover,
 .sv-agent-panel-close:hover {
-  transform: translate(-1px, -1px);
+  transform: translateY(-1px);
   box-shadow: var(--shadow-hover);
 }
 .sv-btn:active:not(:disabled),
@@ -347,29 +321,30 @@ input[type="range"].sv-range::-moz-range-thumb {
 .sv-btn-attach:active,
 .sv-icon-btn:active,
 .sv-agent-panel-close:active {
-  transform: translate(1px, 1px);
+  transform: translateY(0);
   box-shadow: var(--shadow-press);
 }
 
 .sv-btn {
-  min-height: var(--control-h); /* UIP-10 控件高度档位(主档 40px;折行内容可自然撑高) */
-  padding: var(--space-1-5) 18px;
+  min-height: var(--control-h);
+  padding: var(--space-1-5) var(--space-4);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  border: var(--bw) solid var(--sv-ink);
-  box-shadow: var(--shadow-card); /* 阴影规则:可交互元素静态挂 card 影 */
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-sm);
 }
-/* 主按钮:海报级实黑硬投影(英雄元素;hover 抬起时阴影继续生长) */
 .sv-btn.primary {
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
+  border-color: var(--sv-block-bg);
   box-shadow: var(--shadow-hard);
 }
 .sv-btn.primary:hover:not(:disabled) {
   background: var(--sv-pink-deep);
   border-color: var(--sv-pink-deep);
-  box-shadow: 6px 6px 0 var(--sv-ink);
+  box-shadow: var(--shadow-hover);
 }
 .sv-btn.ghost {
   background: var(--sv-white);
@@ -516,7 +491,7 @@ input[type="range"].sv-range::-moz-range-thumb {
 
 /* ===== 综合设置弹窗(SettingsHub) ===== */
 .sv-hub-modal {
-  width: min(960px, calc(100vw - 48px));
+  width: min(980px, calc(100vw - 48px));
   max-height: min(88vh, 760px);
 }
 .sv-hub-body {
@@ -526,13 +501,11 @@ input[type="range"].sv-range::-moz-range-thumb {
   overflow: hidden;
 }
 .sv-hub-nav {
-  /* 190px:一级标签最长是「对话与提示词」(6 个全角字 ≈84px),180px 下可用宽只剩 68px
-     →「连接与模型」实测差 2px 折成两行(2026-09-27 UIFIX-3) */
-  width: 190px;
+  width: 196px;
   flex-shrink: 0;
-  border-right: var(--bw) solid var(--sv-ink);
-  background: var(--sv-pink-light);
-  padding: var(--space-4) var(--space-2-5);
+  border-right: 1px solid var(--sv-line-strong);
+  background: var(--sv-surface);
+  padding: var(--space-3-5) var(--space-2-5);
   overflow-y: auto;
 }
 .sv-hub-nav-item {
@@ -540,45 +513,38 @@ input[type="range"].sv-range::-moz-range-thumb {
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  padding: var(--space-2-5) var(--space-3-5);
-  border: var(--bw-thin) solid transparent;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
   font-size: 13px;
   font-weight: 600;
   color: var(--sv-ink-soft);
   cursor: pointer;
   text-align: left;
-  margin-bottom: 3px;
-  /* active 态红斜线改为绝对定位后的定位锚(见下) */
+  margin-bottom: 2px;
   position: relative;
 }
 .sv-hub-nav-item:hover {
-  background: var(--sv-white);
-  border-color: var(--sv-pink);
-  box-shadow: var(--shadow-card);
+  background: var(--sv-surface-elevated);
+  border-color: var(--sv-line-strong);
 }
 .sv-hub-nav-item.active {
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
-  border-color: var(--sv-ink);
+  border-color: var(--sv-block-bg);
+  box-shadow: var(--shadow-sm);
 }
-/* 导航序号:构成主义数字(display 字体,同 .sv-mode-idx 节奏);
-   批次 5 第二轮:编号 pink-deep → 海报红,与色点构成红黑海报对 */
 .sv-hub-nav-idx {
-  font-family: var(--font-display);
-  font-size: 9px;
-  color: var(--sv-red);
-  letter-spacing: 0.05em;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--sv-ink-faint);
+  letter-spacing: 0.04em;
   flex-shrink: 0;
 }
-.sv-hub-nav-item.active .sv-hub-nav-idx { color: var(--sv-pink); }
-/* 批次 5 第二轮:Hub 左栏色点配色收敛——模板 dot 类含橙/黄,出海报红/印刷黑/至上蓝
-   三色体系;不改 DOM,在 Hub 作用域统一为印刷黑(全组单色,克制档);
-   active(黑底)态色点翻海报红,保持黑底上可见 */
-.sv-hub-nav .sv-hub-nav-item .sv-supreme { background: var(--sv-block-bg); }
-.sv-hub-nav .sv-hub-nav-item.active .sv-supreme { background: var(--sv-red); }
-/* 一级标签:不让它折行(长标签一律单行,改到需要时由省略号兜底)。
-   min-width:0 是 flex 项能收缩到内容宽以下的前提,否则 nowrap 会把整条导航撑出横向滚动 */
+.sv-hub-nav-item.active .sv-hub-nav-idx { color: var(--sv-pink-medium); }
+.sv-hub-nav .sv-hub-nav-item .sv-supreme { width: 8px; height: 8px; background: var(--sv-line-strong); }
+.sv-hub-nav .sv-hub-nav-item.active .sv-supreme { background: var(--sv-pink-deep); }
 .sv-hub-nav-label {
   flex: 1;
   min-width: 0;
@@ -586,34 +552,21 @@ input[type="range"].sv-range::-moz-range-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* active 态右缘红斜线指向(纯装饰)。**必须绝对定位**:它此前靠 margin-left:auto 参与布局,
-   吃掉 14px 行宽,正是「连接与模型」在 180px 导航下差 2px 折行的最后一根稻草。 */
-.sv-hub-nav-item.active::after {
-  content: '';
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  width: 14px;
-  height: 2px;
-  background: var(--sv-red);
-  transform: translateY(-50%) rotate(-45deg);
-}
 .sv-hub-content {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
   padding: var(--space-5);
-  background: var(--sv-surface);
+  background: var(--sv-paper);
 }
-/* 右区当前分区标题(display 字体 + 红黑双色 rule 下缘:3px 印刷黑 + 海报红回声段) */
 .sv-hub-content-title {
   margin: 0 0 var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: var(--rule-strong);
-  box-shadow: 0 5px 0 0 var(--sv-red);
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--sv-line-strong);
   font-family: var(--font-display);
-  font-size: var(--text-md);
-  letter-spacing: 0.08em;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 /* ===== Agent 面板内容 ===== */

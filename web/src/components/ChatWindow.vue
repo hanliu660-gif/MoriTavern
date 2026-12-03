@@ -411,6 +411,10 @@ type VmRowTarget = Parameters<typeof vm.bindRow>[1];
 function bindRowRef(id: number, target: unknown): void {
   vm.bindRow(id, target as VmRowTarget);
 }
+/** 空态快捷导入:转发到 SidebarFooter 唯一持有的 file input */
+function triggerCharacterImport(): void {
+  window.dispatchEvent(new CustomEvent('kedai:open-character-import'));
+}
 </script>
 
 <template>
@@ -420,17 +424,27 @@ function bindRowRef(id: number, target: unknown): void {
 
     <!-- 消息画布(渲染面板折叠切换与水合由宿主组件承载) -->
     <RenderPanelHost ref="panelHost">
-      <div v-if="messages.length === 0" class="sv-empty">
+      <div v-if="messages.length === 0" class="sv-empty sv-studio-welcome">
         <div class="sv-empty-geo">
           <span class="sq black" />
           <span class="sq pink" />
           <span class="sq deep" />
           <i class="diag" />
         </div>
-        <p>选择左侧角色开始对话,或上传一张角色卡。</p>
+        <div class="sv-welcome-kicker">ATELIER · 文学创作与角色工坊</div>
+        <h2 class="sv-welcome-title">开启一段沉浸式对话或创作</h2>
+        <p>选择左侧角色开始对话,或导入 PNG / JSON 角色卡与酒馆预设。</p>
         <p class="hint">
-          输入含算式(如「帮我算 12*34」)时,Agent 会自动调用计算器工具。
+          支持变量状态树(MVU)、世界书常驻与激发、多步反思润色与工具自主调用。
         </p>
+        <div class="sv-welcome-actions">
+          <button type="button" class="sv-btn primary sv-btn-sm" @click="triggerCharacterImport">
+            ＋ 导入角色卡
+          </button>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="store.settingsOpen = true">
+            连接与用户设定
+          </button>
+        </div>
       </div>
 
       <!-- 消息列表(渲染缓存:每条消息独立子组件,流式仅重算当前消息;
@@ -550,6 +564,36 @@ function bindRowRef(id: number, target: unknown): void {
   flex: 1;
   min-width: 0;
   gap: var(--space-1-5);
+}
+.sv-studio-welcome {
+  max-width: 480px;
+  margin: var(--space-8) auto;
+  padding: var(--space-8) var(--space-6);
+  background: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-card);
+}
+.sv-welcome-kicker {
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--sv-pink-deep);
+  margin-bottom: var(--space-1-5);
+}
+.sv-welcome-title {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.sv-welcome-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2-5);
+  margin-top: var(--space-4);
 }
 .sv-chat-error-msg { word-break: break-word; }
 .sv-chat-error-code { font-size: 11px; opacity: 0.7; }

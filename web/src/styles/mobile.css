@@ -147,8 +147,8 @@
     height: calc(var(--mobile-nav-h) + var(--safe-bottom));
     padding-bottom: var(--safe-bottom);
     background: var(--sv-surface);
-    border-top: var(--bw) solid var(--sv-ink);
-    box-shadow: 0 -4px 0 0 var(--sv-pink);
+    border-top: 1px solid var(--sv-line-strong);
+    box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.06);
   }
   .sv-mobile-nav-item {
     flex: 1;

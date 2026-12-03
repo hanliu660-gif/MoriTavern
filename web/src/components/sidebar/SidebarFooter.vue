@@ -102,13 +102,24 @@ onBeforeUnmount(() => {
 /* 退出按钮(2026-09-17 新增入口)。样式纪律(MAINTENANCE D-5):新增组件样式写 scoped,
    不进 style.css;这里只覆盖该按钮特有的一点点视觉,尺寸/图标沿用 .sv-side-btn。 */
 .sidebar-exit {
-  /* 与「综合设置」(primary 黑底)区分层级:空心描边,悬停才转红提示危险语义 */
   background: transparent;
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  color: var(--sv-ink-dim);
+  border: 1px solid var(--sv-line);
+  color: var(--sv-ink-faint);
+  box-shadow: none;
 }
 .sidebar-exit:hover {
   border-color: var(--sv-red);
   color: var(--sv-red);
+  background: rgba(201, 53, 44, 0.06);
+}
+:deep(.sv-side-btn) {
+  min-height: var(--control-h-sm);
+  padding: var(--space-1-5) var(--space-3);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  margin-top: var(--space-1-5);
+}
+:deep(.sv-side-btn:first-child) {
+  margin-top: 0;
 }
 </style>

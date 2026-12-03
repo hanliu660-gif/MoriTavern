@@ -1,43 +1,39 @@
-/* ============================================================================
-   task.css —— 任务模式全族:六模式界面、批准区、流式输出、计划编辑、构成主义深化(ChatInput/AgentPanel/ChatWindow/Sidebar/TaskBoard)、收编工具类、多轮输入
-   ----------------------------------------------------------------------------
-   由 web/src/style.css 按域拆分而来（QUALITY-FIX Q1-4,2026-09-27）：
-   原 L2844-L3748 整段搬来，规则一字未改（只新增本段头注释）。**顺序即级联**：
-   本文件在 style.css 清单里的 @import 位置决定它相对其它域的先後，移动前先读清单里的顺序说明。
-   ============================================================================ */
+/* task.css —— 任务工作台全族样式(级联顺序由 style.css 清单决定) */
 
-/* ===== 任务模式(至上主义 × 结构主义) ===== */
-
-/* 侧栏顶层模式切换:角色扮演 / 任务(大号双态,黑框直角 + 几何装饰) */
+/* 侧栏顶层模式切换:角色扮演 / 任务(编辑室分段拨杆) */
 .sv-appmode {
   display: flex;
+  gap: calc(var(--space-1) / 2);
+  padding: calc(var(--space-1) / 2);
   margin: var(--space-2-5) var(--space-3) var(--space-1);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--sv-surface-elevated);
   overflow: hidden;
   flex-shrink: 0;
-  box-shadow: var(--shadow-card);
 }
 .sv-appmode button {
   flex: 1;
-  min-height: var(--control-h); /* UIP-10 主档高度 */
-  padding: var(--space-1) var(--space-1);
-  font-size: 12.5px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   border: none;
-  background: var(--sv-white);
-  color: var(--sv-ink);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sv-ink-soft);
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-standard);
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .sv-appmode button.active {
-  /* 2026-11-03:原先用 --sv-ink-supreme(暗色下恒为纯白)+ --sv-white(暗色下变深灰)取反色,
-     与重块语义对重复且易错(改一处就白底白字);统一走 --sv-block-bg/fg。 */
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
+  box-shadow: var(--shadow-sm);
 }
 .sv-appmode button:not(.active):hover {
   background: var(--sv-pink-light);
+  color: var(--sv-ink);
 }
 
 /* 任务工作台:详情区占满(下达目标与任务历史在左侧 Sidebar 内) */
@@ -147,12 +143,10 @@
   overflow-y: auto;
   padding: var(--space-5) clamp(20px, 4vw, 48px);
   animation: sv-task-detail-in var(--dur-slower) var(--ease-standard);
-  /* 批次 5:与聊天画布同款的红黑双色段带(--sv-top-stripe 单一来源);
-     实跑问题 6:同样下移 4px 让开顶栏回声阴影 */
   background-image: var(--sv-top-stripe);
   background-repeat: no-repeat;
-  background-size: 100% 5px;
-  background-position: 0 4px;
+  background-size: 100% 2px;
+  background-position: 0 0;
 }
 
 .sv-task-head {

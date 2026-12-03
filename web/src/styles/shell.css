@@ -1,45 +1,19 @@
-/* ============================================================================
-   shell.css —— 应用外壳:排版工具、三栏布局、顶栏、聊天画布、气泡、输入区、slash 下拉、底部工具栏、侧栏内部
-   ----------------------------------------------------------------------------
-   由 web/src/style.css 按域拆分而来（QUALITY-FIX Q1-4,2026-09-27）：
-   原 L266-L1086 整段搬来，规则一字未改（只新增本段头注释）。**顺序即级联**：
-   本文件在 style.css 清单里的 @import 位置决定它相对其它域的先後，移动前先读清单里的顺序说明。
-   ============================================================================ */
+/* shell.css —— 应用外壳:三栏布局、顶栏、聊天画布、消息卡、输入坞、下拉联想、侧栏仪表与角色列表 */
 
-/* ===== 排版工具 ===== */
-/* 数字等宽:Token 统计/用量仪表等数字密集处,防位数跳动 */
 .sv-tnum { font-variant-numeric: tabular-nums; }
 
-/* ===== 布局:三栏 ===== */
-
-.sv-frame-col {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-width: 1100px;
-  overflow: hidden;
-  background: var(--sv-paper);
-}
-.sv-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-.sv-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
+.sv-frame-col { display: flex; flex-direction: column; height: 100%; min-width: 1100px; overflow: hidden; background: var(--sv-paper); }
+.sv-body { display: flex; flex: 1; min-height: 0; }
+.sv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 /* 左栏 */
 .sv-sidebar {
-  width: 260px;
+  width: 268px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--sv-surface);
-  border-right: var(--bw) solid var(--sv-ink);
+  border-right: 1px solid var(--sv-line-strong);
   transition: width var(--dur-normal) var(--ease-standard);
 }
 /* 任务模式加宽:给「下达目标」输入区留出更多空间 */
@@ -54,7 +28,7 @@
   display: flex;
   flex-direction: column;
   background: var(--sv-surface);
-  border-left: var(--bw) solid var(--sv-ink);
+  border-left: 1px solid var(--sv-line-strong);
   overflow: hidden;
   transition: width var(--dur-normal) var(--ease-standard);
 }
@@ -71,14 +45,18 @@
   z-index: var(--z-toggle);
   writing-mode: vertical-lr;
   text-orientation: mixed;
-  padding: var(--space-5) var(--space-2);
+  padding: var(--space-4) var(--space-2);
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
-  border: none;
+  border: 1px solid var(--sv-line-strong);
+  border-right: none;
+  border-radius: 6px 0 0 6px;
   font-family: var(--font-display);
   font-size: 11px;
-  letter-spacing: 0.2em;
+  font-weight: 600;
+  letter-spacing: 0.16em;
   cursor: pointer;
+  box-shadow: var(--shadow-card);
   transition: background var(--dur-fast) var(--ease-standard), padding-right var(--dur-fast) var(--ease-standard);
 }
 .sv-agent-toggle:hover {
@@ -89,50 +67,28 @@
   background: var(--sv-pink-deep);
 }
 
-/* ===== 顶栏 ===== */
-/* 下边线:构成主义双线 rule(3px ink + 淡粉回声);装饰集中为标题左侧一组构成,右端控件区零叠印 */
+/* ===== 顶栏(编辑室精密通栏,去除浮夸斜线与方块叠印) ===== */
 .sv-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-3) var(--space-5) var(--space-3) 46px; /* 左内边距 46px 加大:给标题前的构成装饰组留位 */
-  border-bottom: var(--bw) solid var(--sv-ink);
-  box-shadow: 0 4px 0 0 var(--sv-pink); /* 回声段:粉灰线升级为淡粉,暖档套版 */
+  padding: var(--space-2-5) var(--space-5);
+  border-bottom: 1px solid var(--sv-line-strong);
   background: var(--sv-surface);
   position: relative;
 }
-/* 标题前构成组·方块对:海报红(上)+ 纯黑(右下错位),马列维奇式非对称;纯装饰 */
-.sv-topbar::before {
-  content: '';
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  background: var(--sv-red);
-  box-shadow: 11px 11px 0 0 var(--sv-ink-supreme);
-  transform: translateY(calc(-50% - 6px));
-  pointer-events: none;
-}
-/* 标题前构成组·红斜线:底部向右上挑起(构成主义第一签名),与方块对同组;
-   评审第二轮:自右端控件区挪来此处,拨杆/会话控件不再被装饰压印 */
-.sv-topbar::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  bottom: 5px;
-  width: 18px;
-  height: 3px;
-  background: var(--sv-red);
-  transform: rotate(-45deg);
-  transform-origin: left center;
-  pointer-events: none;
-}
 .sv-topbar-right { display: flex; align-items: center; gap: var(--space-3); }
-.sv-topbar-title { font-family: var(--font-display); font-size: 13px; font-weight: 800; letter-spacing: 0.05em; }
-.sv-topbar-sub { font-size: 11px; color: var(--sv-ink-faint); letter-spacing: 0.05em; }
+.sv-topbar-title { font-family: var(--font-display); font-size: 14px; font-weight: 700; letter-spacing: 0.02em; }
+.sv-topbar-sub {
+  font-size: 11px;
+  color: var(--sv-ink-faint);
+  padding: 2px var(--space-2);
+  background: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line);
+  border-radius: 999px;
+}
 
-/* Token 统计(顶栏紧凑版;数字用至上蓝——次强调位) */
+/* Token 统计(顶栏紧凑版) */
 .sv-token-inline {
   display: flex;
   align-items: center;
@@ -141,11 +97,12 @@
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--sv-blue);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  background: var(--sv-white);
   padding: var(--space-1) var(--space-2-5);
 }
 
-/* 单次生成 token 预算超限(HB-1):后端已按 warn/stop 处置,此处只做醒目提示 */
+/* 单次生成 token 预算超限(HB-1) */
 .sv-budget-over {
   color: var(--sv-red);
   font-weight: 700;
@@ -153,7 +110,7 @@
 
 /* 会话切换器 */
 .sv-session-select {
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   padding: var(--space-1-5) var(--space-2-5);
   font-size: 12px;
@@ -164,23 +121,16 @@
 .sv-session-select:focus { border-color: var(--sv-pink-deep); }
 
 /* ===== 聊天画布 ===== */
-/* 顶端海报 rule(红黑双色段带)共享定义见 :root 的 --sv-top-stripe。
-   实跑问题 6:段带画在画布 y=0 处,而 .sv-topbar 是定位元素、其
-   box-shadow: 0 4px 0 var(--sv-pink) 从顶栏下边框向下覆盖 4px(定位元素绘制在
-   非定位兄弟的画布之上),原 5px 段带只剩约 1px 可见 → 视觉断层。
-   修复:段带下移 4px 让开回声阴影,形成「粉回声 + 红黑段带」的清晰两层。 */
 .sv-canvas {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-8) clamp(24px, 5vw, 64px);
   background: var(--sv-paper);
-  /* 批次 5:画布顶端红黑双色段带(构成主义海报 rule;背景层,固定于面板顶部不随内容滚动,
-     让开顶栏回声阴影,不压内容;克制档仅此一条带) */
   background-image: var(--sv-top-stripe);
   background-repeat: no-repeat;
-  background-size: 100% 5px;
-  background-position: 0 4px;
+  background-size: 100% 2px;
+  background-position: 0 0;
 }
 
 /* 空态:至上主义几何构成(方块序列 + 红色对角线) */
@@ -220,45 +170,39 @@
 }
 .sv-empty p { font-size: 13px; margin: var(--space-1) 0; }
 
-/* ===== 气泡 ===== */
+/* ===== 气泡(编辑室信笺卡:柔和微倒角 + 左侧朱砂书脊线) ===== */
 
-.sv-msg { display: flex; margin-bottom: 28px; gap: var(--space-3); animation: sv-list-in var(--dur-normal) var(--ease-out) backwards; }
+.sv-msg { display: flex; margin-bottom: var(--space-6); gap: var(--space-3); animation: sv-list-in var(--dur-normal) var(--ease-out) backwards; }
 .sv-msg.user { justify-content: flex-end; }
 
 .sv-msg-bubble {
   max-width: min(var(--measure-prose), 78%);
-  padding: var(--space-3-5) var(--space-5); /* UIPOL-1/C2:右内边距原为裸值 18px(非 --space-* 档),收到 20px */
+  padding: var(--space-3-5) var(--space-5);
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.78;
   white-space: pre-wrap;
   word-break: break-word;
   position: relative;
+  border-radius: 6px;
 }
-/* 用户消息:黑底白字(纯展示容器,按阴影规则不挂投影——黑块本身即至上主义实体) */
+/* 用户消息:墨炭深块,去除角落粉色贴片 */
 .sv-msg.user .sv-msg-bubble {
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
+  box-shadow: var(--shadow-sm);
 }
-.sv-msg.user .sv-msg-bubble::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 16px;
-  height: 16px;
-  background: var(--sv-pink);
-}
-/* 角色消息:白底黑字(纯展示容器,按阴影规则不挂投影——3px 粗框 + 粉顶线承担立体感) */
+/* 角色消息:象牙纸卡 + 纤细线框 + 左侧朱砂印记线 */
 .sv-msg.assistant .sv-msg-bubble {
-  background: var(--sv-surface);
-  border: var(--bw) solid var(--sv-ink);
-  border-top: 4px solid var(--sv-pink);
+  background: var(--sv-white);
+  border: 1px solid var(--sv-line-strong);
+  border-left: 3px solid var(--sv-pink-deep);
+  box-shadow: var(--shadow-sm);
 }
 /* 系统消息 */
 .sv-msg.system .sv-msg-bubble {
   background: var(--sv-surface);
-  border: var(--bw-thin) solid var(--sv-line);
-  border-left: 4px solid var(--sv-ink);
+  border: 1px solid var(--sv-line);
+  border-left: 3px solid var(--sv-ink-dim);
   color: var(--sv-ink-dim);
 }
 
@@ -269,32 +213,23 @@
   max-width: min(560px, 78%);
   padding: var(--space-1-5) var(--space-3);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--sv-ink-dim);
-  background: var(--sv-surface);
-  border: var(--bw-thin) solid var(--sv-line);
-  border-left: 4px solid var(--sv-pink);
+  background: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line-strong);
+  border-left: 3px solid var(--sv-pink-deep);
+  border-radius: 4px;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .sv-msg.assistant .min-w-0 { flex: 1; min-width: 0; }
 
-/* 状态栏/卡内 HTML 的渲染容器(实跑问题 5):酒馆状态栏按整幅聊天区宽度设计,
-   塞进 max-width:min(560px,78%) 的气泡后容易横向溢出/被裁,表现为「文案显示不全」。
-   含 data-kd-scope 卡片的气泡放宽到满宽,容器自身允许横向滚动兜底(不裁内容、不撑破布局)。
-   注::has() 在 WebView2/Chromium 均已支持;不支持时仅退回原宽度,不影响可用性。 */
-.sv-msg.assistant .sv-msg-bubble:has([data-kd-scope]) {
-  max-width: 100%;
-}
-/* 整页脚本卡(酒馆「前端渲染」卡的界面由作者脚本在隔离文档里装配)同样按整幅聊天区
-   宽度设计:940px 设计稿塞进 min(560px,78%) 会被压缩到 560,故与上面同口径放宽。 */
+/* 酒馆状态栏与整页脚本卡容器:放宽气泡上限至满宽并恢复正常文档断行策略 */
+.sv-msg.assistant .sv-msg-bubble:has([data-kd-scope]),
 .sv-msg.assistant .sv-msg-bubble:has([data-kd-inline-card]) {
   max-width: 100%;
 }
-/* 卡内 HTML 是整页文档(自带分段/字距/断行策略),宿主的 pre-wrap + break-word
-   会把卡的排版语义覆盖成「逐字断行」。作用域容器内恢复 normal,
-   由卡自己的 CSS 决定换行(实测:940px 设计稿在 517px 容器内被 break-word 拆成一字一行)。 */
 .sv-msg-bubble [data-kd-scope] {
   max-width: 100%;
   overflow-x: auto;
@@ -304,7 +239,7 @@
   overflow-wrap: normal;
 }
 
-/* 方块头像 */
+/* 头像徽章 */
 .sv-avatar {
   width: 36px;
   height: 36px;
@@ -313,23 +248,24 @@
   align-items: center;
   justify-content: center;
   font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 900;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid var(--sv-line-strong);
   overflow: hidden;
 }
 .sv-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .sv-avatar.char { background: var(--sv-block-bg); color: var(--sv-block-fg); }
 .sv-avatar.char.alt-blue { background: var(--sv-blue); color: var(--sv-block-fg); }
-.sv-avatar.char.alt-red { background: var(--sv-red); color: var(--sv-block-fg); }
+.sv-avatar.char.alt-red { background: var(--sv-pink-deep); color: var(--sv-block-fg); }
 
 /* 消息角色名 */
 .sv-msg-name {
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.03em;
   color: var(--sv-ink-faint);
   margin-bottom: var(--space-1);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* 思考中 */
@@ -390,28 +326,31 @@
 /* 消息操作行 */
 .sv-msg-actions {
   display: flex;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1-5);
   margin-top: var(--space-1-5);
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-standard);
 }
 .sv-msg:hover .sv-msg-actions { opacity: 1; }
 .sv-msg-action {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: var(--sv-ink-faint);
-  background: none;
-  border: none;
+  font-size: 11px;
+  color: var(--sv-ink-dim);
+  background: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line);
+  border-radius: 999px;
   cursor: pointer;
-  padding: 2px 0;
-  text-transform: uppercase;
+  padding: 2px var(--space-2);
+  transition: color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
-.sv-msg-action:hover { color: var(--sv-pink-deep); }
+.sv-msg-action:hover {
+  color: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-white);
+}
 .sv-msg-action:disabled { color: var(--sv-ink-faint); opacity: 0.4; cursor: default; }
-/* swipe 版本角标(阶段六 6f):n/N 只读指示,与操作按钮同列对齐 */
 .sv-msg-action-label {
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-size: 11px;
   color: var(--sv-ink-faint);
   padding: 2px 0;
   white-space: nowrap;
@@ -423,20 +362,21 @@
   flex-direction: column;
   gap: var(--space-2);
   width: 100%;
-  max-width: 560px;
-  border: var(--bw) solid var(--sv-ink);
-  background: var(--sv-surface);
+  max-width: 580px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--sv-surface-elevated);
+  box-shadow: var(--shadow-card);
   padding: var(--space-3);
 }
 .sv-edit-label {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   color: var(--sv-ink-faint);
 }
 .sv-edit-box textarea {
-  border: var(--bw) solid var(--sv-line);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   padding: var(--space-2-5) var(--space-3);
   font-size: 14px;
@@ -447,29 +387,32 @@
   min-height: 110px;
   line-height: 1.7;
 }
-.sv-edit-box textarea:focus { border-color: var(--sv-pink-deep); }
+.sv-edit-box textarea:focus { border-color: var(--sv-pink-deep); box-shadow: var(--shadow-pink-strong); }
 .sv-edit-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 
-/* ===== 输入区 ===== */
+/* ===== 输入坞 ===== */
 
 .sv-inputbar {
-  border-top: var(--bw) solid var(--sv-ink);
+  border-top: 1px solid var(--sv-line-strong);
   background: var(--sv-surface);
-  padding: var(--space-3) calc(var(--space-4) + 48px) var(--space-3) var(--space-4); /* UIPOL-1/B3:右侧 16→64px,给 .sv-audio-toggle 浮钮让位 */
+  padding: var(--space-3) calc(var(--space-4) + 48px) var(--space-3) var(--space-4);
 }
-.sv-inputbox { display: flex; gap: var(--space-3); align-items: flex-end; }
+.sv-inputbox { display: flex; gap: var(--space-2-5); align-items: flex-end; }
 .sv-inputbox textarea {
   flex: 1;
   min-height: 48px;
   max-height: 160px;
   resize: none;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
   background: var(--sv-white);
+  box-shadow: var(--shadow-sm);
   padding: var(--space-3) var(--space-3-5);
   font-family: var(--font-body);
   font-size: 14px;
   color: var(--sv-ink);
   outline: none;
+  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
 }
 .sv-inputbox textarea::placeholder { color: var(--sv-ink-faint); }
 .sv-inputbox textarea:focus {
@@ -482,7 +425,8 @@
   width: 48px;
   height: 48px;
   flex-shrink: 0;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-block-bg);
+  border-radius: 6px;
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
   box-shadow: var(--shadow-card);
@@ -499,6 +443,8 @@
 .sv-btn-send:disabled {
   background: var(--sv-line);
   border-color: var(--sv-line);
+  color: var(--sv-ink-faint);
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -563,72 +509,85 @@
 .sv-input-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) 0 0;
+  margin-top: var(--space-2-5);
   border-top: 1px solid var(--sv-line);
-  background: var(--sv-surface);
+  background: transparent;
   flex-wrap: wrap;
 }
 .sv-input-toolbar .sv-mode { flex-shrink: 0; }
 
-/* 模式切换 */
+/* 模式切换(精密分段拨杆) */
 .sv-mode {
   display: flex;
-  border: var(--bw) solid var(--sv-ink);
+  padding: 2px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--sv-surface-elevated);
   overflow: hidden;
   flex-shrink: 0;
-  box-shadow: var(--shadow-card); /* 阴影规则:可交互分段拨杆挂 card 影 */
 }
 .sv-mode button {
-  min-height: var(--control-h-sm); /* UIP-10 紧凑档(输入栏开关,不随主档放大) */
-  padding: var(--space-1) var(--space-3-5);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-3);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   border: none;
-  background: var(--sv-white);
-  color: var(--sv-ink);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sv-ink-soft);
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .sv-mode button.active {
   background: var(--sv-block-bg);
   color: var(--sv-block-fg);
+  box-shadow: var(--shadow-sm);
 }
 .sv-mode button:not(.active):hover {
   background: var(--sv-pink-light);
+  color: var(--sv-ink);
 }
 
 /* 授权模式切换 */
 .sv-auth-mode {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   font-size: 11.5px;
-  color: var(--sv-ink-soft);
+  color: var(--sv-ink-faint);
 }
-.sv-auth-mode-label { letter-spacing: 0.05em; }
+.sv-auth-mode-label { letter-spacing: 0.04em; }
 .sv-auth-toggle {
   display: flex;
-  border: var(--bw) solid var(--sv-ink);
+  padding: 2px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--sv-surface-elevated);
   overflow: hidden;
-  box-shadow: var(--shadow-card);
 }
 .sv-auth-toggle button {
-  padding: var(--space-1-5) var(--space-3);
+  padding: var(--space-1) var(--space-2-5);
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   border: none;
-  background: var(--sv-white);
-  color: var(--sv-ink);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sv-ink-soft);
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .sv-auth-toggle button.active {
   background: var(--sv-pink-deep);
   color: var(--sv-block-fg);
+  box-shadow: var(--shadow-sm);
 }
 .sv-auth-toggle button:not(.active):hover {
   background: var(--sv-pink-light);
+  color: var(--sv-ink);
 }
 
 /* 附件预览条 */
@@ -670,49 +629,58 @@
   object-fit: cover;
 }
 
-/* 选择文件按钮 */
+/* 选择文件/快速回复按钮 */
 .sv-btn-attach {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-height: var(--control-h); /* UIP-10 主档高度(与发送键/输入框同排等高) */
-  padding: var(--space-1-5) var(--space-3-5);
-  border: var(--bw) solid var(--sv-ink);
+  min-height: var(--control-h-sm);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
   background: var(--sv-white);
-  color: var(--sv-ink);
+  color: var(--sv-ink-soft);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-sm);
 }
 .sv-btn-attach:hover {
   background: var(--sv-pink-light);
   border-color: var(--sv-pink-deep);
+  color: var(--sv-ink);
 }
 .sv-btn-attach svg { width: 14px; height: 14px; }
 
-/* HTML 渲染开关 */
+/* HTML / AGENT 胶囊拨杆 */
 .sv-render-toggle-v2 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   cursor: pointer;
   user-select: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 .sv-render-toggle-v2 .toggle-track {
-  width: 40px;
-  height: 22px;
-  background: var(--sv-line);
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--sv-line-strong);
   position: relative;
+  transition: background var(--dur-fast) var(--ease-standard);
 }
 .sv-render-toggle-v2 .toggle-track.on { background: var(--sv-pink-deep); }
 .sv-render-toggle-v2 .toggle-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
-  background: var(--sv-white);
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   transition: transform var(--dur-fast) var(--ease-standard);
 }
 .sv-render-toggle-v2 .toggle-track.on .toggle-thumb { transform: translateX(18px); }
@@ -726,71 +694,77 @@
 /* ===== 侧栏内部 ===== */
 
 .sv-side-head {
-  padding: var(--space-4);
-  border-bottom: var(--bw) solid var(--sv-ink);
+  padding: var(--space-3-5) var(--space-3-5) var(--space-3);
+  border-bottom: 1px solid var(--sv-line-strong);
   background: var(--sv-surface);
 }
-.sv-brand { display: flex; align-items: center; gap: var(--space-2-5); }
+.sv-brand { display: flex; align-items: center; gap: var(--space-2); }
 .sv-brand .logo {
-  width: 32px; height: 32px;
+  width: 28px; height: 28px;
+  border-radius: 6px;
   object-fit: cover;
   display: block;
   flex-shrink: 0;
 }
 .sv-brand h1 {
   font-family: var(--font-display);
-  font-size: 18px;
-  letter-spacing: 0.25em;
+  font-size: 16px;
+  letter-spacing: 0.16em;
   margin: 0;
-  font-weight: 900;
+  font-weight: 800;
   color: var(--sv-ink);
 }
 
-/* Token 统计(单列:色标 + 数值靠左 + 标签靠右,紧凑横排) */
+/* Token 统计:2×2 精密仪表矩阵(大幅释放纵向空间给角色列表) */
 .sv-tokens {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-2);
-  margin-top: var(--space-3-5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1-5);
+  margin-top: var(--space-3);
 }
 .sv-token-cell {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 7px var(--space-2-5);
-  border: var(--bw) solid var(--sv-ink);
-  background: var(--sv-white);
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--sv-surface-elevated);
 }
-.sv-token-cell .sv-supreme { flex-shrink: 0; }
+.sv-token-cell .sv-supreme { flex-shrink: 0; margin-top: var(--space-1); width: 7px; height: 7px; }
 .sv-token-cell > div {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: 0;
 }
 .sv-token-cell b {
   display: block;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 1.25;
   font-family: var(--font-display);
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sv-token-cell span { font-size: 10px; color: var(--sv-ink-faint); letter-spacing: 0.05em; flex-shrink: 0; }
+.sv-token-cell span { font-size: 10px; color: var(--sv-ink-faint); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 搜索 */
 .sv-search {
   width: 100%;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
   background: var(--sv-white);
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   font-size: 13px;
+  color: var(--sv-ink);
   outline: none;
-  margin: var(--space-3) 0;
+  margin: var(--space-2-5) 0;
+  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
 }
-.sv-search:focus { border-color: var(--sv-pink-deep); }
+.sv-search:focus { border-color: var(--sv-pink-deep); box-shadow: var(--shadow-pink-strong); }
 
 /* 角色列表项 */
 .sv-char-item {
@@ -798,31 +772,31 @@
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  padding: var(--space-2-5) var(--space-3);
-  border: var(--bw-thin) solid transparent;
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
   cursor: pointer;
-  margin-bottom: 3px;
-  /* 2026-09 动效补齐:角色列表原先 hover/active 为突变,补过渡与现有列表语言一致 */
+  margin-bottom: var(--space-1);
   transition: background var(--dur-fast) var(--ease-standard),
     border-color var(--dur-fast) var(--ease-standard),
     box-shadow var(--dur-fast) var(--ease-standard);
 }
 .sv-char-item:hover {
-  background: var(--sv-pink-light);
-  border-color: var(--sv-pink);
-  box-shadow: var(--shadow-card); /* 阴影规则:可点列表行 hover 挂 card 影 */
+  background: var(--sv-surface-elevated);
+  border-color: var(--sv-line-strong);
+  box-shadow: var(--shadow-sm);
 }
 .sv-char-item.active {
   background: var(--sv-block-bg);
-  border-color: var(--sv-ink);
+  border-color: var(--sv-block-bg);
+  box-shadow: inset 3px 0 0 var(--sv-pink-deep), var(--shadow-card);
 }
 .sv-char-item.active .sv-char-name { color: var(--sv-block-fg); }
 .sv-char-item.active .sv-char-desc { color: var(--sv-on-ink-soft); }
-.sv-char-item .sv-avatar.small { width: 32px; height: 32px; font-size: 14px; }
-/* 角色名(UIP-10):补截断——说明行早已省略号,名字行原为「长名整行硬顶」 */
-.sv-char-name { display: block; font-size: 13px; font-weight: 700; color: var(--sv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-char-item .sv-avatar.small { width: 32px; height: 32px; font-size: 13px; }
+.sv-char-name { display: block; font-size: 13px; font-weight: 600; color: var(--sv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-char-desc {
   display: block;
   font-size: 11px;
@@ -833,11 +807,21 @@
 }
 
 /* 底部工具条 */
-.sv-side-foot { border-top: var(--bw) solid var(--sv-ink); padding: var(--space-3); }
+.sv-side-foot { border-top: 1px solid var(--sv-line-strong); padding: var(--space-2-5) var(--space-3); }
 
-/* 连接状态灯 */
-.sv-conn { display: flex; align-items: center; gap: var(--space-1-5); font-size: 11px; color: var(--sv-ink-soft); }
-.sv-conn .dot { width: 8px; height: 8px; }
+/* 连接状态胶囊 */
+.sv-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: 11px;
+  color: var(--sv-ink-soft);
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  background: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line);
+}
+.sv-conn .dot { width: 7px; height: 7px; border-radius: 999px; }
 .sv-conn .dot.ok { background: var(--sv-green); }
 .sv-conn .dot.fail { background: var(--sv-red); }
 .sv-conn .dot.unknown { background: var(--sv-yellow); }

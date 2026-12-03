@@ -70,6 +70,7 @@ export const useAppStore = defineStore('app', () => {
     clearEventLog: chat.clearEventLog,
     setAgentMode: chat.setAgentMode,
     stop: chat.stop,
+    abortForCharacterSwitch: chat.abortForCharacterSwitch,
     /** 关闭发送/生成失败条(SENDFIX-1) */
     dismissLastError: chat.dismissLastError,
     removeMessage: chat.removeMessage,

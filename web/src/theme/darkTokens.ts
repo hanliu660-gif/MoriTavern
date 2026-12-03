@@ -7,64 +7,64 @@
 // 4. styles/darkContrast.test.ts 维持同源双向校验，防漂移断言覆盖全量令牌。
 
 export const DARK_THEME_TOKENS: Record<string, string> = {
-  /* ===== 基底:深灰画布,控件靠明度差分层 ===== */
-  '--sv-paper': '#0f0f11',
-  '--sv-surface': '#1a1b1d',
-  '--sv-surface-elevated': '#222325',
-  '--sv-white': '#26282b',
-  /* 重块(弹窗头/主按钮/激活页签/用户气泡):暗色下保持深色块,不反相成近白。 */
-  '--sv-block-bg': '#2f3237',
-  '--sv-block-fg': '#f4f5f7',
+  /* ===== 基底:墨曜石深灰画布(Atelier Obsidian),控件靠静谧明度差分层 ===== */
+  '--sv-paper': '#111214',
+  '--sv-surface': '#181a1e',
+  '--sv-surface-elevated': '#1f2227',
+  '--sv-white': '#24282e',
+  /* 重块(弹窗头/主按钮/激活页签/用户气泡):暗色下保持温润深炭块 */
+  '--sv-block-bg': '#2b3038',
+  '--sv-block-fg': '#f3f4f6',
 
-  /* ===== 结构:对调(深底浅字) ===== */
-  '--sv-ink': '#f2f3f5',
+  /* ===== 结构:深底浅字 ===== */
+  '--sv-ink': '#f1f2f4',
   '--sv-ink-supreme': '#ffffff',
-  '--sv-ink-soft': '#d8dade',
-  '--sv-ink-dim': '#a3a7ad',
-  '--sv-ink-faint': '#8f9399',
-  '--sv-line': '#2c2e33',
-  '--sv-line-strong': '#3a3d43',
-  '--sv-line-soft': '#232529',
+  '--sv-ink-soft': '#d5d8de',
+  '--sv-ink-dim': '#a4a9b2',
+  '--sv-ink-faint': '#9096a0',
+  '--sv-line': '#2a2e35',
+  '--sv-line-strong': '#383d47',
+  '--sv-line-soft': '#22262c',
 
-  /* ===== 原来的「粉」在暗色下退成中性灰阶(保留五档名字,免得改所有引用点) ===== */
-  '--sv-pink': '#26282b',
-  '--sv-pink-light': '#1e2024',
-  '--sv-pink-medium': '#34373b',
-  '--sv-pink-deep': '#a8adb4',
-  '--sv-pink-dark': '#8b9098',
-  '--sv-pink-deep-rgb': '168, 173, 180',
+  /* ===== 强调色阶:暗底暖铜赤陶印记 ===== */
+  '--sv-pink': '#2b2724',
+  '--sv-pink-light': '#201e1c',
+  '--sv-pink-medium': '#3c3530',
+  '--sv-pink-deep': '#d4846a',
+  '--sv-pink-dark': '#e09a82',
+  '--sv-pink-deep-rgb': '212, 132, 106',
 
-  /* ===== 语义色:保持色相,明度抬到深底可读(装饰/描边/文字用) ===== */
-  '--sv-red': '#e04b42',
-  '--sv-red-deep': '#f2776e',
-  '--sv-blue': '#5c7fe0',
+  /* ===== 语义色:明度抬至深底高可读 ===== */
+  '--sv-red': '#e25249',
+  '--sv-red-deep': '#f47b73',
+  '--sv-blue': '#6386e8',
   '--sv-yellow': '#e8b93c',
   '--sv-yellow-deep': '#f2c65c',
-  '--sv-green': '#2fae5f',
-  '--sv-green-deep': '#45c777',
-  '--sv-purple': '#b06fd0',
+  '--sv-green': '#32b364',
+  '--sv-green-deep': '#48ca7b',
+  '--sv-purple': '#b374d4',
   '--sv-orange': '#e8903c',
   '--sv-amber': '#e8a33c',
 
-  /* ===== 色块底:压暗,配浅字(见文件头第 2 条) ===== */
-  '--sv-chip-blue': '#7f9df0',
-  '--sv-chip-gray': '#8f9399',
+  /* ===== 色块底:压暗配浅字 ===== */
+  '--sv-chip-blue': '#7b9cf2',
+  '--sv-chip-gray': '#9096a0',
   '--sv-chip-yellow': '#6b4f00',
   '--sv-chip-green': '#14663a',
   '--sv-mark-bg': '#6b4f00',
 
-  /* ===== 硬投影:原作是黑色偏移,深底上会隐形 → 改成浅色微光 ===== */
-  '--shadow-sm': '3px 3px 0 #ffffff0d',
-  '--shadow-card': '4px 4px 0 #ffffff12',
-  '--shadow-pink': '4px 4px 0 rgba(var(--sv-pink-deep-rgb), 0.28)',
-  '--shadow-pink-strong': '4px 4px 0 rgba(var(--sv-pink-deep-rgb), 0.36)',
-  '--shadow-hover': '6px 6px 0 #ffffff1a',
-  '--shadow-raise': '4px 4px 0 #ffffff1a',
-  '--shadow-sunk': '4px 4px 0 #ffffff14',
-  '--shadow-card-soft': '5px 5px 0 #ffffff0f',
-  '--shadow-modal': '10px 10px 0 #ffffff1f',
-  '--shadow-ctx': '8px 8px 0 #ffffff1a',
+  /* ===== 层次投影:深色编辑室弥散暗影 + 微弱高光边 ===== */
+  '--shadow-sm': '0 1px 2px rgba(0, 0, 0, 0.32)',
+  '--shadow-card': '0 2px 6px rgba(0, 0, 0, 0.36)',
+  '--shadow-pink': '0 2px 10px rgba(var(--sv-pink-deep-rgb), 0.24)',
+  '--shadow-pink-strong': '0 0 0 3px rgba(var(--sv-pink-deep-rgb), 0.22)',
+  '--shadow-hover': '0 8px 20px rgba(0, 0, 0, 0.44)',
+  '--shadow-raise': '0 6px 14px rgba(0, 0, 0, 0.40)',
+  '--shadow-sunk': 'inset 0 1px 2px rgba(0, 0, 0, 0.42)',
+  '--shadow-card-soft': '0 2px 8px rgba(0, 0, 0, 0.30)',
+  '--shadow-modal': '0 24px 60px rgba(0, 0, 0, 0.62)',
+  '--shadow-ctx': '0 14px 32px rgba(0, 0, 0, 0.52)',
 
-  /* ===== 一身二职令牌的配套(见文件头第 1 条) ===== */
-  '--sv-on-ink-soft': 'rgba(20, 20, 20, 0.72)',
+  /* ===== 一身二职令牌配套 ===== */
+  '--sv-on-ink-soft': 'rgba(20, 20, 22, 0.74)',
 };

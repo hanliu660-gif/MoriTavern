@@ -87,10 +87,10 @@ export const DEFAULT_PALETTE_ID = 'default';
 export const PALETTES: readonly PaletteDefinition[] = [
   {
     id: DEFAULT_PALETTE_ID,
-    name: '纸面',
-    hint: '原始构成主义:淡粉纸面 + 黑方块 + 红斜线',
-    swatch: ['#fbeef1', '#f4dbe2', '#e06890'],
-    note: '纸面:原始构成主义基底(不挂 data-palette,走 tokens.css)',
+    name: '墨石',
+    hint: '编辑室默认基底:暖白羊皮纸 + 碳墨线框 + 朱砂印记',
+    swatch: ['#f5f3ee', '#ebe7df', '#b85038'],
+    note: '墨石:编辑室暖白纸面基底(不挂 data-palette,走 tokens.css)',
   },
   {
     id: 'mist',
