@@ -549,12 +549,16 @@ if (-not $Dev) {
     }
 }
 
-# 4B) Android APK 构建(-Android 或 -All)
+# 4B) Android APK 构建(-Android 或 -All, 默认单架构 aarch64 真机极速出包)
 if ($BuildAndroid) {
-    Write-Host "[Android] 构建 Android APK ..." -ForegroundColor Green
+    Write-Host "[Android] 构建 Android APK (aarch64) ..." -ForegroundColor Green
+    $parentDir = Split-Path -Parent $Root
     if (-not $env:ANDROID_HOME) {
-        $siblingSdk = Join-Path (Split-Path -Parent $Root) "android-sdk"
+        $siblingSdk = Join-Path $parentDir "android-sdk"
         if (Test-Path $siblingSdk) { $env:ANDROID_HOME = $siblingSdk }
+    }
+    if ($env:ANDROID_HOME -and -not $env:ANDROID_SDK_ROOT) {
+        $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
     }
     if (-not $env:NDK_HOME -and $env:ANDROID_HOME) {
         $ndkRoot = Join-Path $env:ANDROID_HOME "ndk"
@@ -563,10 +567,44 @@ if ($BuildAndroid) {
             if ($latestNdk) { $env:NDK_HOME = $latestNdk.FullName }
         }
     }
+    if ($env:NDK_HOME -and -not $env:ANDROID_NDK_HOME) {
+        $env:ANDROID_NDK_HOME = $env:NDK_HOME
+    }
+    if (-not $env:JAVA_HOME) {
+        $javaCmd = Get-Command java -ErrorAction SilentlyContinue
+        if ($javaCmd) {
+            $env:JAVA_HOME = Split-Path -Parent (Split-Path -Parent $javaCmd.Source)
+        }
+    }
+    if (-not $env:NODE_EXE) {
+        $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+        if ($nodeCmd) { $env:NODE_EXE = $nodeCmd.Source }
+    }
+    if (-not $env:LIBCLANG_PATH) {
+        $siblingClang = Join-Path $parentDir "libclang"
+        if (Test-Path (Join-Path $siblingClang "libclang.dll")) {
+            $env:LIBCLANG_PATH = $siblingClang
+        }
+    }
+    if ($env:NDK_HOME -and -not $env:BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android) {
+        $prebuilt = Join-Path $env:NDK_HOME "toolchains\llvm\prebuilt\windows-x86_64"
+        $clangVerDir = Get-ChildItem (Join-Path $prebuilt "lib\clang") -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1
+        if ($clangVerDir) {
+            $p = $prebuilt.Replace('\', '/')
+            $c = $clangVerDir.FullName.Replace('\', '/')
+            $env:BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android = "-isystem $p/sysroot/usr/include/aarch64-linux-android -isystem $p/sysroot/usr/include -isystem $c/include"
+        }
+    }
+    if (-not $env:LIBCLANG_PATH) {
+        Write-Host "[警告] 未找到 libclang.dll(预期位于 $parentDir\libclang\libclang.dll 或 LIBCLANG_PATH),rquickjs Android bindgen 可能会失败" -ForegroundColor Yellow
+    } else {
+        Write-Host "[Android] SDK=$($env:ANDROID_HOME) | NDK=$(Split-Path $env:NDK_HOME -Leaf) | LIBCLANG=$($env:LIBCLANG_PATH)" -ForegroundColor DarkGray
+    }
     Push-Location $Root
     try {
         $ErrorActionPreference = "Continue"
-        & $env:ComSpec /d /c "npx --no-install @tauri-apps/cli android build --apk 2>&1"
+        & $env:ComSpec /d /c "npx --no-install @tauri-apps/cli android build --apk --target aarch64 2>&1"
         $code = $LASTEXITCODE
         if ($code -ne 0) { throw "Android APK 构建失败(exit=$code)" }
     } finally {
