@@ -480,12 +480,16 @@ async fn start_and_wait_ready(
     app: tauri::AppHandle,
     log_dir: PathBuf,
 ) -> Result<(), String> {
-    // Android:端口被非 Kedai 进程占用时改用系统分配的空闲端口。
+    // Android:独立共存包 com.kedai.st 默认使用独立端口 3002(避免与上游 com.kedai.app 的 3001 串连);
+    // 端口被非 Kedai 进程占用时改用系统分配的空闲端口。
     // 不能让「端口冲突」变成启动失败 → 退出:Android 上退出会触发 WebView 析构
     // (FORTIFY abort)。桌面端的接管逻辑在下方单独处理。
     #[cfg(target_os = "android")]
     let config = {
         let mut config = config;
+        if std::env::var_os("PORT").is_none() && config.port == 3001 {
+            config.port = 3002;
+        }
         if !port_bindable(&config).await && !health_ok(&config).await {
             let listener = tokio::net::TcpListener::bind((config.host.as_str(), 0))
                 .await
