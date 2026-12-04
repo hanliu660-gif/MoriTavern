@@ -492,3 +492,109 @@ async fn mock_http_tests_cover_all_five_providers_and_gallery() {
     assert!(html.contains("Fig. 01 · 窗边细雨"));
     assert!(html.contains("data:image/png;base64,"));
 }
+
+#[tokio::test]
+async fn openai_edits_with_refs_and_429_does_not_fallback() {
+    let png = sample_png_bytes(24, 24);
+    let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    let b64_edit = png_b64.clone();
+    let fallback_hit = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fb_flag = fallback_hit.clone();
+
+    let app = Router::new()
+        .route(
+            "/v1/images/edits",
+            post(move |Json(body): Json<Value>| {
+                let b64 = b64_edit.clone();
+                async move {
+                    let prompt = body.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
+                    let imgs = body.get("images").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+                    assert!(prompt.contains("<image1>"));
+                    assert_eq!(imgs, 1);
+                    Json(json!({ "data": [{ "b64_json": b64 }] }))
+                }
+            }),
+        )
+        .route(
+            "/ratelimit/images/generations",
+            post(|| async { (StatusCode::TOO_MANY_REQUESTS, "rate limited") }),
+        )
+        .route(
+            "/ratelimit/chat/completions",
+            post(move || {
+                let flag = fb_flag.clone();
+                async move {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    (StatusCode::OK, Json(json!({})))
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let (dir, svc, _sessions, _cid) = temp_service();
+    let img_svc = ImageService::new(dir.path().to_path_buf());
+    let ref_saved = img_svc.save("ref.png", "image/png", &png).unwrap();
+
+    let mut cfg = svc.get_config();
+    cfg.enabled = true;
+    cfg.nai_references.push(crate::services::image_gen::config::NaiReferenceItem {
+        id: "r1".into(),
+        name: "角色立绘".into(),
+        enabled: true,
+        image_id: ref_saved.id,
+        ref_type: "character".into(),
+        strength: 0.8,
+        prefer_same_outfit: true,
+    });
+    cfg.profiles[0].base_url = format!("{base}/v1");
+    cfg.profiles[0].model = "qwen-image-2.1".into();
+    cfg.profiles[0].openai_use_edits_with_refs = true;
+    cfg.profiles[0].timeout_secs = 660;
+    cfg.profiles.push(ImageGenProfile {
+        id: "rl-test".into(),
+        name: "RateLimit Test".into(),
+        provider: ImageProviderKind::OpenaiCompat,
+        base_url: format!("{base}/ratelimit"),
+        openai_fallback_chat: true,
+        ..ImageGenProfile::default()
+    });
+    svc.update_config(cfg).unwrap();
+
+    let edit_res = svc
+        .generate_direct(DirectGenerateInput {
+            prompt: "smiling under sakura".into(),
+            negative_prompt: String::new(),
+            aspect: "1:1".into(),
+            profile_id: Some("default-openai".into()),
+            style_id: None,
+            seed: Some(7),
+            caption: None,
+            confirmed_spend: true,
+            job_id: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(edit_res.item.width, 24);
+
+    let rl_err = svc
+        .generate_direct(DirectGenerateInput {
+            prompt: "test".into(),
+            negative_prompt: String::new(),
+            aspect: "1:1".into(),
+            profile_id: Some("rl-test".into()),
+            style_id: None,
+            seed: Some(8),
+            caption: None,
+            confirmed_spend: true,
+            job_id: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(rl_err.contains("429"));
+    assert!(!fallback_hit.load(std::sync::atomic::Ordering::SeqCst));
+}

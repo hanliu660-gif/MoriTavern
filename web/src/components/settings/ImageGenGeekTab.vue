@@ -171,7 +171,7 @@ function saveComfyProposal(): void {
     <!-- NovelAI V4.5 / V5 Vibe Transfer + Precise Reference -->
     <section class="kd-ig-card">
       <div class="kd-ig-card-head">
-        <h4 class="kd-ig-card-title">NovelAI V4.5 / V5 进阶（Vibe Transfer &amp; Precise Reference）</h4>
+        <h4 class="kd-ig-card-title">参考图锁脸与 Vibe（NovelAI V4.5/V5 &amp; OpenAI /images/edits 共用）</h4>
         <div class="kd-ig-inline">
           <label class="kd-ig-file-btn">
             导入 .naiv4vibe

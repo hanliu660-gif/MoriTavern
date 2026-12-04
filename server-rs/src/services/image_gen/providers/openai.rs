@@ -1,8 +1,9 @@
 // OpenAI 兼容生图适配器：
-//   主路径：POST {base}/images/generations（支持 b64_json 与 url 二次拉取）
-//   熔断回退：部分中转站把 Gemini / GPT 生图封装在 /chat/completions 里返回
-//   Markdown 图片或 data URL；当开启 openai_fallback_chat 且主路径返回 404/405/501
-//   或无有效图片时，自动尝试 /chat/completions 提取图像。
+//   主路径 1：POST {base}/images/generations（支持 b64_json 与 url 二次拉取，支持可调长超时最高 900s）
+//   主路径 2：当启用参考图模式 (openai_use_edits_with_refs) 且存在激活参考图时，走 POST {base}/images/edits
+//             携带 JSON images[] data URL 与 <image1>/<image2> 标记（适配摆烂公益云 qwen-image-2.1 / h3-image-edit 等）
+//   智能熔断回退：仅当 /images/generations 明确不支持该端点（404/405/501 或结构不兼容）时，
+//                 才可选回退 /chat/completions；遇到超时、429 限流、401/403 鉴权或 5xx 队列错误时绝不重复提交。
 use base64::Engine as _;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -11,9 +12,15 @@ use tokio::sync::watch;
 
 use super::{build_http_client, GenerateOutput, GenerateRequest};
 use crate::services::image_gen::config::ImageGenProfile;
+use crate::utils::image_sniff::sniff_image_mime;
 
 fn trim_base(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
+}
+
+struct PrimaryError {
+    message: String,
+    allow_chat_fallback: bool,
 }
 
 pub async fn generate(
@@ -25,7 +32,8 @@ pub async fn generate(
     if base.is_empty() {
         return Err("OpenAI 兼容生图地址 (base_url) 不能为空".to_string());
     }
-    let client = build_http_client(180)?;
+    let timeout = profile.timeout_secs.clamp(30, 900);
+    let client = build_http_client(timeout)?;
     let size = format!("{}x{}", req.width, req.height);
     let model = if profile.model.trim().is_empty() {
         "gpt-image-1".to_string()
@@ -33,21 +41,72 @@ pub async fn generate(
         profile.model.trim().to_string()
     };
 
-    let primary = call_images_endpoint(&client, &base, profile, &model, req, &size, cancel.clone()).await;
+    if profile.openai_use_edits_with_refs && !req.active_references.is_empty() {
+        return call_images_edits(&client, &base, profile, &model, req, &size, cancel)
+            .await
+            .map_err(|e| e.message);
+    }
+
+    let primary =
+        call_images_endpoint(&client, &base, profile, &model, req, &size, cancel.clone()).await;
     match primary {
         Ok(out) => Ok(out),
-        Err(primary_err) if profile.openai_fallback_chat && !*cancel.borrow() => {
+        Err(err) if profile.openai_fallback_chat && err.allow_chat_fallback && !*cancel.borrow() => {
             tracing::info!(
                 profile_id = %profile.id,
-                primary_err = %primary_err,
-                "OpenAI /images/generations 失败，尝试 /chat/completions 熔断回退"
+                primary_err = %err.message,
+                "OpenAI /images/generations 不支持，尝试 /chat/completions 熔断回退"
             );
             call_chat_image_fallback(&client, &base, profile, &model, req, cancel)
                 .await
-                .map_err(|fb_err| format!("{primary_err}（回退 chat-image 亦失败: {fb_err}）"))
+                .map_err(|fb_err| format!("{}（回退 chat-image 亦失败: {fb_err}）", err.message))
         }
-        Err(e) => Err(e),
+        Err(err) => Err(err.message),
     }
+}
+
+async fn call_images_edits(
+    client: &reqwest::Client,
+    base: &str,
+    profile: &ImageGenProfile,
+    model: &str,
+    req: &GenerateRequest,
+    size: &str,
+    cancel: watch::Receiver<bool>,
+) -> Result<GenerateOutput, PrimaryError> {
+    let url = format!("{base}/images/edits");
+    let mut ref_data_urls: Vec<String> = Vec::new();
+    for (_item, bytes) in req.active_references.iter().take(4) {
+        let mime = sniff_image_mime(bytes).unwrap_or("image/png");
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        ref_data_urls.push(format!("data:{mime};base64,{b64}"));
+    }
+
+    // 若提示词未手动写 <image1>，自动前缀角色参考引导以便 qwen-image-2.1 / h3-image-edit 识别
+    let prompt = if req.prompt.contains("<image1>") {
+        req.prompt.clone()
+    } else {
+        let tags: String = (1..=ref_data_urls.len())
+            .map(|i| format!("<image{i}>"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("Using character/style reference {tags}, keep appearance consistent: {}", req.prompt)
+    };
+
+    let mut body = json!({
+        "model": model,
+        "prompt": prompt,
+        "n": 1,
+        "size": size,
+        "response_format": "b64_json",
+        "images": ref_data_urls,
+    });
+    if let Some(first) = ref_data_urls.first() {
+        body["image"] = json!(first);
+    }
+    merge_extra(&mut body, &profile.extra);
+
+    send_openai_image_post(client, &url, profile, model, req, &body, cancel).await
 }
 
 async fn call_images_endpoint(
@@ -57,66 +116,106 @@ async fn call_images_endpoint(
     model: &str,
     req: &GenerateRequest,
     size: &str,
-    mut cancel: watch::Receiver<bool>,
-) -> Result<GenerateOutput, String> {
+    cancel: watch::Receiver<bool>,
+) -> Result<GenerateOutput, PrimaryError> {
     let url = format!("{base}/images/generations");
     let mut body = json!({
         "model": model,
         "prompt": req.prompt,
         "n": 1,
         "size": size,
+        "seed": req.seed,
     });
-    // 非 gpt-image-* 模型通常支持 response_format: b64_json；若 extra 显式覆盖则尊重 extra
     if !model.to_ascii_lowercase().starts_with("gpt-image") {
         body["response_format"] = json!("b64_json");
     }
-    if let Some(extra_obj) = profile.extra.as_object() {
+    merge_extra(&mut body, &profile.extra);
+
+    send_openai_image_post(client, &url, profile, model, req, &body, cancel).await
+}
+
+fn merge_extra(body: &mut Value, extra: &Value) {
+    if let Some(extra_obj) = extra.as_object() {
         if let Some(body_obj) = body.as_object_mut() {
             for (k, v) in extra_obj {
                 body_obj.insert(k.clone(), v.clone());
             }
         }
     }
+}
 
-    let mut request = client.post(&url).json(&body);
+async fn send_openai_image_post(
+    client: &reqwest::Client,
+    url: &str,
+    profile: &ImageGenProfile,
+    model: &str,
+    req: &GenerateRequest,
+    body: &Value,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<GenerateOutput, PrimaryError> {
+    let mut request = client.post(url).json(body);
     if !profile.api_key.trim().is_empty() {
         request = request.bearer_auth(profile.api_key.trim());
     }
 
     let resp = tokio::select! {
-        r = request.send() => r.map_err(|e| format!("请求 {url} 失败: {e}"))?,
-        _ = cancel.changed() => return Err("生图任务已取消".to_string()),
+        r = request.send() => r.map_err(|e| PrimaryError {
+            message: format!("请求 {url} 失败: {e}"),
+            allow_chat_fallback: false, // 超时或网络断开绝不重复提交占队
+        })?,
+        _ = cancel.changed() => return Err(PrimaryError {
+            message: "生图任务已取消".to_string(),
+            allow_chat_fallback: false,
+        }),
     };
 
     let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取响应体失败: {e}"))?;
+    let text = resp.text().await.map_err(|e| PrimaryError {
+        message: format!("读取响应体失败: {e}"),
+        allow_chat_fallback: false,
+    })?;
     if !status.is_success() {
-        return Err(format!(
-            "HTTP {}：{}",
-            status.as_u16(),
-            truncate_err(&text, 320)
-        ));
+        let code = status.as_u16();
+        // 仅 404 / 405 / 501 视为「端点不支持」，401/403/429/500/502/503/504 一律不重复提交
+        let allow_fb = matches!(code, 404 | 405 | 501);
+        return Err(PrimaryError {
+            message: format!("HTTP {code}：{}", truncate_err(&text, 320)),
+            allow_chat_fallback: allow_fb,
+        });
     }
 
-    let parsed: Value =
-        serde_json::from_str(&text).map_err(|e| format!("解析响应 JSON 失败: {e}"))?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| PrimaryError {
+        message: format!("解析响应 JSON 失败: {e}"),
+        allow_chat_fallback: true,
+    })?;
     let first = parsed
         .get("data")
         .and_then(|d| d.as_array())
         .and_then(|a| a.first())
-        .ok_or_else(|| "响应 JSON 缺少 data[0] 图像项".to_string())?;
+        .ok_or_else(|| PrimaryError {
+            message: "响应 JSON 缺少 data[0] 图像项".to_string(),
+            allow_chat_fallback: true,
+        })?;
 
     let bytes = if let Some(b64) = first.get("b64_json").and_then(|v| v.as_str()) {
         base64::engine::general_purpose::STANDARD
             .decode(b64.trim())
-            .map_err(|e| format!("base64 图像解码失败: {e}"))?
+            .map_err(|e| PrimaryError {
+                message: format!("base64 图像解码失败: {e}"),
+                allow_chat_fallback: false,
+            })?
     } else if let Some(img_url) = first.get("url").and_then(|v| v.as_str()) {
-        download_image(client, img_url, cancel).await?
+        download_image(client, img_url, cancel)
+            .await
+            .map_err(|message| PrimaryError {
+                message,
+                allow_chat_fallback: false,
+            })?
     } else {
-        return Err("data[0] 既无 b64_json 也无 url".to_string());
+        return Err(PrimaryError {
+            message: "data[0] 既无 b64_json 也无 url".to_string(),
+            allow_chat_fallback: true,
+        });
     };
 
     Ok(GenerateOutput {
@@ -204,8 +303,7 @@ async fn extract_image_from_chat_content(
     }
 
     static RE_MD_IMG: OnceLock<Option<Regex>> = OnceLock::new();
-    let re_md =
-        RE_MD_IMG.get_or_init(|| Regex::new(r"!\[[^\]]*\]\((https?://[^)\s]+)\)").ok());
+    let re_md = RE_MD_IMG.get_or_init(|| Regex::new(r"!\[[^\]]*\]\((https?://[^)\s]+)\)").ok());
     if let Some(cap) = re_md.as_ref().and_then(|re| re.captures(content)) {
         return download_image(client, &cap[1], cancel).await;
     }

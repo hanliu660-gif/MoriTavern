@@ -77,6 +77,12 @@ pub struct ImageGenProfile {
     /// OpenAI 兼容端点失败时自动熔断回退到 /chat/completions 提取图像
     #[serde(default = "default_true")]
     pub openai_fallback_chat: bool,
+    /// OpenAI 兼容端点启用参考图时自动走 /images/edits（适配摆烂公益云 qwen-image-2.1 / h3-image-edit 等）
+    #[serde(default)]
+    pub openai_use_edits_with_refs: bool,
+    /// 单次生图请求超时秒数（30..=900；公益排队推荐 660 秒防高峰期误掐断）
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
     /// Gemini 原生生图尺寸档位（1K / 2K / 4K）
     #[serde(default = "default_gemini_size")]
     pub gemini_image_size: String,
@@ -127,6 +133,8 @@ impl Default for ImageGenProfile {
             sampler: "k_euler_ancestral".to_string(),
             scheduler: "karras".to_string(),
             openai_fallback_chat: true,
+            openai_use_edits_with_refs: false,
+            timeout_secs: default_timeout_secs(),
             gemini_image_size: default_gemini_size(),
             nai_version: default_nai_version(),
             nai_smea: false,
@@ -561,6 +569,7 @@ impl ImageGenConfig {
             p.height = p.height.clamp(256, 4096);
             p.steps = p.steps.clamp(1, 150);
             p.cfg_scale = p.cfg_scale.clamp(0.0, 30.0);
+            p.timeout_secs = p.timeout_secs.clamp(30, 900);
             p.has_api_key = !p.api_key.trim().is_empty();
         }
         self.director.max_images_per_turn = self.director.max_images_per_turn.clamp(1, 4);
@@ -723,6 +732,9 @@ fn default_cfg_scale() -> f32 {
 }
 fn default_true() -> bool {
     true
+}
+fn default_timeout_secs() -> u64 {
+    660
 }
 fn default_gemini_size() -> String {
     "1K".to_string()

@@ -4,7 +4,7 @@
 //   2. 提词与标签：副 API 导演（复用连接池）+ 社区 3 大内联标签开关 + 历史剥离
 //   3. 画风与角色库：画师串/画风卡片 + @角色名 外貌 DNA 档案（含一键从角色卡提炼）
 //   4. 高级与极客：ImageGenGeekTab（展示/落盘 + NAI V4.5/V5 Vibe & 参考图 + ComfyUI 智能绑定）
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { useImageGenStore } from '../../stores/imageGen';
 import {
@@ -17,7 +17,7 @@ import {
 } from '../../api/imageGen';
 import { getSettings } from '../../api/settings';
 import { showToast } from '../../composables/useFeedback';
-import ImageGenGeekTab from './ImageGenGeekTab.vue';
+const ImageGenGeekTab = defineAsyncComponent(() => import('./ImageGenGeekTab.vue'));
 
 const props = defineProps<{ show: boolean }>();
 
@@ -125,6 +125,8 @@ function addProfile(provider: ImageProviderKind): void {
     sampler: provider === 'sd_webui' ? 'DPM++ 2M' : 'k_euler_ancestral',
     scheduler: 'karras',
     openai_fallback_chat: true,
+    openai_use_edits_with_refs: false,
+    timeout_secs: 660,
     gemini_image_size: '1K',
     nai_version: 'v4.5',
     nai_smea: false,
@@ -239,6 +241,21 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
   } finally {
     extractingDna.value = false;
   }
+}
+
+function applyBailanPreset(): void {
+  const p = selectedProfile.value;
+  if (!p) return;
+  p.name = '摆烂公益云显卡';
+  p.provider = 'openai_compat';
+  p.base_url = 'https://gysp.bailan.store/v1';
+  if (!p.model.trim() || p.model === 'gpt-image-1') {
+    p.model = 'anima';
+  }
+  p.timeout_secs = 660;
+  p.openai_fallback_chat = false;
+  markDirty();
+  showToast('已填入摆烂公益云参数，只需粘贴你的 gk_... 密钥并保存即可试画', 'success');
 }
 
 function openGalleryNow(): void {
@@ -378,6 +395,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 </datalist>
               </label>
 
+              <label class="kd-ig-field">
+                <span>单次超时上限（秒，公益排队建议 660）</span>
+                <input v-model.number="selectedProfile.timeout_secs" type="number" min="30" max="900" @input="markDirty" />
+              </label>
+
               <!-- 按引擎动态字段 -->
               <label v-if="selectedProfile.provider === 'gemini_native'" class="kd-ig-field">
                 <span>输出清晰度档位</span>
@@ -430,10 +452,19 @@ const providerLabels: Record<ImageProviderKind, string> = {
             </div>
 
             <div class="kd-ig-checks">
-              <label v-if="selectedProfile.provider === 'openai_compat'">
-                <input v-model="selectedProfile.openai_fallback_chat" type="checkbox" @change="markDirty" />
-                /images/generations 不支持时自动熔断回退到 /chat/completions 提取图像（中转站必备）
-              </label>
+              <template v-if="selectedProfile.provider === 'openai_compat'">
+                <div class="kd-ig-inline">
+                  <button type="button" class="kd-ig-ghost-sm" @click="applyBailanPreset">✦ 一键填入摆烂公益云显卡 (gysp.bailan.store)</button>
+                </div>
+                <label>
+                  <input v-model="selectedProfile.openai_use_edits_with_refs" type="checkbox" @change="markDirty" />
+                  启用参考图锁脸（携带已启用参考图走 /images/edits，适配 qwen-image-2.1 / h3-image-edit）
+                </label>
+                <label>
+                  <input v-model="selectedProfile.openai_fallback_chat" type="checkbox" @change="markDirty" />
+                  仅当端点返回 404/405 时自动回退 /chat/completions（超时与 429 限流不重复占队）
+                </label>
+              </template>
               <template v-if="selectedProfile.provider === 'novelai'">
                 <label><input v-model="selectedProfile.nai_quality_toggle" type="checkbox" @change="markDirty" /> 自动附加官方质量标签 (qualityToggle)</label>
                 <label><input v-model="selectedProfile.nai_smea" type="checkbox" @change="markDirty" /> 开启 SMEA</label>

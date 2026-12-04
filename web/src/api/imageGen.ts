@@ -23,6 +23,8 @@ export interface ImageGenProfile {
   sampler: string;
   scheduler: string;
   openai_fallback_chat: boolean;
+  openai_use_edits_with_refs: boolean;
+  timeout_secs: number;
   gemini_image_size: string;
   nai_version: string;
   nai_smea: boolean;

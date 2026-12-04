@@ -826,7 +826,10 @@ impl ImageGenService {
         };
 
         let mut active_references: Vec<(NaiReferenceItem, Vec<u8>)> = Vec::new();
-        if profile.provider == ImageProviderKind::Novelai {
+        let want_refs = profile.provider == ImageProviderKind::Novelai
+            || (profile.provider == ImageProviderKind::OpenaiCompat
+                && profile.openai_use_edits_with_refs);
+        if want_refs {
             for item in cfg.nai_references.iter().filter(|r| r.enabled && !r.image_id.is_empty()) {
                 if let Some(path) = self.images.file_path(&item.image_id) {
                     if let Ok(bytes) = std::fs::read(&path) {
