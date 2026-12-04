@@ -42,6 +42,10 @@ export const useModelConnStore = defineStore('app.modelConn', () => {
     }
   }
 
+  function setModels(list: string[]): void {
+    models.value = [...list];
+  }
+
   async function switchModel(m: string): Promise<boolean> {
     const res = await api.switchModel(m);
     model.value = res.model;
@@ -56,6 +60,7 @@ export const useModelConnStore = defineStore('app.modelConn', () => {
     testConnection,
     loadModel,
     loadModels,
+    setModels,
     switchModel,
   };
 });

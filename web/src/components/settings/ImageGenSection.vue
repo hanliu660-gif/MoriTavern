@@ -36,6 +36,8 @@ const probing = ref(false);
 const probeMsg = ref('');
 const probeModels = ref<string[]>([]);
 const probeSamplers = ref<string[]>([]);
+const manualModelInput = ref(false);
+const manualSamplerInput = ref(false);
 const testPrompt = ref('moonlit library by the rain-streaked window, warm lamp glow, detailed anime illustration');
 const testingDraw = ref(false);
 const testPreviewUrl = ref('');
@@ -51,13 +53,7 @@ const selectedProfile = computed<ImageGenProfile | null>(() => {
   );
 });
 
-async function loadAll(): Promise<void> {
-  const cfg = await imgStore.ensureLoaded(true);
-  if (cfg) {
-    draft.value = JSON.parse(JSON.stringify(cfg)) as ImageGenConfig;
-    selectedProfileId.value = cfg.active_profile_id || cfg.profiles[0]?.id || '';
-    dirty.value = false;
-  }
+async function refreshConnections(): Promise<void> {
   try {
     const s = await getSettings();
     const conns = Array.isArray(s.connections) ? s.connections : [];
@@ -71,13 +67,36 @@ async function loadAll(): Promise<void> {
   }
 }
 
+async function loadAll(): Promise<void> {
+  const cfg = await imgStore.ensureLoaded(true);
+  if (cfg) {
+    draft.value = JSON.parse(JSON.stringify(cfg)) as ImageGenConfig;
+    selectedProfileId.value = cfg.active_profile_id || cfg.profiles[0]?.id || '';
+    dirty.value = false;
+  }
+  await refreshConnections();
+}
+
 watch(
   () => props.show,
   (visible) => {
-    if (visible && !draft.value) void loadAll();
+    if (!visible) return;
+    if (!draft.value) {
+      void loadAll();
+    } else {
+      void refreshConnections();
+    }
   },
   { immediate: true },
 );
+
+watch(selectedProfileId, () => {
+  probeModels.value = [];
+  probeSamplers.value = [];
+  probeMsg.value = '';
+  manualModelInput.value = false;
+  manualSamplerInput.value = false;
+});
 
 onMounted(() => {
   if (props.show) void loadAll();
@@ -165,6 +184,17 @@ async function runProbe(): Promise<void> {
     probeMsg.value = res.message || (res.ok ? '连通正常' : '探测失败');
     probeModels.value = res.models ?? [];
     probeSamplers.value = res.samplers ?? [];
+    if (probeModels.value.length > 0) {
+      manualModelInput.value = false;
+      const cur = selectedProfile.value.model.trim();
+      if (!cur || !probeModels.value.includes(cur)) {
+        selectedProfile.value.model = probeModels.value[0];
+        markDirty();
+      }
+    }
+    if (probeSamplers.value.length > 0) {
+      manualSamplerInput.value = false;
+    }
     showToast(probeMsg.value, res.ok ? 'success' : 'error');
   } catch (e: unknown) {
     probeMsg.value = e instanceof Error ? e.message : String(e);
@@ -372,13 +402,33 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 <span>API Key / Token（本机静态加密）</span>
                 <input v-model="selectedProfile.api_key" type="password" autocomplete="off" placeholder="留空则沿用已保存密钥或免鉴权本地服务" @input="markDirty" />
               </label>
-              <label class="kd-ig-field">
+              <div class="kd-ig-field">
                 <span>模型名</span>
-                <input v-model="selectedProfile.model" type="text" list="kd-ig-models" placeholder="留空用默认" @input="markDirty" />
-                <datalist id="kd-ig-models">
-                  <option v-for="m in probeModels" :key="m" :value="m" />
-                </datalist>
-              </label>
+                <div class="kd-ig-combo">
+                  <select
+                    v-if="probeModels.length > 0 && !manualModelInput"
+                    v-model="selectedProfile.model"
+                    @change="markDirty"
+                  >
+                    <option v-for="m in [...new Set([selectedProfile.model, ...probeModels].filter(Boolean))]" :key="m" :value="m">
+                      {{ m }}
+                    </option>
+                  </select>
+                  <input
+                    v-else
+                    v-model="selectedProfile.model"
+                    type="text"
+                    placeholder="留空用默认，或点「测试连通」拉取模型"
+                    @input="markDirty"
+                  />
+                  <button
+                    v-if="probeModels.length > 0"
+                    type="button"
+                    class="kd-ig-ghost-sm"
+                    @click="manualModelInput = !manualModelInput"
+                  >{{ manualModelInput ? '选单' : '手填' }}</button>
+                </div>
+              </div>
 
               <label class="kd-ig-field">
                 <span>单次超时上限（秒，排队型中转建议 660）</span>
@@ -422,13 +472,32 @@ const providerLabels: Record<ImageProviderKind, string> = {
                   <span>引导系数 CFG</span>
                   <input v-model.number="selectedProfile.cfg_scale" type="number" step="0.5" min="0" max="30" @input="markDirty" />
                 </label>
-                <label class="kd-ig-field">
+                <div class="kd-ig-field">
                   <span>采样器 Sampler</span>
-                  <input v-model="selectedProfile.sampler" type="text" list="kd-ig-samplers" @input="markDirty" />
-                  <datalist id="kd-ig-samplers">
-                    <option v-for="s in probeSamplers" :key="s" :value="s" />
-                  </datalist>
-                </label>
+                  <div class="kd-ig-combo">
+                    <select
+                      v-if="probeSamplers.length > 0 && !manualSamplerInput"
+                      v-model="selectedProfile.sampler"
+                      @change="markDirty"
+                    >
+                      <option v-for="s in [...new Set([selectedProfile.sampler, ...probeSamplers].filter(Boolean))]" :key="s" :value="s">
+                        {{ s }}
+                      </option>
+                    </select>
+                    <input
+                      v-else
+                      v-model="selectedProfile.sampler"
+                      type="text"
+                      @input="markDirty"
+                    />
+                    <button
+                      v-if="probeSamplers.length > 0"
+                      type="button"
+                      class="kd-ig-ghost-sm"
+                      @click="manualSamplerInput = !manualSamplerInput"
+                    >{{ manualSamplerInput ? '选单' : '手填' }}</button>
+                  </div>
+                </div>
                 <label class="kd-ig-field">
                   <span>调度器 Scheduler</span>
                   <input v-model="selectedProfile.scheduler" type="text" @input="markDirty" />
@@ -737,6 +806,8 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
 .kd-span-2 { grid-column: span 2; }
 .kd-ig-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
+.kd-ig-combo { display: flex; align-items: center; gap: var(--space-1-5); }
+.kd-ig-combo > input, .kd-ig-combo > select { flex: 1; min-width: 0; }
 .kd-ig-field input, .kd-ig-field select, .kd-ig-mini-in, .kd-ig-mini-sel, .kd-ig-textarea, .kd-ig-outfit-name, .kd-ig-outfit-tags {
   padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius);

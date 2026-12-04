@@ -56,7 +56,7 @@ export function modelLoadHint(err: Error): string {
   return `加载模型列表失败:${msg}`;
 }
 
-export function useApiSettings() {
+export function useApiSettings(opts: { onSaved?: () => void } = {}) {
   const store = useAppStore();
   const { model } = storeToRefs(store);
 
@@ -89,7 +89,8 @@ export function useApiSettings() {
       const data = await api.settingsInfo();
       connInfo.value = { connector: data.connector, model: data.model };
       models.value = data.models ?? [];
-      if (!model.value) model.value = data.model;
+      if (models.value.length) store.setModels(models.value);
+      if (data.model) model.value = data.model;
     } catch (err) {
       connectionLoadError.value = `加载连接信息失败：${err instanceof Error ? err.message : '请重试'}`;
     }
@@ -100,7 +101,7 @@ export function useApiSettings() {
       apiKeyMasked.value = s.api_key_masked;
       hasApiKey.value = s.has_api_key;
       apiKey.value = '';
-      if (!model.value) model.value = s.model;
+      if (s.model) model.value = s.model;
     } catch (err) {
       connectionLoadError.value = `加载 API 设置失败：${err instanceof Error ? err.message : '请重试'}`;
     } finally {
@@ -123,6 +124,7 @@ export function useApiSettings() {
     try {
       const res = await api.testConnect();
       models.value = res.models;
+      store.setModels(res.models);
       connFeedback.value = { kind: res.ok ? 'ok' : 'err', text: res.message };
     } catch (e) {
       connFeedback.value = { kind: 'err', text: `连接失败:${(e as Error).message}` };
@@ -145,10 +147,11 @@ export function useApiSettings() {
       await store.saveSettings(patch);
       apiKey.value = '';
       apiFeedback.value = { kind: 'ok', text: 'API 设置已保存并生效' };
-      // 保存后立即向新 API 拉取模型列表,避免模型下拉仍是旧的
+      // 保存后立即向新 API 拉取模型列表,并同步到全局 modelConn(聊天底栏立即见效无需重启)
       try {
         const res = await api.refreshModels();
         models.value = res.models;
+        store.setModels(res.models);
         if (res.message) {
           apiFeedback.value = { kind: 'info', text: res.message };
         }
@@ -161,6 +164,7 @@ export function useApiSettings() {
       } catch {
         /* 忽略 */
       }
+      opts.onSaved?.();
     } catch (e) {
       apiFeedback.value = { kind: 'err', text: `保存失败:${(e as Error).message}` };
     } finally {
@@ -176,6 +180,7 @@ export function useApiSettings() {
     try {
       const res = await api.refreshModels();
       models.value = res.models;
+      store.setModels(res.models);
       if (res.message) {
         apiFeedback.value = { kind: 'info', text: res.message };
       } else {

@@ -62,7 +62,7 @@ function toDraft(p: ConnectionProfile): ConnectionDraft {
   };
 }
 
-export function useConnectionProfiles() {
+export function useConnectionProfiles(opts: { onSaved?: () => void } = {}) {
   const store = useAppStore();
 
   const drafts = ref<ConnectionDraft[]>([]);
@@ -201,6 +201,9 @@ export function useConnectionProfiles() {
           applyServer(await api.getSettings(store.appMode));
         }
       }
+      // 保存完连接配置后立刻刷新全局模型列表(聊天底栏立即见效,不必重启)并通知 API 设置页同步
+      await store.loadModels();
+      opts.onSaved?.();
       feedback.value = { kind: 'ok', text: '连接配置已保存并生效' };
     } catch (e) {
       feedback.value = { kind: 'err', text: `保存失败:${(e as Error).message}` };
@@ -296,9 +299,18 @@ export function useConnectionProfiles() {
     try {
       const res = await api.refreshModels(probePayload(index));
       modelsByConn.value = { ...modelsByConn.value, [key]: res.models };
+      const row = drafts.value[index];
+      if (row && res.models.length > 0 && !row.model.trim()) {
+        row.model = res.models[0];
+      }
       if (res.message) {
         // 上游的「可能不支持 /models 接口」类提示按 info 呈现,不算失败
         testFeedback.value = { ...testFeedback.value, [key]: { kind: 'info', text: res.message } };
+      } else if (res.models.length > 0) {
+        testFeedback.value = {
+          ...testFeedback.value,
+          [key]: { kind: 'ok', text: `已拉取 ${res.models.length} 个模型，可在上方下拉框切换` },
+        };
       }
     } catch (e) {
       testFeedback.value = {

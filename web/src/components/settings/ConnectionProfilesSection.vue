@@ -2,7 +2,7 @@
 // 设置区:连接配置(多套 API 连接:新增 / 编辑 / 删除 / 设为默认 / 启停 / 逐连接测试 /
 // 逐连接模型列表 / 清除密钥;任务模式默认连接选择 TM-SET-1:仅任务模式显示,切换即存)。
 // 状态由壳(SettingsModal)创建一次后经 prop 传入 —— 与 ApiSettingsSection 同范式。
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   API_STYLE_LABELS,
   API_STYLE_ORDER,
@@ -10,21 +10,28 @@ import {
   CONNECTOR_TYPE_LABELS,
   CONNECTOR_TYPE_ORDER,
 } from '../../api/labels';
-import type { useConnectionProfiles, ConnectionDraft } from '../../composables/useConnectionProfiles';
+import { useConnectionProfiles, type ConnectionDraft } from '../../composables/useConnectionProfiles';
 import SkeletonBlock from '../SkeletonBlock.vue';
 import { askConfirm } from '../../composables/useFeedback';
 
 const props = withDefaults(
   defineProps<{
-    /** useConnectionProfiles 的返回对象(壳共享实例) */
-    state: ReturnType<typeof useConnectionProfiles>;
+    /** 可选外部注入的 useConnectionProfiles 实例（单测桩用）；未传时由本分区自行创建 */
+    state?: ReturnType<typeof useConnectionProfiles>;
     /** 是否显示(embedded 模式按 activeSection 切换;standalone 恒 true) */
     show?: boolean;
+    /** 外部 API 设置保存时递增，触发本页重新载入避免吃旧值 */
+    refreshTick?: number;
   }>(),
   {
+    state: undefined,
     show: true,
+    refreshTick: 0,
   },
 );
+
+const emit = defineEmits<{ saved: [] }>();
+const profileState = props.state ?? useConnectionProfiles({ onSaved: () => emit('saved') });
 
 const {
   drafts,
@@ -47,7 +54,7 @@ const {
   testFeedback,
   testConnection,
   refreshModelsFor,
-} = props.state;
+} = profileState;
 
 /** 未登记的类型原样展示(与 labels.ts 的「未登记原样」语义一致) */
 const typeLabel = (t: string): string => CONNECTOR_TYPE_LABELS[t] ?? t;
@@ -79,8 +86,24 @@ async function requestClearKey(d: ConnectionDraft): Promise<void> {
   d.clearApiKey = true;
 }
 
-/** 该行已加载的模型建议(datalist):加载过才出现,未加载时不影响手填 */
+/** 该行已加载的模型列表:加载过才切换为真下拉选单,也可一键切回手填 */
 const rowModels = (i: number): string[] => modelsByConn.value[rowKey(i)] ?? [];
+const manualModelRows = ref<Record<string, boolean>>({});
+const useModelSelect = (i: number): boolean =>
+  rowModels(i).length > 0 && !manualModelRows.value[rowKey(i)];
+const rowModelOptions = (i: number, current: string): string[] =>
+  [...new Set([current.trim(), ...rowModels(i)].filter(Boolean))];
+function toggleManualModel(i: number): void {
+  const key = rowKey(i);
+  manualModelRows.value = { ...manualModelRows.value, [key]: !manualModelRows.value[key] };
+}
+async function onRefreshModels(i: number): Promise<void> {
+  await refreshModelsFor(i);
+  if (rowModels(i).length > 0) {
+    const key = rowKey(i);
+    manualModelRows.value = { ...manualModelRows.value, [key]: false };
+  }
+}
 
 /** 任务默认连接引用悬空(已不存在/停用):运行期后端软回退默认连接,这里给出显式提示 */
 const taskDefaultDangling = computed(() =>
@@ -95,6 +118,13 @@ function onTaskDefaultChange(e: Event): void {
 onMounted(() => {
   void load();
 });
+
+watch(
+  () => props.refreshTick,
+  (tick, prev) => {
+    if (tick !== prev) void load();
+  },
+);
 </script>
 
 <template>
@@ -182,22 +212,35 @@ onMounted(() => {
 
         <div class="sv-inp-row">
           <label class="sv-inp-tag">MODEL</label>
+          <select
+            v-if="useModelSelect(i)"
+            v-model="d.model"
+            class="sv-select"
+          >
+            <option value="" disabled>— 选择模型 —</option>
+            <option v-for="m in rowModelOptions(i, d.model)" :key="m" :value="m">
+              {{ m }}
+            </option>
+          </select>
           <input
+            v-else
             v-model="d.model"
             type="text"
             class="sv-input"
-            :list="`conn-model-list-${i}`"
-            placeholder="模型名(可手填,或用「从 API 加载」拉取建议)"
+            placeholder="模型名（可手填，或点「从 API 加载」拉取列表）"
             spellcheck="false"
           />
-          <datalist :id="`conn-model-list-${i}`">
-            <option v-for="m in rowModels(i)" :key="m" :value="m" />
-          </datalist>
+          <button
+            v-if="rowModels(i).length > 0"
+            class="sv-btn ghost"
+            :title="useModelSelect(i) ? '切换为手动输入模型名' : '切换为已拉取的下拉列表'"
+            @click="toggleManualModel(i)"
+          >{{ useModelSelect(i) ? '手填' : '列表' }}</button>
           <button
             class="sv-btn ghost"
             :disabled="d.connector_type === 'mock' || loadingModels[rowKey(i)]"
-            title="向该连接的 API 请求可用模型列表,填入手填建议(mock 无真实端点)"
-            @click="refreshModelsFor(i)"
+            title="向该连接的 API 请求可用模型列表（mock 无真实端点）"
+            @click="onRefreshModels(i)"
           >{{ loadingModels[rowKey(i)] ? '加载中...' : '从 API 加载' }}</button>
         </div>
 

@@ -91,6 +91,7 @@ export const useAppStore = defineStore('app', () => {
     testConnection: modelConn.testConnection,
     loadModel: modelConn.loadModel,
     loadModels: modelConn.loadModels,
+    setModels: modelConn.setModels,
     switchModel: modelConn.switchModel,
     // 运行期设置 / 提示词注入 / 执行流程
     loadSettings: genSettings.loadSettings,

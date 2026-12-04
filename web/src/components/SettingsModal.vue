@@ -11,7 +11,6 @@
 import { ref, watch } from 'vue';
 import { lazyModal } from '../asyncModal';
 import { useApiSettings } from '../composables/useApiSettings';
-import { useConnectionProfiles } from '../composables/useConnectionProfiles';
 import { usePromptInject } from '../composables/usePromptInject';
 import { useDataManager } from '../composables/useDataManager';
 import ApiSettingsSection from './settings/ApiSettingsSection.vue';
@@ -49,10 +48,14 @@ const props = withDefaults(defineProps<{
 });
 
 // ===== 跨 section 共享的业务状态(在壳创建一次,经 prop 传入,避免重复实例化导致状态分叉) =====
+// 连接配置页按需懒加载后自行实例化 useConnectionProfiles;两侧保存后通过回调/版本号互刷
+const connRefreshTick = ref(0);
 // API 设置区 + 后端连接区共享
-const apiSettings = useApiSettings();
-// 连接配置区(多套连接)独占一份列表状态
-const connectionProfiles = useConnectionProfiles();
+const apiSettings = useApiSettings({
+  onSaved: () => {
+    connRefreshTick.value += 1;
+  },
+});
 // 提示词注入区 + 预设导入导出区共享
 const promptInject = usePromptInject();
 // 数据管理区 + 界面区共享
@@ -87,8 +90,9 @@ watch(
     <GenParamsSection v-if="visitedSections.has('api')" :show="props.activeSection === 'api'" />
     <ConnectionProfilesSection
       v-if="visitedSections.has('connections')"
-      :state="connectionProfiles"
       :show="props.activeSection === 'connections'"
+      :refresh-tick="connRefreshTick"
+      @saved="apiSettings.loadApiSettings()"
     />
     <AgentSettingsSection v-if="visitedSections.has('agent')" :show="props.activeSection === 'agent'" />
     <AgentFlowSection v-if="visitedSections.has('flow')" :show="props.activeSection === 'flow'" />

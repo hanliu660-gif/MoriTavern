@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import * as api from '../api';
 import type { ConnectionProfile, RuntimeSettings, RuntimeSettingsPatch } from '../api/types';
 import { useConnectionProfiles } from './useConnectionProfiles';
+import { useModelConnStore } from '../stores/modelConn';
 import { useTaskStore } from '../stores/task';
 
 // 多套连接配置 composable 测试(批次 4)。
@@ -28,6 +29,7 @@ vi.mock('../api', async (importOriginal) => {
     saveSettings: vi.fn(),
     testConnect: vi.fn(),
     refreshModels: vi.fn(),
+    listModels: vi.fn().mockResolvedValue([]),
   };
 });
 
@@ -35,6 +37,7 @@ const getSettingsMock = vi.mocked(api.getSettings);
 const saveSettingsMock = vi.mocked(api.saveSettings);
 const testConnectMock = vi.mocked(api.testConnect);
 const refreshModelsMock = vi.mocked(api.refreshModels);
+const listModelsMock = vi.mocked(api.listModels);
 
 function connection(overrides: Partial<ConnectionProfile> = {}): ConnectionProfile {
   return {
@@ -284,13 +287,21 @@ describe('useConnectionProfiles 逐连接探测与 clear_api_key(2026-10-03)', (
     expect(state.testFeedback.value[state.rowKey(0)]?.text).toContain('网络不可达');
   });
 
-  it('refreshModelsFor:列表写入该行建议;上游 info 提示按 info 呈现', async () => {
+  it('refreshModelsFor:列表写入该行建议;上游 info 提示按 info 呈现;保存后立刻刷新全局模型列表', async () => {
     installServer(makeSettings([connection()], 'c1'));
-    const state = useConnectionProfiles();
+    const onSaved = vi.fn();
+    const state = useConnectionProfiles({ onSaved });
     await state.load();
     refreshModelsMock.mockResolvedValue({ models: ['m1', 'm2'], message: null });
     await state.refreshModelsFor(0);
     expect(state.modelsByConn.value[state.rowKey(0)]).toEqual(['m1', 'm2']);
+    expect(state.testFeedback.value[state.rowKey(0)]?.kind).toBe('ok');
+
+    // 保存后自动刷新全局 modelConn.models（聊天底栏无需重启即可见新模型）并回调 onSaved
+    listModelsMock.mockResolvedValueOnce(['fresh-model-a', 'fresh-model-b']);
+    await state.save();
+    expect(useModelConnStore().models).toEqual(['fresh-model-a', 'fresh-model-b']);
+    expect(onSaved).toHaveBeenCalledTimes(1);
 
     refreshModelsMock.mockResolvedValue({
       models: ['gpt-x'],
