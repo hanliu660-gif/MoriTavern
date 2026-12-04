@@ -214,7 +214,7 @@ watch(
 .sv-task-toolauth {
   margin: 0 0 var(--space-5);
   padding: var(--space-4) var(--space-5);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   border-left: 4px solid var(--sv-yellow);
   background: var(--sv-white);
   box-shadow: var(--shadow-card);

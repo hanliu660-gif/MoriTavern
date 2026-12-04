@@ -226,7 +226,7 @@ async function onRelayout(): Promise<void> {
   --vf-connection-path: var(--sv-ink-dim);
   --vf-handle: var(--sv-ink);
   height: 460px;
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-paper);
 }
 .flow-canvas-side {
@@ -234,7 +234,7 @@ async function onRelayout(): Promise<void> {
   max-height: 520px;
   overflow: auto;
   padding: var(--space-2);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
 }
 .flow-side-head {

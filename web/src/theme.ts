@@ -25,7 +25,7 @@ import {
   initTheme,
   announceUiReady,
 } from './theme/registry';
-import { DEFAULT_PALETTE_ID, isPaletteId, paletteById } from './theme/palettes';
+import { DEFAULT_PALETTE_ID, paletteById, resolvePaletteId } from './theme/palettes';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -71,8 +71,7 @@ export const PALETTE_STORAGE_KEY = 'kedai.palette.v1';
 
 function readStoredPalette(): string {
   try {
-    const raw = localStorage.getItem(PALETTE_STORAGE_KEY);
-    return isPaletteId(raw) ? raw : DEFAULT_PALETTE_ID;
+    return resolvePaletteId(localStorage.getItem(PALETTE_STORAGE_KEY));
   } catch {
     return DEFAULT_PALETTE_ID;
   }
@@ -208,7 +207,7 @@ function rememberAutoDarkMode(mode: ThemeMode): void {
  * 若深色是用户自己选的(记忆已被 clearAutoDarkMode 清空),则保持深色,只换配色。
  */
 export function selectPalette(next: string): void {
-  const id = isPaletteId(next) ? next : DEFAULT_PALETTE_ID;
+  const id = resolvePaletteId(next);
   if (paletteById(id).darkOnly) {
     if (!resolveDark(themeMode.value)) {
       rememberAutoDarkMode(themeMode.value);
@@ -225,7 +224,7 @@ export function selectPalette(next: string): void {
 
 /** 切换配色并立即生效(与明暗模式互不影响;持久化失败不影响本次会话)。 */
 export function setPalette(next: string): void {
-  paletteId.value = isPaletteId(next) ? next : DEFAULT_PALETTE_ID;
+  paletteId.value = resolvePaletteId(next);
   try {
     localStorage.setItem(PALETTE_STORAGE_KEY, paletteId.value);
   } catch {

@@ -449,7 +449,7 @@ useDialogFocus(modalMask, finish);
   text-align: left;
   cursor: pointer;
   background: var(--sv-white);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   border-radius: 0;
   box-shadow: var(--shadow-sm);
   font-family: inherit;
@@ -497,7 +497,7 @@ useDialogFocus(modalMask, finish);
   max-width: min(560px, calc(100vw - 40px));
   padding: var(--space-2-5) var(--space-3);
   background: var(--sv-surface-elevated);
-  border: var(--bw-heavy) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   box-shadow: var(--shadow-modal);
 }
 .ob-bar-mark {

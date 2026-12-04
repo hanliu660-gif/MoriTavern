@@ -340,7 +340,7 @@ watch(
   max-width: 1060px;
   margin: 0 auto;
   padding: 0 0 var(--space-5);
-  border-top: var(--bw) solid var(--sv-ink);
+  border-top: 1px solid var(--sv-line-strong);
   background: transparent;
   box-shadow: none;
   text-align: left;
@@ -439,7 +439,7 @@ watch(
   width: 100%;
   min-height: 112px;
   resize: vertical;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   padding: var(--space-3);
   font-family: var(--font-body);
@@ -508,7 +508,7 @@ watch(
 /* 右栏:可就地修改的执行设置面板 */
 .sv-task-start-spec {
   min-width: 0;
-  border-top: var(--bw) solid var(--sv-ink);
+  border-top: 1px solid var(--sv-line-strong);
   padding-top: var(--space-2-5);
 }
 .sv-task-start-spec-head {

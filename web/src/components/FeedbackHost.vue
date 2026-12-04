@@ -128,7 +128,7 @@ function onConfirm(): void {
   padding: var(--space-2) var(--space-3);
   background: var(--sv-white);
   color: var(--sv-ink);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   border-left-width: 4px;
   box-shadow: var(--shadow-card);
   font-size: var(--text-sm);
@@ -154,7 +154,7 @@ function onConfirm(): void {
 .kd-dialog-card {
   width: min(420px, calc(100vw - var(--space-8)));
   background: var(--sv-white);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   box-shadow: var(--shadow-modal, var(--shadow-card));
   display: flex;
   flex-direction: column;
@@ -186,7 +186,7 @@ function onConfirm(): void {
 .kd-dialog-input {
   width: 100%;
   padding: var(--space-2) var(--space-2-5);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-paper);
   color: var(--sv-ink);
   font-size: var(--text-sm);

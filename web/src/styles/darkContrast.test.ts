@@ -123,6 +123,9 @@ const PAIRS: Array<[string, string]> = [
   ['--sv-ink', '--sv-chip-yellow'], // MemoryPanel kind=tool
   ['--sv-ink', '--sv-chip-green'], // MemoryPanel kind=manual
   ['--sv-ink', '--sv-mark-bg'], // 记忆搜索命中高亮
+  ['--sv-accent-fg', '--sv-pink-deep'], // 方案 D:暗色主按钮/发送键高可读前景(根治浅强调叠白字)
+  ['--sv-pink-deep', '--sv-pink-light'], // 方案 D:暗色激活态文字
+  ['--sv-user-fg', '--sv-user-bg'], // 方案 D:暗色柔和用户气泡正文
 ];
 
 describe('NIGHT-1 暗色令牌级小字对比度契约(WCAG AA ≥ 4.5:1)', () => {

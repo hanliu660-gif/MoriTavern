@@ -204,10 +204,15 @@ const grantedCount = computed(() => grants.value.session.length + grants.value.r
 .sv-auth-modes { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .sv-auth-mode-card {
   flex: 1 1 140px; text-align: left; padding: var(--space-2) var(--space-2-5); cursor: pointer;
-  border: 1px solid var(--sv-line, #d8d8d8); background: transparent;
+  border: 1px solid var(--sv-line-strong); background: var(--sv-white);
+  color: var(--sv-ink);
   display: flex; flex-direction: column; gap: 2px;
 }
-.sv-auth-mode-card.active { border-color: #111; box-shadow: inset 0 -2px 0 #111; }
+.sv-auth-mode-card.active {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  box-shadow: inset 0 -2px 0 var(--sv-pink-deep);
+}
 .sv-auth-mode-card b { font-size: 13px; }
 .sv-auth-mode-card span { font-size: 11px; opacity: 0.7; }
 .sv-auth-tools { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: var(--space-1); }

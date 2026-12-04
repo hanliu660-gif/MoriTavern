@@ -13,7 +13,7 @@
   align-items: center;
   gap: var(--space-2-5);
   padding: var(--space-2-5) var(--space-3);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
 }
 .sv-plugin-item:hover { background: var(--sv-pink-light); }
@@ -35,7 +35,7 @@
 
 .sv-plugin-cards { display: flex; flex-direction: column; gap: var(--space-2-5); margin-top: var(--space-2); }
 .sv-plugin-card {
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   padding: var(--space-3-5);
 }
@@ -77,8 +77,8 @@
   position: fixed;
   width: 164px;
   z-index: var(--z-ctx-menu);
-  background: var(--sv-white);
-  border: var(--bw-heavy) solid var(--sv-ink);
+  background: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line-strong);
   box-shadow: var(--shadow-ctx);
   padding: var(--space-1);
 }
@@ -132,7 +132,7 @@
 .sv-wb-ops { display: flex; gap: var(--space-1-5); align-items: center; flex-wrap: wrap; }
 .sv-wb-select {
   max-width: 150px;
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   padding: 5px var(--space-2);
   font-size: 11.5px;
@@ -149,11 +149,10 @@
   border: var(--bw-thin) solid var(--sv-line);
   white-space: nowrap;
 }
-/* 深色用户气泡(任务对话记录的目标牌等)内的标签:.sv-tag 自带弱墨色字,
-   叠在黑底上对比 ≈1.3:1 不可读(2026-10-01 实跑「目标」牌);此处翻白 + 描边提亮 */
+/* 方案 D:柔和用户气泡内的标签随用户前景与柔和描边走 */
 .sv-msg.user .sv-msg-bubble .sv-tag {
-  color: var(--sv-block-fg);
-  border-color: rgba(255, 255, 255, 0.45);
+  color: var(--sv-user-fg);
+  border-color: var(--sv-user-border);
 }
 .sv-tag-muted { color: var(--sv-ink-faint); }
 .sv-tag-on { color: var(--sv-green-deep); border-color: var(--sv-green); }
@@ -184,7 +183,7 @@
   border-bottom: var(--bw-thin) solid var(--sv-line);
 }
 .sv-wb-entry {
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   margin-bottom: var(--space-2);
   overflow: hidden;
 }
@@ -194,7 +193,7 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2-5);
   background: var(--sv-paper);
-  border-bottom: var(--bw-thin) solid var(--sv-ink);
+  border-bottom: 1px solid var(--sv-line);
   font-size: 12px;
   flex-wrap: wrap;
 }
@@ -232,7 +231,7 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2-5);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-paper);
 }
 .sv-wb-edit .sv-wb-entry { margin-bottom: 0; }
@@ -297,7 +296,7 @@
   width: 100%;
   max-width: 640px;
   margin: var(--space-1) 0;
-  border: var(--bw) solid var(--sv-ink, #141414);
+  border: 1px solid var(--sv-line-strong);
   overflow: hidden;
   background: var(--sv-white, #fff);
 }
@@ -393,7 +392,7 @@
 .sv-msg-bubble.sv-msg-md blockquote {
   margin: 0.6em 0;
   padding: 0.3em 0.9em;
-  border-left: 4px solid var(--sv-ink);
+  border-left: 3px solid var(--sv-pink-deep);
   background: var(--sv-paper);
   color: var(--sv-ink-dim);
 }
@@ -471,7 +470,7 @@
    统一定义——全部走上至主义 token(黑框 + 粉底 + 海报红方块,直角硬边)。 */
 .sv-msg-bubble.sv-msg-html details {
   margin: 0.65em 0;
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
 }
 .sv-msg-bubble.sv-msg-html summary {
@@ -487,30 +486,31 @@
 .sv-msg-bubble.sv-msg-html summary::before {
   content: '';
   flex: none;
-  width: 9px;
-  height: 9px;
-  background: var(--sv-red);
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--sv-pink-deep);
 }
 /* 去掉浏览器默认三角标记(marker 的双前缀覆盖) */
 .sv-msg-bubble.sv-msg-html summary::-webkit-details-marker { display: none; }
-.sv-msg-bubble.sv-msg-html details[open] > summary { border-bottom: var(--bw-thin) solid var(--sv-ink); }
+.sv-msg-bubble.sv-msg-html details[open] > summary { border-bottom: 1px solid var(--sv-line); }
 .sv-msg-bubble.sv-msg-html details > :not(summary) {
   margin-left: var(--space-2-5);
   margin-right: var(--space-2-5);
 }
-/* <StatusBlock> 映射容器(卡片约定标签 → Kedai 状态面板):左红重边做几何分隔 */
+/* <StatusBlock> 映射容器 */
 .sv-msg-bubble.sv-msg-html .sv-status-block {
   margin: 0.65em 0;
   padding: var(--space-2) var(--space-2-5);
-  border: var(--bw-thin) solid var(--sv-ink);
-  border-left: var(--bw-heavy) solid var(--sv-red);
+  border: 1px solid var(--sv-line-strong);
+  border-left: 3px solid var(--sv-pink-deep);
   background: var(--sv-white);
 }
-/* 消息内分隔段:黑底 + 左红段(覆盖 .sv-msg-md 的细线 hr,开关开启时生效) */
+/* 消息内分隔段 */
 .sv-msg-bubble.sv-msg-html hr {
   border: none;
-  height: var(--bw);
-  background: linear-gradient(90deg, var(--sv-red) 0 48px, var(--sv-ink) 48px);
+  height: 1px;
+  background: var(--sv-line-strong);
   margin: 0.9em 0;
 }
 
@@ -523,7 +523,7 @@
   gap: var(--space-1-5);
   align-items: center;
   padding: var(--space-2);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
 }
 .floor-row.dragging { opacity: 0.4; border-style: dashed; }
@@ -540,7 +540,7 @@
   gap: var(--space-1-5);
   align-items: center;
   padding: var(--space-2);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
 }
 .flow-row.dragging { opacity: 0.4; border-style: dashed; }
@@ -589,7 +589,7 @@
 .sv-modal-wide { width: min(860px, calc(100vw - 48px)); max-height: min(86vh, 760px); }
 .pm-summary {
   padding: var(--space-2-5);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   font-size: 12px;
   line-height: 1.7;
@@ -599,7 +599,7 @@
 .pm-fixed { opacity: 0.6; font-style: italic; }
 .pm-disabled { opacity: 0.4; }
 .pm-book {
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   overflow: hidden;
 }
 .pm-book-head {
@@ -613,7 +613,7 @@
 .pm-book-head:hover { background: var(--sv-pink-light); }
 .pm-book-name { font-weight: 600; font-size: 13px; flex-shrink: 0; }
 .pm-book-caret { margin-left: auto; color: var(--sv-ink-faint); font-size: 12px; }
-.pm-book-body { padding: var(--space-2) var(--space-2-5); border-top: var(--bw-thin) solid var(--sv-ink); display: flex; flex-direction: column; gap: var(--space-1-5); }
+.pm-book-body { padding: var(--space-2) var(--space-2-5); border-top: 1px solid var(--sv-line); display: flex; flex-direction: column; gap: var(--space-1-5); }
 .pm-group-title { font-size: 12px; font-weight: 600; opacity: 0.8; margin-top: 2px; }
 .pm-entry-row {
   display: flex;
@@ -627,60 +627,9 @@
 .pm-entry-order { color: var(--sv-ink-faint); font-variant-numeric: tabular-nums; }
 .pm-entry-role { width: auto; font-size: 12px; }
 
-/* ============================================================
-   黑底白字兜底(防覆盖)
-   所有黑色/深色背景块内的文字取重块前景色(--sv-block-fg),保证可读性;
-   纯黑配色下它是 #dfe3e8 而非纯白,避免深色界面上出现刺眼白字。
-   置于文件末尾,特异性 + !important 双保险,防御任何未知覆盖。
-   ============================================================ */
-
-/* 角色选中态 */
-.sv-char-item.active,
-.sv-char-item.active .sv-char-name,
-.sv-char-item.active .sv-char-desc {
-  color: var(--sv-block-fg) !important;
-}
-.sv-char-item.active .sv-char-desc {
-  color: rgba(255, 255, 255, 0.7) !important;
-}
-
-/* 模式 / 授权按钮选中态(黑底或深粉底) */
-.sv-mode button.active,
-.sv-auth-toggle button.active {
-  color: var(--sv-block-fg) !important;
-}
-
-/* 主按钮(黑底) */
-.sv-btn.primary,
-.sv-btn.primary:hover {
-  color: var(--sv-block-fg) !important;
-}
-
-/* 设置导航选中态 */
-.sv-hub-nav-item.active {
-  color: var(--sv-block-fg) !important;
-}
-
-/* 用户消息气泡 / 发送按钮 / Agent 抽屉标识 / markdown 代码块(黑底) */
-.sv-msg.user .sv-msg-bubble,
-.sv-btn-send,
-.sv-btn-send:hover:not(:disabled),
-.sv-agent-toggle,
-.sv-agent-toggle:hover,
-.sv-agent-toggle.active,
-.sv-msg-bubble.sv-msg-md pre {
-  color: var(--sv-block-fg) !important;
-}
-
-/* 方块头像(黑/蓝/红底) */
-.sv-avatar.char,
-.sv-avatar.char.alt-blue,
-.sv-avatar.char.alt-red {
-  color: var(--sv-block-fg) !important;
-}
+/* 2026-12-05 方案 D:已拆除 7 条颜色 !important 铁幕,文字前景统一由语义令牌(--sv-accent-fg / --sv-user-fg / --sv-block-fg)精确控制 */
 
 /* ===== 音频播放器(阶段五 5a) ===== */
-/* 右下角悬浮「♪」按钮(面板折叠/关闭时):方形黑底,直角教义 */
 .sv-audio-toggle {
   position: fixed;
   right: 16px;
@@ -688,15 +637,15 @@
   z-index: var(--z-toggle);
   width: 40px;
   height: 40px;
-  border: var(--bw-thin) solid var(--sv-ink);
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
+  border: 1px solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink-soft);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   box-shadow: var(--shadow-card);
-  transition: transform var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+  transition: transform var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .sv-audio-toggle svg { width: 18px; height: 18px; }
 .sv-audio-toggle:hover {
@@ -721,7 +670,7 @@
   width: 320px;
   max-width: calc(100vw - 32px);
   background: var(--sv-surface);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   box-shadow: var(--shadow-hover);
 }
 .sv-audio-panel.collapsed {

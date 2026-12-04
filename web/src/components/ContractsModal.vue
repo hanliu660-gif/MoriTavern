@@ -363,7 +363,7 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
   font-size: 12px;
   line-height: 1.5;
   padding: var(--space-2-5);
-  border: 2px solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   color: var(--sv-ink);
   outline: none;

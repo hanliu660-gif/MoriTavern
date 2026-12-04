@@ -93,23 +93,20 @@ const VERBOSE = process.argv.includes('--verbose');
  */
 const LINE_BASELINE = {
   'style.css': 41,
-  'styles/palettes.css': 221,
-  'styles/tokens.css': 210,
-  'styles/base.css': 122,
-  'styles/shell.css': 833,
-  'styles/panels.css': 937,
-  'styles/content.css': 1016,
+  'styles/palettes.css': 260, /* 2026-12-05 方案 D 每套配色新增 5 枚语义令牌(accent-fg/user/pink-deep-rgb),总全局域净减 31 行 */
+  'styles/tokens.css': 219,   /* 2026-12-05 方案 D 基底同步新增 4 枚语义令牌(明/暗同源生成) */
+  'styles/base.css': 101,
+  'styles/shell.css': 830,
+  'styles/panels.css': 933,
+  'styles/content.css': 965,
   'styles/task.css': 994,
   'styles/mobile.css': 466, /* 2026-12-04 对齐上游 ANDUI-1~6 + UI-A5 窄屏适配(与上游基线 466 一致) */
 };
 
 /**
- * !important 基线(2026-10-02 UIP-9 实测;去注释后计数;只降不升)。
- * 全局域仅 content.css 有 12 处 = 7 条深底正文色双保险(文件尾「置于文件末尾」段)
- * + 5 条 prefers-reduced-motion 强制降级(UIP-9 补 delay 归零 +2);新增样式不得引入
- * (用更具体选择器解决)。
+ * !important 基线(2026-12-05 方案 D 拆除全部 7 条颜色 !important 后收紧至 5,仅留 prefers-reduced-motion)。
  */
-const IMPORTANT_BASELINE = { 'styles/content.css': 12 };
+const IMPORTANT_BASELINE = { 'styles/content.css': 5 };
 /** 组件 scoped(.vue)的 !important 合计基线:当前 0(一旦出现即 FAIL)。 */
 const VUE_IMPORTANT_BASELINE = 0;
 

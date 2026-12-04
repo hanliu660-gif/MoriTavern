@@ -130,7 +130,7 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
     ).toEqual(['oled']);
   });
 
-  it('对比度达标:正文 ≥ 7:1、次要文字 ≥ 4.5:1、重块 ≥ 4.5:1', () => {
+  it('对比度达标:正文 ≥ 7:1、次要文字 ≥ 4.5:1、重块 ≥ 4.5:1、方案 D 强调与用户气泡全部达标', () => {
     for (const p of nonDefault) {
       for (const mode of modesOf(p)) {
         const t = tokensOf(p, mode);
@@ -139,6 +139,9 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
         expect(ratio(t['--sv-ink-dim'], t['--sv-paper']), `${p.id}/${mode} 次要文字`).toBeGreaterThanOrEqual(4.5);
         expect(ratio(t['--sv-ink-faint'], t['--sv-paper']), `${p.id}/${mode} 辅助文字`).toBeGreaterThanOrEqual(4.5);
         expect(ratio(t['--sv-block-fg'], t['--sv-block-bg']), `${p.id}/${mode} 重块文字`).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(t['--sv-accent-fg'], t['--sv-pink-deep']), `${p.id}/${mode} 强调前景`).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(t['--sv-pink-deep'], t['--sv-pink-light']), `${p.id}/${mode} 柔和激活态`).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(t['--sv-user-fg'], t['--sv-user-bg']), `${p.id}/${mode} 用户气泡正文`).toBeGreaterThanOrEqual(7);
       }
     }
   });

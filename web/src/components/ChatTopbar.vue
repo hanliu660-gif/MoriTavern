@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
   z-index: var(--z-popover);
   width: 248px;
   padding: var(--space-2);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   box-shadow: var(--shadow-hover);
 }

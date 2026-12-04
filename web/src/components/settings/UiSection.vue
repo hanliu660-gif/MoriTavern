@@ -99,24 +99,31 @@ function onPalette(id: string): void {
           </button>
         </div>
       </div>
-      <div class="sv-data-row">
+      <div class="sv-data-row sv-palette-row">
         <div class="info">
           <b>配色</b>
-          <span>低饱和护眼配色，只影响界面颜色，不改变布局与数据。与上面的明暗档可以任意组合。</span>
+          <span>干净中性基底与精选强调色自由组合，只改色彩与层次，不改任何数据。</span>
         </div>
-        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
+        <div class="sv-palette-grid">
           <button
             v-for="p in PALETTES"
             :key="p.id"
             type="button"
-            class="sv-btn ghost"
+            class="sv-palette-card"
             :class="{ 'sv-btn-on': paletteId === p.id }"
             :aria-pressed="paletteId === p.id"
             :title="p.hint"
             @click="onPalette(p.id)"
           >
-            <span class="sv-supreme" :style="{ background: p.swatch[2] }" />
-            {{ p.name }}
+            <span class="sv-palette-swatches" aria-hidden="true">
+              <i :style="{ background: p.swatch[0] }" />
+              <i :style="{ background: p.swatch[1] }" />
+              <i :style="{ background: p.swatch[2] }" />
+            </span>
+            <span class="sv-palette-meta">
+              <span class="sv-palette-name">{{ p.name }}</span>
+              <span class="sv-palette-hint">{{ p.hint }}</span>
+            </span>
           </button>
         </div>
       </div>
@@ -186,5 +193,73 @@ function onPalette(id: string): void {
 .sv-mode-badge {
   margin-left: var(--space-1-5);
   vertical-align: middle;
+}
+.sv-palette-row {
+  flex-direction: column;
+  align-items: stretch;
+}
+.sv-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+}
+.sv-palette-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+.sv-palette-card:hover {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
+.sv-palette-card.sv-btn-on {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  box-shadow: inset 3px 0 0 var(--sv-pink-deep);
+}
+.sv-palette-swatches {
+  display: inline-flex;
+  flex-direction: column;
+  width: 18px;
+  height: 36px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--sv-line-strong);
+  flex-shrink: 0;
+}
+.sv-palette-swatches i {
+  flex: 1;
+  display: block;
+}
+.sv-palette-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sv-palette-name {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--sv-ink);
+  line-height: 1.3;
+}
+.sv-palette-card.sv-btn-on .sv-palette-name {
+  color: var(--sv-pink-deep);
+}
+.sv-palette-hint {
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

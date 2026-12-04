@@ -87,25 +87,25 @@ describe('明暗档 × 配色 切换', () => {
   });
 
   it('浅色下选纯黑以外的配色:不改变明暗档', async () => {
-    clickPalette('mist');
+    clickPalette('aurora');
     await settle();
     expect(html().hasAttribute('data-theme')).toBe(false);
-    expect(html().getAttribute('data-palette')).toBe('mist');
+    expect(html().getAttribute('data-palette')).toBe('aurora');
   });
 
   // ---- 现场 bug(2026-11-03):点完纯黑,按任何一个配色按钮都"回不去" ----
-  it('纯黑 → 雾蓝:还原为浅色,并挂上雾蓝', async () => {
+  it('纯黑 → 极光蓝:还原为浅色,并挂上极光蓝', async () => {
     clickPalette('oled');
     await settle();
-    clickPalette('mist');
+    clickPalette('aurora');
     await settle();
 
     expect(themeMode.value).toBe('light');
     expect(isDark.value).toBe(false);
     expect(html().hasAttribute('data-theme')).toBe(false);
-    expect(html().getAttribute('data-palette')).toBe('mist');
+    expect(html().getAttribute('data-palette')).toBe('aurora');
     expect(localStorage.getItem('kedai.theme-mode.v1')).toBe('light');
-    expect(localStorage.getItem('kedai.palette.v1')).toBe('mist');
+    expect(localStorage.getItem('kedai.palette.v1')).toBe('aurora');
   });
 
   it('纯黑 → 纸面:回到原始浅色纸面,且不残留任何主题属性', async () => {
@@ -126,22 +126,22 @@ describe('明暗档 × 配色 切换', () => {
     await settle();
     expect(themeMode.value).toBe('dark');
 
-    clickPalette('sage');
+    clickPalette('celadon');
     await settle();
     expect(themeMode.value).toBe('system');
-    expect(html().getAttribute('data-palette')).toBe('sage');
+    expect(html().getAttribute('data-palette')).toBe('celadon');
   });
 
   it('用户自己显式选了深色,再离开纯黑:保持深色不还原', async () => {
     clickPalette('oled');
     await settle();
     clickThemeMode('dark'); // 显式要深色 → 自动切换的记忆作废
-    clickPalette('oat');
+    clickPalette('amber');
     await settle();
 
     expect(themeMode.value).toBe('dark');
     expect(html().getAttribute('data-theme')).toBe('dark');
-    expect(html().getAttribute('data-palette')).toBe('oat');
+    expect(html().getAttribute('data-palette')).toBe('amber');
   });
 
   it('刷新后退出纯黑:还原依据落在 localStorage,不依赖模块内存', async () => {

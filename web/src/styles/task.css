@@ -27,8 +27,8 @@
   transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .sv-appmode button.active {
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
   box-shadow: var(--shadow-sm);
 }
 .sv-appmode button:not(.active):hover {
@@ -47,7 +47,7 @@
 /* 下达目标 + 任务历史(嵌于 Sidebar 260px 窄栏,水平内边距由外层容器提供) */
 .sv-task-new {
   padding: var(--space-3) 0;
-  border-bottom: var(--bw) solid var(--sv-ink);
+  border-bottom: 1px solid var(--sv-line-strong);
 }
 .sv-task-new-title {
   display: flex;
@@ -285,7 +285,7 @@
 
 .sv-task-result {
   padding: var(--space-4) 18px;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   font-size: 14px;
   line-height: 1.8;
@@ -373,7 +373,7 @@
    第二轮:纯展示容器,按阴影规则摘除投影 */
 .sv-task-team-card {
   margin-bottom: var(--space-3);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
 }
 .sv-task-team-agent {
@@ -467,7 +467,7 @@
   left: 0;
   right: 0;
   z-index: var(--z-popover);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   box-shadow: var(--shadow-sunk);
   max-height: 260px;
@@ -618,7 +618,7 @@
 .sv-swipe-btn {
   width: 22px;
   height: 22px;
-  border: 1px solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   color: var(--sv-ink);
   font-size: 10px;
@@ -750,7 +750,7 @@
 
 /* 最终成果卡:4px 印刷黑顶线强调 */
 .sv-task-result {
-  border-top: 4px solid var(--sv-ink);
+  border-top: 1px solid var(--sv-line-strong);
 }
 
 /* 错误文本:带红左边线的卡片(构成主义警示节奏) */

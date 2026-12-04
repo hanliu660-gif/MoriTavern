@@ -531,7 +531,7 @@ async function onModelChange(e: Event): Promise<void> {
   position: relative;
 }
 .sv-inputbox textarea {
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   line-height: var(--lh-ui);
   padding: var(--space-3-5) var(--space-4);
@@ -576,7 +576,7 @@ async function onModelChange(e: Event): Promise<void> {
   height: calc(var(--control-h-sm) + 2px);
   -webkit-appearance: none;
   appearance: none;
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpolygon points='0,0 8,0 4,8' fill='%2378756f'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -627,13 +627,13 @@ async function onModelChange(e: Event): Promise<void> {
     width: 100%;
     min-height: 52px;
     padding: var(--space-3) calc(var(--space-6) * 2) var(--space-3) var(--space-3-5);
-    border: 1px solid var(--sv-ink);
+    border: 1px solid var(--sv-line-strong);
     font-size: 16px;
     line-height: 1.5;
   }
   .sv-inputbox textarea:focus,
   .sv-inputbox textarea:focus-visible {
-    border: 1px solid var(--sv-ink);
+    border: 1px solid var(--sv-line-strong);
     box-shadow: 0 0 0 2px var(--sv-pink-light);
   }
   .sv-btn-send {
@@ -644,7 +644,7 @@ async function onModelChange(e: Event): Promise<void> {
     height: 44px;
     min-height: 44px; /* 触摸目标下限(原 36px 只有视觉尺寸达标) */
     padding: 0;
-    border: 1px solid var(--sv-ink);
+    border: 1px solid var(--sv-line-strong);
     background: var(--sv-ink);
     color: var(--sv-white);
     box-shadow: none;

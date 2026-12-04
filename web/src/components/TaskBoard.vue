@@ -293,7 +293,7 @@ watch([taskMode, currentTaskId], ensureFlowLib);
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   border-left: 4px solid var(--sv-red);
   background: var(--sv-white);
   box-shadow: var(--shadow-card);

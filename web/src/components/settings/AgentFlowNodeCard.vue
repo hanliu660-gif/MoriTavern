@@ -83,7 +83,7 @@ function connectionLabel(): string {
   width: 196px;
   box-sizing: border-box;
   padding: var(--space-2) var(--space-2-5);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   font-size: 12px;
   line-height: 1.4;

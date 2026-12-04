@@ -257,7 +257,7 @@ function onPlanChatKeydown(e: KeyboardEvent): void {
 .sv-task-approve {
   scroll-margin-top: calc(var(--space-8) * 5);
   padding: var(--space-5);
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   border-top: 4px solid var(--sv-red);
   background: var(--sv-white);
   box-shadow: var(--shadow-hard);

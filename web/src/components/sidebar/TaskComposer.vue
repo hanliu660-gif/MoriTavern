@@ -387,7 +387,7 @@ watch(
    全局块已删除（只保留 task.css 里跨组件的 .sv-task-new 后代布局规则）。 */
 .sv-task-new {
   padding: var(--space-4) 0 var(--space-3);
-  border-bottom: var(--bw) solid var(--sv-ink);
+  border-bottom: 1px solid var(--sv-line-strong);
 }
 .sv-task-new-title {
   display: flex;
@@ -416,7 +416,7 @@ watch(
   width: 100%;
   min-height: 96px;
   resize: vertical;
-  border: var(--bw) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   padding: var(--space-3);
   font-family: var(--font-body);
@@ -564,7 +564,7 @@ watch(
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-3) 0;
-  border-bottom: var(--bw) solid var(--sv-ink);
+  border-bottom: 1px solid var(--sv-line-strong);
 }
 .sv-task-yield-copy {
   display: flex;

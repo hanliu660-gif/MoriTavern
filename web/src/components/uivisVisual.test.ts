@@ -151,12 +151,11 @@ describe('UIVIS-3 排版治理', () => {
 });
 
 describe('UIPOL-3 视觉权重', () => {
-  it('B2:发送按钮禁用态轮廓可见(实线 ink-faint + 55%,不是浅粉底 1.03:1)', () => {
+  it('B2:发送按钮禁用态与全局按钮统一为实色低对比面(轮廓可见,不是虚线/浅粉底)', () => {
     const disabledRule = shellCss.match(/\.sv-btn-send:disabled \{[^}]*\}/)?.[0] ?? '';
-    expect(disabledRule).toContain('background: transparent;');
-    expect(disabledRule).toContain('border: var(--bw) solid var(--sv-ink-faint);');
-    expect(disabledRule).toContain('opacity: 0.55;');
-    // 虚线方案实测只有 1.61:1,不得回退
+    expect(disabledRule).toContain('background: var(--sv-line);');
+    expect(disabledRule).toContain('border: 1px solid var(--sv-line-strong);');
+    expect(disabledRule).toContain('color: var(--sv-ink-dim);');
     expect(disabledRule).not.toContain('dashed');
     expect(disabledRule).not.toContain('background: var(--sv-pink-light);');
   });

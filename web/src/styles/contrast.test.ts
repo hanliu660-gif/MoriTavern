@@ -82,6 +82,9 @@ const PAIRS: Array<[string, string]> = [
   ['--sv-ink', '--sv-green'], // MemoryPanel kind=manual
   ['--sv-pink-dark', '--sv-white'], // MemoryPanel 置顶标记(擦线 4.51,只需不退)
   ['--sv-on-ink-soft', '--sv-ink'], // 黑底次级文字(半透明合成后)
+  ['--sv-accent-fg', '--sv-pink-deep'], // 方案 D:主按钮/发送键/拨杆激活文字
+  ['--sv-pink-deep', '--sv-pink-light'], // 方案 D:侧栏/页签柔和激活态文字
+  ['--sv-user-fg', '--sv-user-bg'], // 方案 D:柔和用户气泡正文
 ];
 
 describe('UIP-10 令牌级小字对比度契约(WCAG AA ≥ 4.5:1)', () => {

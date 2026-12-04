@@ -22,8 +22,8 @@ defineProps<{
 .sv-task-result {
   max-width: var(--measure-task-result);
   padding: var(--space-5);
-  border: var(--bw) solid var(--sv-ink);
-  border-top: 5px solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
+  border-top: 1px solid var(--sv-line-strong);
   font-size: var(--text-base);
   line-height: var(--lh-prose);
   /* 2026-11-06:成果正文里的长 URL / 路径 / base64 就地折行,不撑破任务详情 */

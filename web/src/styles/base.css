@@ -18,23 +18,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 纸张肌理:极低对比度暖纸微噪点(纯装饰,pointer-events 穿透) */
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--z-splash) + 1);
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 220px 220px;
-  opacity: 0.025;
-  mix-blend-mode: multiply;
-}
-
-:root[data-theme='dark'] body::after {
-  mix-blend-mode: screen;
-  opacity: 0.02;
-}
+/* 2026-12-05:移除全局 SVG feTurbulence 噪点层,避免方案 B 极净白发脏与 OLED #000000 泛灰 */
 
 /* 滚动条:纤细圆润滑块 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -42,15 +26,10 @@ body::after {
 ::-webkit-scrollbar-thumb:hover { background: var(--sv-ink-dim); }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* 键盘焦点:2px 朱砂强调环 + 2px 偏移 */
+/* 键盘焦点:2px 主题强调环 + 2px 偏移 */
 :focus-visible {
   outline: 2px solid var(--sv-pink-deep);
   outline-offset: 2px;
-}
-
-/* UIP-14 深底焦点:模态头/Agent 面板头反色为浅色 */
-.sv-modal-head :focus-visible, .sv-agent-panel-head :focus-visible {
-  outline-color: var(--sv-block-fg);
 }
 
 /* 统一精密微倒角(--radius = 4px),消除浏览器原生控件外观差异 */
@@ -69,14 +48,14 @@ output {
   color: var(--sv-ink);
 }
 
-/* ===== 几何状态色标 ===== */
+/* ===== 状态色标(收敛为低调 8px 圆角微点,保留类名兼容现有单测) ===== */
 
 .sv-supreme {
   display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--sv-ink-supreme);
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sv-pink-deep);
 }
 .sv-supreme.red { background: var(--sv-red); }
 .sv-supreme.blue { background: var(--sv-blue); }

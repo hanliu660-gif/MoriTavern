@@ -47,8 +47,8 @@
   writing-mode: vertical-lr;
   text-orientation: mixed;
   padding: var(--space-4) var(--space-2);
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink-soft);
   border: 1px solid var(--sv-line-strong);
   border-right: none;
   border-radius: 6px 0 0 6px;
@@ -58,14 +58,18 @@
   letter-spacing: 0.16em;
   cursor: pointer;
   box-shadow: var(--shadow-card);
-  transition: background var(--dur-fast) var(--ease-standard), padding-right var(--dur-fast) var(--ease-standard);
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), padding-right var(--dur-fast) var(--ease-standard);
 }
 .sv-agent-toggle:hover {
-  background: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
   padding-right: var(--space-3);
 }
 .sv-agent-toggle.active {
   background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
+  border-color: var(--sv-pink-deep);
 }
 
 /* ===== 顶栏(编辑室精密通栏,去除浮夸斜线与方块叠印) ===== */
@@ -128,10 +132,6 @@
   overflow-y: auto;
   padding: var(--space-8) clamp(24px, 5vw, 64px);
   background: var(--sv-paper);
-  background-image: var(--sv-top-stripe);
-  background-repeat: no-repeat;
-  background-size: 100% 2px;
-  background-position: 0 0;
 }
 
 /* 空态:至上主义几何构成(方块序列 + 红色对角线) */
@@ -186,12 +186,8 @@
   position: relative;
   border-radius: 6px;
 }
-/* 用户消息:墨炭深块,去除角落粉色贴片 */
-.sv-msg.user .sv-msg-bubble {
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
-  box-shadow: var(--shadow-sm);
-}
+/* 用户消息(方案 D):轻强调柔底 + 深正文 + 柔和细边 */
+.sv-msg.user .sv-msg-bubble { background: var(--sv-user-bg); color: var(--sv-user-fg); border: 1px solid var(--sv-user-border); box-shadow: var(--shadow-sm); }
 /* 角色消息:象牙纸卡 + 纤细线框 + 左侧朱砂印记线 */
 .sv-msg.assistant .sv-msg-bubble {
   background: var(--sv-white);
@@ -421,15 +417,15 @@
   box-shadow: var(--shadow-pink-strong);
 }
 
-/* 发送按钮 */
+/* 发送按钮(方案 D:主 CTA 统一走主题强调色 + 高可读前景;禁用态统一实色) */
 .sv-btn-send {
   width: 48px;
   height: 48px;
   flex-shrink: 0;
-  border: 1px solid var(--sv-block-bg);
+  border: 1px solid var(--sv-pink-deep);
   border-radius: 6px;
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
   box-shadow: var(--shadow-card);
   font-size: 18px;
   cursor: pointer;
@@ -438,14 +434,14 @@
   justify-content: center;
 }
 .sv-btn-send:hover:not(:disabled) {
-  background: var(--sv-pink-deep);
-  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-dark);
+  border-color: var(--sv-pink-dark);
 }
 .sv-btn-send:disabled {
-  background: transparent;
-  border: var(--bw) solid var(--sv-ink-faint);
-  color: var(--sv-ink-faint);
-  opacity: 0.55;
+  background: var(--sv-line);
+  border: 1px solid var(--sv-line-strong);
+  color: var(--sv-ink-dim);
+  opacity: 1;
   box-shadow: none;
   cursor: not-allowed;
 }
@@ -453,8 +449,8 @@
 /* ===== slash 联想 / 快速回复下拉(ChatInput) ===== */
 
 .sv-slash-menu {
-  border: var(--bw) solid var(--sv-ink);
-  background: var(--sv-white);
+  border: 1px solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
   box-shadow: var(--shadow-hover);
   max-height: 248px;
   overflow-y: auto;
@@ -467,7 +463,7 @@
   gap: 2px;
   width: 100%;
   padding: var(--space-2) var(--space-2-5);
-  border: var(--bw-thin) solid transparent;
+  border: 1px solid transparent;
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -476,8 +472,8 @@
 .sv-slash-item:hover,
 .sv-slash-item.active {
   background: var(--sv-pink-light);
-  border-color: var(--sv-ink);
-  box-shadow: var(--shadow-card);
+  border-color: var(--sv-pink-medium);
+  box-shadow: var(--shadow-sm);
 }
 .sv-slash-item b {
   font-family: var(--font-display);
@@ -546,8 +542,8 @@
   transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .sv-mode button.active {
-  background: var(--sv-block-bg);
-  color: var(--sv-block-fg);
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
   box-shadow: var(--shadow-sm);
 }
 .sv-mode button:not(.active):hover {
@@ -586,7 +582,7 @@
 }
 .sv-auth-toggle button.active {
   background: var(--sv-pink-deep);
-  color: var(--sv-block-fg);
+  color: var(--sv-accent-fg);
   box-shadow: var(--shadow-sm);
 }
 .sv-auth-toggle button:not(.active):hover {
@@ -606,7 +602,7 @@
   align-items: center;
   gap: var(--space-1-5);
   padding: var(--space-1-5) var(--space-2-5);
-  border: var(--bw-thin) solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
   font-size: 11.5px;
   color: var(--sv-ink);
@@ -683,8 +679,8 @@
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  background: var(--sv-accent-fg);
+  box-shadow: var(--shadow-sm);
   transition: transform var(--dur-fast) var(--ease-standard);
 }
 .sv-render-toggle-v2 .toggle-track.on .toggle-thumb { transform: translateX(18px); }
@@ -793,12 +789,12 @@
   box-shadow: var(--shadow-sm);
 }
 .sv-char-item.active {
-  background: var(--sv-block-bg);
-  border-color: var(--sv-block-bg);
-  box-shadow: inset 3px 0 0 var(--sv-pink-deep), var(--shadow-card);
+  background: var(--sv-pink-light);
+  border-color: var(--sv-pink-medium);
+  box-shadow: inset 3px 0 0 var(--sv-pink-deep), var(--shadow-sm);
 }
-.sv-char-item.active .sv-char-name { color: var(--sv-block-fg); }
-.sv-char-item.active .sv-char-desc { color: var(--sv-on-ink-soft); }
+.sv-char-item.active .sv-char-name { color: var(--sv-pink-deep); }
+.sv-char-item.active .sv-char-desc { color: var(--sv-ink-dim); }
 .sv-char-item .sv-avatar.small { width: 32px; height: 32px; font-size: 13px; }
 .sv-char-name { display: block; font-size: 13px; font-weight: 600; color: var(--sv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-char-desc {

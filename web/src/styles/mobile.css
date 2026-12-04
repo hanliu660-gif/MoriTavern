@@ -98,7 +98,7 @@
   }
   .sv-sidebar.open {
     transform: translateX(0);
-    box-shadow: 8px 0 0 rgba(0, 0, 0, 0.18);
+    box-shadow: 0 0 28px rgba(0, 0, 0, 0.28);
   }
   /* 抽屉关闭键:桌面隐藏,手机在品牌行右端显示 */
   .sv-sidebar-close {
@@ -109,7 +109,7 @@
     height: 34px;
     margin-left: var(--space-2);
     flex: none;
-    border: var(--bw-thin) solid var(--sv-ink);
+    border: 1px solid var(--sv-line-strong);
     background: var(--sv-white);
     color: var(--sv-ink);
     font-size: 14px;
@@ -134,7 +134,7 @@
   .sv-agent-panel.open {
     transform: translateX(0);
     margin-left: 0;
-    box-shadow: -8px 0 0 rgba(0, 0, 0, 0.18);
+    box-shadow: 0 0 28px rgba(0, 0, 0, 0.28);
   }
   /* 右缘竖排 AGENT 条在手机上误触且无意义(底导航已有入口) */
   .sv-agent-toggle { display: none; }
@@ -184,10 +184,10 @@
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
-    stroke-linecap: square;
-    stroke-linejoin: miter;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
-  .sv-mobile-nav-item.active { color: var(--sv-ink); box-shadow: inset 0 -3px 0 var(--sv-pink-dark); }
+  .sv-mobile-nav-item.active { color: var(--sv-pink-deep); box-shadow: inset 0 -2px 0 var(--sv-pink-deep); }
   .sv-mobile-nav-item:active { background: var(--sv-paper); }
 
   /* --- 顶栏:压缩内边距,右侧控件横向可滚 --- */
@@ -263,7 +263,7 @@
     height: 100dvh;
     max-height: none;
     border: none;
-    border-top: var(--bw-heavy) solid var(--sv-ink);
+    border-top: 1px solid var(--sv-line-strong);
     padding-top: var(--safe-top);
     /* ANDUI-1:底导航(z 53)恒盖在弹窗之上,Sheet 内容区必须让出导航高,
        否则页脚/末行落在导航之下不可点(实测:聊天记录「完成」860..900 整枚被盖、
@@ -297,7 +297,7 @@
     padding: var(--space-2-5);
     max-height: none;
     border-right: none;
-    border-bottom: var(--bw) solid var(--sv-ink);
+    border-bottom: 1px solid var(--sv-line-strong);
     overflow: visible;
   }
   .sv-hub-nav-item {

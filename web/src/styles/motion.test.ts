@@ -121,12 +121,10 @@ describe('UIP-9 动效词汇源码契约', () => {
     expect(splashScreenSource).toMatch(
       /animation-delay: calc\(var\(--dur-slower\) \+ var\(--stagger-step\) \* 2 \* var\(--i, 0\)\);/,
     );
-    // 深底焦点反色(UIP-14 探针实测 2 例:sv-modal-head / sv-agent-panel-head 为 ink 底)
-    // 2026-11-03:重块改用 --sv-block-bg/--sv-block-fg(暗色不再反相成近白),
-    // 焦点环随之取重块前景色,断言从 --sv-white 改为 --sv-block-fg。
-    expect(baseCss).toContain('.sv-modal-head :focus-visible');
-    expect(baseCss).toContain('.sv-agent-panel-head :focus-visible');
-    expect(baseCss).toContain('outline-color: var(--sv-block-fg);');
+    // 2026-12-05 方案 D:模态头与 Agent 面板头改为柔和分层表面(--sv-surface-elevated),
+    // 不再使用黑条头,故全局统一走高可读主题强调焦点环(--sv-pink-deep)。
+    expect(baseCss).toContain(':focus-visible');
+    expect(baseCss).toContain('outline: 2px solid var(--sv-pink-deep);');
   });
 
   it('UIP-15:退场/重排过渡 sv-list 唯一来源;试点两处均在非虚拟列表', () => {

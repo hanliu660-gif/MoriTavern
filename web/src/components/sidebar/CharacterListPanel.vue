@@ -299,7 +299,7 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
   flex-shrink: 0;
   font-size: var(--text-xs);
   padding: 0 var(--space-1);
-  border: 1px solid var(--sv-ink);
+  border: 1px solid var(--sv-line-strong);
   color: var(--sv-ink);
   line-height: 1.3;
 }
