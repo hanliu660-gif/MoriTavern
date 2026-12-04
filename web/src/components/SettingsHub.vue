@@ -11,7 +11,6 @@ import type { ModalFlag } from '../modals';
 import type { SettingsSectionKey } from '../onboarding';
 import SettingsModal from './SettingsModal.vue';
 import { useDialogFocus } from '../composables/useDialogFocus';
-import { askConfirm } from '../composables/useFeedback';
 
 const store = useAppStore();
 
@@ -86,26 +85,27 @@ const domains: Domain[] = [
   {
     key: 'conn', label: '连接与模型', dot: 'red',
     items: [
-      // 「模型与生成」并入本区(2026-11-07 设置分区合并):BASE URL / KEY / MODEL 与
-      // 温度 / 输出上限 / 任务参数档位讲的是同一件事——「用哪个模型、怎么生成」。
-      // 分成两个二级项时用户要在两处来回跳:改完模型再去找生成参数,而生成参数页
-      // 顶部又只有生成参数没有模型。合并后旧分区键 `model` 仍被接受(路由到 `api`),
-      // 教程历史落点与深链接不失效。
       { type: 'section', key: 'api', label: 'API 与模型' },
       { type: 'section', key: 'connections', label: '连接配置' },
       { type: 'section', key: 'mcp', label: 'MCP 服务' },
     ],
   },
   {
-    key: 'dialog', label: '对话与提示词', dot: 'orange',
+    key: 'appearance', label: '外观与体验', dot: 'blue',
     items: [
-      // 综合导入 / 综合导出(IMPHUB 步骤 C):两模式可见(任务模式按段过滤,①⑥ 不适用)
-      { type: 'action', key: 'importBundle', label: '综合导入 / 导出', run: openPanel('importBundleOpen') },
-      // 附件管理(IMPHUB 步骤 D):技能 / 流程 / 插件 / 预设正则 的统一组织面
-      { type: 'action', key: 'assets', label: '附件管理', run: openPanel('assetsOpen') },
+      { type: 'section', key: 'ui', label: '界面' },
+    ],
+  },
+  {
+    key: 'dialog', label: '酒馆与创作', dot: 'orange',
+    items: [
       { type: 'section', key: 'prompt', label: '提示词注入' },
-      // 用户设定(USERPERSONA-1):角色扮演专属的全局用户角色配置
       { type: 'section', key: 'userPersona', label: '用户设定' },
+      { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
+      { type: 'action', key: 'prompts', label: '提示词管理', run: openPanel('promptsOpen') },
+      { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
+      { type: 'action', key: 'quickReplies', label: '快速回复', run: openPanel('quickRepliesOpen') },
+      { type: 'action', key: 'contracts', label: '契约编辑', run: openPanel('contractsOpen') },
     ],
   },
   {
@@ -113,15 +113,9 @@ const domains: Domain[] = [
     items: [
       { type: 'section', key: 'agent', label: 'Agent 设置' },
       { type: 'section', key: 'flow', label: '执行流程' },
-      // 授权与命令执行独立成二级项(2026-09-17):此前它嵌在「Agent 设置」内部,
-      // 用户找不到 root/Shizuku 授权入口。移动端为主的场景下,授权是需要被
-      // 主动发现的设置项,不应埋在 Agent 设置的长表单里。
       { type: 'section', key: 'exec', label: '授权与命令执行' },
-      // 编码能力包(默认关):任务模式执行者的默认系统提示词模板开关
       { type: 'section', key: 'coding', label: '编码能力包' },
-      // 文学能力包(默认关;LIT-1):角色扮演侧与任务侧各一个开关,两模式可见(各带模式标注)
       { type: 'section', key: 'literary', label: '文学能力包' },
-      // 视觉与截图(默认关;视觉能力包):截图工具总开关 + 与连接「视觉输入」能力位的配合说明
       { type: 'section', key: 'vision', label: '视觉与截图' },
     ],
   },
@@ -131,45 +125,19 @@ const domains: Domain[] = [
       { type: 'section', key: 'data', label: '数据管理' },
       { type: 'section', key: 'embedding', label: '向量化模型' },
       { type: 'action', key: 'memory', label: '记忆库', run: openPanel('memoryOpen') },
+      { type: 'action', key: 'records', label: '聊天记录', run: openPanel('chatRecordsOpen') },
+      { type: 'action', key: 'importBundle', label: '综合导入 / 导出', run: openPanel('importBundleOpen') },
+      { type: 'action', key: 'assets', label: '附件管理', run: openPanel('assetsOpen') },
     ],
   },
   {
-    key: 'tools', label: '界面与工具', dot: 'blue',
+    key: 'about', label: '高级与关于', dot: 'red',
     items: [
-      { type: 'section', key: 'ui', label: '界面' },
-      { type: 'action', key: 'records', label: '聊天记录', run: openPanel('chatRecordsOpen') },
-      { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
-      { type: 'action', key: 'contracts', label: '契约编辑', run: openPanel('contractsOpen') },
-      { type: 'action', key: 'prompts', label: '提示词管理', run: openPanel('promptsOpen') },
-      { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
-      { type: 'action', key: 'quickReplies', label: '快速回复', run: openPanel('quickRepliesOpen') },
+      { type: 'section', key: 'about', label: '关于与教程' },
       { type: 'action', key: 'macros', label: '宏调试', run: openPanel('macrosOpen') },
       { type: 'action', key: 'events', label: '事件监控', run: openPanel('eventsOpen') },
       { type: 'action', key: 'optimize', label: '优化面板', run: openPanel('optimizeOpen') },
       { type: 'action', key: 'repoIndex', label: '仓库索引', run: openPanel('repoIndexOpen') },
-      {
-        type: 'action',
-        key: 'clear',
-        label: '清空会话',
-        run: () => {
-          void askConfirm({
-            title: '清空当前会话',
-            message: '确定清空当前会话全部消息？',
-            confirmText: '清空',
-            danger: true,
-          }).then((ok) => {
-            if (!ok) return;
-            void store.clearCurrentChat();
-            close();
-          });
-        },
-      },
-    ],
-  },
-  {
-    key: 'about', label: '关于', dot: 'red',
-    items: [
-      { type: 'section', key: 'about', label: '关于与教程' },
     ],
   },
 ];

@@ -48,11 +48,10 @@ describe('UIPOL-1 对齐与规格', () => {
     expect(readText('settings/AgentSettingsSection.vue')).toContain('title="变量状态注入位置"');
   });
 
-  it('B3:输入区右侧给音频浮钮留位(64px,重叠归零)', () => {
-    // 修前 padding-right 16px → 浮钮压住「选择文件」10×17px,elementFromPoint 2/6 抢点击
-    const inputbarRule = shellCss.match(/\.sv-inputbar \{[^}]*\}/)?.[0] ?? '';
-    expect(inputbarRule).toContain('calc(var(--space-4) + 48px)');
-    // 窄屏浮钮隐藏且用 padding 简写整段复写,必须保留否则手机端会白少 64px
+  it('B3:桌面音频入口已收进输入卡工具行，不再悬浮挡路', () => {
+    const chatInputSource = readText('ChatInput.vue');
+    expect(chatInputSource).toContain('sv-desktop-audio-btn');
+    expect(readText('../App.vue')).not.toContain('class="sv-audio-toggle"');
     expect(readText('../styles/mobile.css')).toMatch(
       /\.sv-inputbar \{ padding: var\(--space-2\) var\(--space-3\) var\(--space-2-5\); \}/,
     );

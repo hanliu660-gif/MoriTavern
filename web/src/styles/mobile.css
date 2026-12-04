@@ -192,11 +192,9 @@
 
   /* --- 顶栏:压缩内边距,右侧控件横向可滚 --- */
   .sv-topbar {
-    padding: var(--space-2) var(--space-3) var(--space-2) 34px;
+    padding: var(--space-2) var(--space-3);
     gap: var(--space-2);
   }
-  /* 窄屏只留单个红方块,避免叠印装饰压住角色名 */
-  .sv-topbar::before { left: 16px; width: 8px; height: 8px; box-shadow: none; }
   .sv-topbar::after { display: none; }
   .sv-topbar-title { font-size: var(--text-sm); }
   /* 型号名与「会话」标签在手机上让位给可操作控件 */

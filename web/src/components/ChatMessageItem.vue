@@ -61,8 +61,29 @@ const store = useAppStore();
 /** 复制回执:每条消息独立;2s 后自动回到「复制」,不改变消息内容。 */
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+/** 消息溢出菜单（收容「继续生成 / 从此分支 / 删除」，防与「编辑」紧贴误触） */
+const moreOpen = ref(false);
+function toggleMore(): void {
+  moreOpen.value = !moreOpen.value;
+}
+function onMsgDocPointerDown(e: PointerEvent): void {
+  if (!moreOpen.value) return;
+  const target = e.target as Node | null;
+  if (target && !rootEl.value?.contains(target)) moreOpen.value = false;
+}
+function onMsgDocKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && moreOpen.value) moreOpen.value = false;
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', onMsgDocPointerDown);
+  document.addEventListener('keydown', onMsgDocKeydown);
+}
 onUnmounted(() => {
   if (copiedTimer) clearTimeout(copiedTimer);
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('pointerdown', onMsgDocPointerDown);
+    document.removeEventListener('keydown', onMsgDocKeydown);
+  }
 });
 
 async function copyMessage(text: string): Promise<void> {
@@ -546,7 +567,7 @@ defineExpose({ rootEl });
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="m.role === 'user'" ref="rootEl" class="sv-msg user" :data-kd-vm-id="m.id">
+  <div v-if="m.role === 'user'" ref="rootEl" class="sv-msg user" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
     <!-- 编辑态 -->
     <div v-if="editing" class="sv-edit-box">
       <div class="sv-edit-label">编辑用户消息</div>
@@ -592,16 +613,39 @@ defineExpose({ rootEl });
         <button class="sv-msg-action" :disabled="store.generating" title="丢弃其后所有消息,以本条内容重新生成" @click="onResend">
           重发
         </button>
-        <button v-if="canFork" class="sv-msg-action" :disabled="store.generating" title="保留至本楼并创建新分支会话" @click="onFork">
-          从此分支
-        </button>
-        <button class="sv-msg-action" :disabled="store.generating" @click="onRemove">删除</button>
+        <span class="sv-msg-more-wrap">
+          <button
+            type="button"
+            class="sv-msg-action sv-msg-more-btn"
+            :aria-expanded="moreOpen"
+            aria-haspopup="menu"
+            title="更多操作（分支 / 删除）"
+            @click.stop="toggleMore"
+          >⋯</button>
+          <div v-if="moreOpen" class="sv-msg-more-menu" role="menu">
+            <button
+              v-if="canFork"
+              type="button"
+              class="sv-msg-more-item"
+              role="menuitem"
+              :disabled="store.generating"
+              @click="moreOpen = false; onFork()"
+            >从此分支</button>
+            <button
+              type="button"
+              class="sv-msg-more-item sv-msg-more-danger"
+              role="menuitem"
+              :disabled="store.generating"
+              @click="moreOpen = false; onRemove()"
+            >删除</button>
+          </div>
+        </span>
       </div>
     </template>
   </div>
 
   <!-- assistant 消息 -->
-  <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant" :data-kd-vm-id="m.id">
+  <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
     <span class="sv-avatar char">
       <img v-if="avatarUrl" :src="avatarUrl" alt="" />
       <template v-else>{{ characterName.charAt(0) }}</template>
@@ -671,28 +715,48 @@ defineExpose({ rootEl });
           </template>
           <button class="sv-msg-action" @click="copyMessage(displayText(m))">{{ copied ? '已复制' : '复制' }}</button>
           <button
-            v-if="canContinue"
-            class="sv-msg-action"
-            :disabled="store.generating"
-            title="紧接本条末尾继续生成"
-            @click="onContinue"
-          >继续生成</button>
-          <button
             v-if="canRegenerate"
             class="sv-msg-action"
             :disabled="store.generating"
             title="保留本条,生成新版本(原内容并入版本列表)"
             @click="onRegenerate"
           >生成新版本</button>
-          <button
-            v-if="canFork"
-            class="sv-msg-action"
-            :disabled="store.generating"
-            title="保留至本楼并创建新分支会话"
-            @click="onFork"
-          >从此分支</button>
           <button class="sv-msg-action" :disabled="store.generating" @click="emit('start-edit', m)">编辑</button>
-          <button class="sv-msg-action" :disabled="store.generating" @click="onRemove">删除</button>
+          <span class="sv-msg-more-wrap">
+            <button
+              type="button"
+              class="sv-msg-action sv-msg-more-btn"
+              :aria-expanded="moreOpen"
+              aria-haspopup="menu"
+              title="更多操作（继续生成 / 分支 / 删除）"
+              @click.stop="toggleMore"
+            >⋯</button>
+            <div v-if="moreOpen" class="sv-msg-more-menu" role="menu">
+              <button
+                v-if="canContinue"
+                type="button"
+                class="sv-msg-more-item"
+                role="menuitem"
+                :disabled="store.generating"
+                @click="moreOpen = false; onContinue()"
+              >继续生成</button>
+              <button
+                v-if="canFork"
+                type="button"
+                class="sv-msg-more-item"
+                role="menuitem"
+                :disabled="store.generating"
+                @click="moreOpen = false; onFork()"
+              >从此分支</button>
+              <button
+                type="button"
+                class="sv-msg-more-item sv-msg-more-danger"
+                role="menuitem"
+                :disabled="store.generating"
+                @click="moreOpen = false; onRemove()"
+              >删除</button>
+            </div>
+          </span>
         </div>
       </template>
     </div>
@@ -794,6 +858,44 @@ defineExpose({ rootEl });
 .sv-chat-prose :deep(> p + p), .sv-chat-reply :deep(> div > p + p) { margin-block-start: .55em; }
 .sv-msg-actions { margin-block-start: var(--space-1); }
 .sv-msg:focus-within .sv-msg-actions { opacity: 1; }
+.sv-msg-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.sv-msg-more-menu {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  right: 0;
+  min-width: 112px;
+  padding: var(--space-1);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-surface-elevated);
+  box-shadow: var(--shadow-ctx);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.sv-msg-more-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--sv-ink);
+  font-size: var(--text-xs);
+  text-align: left;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sv-msg-more-item:hover:not(:disabled) {
+  background: var(--sv-pink-light);
+}
+.sv-msg-more-danger {
+  color: var(--sv-red);
+}
 
 @media (max-width: 767px) {
   .sv-msg { margin-bottom: var(--space-3); }

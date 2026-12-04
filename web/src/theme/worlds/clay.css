@@ -1,0 +1,96 @@
+/* ============================================================================
+   worlds/clay.css —— 软陶拟态 3D 浮雕世界观（冷雾浅陶 / 深石墨哑光软胶）
+   ----------------------------------------------------------------------------
+   全界面零边框，纯靠双光源凹凸软阴影雕出 3D 凸起按键与凹陷槽；按下即刻「凸→凹」。
+   ============================================================================ */
+
+:root[data-palette='clay'] {
+  --radius: 16px;
+}
+
+html[data-palette='clay']:not([data-theme='dark']) {
+  --clay-out: 5px 5px 11px #c3ccd8, -5px -5px 11px #ffffff;
+  --clay-out-lg: 7px 7px 15px #c1cad6, -7px -7px 15px #ffffff;
+  --clay-in: inset 4px 4px 9px #c3ccd8, inset -4px -4px 9px #ffffff;
+}
+
+html[data-palette='clay'][data-theme='dark'] {
+  --clay-out: 5px 5px 11px #16191f, -5px -5px 11px #303542;
+  --clay-out-lg: 7px 7px 16px #15181e, -7px -7px 16px #313745;
+  --clay-in: inset 4px 4px 9px #16191f, inset -4px -4px 9px #303542;
+}
+
+html[data-palette='clay'] .sv-sidebar {
+  border-right: 0;
+  box-shadow: 6px 0 18px rgba(0, 0, 0, 0.08);
+}
+html[data-palette='clay'][data-theme='dark'] .sv-sidebar {
+  box-shadow: 6px 0 20px rgba(0, 0, 0, 0.48);
+}
+
+html[data-palette='clay'] .sv-topbar,
+html[data-palette='clay'] .sv-inputbar {
+  border-color: transparent;
+}
+
+/* 凹陷统计槽与模式轨道 */
+html[data-palette='clay'] .sv-token-cell,
+html[data-palette='clay'] .sv-appmode,
+html[data-palette='clay'] .sv-composer-card,
+html[data-palette='clay'] .sv-search {
+  border-color: transparent;
+  background: var(--sv-paper);
+  box-shadow: var(--clay-in);
+  border-radius: 16px;
+}
+
+/* 凸起软陶按钮与角色卡 */
+html[data-palette='clay'] .sv-btn,
+html[data-palette='clay'] .sv-icon-btn,
+html[data-palette='clay'] .sv-char-item {
+  border-color: transparent;
+  background: var(--sv-paper);
+  box-shadow: var(--clay-out);
+  border-radius: 14px;
+}
+
+/* 选中与按压瞬间「凸 → 凹」触觉反馈 */
+html[data-palette='clay'] .sv-char-item.active,
+html[data-palette='clay'] .sv-btn:active,
+html[data-palette='clay'] .sv-icon-btn:active,
+html[data-palette='clay'] .sv-char-item:active {
+  background: var(--sv-paper);
+  box-shadow: var(--clay-in);
+}
+html[data-palette='clay'] .sv-char-item.active {
+  color: var(--sv-pink-deep);
+}
+
+html[data-palette='clay'] .sv-btn.primary,
+html[data-palette='clay'] .sv-btn-send {
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
+  box-shadow: var(--clay-out);
+}
+
+/* 3D 凸起消息气泡 */
+html[data-palette='clay'] .sv-msg.assistant .sv-msg-bubble {
+  border-color: transparent;
+  background: var(--sv-paper);
+  border-radius: 20px;
+  box-shadow: var(--clay-out-lg);
+}
+html[data-palette='clay'] .sv-msg.user .sv-msg-bubble {
+  border-color: transparent;
+  border-radius: 20px;
+  box-shadow: var(--clay-out);
+}
+
+@keyframes sv-world-clay-in {
+  0% { opacity: 0; transform: scale(0.92); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+html[data-palette='clay']:not([data-motion='reduced']) .sv-msg-enter {
+  animation: sv-world-clay-in var(--dur-slower) cubic-bezier(0.34, 1.5, 0.64, 1) both;
+}

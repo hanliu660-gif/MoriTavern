@@ -1,0 +1,137 @@
+<script setup lang="ts">
+// 移动端酒馆快捷工具箱底抽屉（2026-12-05）：
+// 将手机端高频使用的「世界书 / 作者注 / 提示词与 ST 预设 / 脚本管理 / 快速回复 / 记忆库」
+// 一步直达，替代原先在底部导航重复占位的「角色中 ⇄」按钮。
+import { useAppStore } from '../store';
+import type { ModalFlag } from '../modals';
+
+const props = defineProps<{ open: boolean }>();
+const emit = defineEmits<{ (e: 'close'): void }>();
+
+const store = useAppStore();
+
+function openModal(flag: ModalFlag): void {
+  emit('close');
+  store[flag] = true;
+}
+
+function openAuthorNote(): void {
+  emit('close');
+  window.dispatchEvent(new Event('kedai:open-author-note'));
+}
+
+function openPromptInject(): void {
+  emit('close');
+  store.openSettingsAt('prompt');
+}
+</script>
+
+<template>
+  <Transition name="sv-fade">
+    <div v-if="props.open" class="sv-tb-mask" @click.self="emit('close')">
+      <div class="sv-tb-sheet" role="dialog" aria-label="快捷工具箱">
+        <div class="sv-tb-head">
+          <span class="sv-tb-title">酒馆快捷工具箱</span>
+          <button type="button" class="sv-icon-btn" aria-label="关闭工具箱" @click="emit('close')">✕</button>
+        </div>
+        <div class="sv-tb-grid">
+          <button type="button" class="sv-tb-item" @click="openModal('worldBooksOpen')">
+            <b>世界书</b>
+            <span>词条与包含组</span>
+          </button>
+          <button
+            type="button"
+            class="sv-tb-item"
+            :disabled="!store.currentSessionId"
+            @click="openAuthorNote"
+          >
+            <b>作者注</b>
+            <span>会话深度注入</span>
+          </button>
+          <button type="button" class="sv-tb-item" @click="openPromptInject">
+            <b>提示词与预设</b>
+            <span>ST 原生预设</span>
+          </button>
+          <button type="button" class="sv-tb-item" @click="openModal('scriptsOpen')">
+            <b>脚本与正则</b>
+            <span>酒馆正则/MVU</span>
+          </button>
+          <button type="button" class="sv-tb-item" @click="openModal('quickRepliesOpen')">
+            <b>快速回复</b>
+            <span>常用快捷语</span>
+          </button>
+          <button type="button" class="sv-tb-item" @click="openModal('memoryOpen')">
+            <b>记忆库</b>
+            <span>长期记忆检索</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </Transition>
+</template>
+
+<style scoped>
+.sv-tb-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 52;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: calc(var(--mobile-nav-h, 56px) + var(--safe-bottom, 0px));
+}
+.sv-tb-sheet {
+  width: 100%;
+  background: var(--sv-surface-elevated);
+  border-top: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius) var(--radius) 0 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  box-shadow: var(--shadow-modal);
+}
+.sv-tb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+.sv-tb-title {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.sv-tb-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.sv-tb-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-white);
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.sv-tb-item:hover:not(:disabled) {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
+.sv-tb-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.sv-tb-item b {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.sv-tb-item span {
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+}
+</style>

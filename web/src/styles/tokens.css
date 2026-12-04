@@ -5,36 +5,36 @@
    暗色段由 tools/generate-tokens.mjs 从 web/src/theme/darkTokens.ts 同源生成。
    ============================================================================ */
 :root {
-  /* ===== 基底:原纸暖陶(方案 A 默认 —— 透亮暖白画布 + 柔和浅灰面板) ===== */
-  --sv-paper: #faf9f6;
-  --sv-surface: #ede9e1;
+  /* ===== 基底:液态玻璃默认(冰川极光白 —— 配合 worlds/glass.css 呈现悬浮折射磨砂) ===== */
+  --sv-paper: #eef4ff;
+  --sv-surface: #e3ecfa;
   --sv-surface-elevated: #ffffff;
   --sv-white: #ffffff;
 
-  /* 「重块」语义对(代码块/暗底标识等保留深炭块) */
-  --sv-block-bg: #24211e;
-  --sv-block-fg: #faf9f6;
+  /* 「重块」语义对(代码块/暗底标识等保留深海墨块) */
+  --sv-block-bg: #162038;
+  --sv-block-fg: #f1f6ff;
 
-  /* ===== 结构:温润碳墨色阶 ===== */
-  --sv-ink: #1e1d1b;
-  --sv-ink-supreme: #121110;
-  --sv-ink-soft: #3d3934;
-  --sv-ink-dim: #57524b;
-  --sv-ink-faint: #5e5850;
-  --sv-line: #e4dfd5;
-  --sv-line-strong: #d2cbc0;
+  /* ===== 结构:清透深海蓝墨色阶 ===== */
+  --sv-ink: #0f172a;
+  --sv-ink-supreme: #090e1c;
+  --sv-ink-soft: #334155;
+  --sv-ink-dim: #475569;
+  --sv-ink-faint: #526175;
+  --sv-line: #d4e0f4;
+  --sv-line-strong: #bacbe8;
 
-  /* ===== 强调色阶(保留 --sv-pink* 兼容全仓,色相为暖陶橘) ===== */
-  --sv-pink: #ebd8ce;
-  --sv-pink-light: #f6ebe5;
-  --sv-pink-medium: #d8b5a3;
-  --sv-pink-deep: #ad4525;
-  --sv-pink-dark: #8c351b;
+  /* ===== 强调色阶(保留 --sv-pink* 兼容全仓,默认液态极光蓝) ===== */
+  --sv-pink: #dbeafe;
+  --sv-pink-light: #eff6ff;
+  --sv-pink-medium: #93c5fd;
+  --sv-pink-deep: #2563eb;
+  --sv-pink-dark: #1d4ed8;
   /* 方案 D:强调色上的高可读前景 + 柔和用户气泡三元组 */
   --sv-accent-fg: #ffffff;
-  --sv-user-bg: #f4e8e1;
-  --sv-user-fg: #261c17;
-  --sv-user-border: #e4cec2;
+  --sv-user-bg: #dbe9fe;
+  --sv-user-fg: #13254a;
+  --sv-user-border: #b5cff9;
 
   /* ===== 功能语义色 ===== */
   --sv-red: #c9352c;
@@ -59,9 +59,9 @@
   --sv-border: var(--sv-line-strong);
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
 
-  /* ===== 几何与线框梯度(统一 6px 微圆角 + 纤细边框) ===== */
-  --radius: 6px;
-  --sv-pink-deep-rgb: 173, 69, 37;
+  /* ===== 几何与线框梯度(液态玻璃默认柔和圆角;各世界观在 worlds/*.css 独立覆写) ===== */
+  --radius: 12px;
+  --sv-pink-deep-rgb: 37, 99, 235;
 
   --bw: 1px;
   --bw-heavy: 1.5px;
@@ -165,55 +165,55 @@
 /* @generated:dark-tokens:start - 单一真相源: web/src/theme/darkTokens.ts */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --sv-paper: #191918;
-  --sv-surface: #141413;
-  --sv-surface-elevated: #22211f;
-  --sv-white: #262522;
-  --sv-block-bg: #2c2a27;
-  --sv-block-fg: #f3f0ea;
-  --sv-ink: #ebe8e1;
+  --sv-paper: #0b1120;
+  --sv-surface: #0f172a;
+  --sv-surface-elevated: #172036;
+  --sv-white: #1b2640;
+  --sv-block-bg: #1e2942;
+  --sv-block-fg: #f1f5f9;
+  --sv-ink: #f1f5f9;
   --sv-ink-supreme: #ffffff;
-  --sv-ink-soft: #ccc7bd;
-  --sv-ink-dim: #a6a095;
-  --sv-ink-faint: #9c968b;
-  --sv-line: #2d2b28;
-  --sv-line-strong: #3e3b36;
-  --sv-line-soft: #242220;
-  --sv-pink: #352721;
-  --sv-pink-light: #2b201b;
-  --sv-pink-medium: #4d372e;
-  --sv-pink-deep: #da7756;
-  --sv-pink-dark: #e69173;
-  --sv-pink-deep-rgb: 218, 119, 86;
-  --sv-accent-fg: #181310;
-  --sv-user-bg: #2c231e;
-  --sv-user-fg: #f2ece5;
-  --sv-user-border: #4a372e;
-  --sv-red: #e25249;
-  --sv-red-deep: #f47b73;
-  --sv-blue: #6386e8;
-  --sv-yellow: #e8b93c;
-  --sv-yellow-deep: #f2c65c;
-  --sv-green: #32b364;
-  --sv-green-deep: #48ca7b;
-  --sv-purple: #b374d4;
-  --sv-orange: #e8903c;
-  --sv-amber: #e8a33c;
-  --sv-chip-blue: #7b9cf2;
-  --sv-chip-gray: #9c968b;
+  --sv-ink-soft: #cbd5e1;
+  --sv-ink-dim: #9fb0c7;
+  --sv-ink-faint: #92a4bd;
+  --sv-line: #24314c;
+  --sv-line-strong: #36486e;
+  --sv-line-soft: #1c263d;
+  --sv-pink: #1e3557;
+  --sv-pink-light: #152540;
+  --sv-pink-medium: #2c4d7e;
+  --sv-pink-deep: #38bdf8;
+  --sv-pink-dark: #7dd3fc;
+  --sv-pink-deep-rgb: 56, 189, 248;
+  --sv-accent-fg: #071324;
+  --sv-user-bg: #162b4d;
+  --sv-user-fg: #f0f7ff;
+  --sv-user-border: #2b4d82;
+  --sv-red: #f05a54;
+  --sv-red-deep: #ff8580;
+  --sv-blue: #6ea0f5;
+  --sv-yellow: #eab93c;
+  --sv-yellow-deep: #f4c95d;
+  --sv-green: #34c471;
+  --sv-green-deep: #52d68a;
+  --sv-purple: #b882eb;
+  --sv-orange: #ee9848;
+  --sv-amber: #eea848;
+  --sv-chip-blue: #7fa8f5;
+  --sv-chip-gray: #95a5bd;
   --sv-chip-yellow: #6b4f00;
   --sv-chip-green: #14663a;
   --sv-mark-bg: #6b4f00;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
-  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.40);
-  --shadow-pink: 0 2px 10px rgba(var(--sv-pink-deep-rgb), 0.24);
-  --shadow-pink-strong: 0 0 0 3px rgba(var(--sv-pink-deep-rgb), 0.22);
-  --shadow-hover: 0 8px 20px rgba(0, 0, 0, 0.46);
-  --shadow-raise: 0 6px 14px rgba(0, 0, 0, 0.42);
-  --shadow-sunk: inset 0 1px 2px rgba(0, 0, 0, 0.44);
-  --shadow-card-soft: 0 2px 8px rgba(0, 0, 0, 0.34);
-  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.66);
-  --shadow-ctx: 0 14px 32px rgba(0, 0, 0, 0.56);
-  --sv-on-ink-soft: rgba(20, 20, 22, 0.74);
+  --shadow-sm: 0 2px 6px rgba(2, 6, 18, 0.36);
+  --shadow-card: 0 6px 20px rgba(2, 6, 18, 0.42);
+  --shadow-pink: 0 4px 16px rgba(var(--sv-pink-deep-rgb), 0.28);
+  --shadow-pink-strong: 0 0 0 3px rgba(var(--sv-pink-deep-rgb), 0.24);
+  --shadow-hover: 0 10px 26px rgba(2, 6, 18, 0.5);
+  --shadow-raise: 0 8px 20px rgba(2, 6, 18, 0.46);
+  --shadow-sunk: inset 0 1px 2px rgba(2, 6, 18, 0.44);
+  --shadow-card-soft: 0 4px 14px rgba(2, 6, 18, 0.36);
+  --shadow-modal: 0 28px 64px rgba(2, 6, 18, 0.72);
+  --shadow-ctx: 0 16px 36px rgba(2, 6, 18, 0.6);
+  --sv-on-ink-soft: rgba(15, 23, 42, 0.78);
 }
 /* @generated:dark-tokens:end */

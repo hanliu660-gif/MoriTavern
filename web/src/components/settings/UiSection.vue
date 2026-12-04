@@ -10,8 +10,11 @@ import {
   selectPalette,
   clearAutoDarkMode,
   paletteId,
+  motionMode,
+  setMotionMode,
   systemPrefersDark,
   type ThemeMode,
+  type MotionMode,
 } from '../../theme';
 import { PALETTES, paletteById } from '../../theme/palettes';
 import { TRANSCRIPT_MODE_LABELS, TRANSCRIPT_MODES, TRANSCRIPT_MODE_TITLES } from '../../utils/taskTranscript';
@@ -48,6 +51,11 @@ function onThemeMode(next: ThemeMode): void {
 function onPalette(id: string): void {
   selectPalette(id);
 }
+
+const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
+  { value: 'full', label: '完整专属动效' },
+  { value: 'reduced', label: '减弱动效' },
+];
 </script>
 
 <template>
@@ -101,8 +109,8 @@ function onPalette(id: string): void {
       </div>
       <div class="sv-data-row sv-palette-row">
         <div class="info">
-          <b>配色</b>
-          <span>干净中性基底与精选强调色自由组合，只改色彩与层次，不改任何数据。</span>
+          <b>主题世界观</b>
+          <span>六套独立材质、结构与字体风格（液态玻璃 / 至上构成 / 教堂彩窗 / 软陶拟态 / 纸质书页 / 极简 OLED），均支持浅色与深色双态切换。</span>
         </div>
         <div class="sv-palette-grid">
           <button
@@ -115,15 +123,37 @@ function onPalette(id: string): void {
             :title="p.hint"
             @click="onPalette(p.id)"
           >
-            <span class="sv-palette-swatches" aria-hidden="true">
-              <i :style="{ background: p.swatch[0] }" />
-              <i :style="{ background: p.swatch[1] }" />
-              <i :style="{ background: p.swatch[2] }" />
+            <span class="sv-palette-top">
+              <span class="sv-palette-swatches" aria-hidden="true">
+                <i :style="{ background: p.swatch[0] }" />
+                <i :style="{ background: p.swatch[1] }" />
+                <i :style="{ background: p.swatch[2] }" />
+              </span>
+              <span class="sv-palette-tag">{{ p.tag }}</span>
             </span>
             <span class="sv-palette-meta">
-              <span class="sv-palette-name">{{ p.name }}</span>
+              <span class="sv-palette-name">{{ p.name }} <small class="sv-palette-motion">{{ p.motionLabel }}</small></span>
               <span class="sv-palette-hint">{{ p.hint }}</span>
             </span>
+          </button>
+        </div>
+      </div>
+      <div class="sv-data-row">
+        <div class="info">
+          <b>界面动效</b>
+          <span>为不同世界观启用专属 60fps 物理入场与按压反馈；老旧设备或偏爱静止阅读时可切为减弱动效。</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+          <button
+            v-for="opt in MOTION_OPTIONS"
+            :key="opt.value"
+            type="button"
+            class="sv-btn ghost"
+            :class="{ 'sv-btn-on': motionMode === opt.value }"
+            :aria-pressed="motionMode === opt.value"
+            @click="setMotionMode(opt.value)"
+          >
+            {{ opt.label }}
           </button>
         </div>
       </div>
@@ -200,15 +230,15 @@ function onPalette(id: string): void {
 }
 .sv-palette-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: var(--space-2);
   width: 100%;
 }
 .sv-palette-card {
   display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-2-5);
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5);
   border: 1px solid var(--sv-line-strong);
   border-radius: var(--radius);
   background: var(--sv-surface-elevated);
@@ -226,30 +256,55 @@ function onPalette(id: string): void {
   background: var(--sv-pink-light);
   box-shadow: inset 3px 0 0 var(--sv-pink-deep);
 }
+.sv-palette-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+}
 .sv-palette-swatches {
   display: inline-flex;
-  flex-direction: column;
-  width: 18px;
-  height: 36px;
-  border-radius: 4px;
-  overflow: hidden;
-  border: 1px solid var(--sv-line-strong);
+  align-items: center;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 .sv-palette-swatches i {
-  flex: 1;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid var(--sv-line-strong);
   display: block;
+}
+.sv-palette-tag {
+  font-size: var(--text-2xs);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius);
+  background: var(--sv-surface);
+  color: var(--sv-ink-dim);
+  line-height: 1.5;
+  white-space: nowrap;
 }
 .sv-palette-meta {
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
 }
 .sv-palette-name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1-5);
   font-size: var(--text-sm);
   font-weight: 700;
   color: var(--sv-ink);
   line-height: 1.3;
+}
+.sv-palette-motion {
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  color: var(--sv-ink-faint);
 }
 .sv-palette-card.sv-btn-on .sv-palette-name {
   color: var(--sv-pink-deep);
@@ -257,9 +312,10 @@ function onPalette(id: string): void {
 .sv-palette-hint {
   font-size: var(--text-2xs);
   color: var(--sv-ink-faint);
-  line-height: 1.35;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

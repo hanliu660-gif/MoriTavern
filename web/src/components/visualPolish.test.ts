@@ -28,7 +28,8 @@ describe('UIREFINE 视觉层级与入口', () => {
     const wrapper = mount(ChatInput);
     await flushPromises();
     const actions = wrapper.get('.sv-composer-actions');
-    expect(actions.findAll('button')).toHaveLength(2);
+    // 一体化输入卡将快速回复、附件、桌面音频与发送键收进同一操作组
+    expect(actions.findAll('button')).toHaveLength(4);
     expect(actions.get('[aria-label="选择文件"]').text()).toBe('附件');
     await actions.get('[aria-label="快速回复"]').trigger('click');
     expect(wrapper.get('.sv-slash-empty').text()).toContain('暂无启用');
@@ -61,20 +62,19 @@ describe('UIREFINE 视觉层级与入口', () => {
     expect(read('./ChatTopbar.vue')).not.toContain('v-if="model"');
   });
 
-  it('移动端任务面板与模式切换具有不同名称且显式标出当前模式(P1-4)', () => {
+  it('移动端底栏提供角色库/任务面板与酒馆快捷工具箱入口', () => {
     const source = read('../App.vue');
     const nav = source.slice(source.indexOf('<nav class="sv-mobile-nav"'), source.indexOf('</nav>'));
     expect(nav).toContain('v-if="store.appMode === \'roleplay\'">角色库</span>');
     expect(nav).toContain('<span v-else>任务面板</span>');
-    expect(nav).toContain("store.appMode === 'roleplay' ? '角色中 ⇄' : '任务中 ⇄'");
-    expect(nav).toContain('@click="toggleAppMode"');
+    expect(nav).toContain('<span>工具箱</span>');
     expect(nav).not.toContain(':class="{ active: true }"');
   });
 
   it('设置子导航明确所属域，切换一级时同步更新分组名', async () => {
     const wrapper = mount(SettingsHub);
     expect(wrapper.get('.hub-sub-label').text()).toBe('连接与模型');
-    await wrapper.findAll('.sv-hub-nav-item')[2].trigger('click');
+    await wrapper.findAll('.sv-hub-nav-item')[3].trigger('click');
     expect(wrapper.get('.hub-sub-label').text()).toBe('Agent 与任务');
     expect(wrapper.get('.hub-sub-item.active').text()).toContain('Agent 设置');
   });

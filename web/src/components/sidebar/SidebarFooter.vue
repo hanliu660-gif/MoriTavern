@@ -105,12 +105,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="sv-side-foot">
-    <div v-if="attachmentError" class="sv-feedback err">{{ attachmentError }}</div>
+  <div class="sv-side-foot sv-side-foot-row">
+    <div v-if="attachmentError" class="sv-feedback err sv-side-foot-err">{{ attachmentError }}</div>
     <!-- 角色扮演:导入角色卡(行为与 ATTACH-1 之前逐字一致) -->
     <button
       v-if="!isTaskMode"
-      class="sv-btn sv-side-btn"
+      class="sv-btn sv-side-btn sv-side-btn-compact"
       title="导入角色卡(PNG 卡片或 JSON;导入后自动选中)"
       @click="pickCharacterFile"
     >
@@ -120,12 +120,12 @@ onBeforeUnmount(() => {
           <path d="M5 12h14" />
         </svg>
       </span>
-      导入角色卡
+      <span class="sv-side-btn-text">导入角色卡</span>
     </button>
     <!-- 任务模式:导入附件(任意文件、可多选) -->
     <button
       v-else
-      class="sv-btn sv-side-btn"
+      class="sv-btn sv-side-btn sv-side-btn-compact"
       :title="taskPickerTitle"
       @click="pickTaskFiles"
     >
@@ -135,10 +135,11 @@ onBeforeUnmount(() => {
           <path d="M5 12h14" />
         </svg>
       </span>
-      {{ taskPickerLabel }}
+      <span class="sv-side-btn-text">{{ taskPickerLabel }}</span>
     </button>
     <button
-      class="sv-btn primary sv-side-btn"
+      class="sv-btn primary sv-side-btn sv-side-btn-compact"
+      title="综合设置"
       @click="store.settingsOpen = true"
     >
       <span class="sv-side-btn-ico">
@@ -147,7 +148,7 @@ onBeforeUnmount(() => {
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       </span>
-      综合设置
+      <span class="sv-side-btn-text">综合设置</span>
     </button>
     <!-- 角色卡 file input:accept/multiple 保持 ATTACH-1 之前的原值,角色扮演路径零变化 -->
     <input
@@ -165,12 +166,11 @@ onBeforeUnmount(() => {
       class="hidden"
       @change="onTaskFilesPicked"
     />
-    <!-- 退出入口(2026-09-17):此前界面上**没有任何**退出按钮——Android 只能靠
-         返回键碰运气触发确认弹窗,桌面只能关窗口。补一个显式入口,点击后走同一个
-         退出确认弹窗(不直接退:误触不丢未保存内容)。 -->
+    <!-- 退出入口收为紧凑图标钮，避免三层大按钮占用侧栏高度；点击照常弹退出确认弹窗 -->
     <button
       class="sv-btn sv-side-btn sidebar-exit"
-      title="退出 Kedai(会先弹确认)"
+      title="退出 Kedai（会先弹确认）"
+      aria-label="退出 Kedai"
       @click="store.exitConfirmOpen = true"
     >
       <span class="sv-side-btn-ico">
@@ -180,16 +180,39 @@ onBeforeUnmount(() => {
           <path d="M21 12H9" />
         </svg>
       </span>
-      退出 Kedai
+      <span class="sr-only">退出 Kedai</span>
     </button>
   </div>
 </template>
 
 <style scoped>
-/* 退出按钮(2026-09-17 新增入口)。样式纪律(MAINTENANCE D-5):新增组件样式写 scoped,
-   不进 style.css;这里只覆盖该按钮特有的一点点视觉,尺寸/图标沿用 .sv-side-btn。 */
+/* 单行 3 键紧凑底栏（释放 ~100px 纵向空间给角色列表） */
+.sv-side-foot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--space-1-5);
+  align-items: center;
+}
+.sv-side-foot-err {
+  grid-column: 1 / -1;
+}
+.sv-side-btn-compact {
+  min-width: 0;
+  padding: var(--space-2) var(--space-2);
+  font-size: var(--text-xs);
+  justify-content: center;
+  white-space: nowrap;
+  gap: var(--space-1);
+}
+.sv-side-btn-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sidebar-exit {
-  /* 与「综合设置」(primary 黑底)区分层级:空心描边,悬停才转红提示危险语义 */
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  justify-content: center;
   background: transparent;
   border: var(--bw-thin) solid var(--sv-line-strong);
   color: var(--sv-ink-dim);

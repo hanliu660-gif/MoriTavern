@@ -139,23 +139,23 @@ export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
     navLabel: 'Agent 与任务 · 授权与命令执行',
   },
   'r-prompt': {
-    title: '对话与提示词',
+    title: '酒馆与创作',
     lines: [
       '「提示词注入」配置常驻楼层：可拖拽排序、逐层启停、指定角色与正文。注入位置固定为按从上到下顺序，已不再单独配置。',
       '导入预设走「综合导入 / 导出」的 ①预设条目段，写进的就是这些楼层。',
       '「Agent 设置」里角色扮演与任务各有独立的提示词(按页面上的模式徽标区分当前在改哪一套),互不影响。',
     ],
     nav: { kind: 'section', section: 'prompt' },
-    navLabel: '对话与提示词 · 提示词注入',
+    navLabel: '酒馆与创作 · 提示词注入',
   },
   'r-userpersona': {
-    title: '对话与提示词 · 用户设定',
+    title: '酒馆与创作 · 用户设定',
     lines: [
-      '设置 ›「对话与提示词」›「用户设定」可配置你的称呼与用户角色描述，仅角色扮演模式生效；任务模式仍称「用户」。',
+      '设置 ›「酒馆与创作」›「用户设定」可配置你的称呼与用户角色描述，仅角色扮演模式生效；任务模式仍称「用户」。',
       '启用后提示词里的 {{user}} / {{user_name}} 会替换为称呼，新增的 {{user_description}} 读取用户角色描述；称呼留空时按「用户 / 你」处理。',
     ],
     nav: { kind: 'section', section: 'userPersona' },
-    navLabel: '对话与提示词 · 用户设定',
+    navLabel: '酒馆与创作 · 用户设定',
   },
   'r-memory': {
     title: '世界书与记忆',
@@ -267,7 +267,7 @@ export const ABOUT_SECTIONS: AboutSectionCopy[] = [
   {
     heading: '记忆与世界书',
     steps: ['r-memory'],
-    extraLines: ['「世界书」与「记忆库」都在「数据与记忆」域里。'],
+    extraLines: ['「世界书」在「酒馆与创作」域，「记忆库」在「数据与记忆」域。'],
   },
   {
     heading: '提示词与授权',

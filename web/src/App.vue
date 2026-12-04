@@ -3,7 +3,7 @@
 // 弹窗懒加载(前端性能优化):模态弹窗组件统一在 web/src/modals.ts 注册表声明,
 // 首屏 bundle 不再包含其实现,首次打开对应弹窗时才加载 chunk;
 // <Transition name="sv-modal"> 包裹与开合过渡语义不变(由注册表 v-for 派生)。
-import { defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from './store';
 import { getDataDirs } from './api/diagnostics';
 import { lazyModal } from './asyncModal';
@@ -30,10 +30,13 @@ const TaskBoard = lazyMain(() => import('./components/TaskBoard.vue'));
 // 音频播放器:右下角浮层,非首屏(默认收起为开关按钮),一并懒加载。
 // 它是常驻浮层而非模态弹窗,故不进 modals.ts 注册表。
 const AudioPlayer = lazyModal(() => import('./components/AudioPlayer.vue'), '音频播放器', 'audioOpen');
+/** 移动端酒馆快捷工具箱抽屉（懒加载，首屏零体积） */
+const MobileToolboxSheet = defineAsyncComponent(() => import('./components/MobileToolboxSheet.vue'));
 /** 老用户升级后的数据位置强制弹窗(新用户由教程第二步选择;教程打开时本组件让位)。 */
 const DataLocationGate = defineAsyncComponent(() => import('./components/DataLocationGate.vue'));
 
 const store = useAppStore();
+const toolboxOpen = ref(false);
 
 /** 壳事件监听的注销句柄(listen 返回的 unlisten;未注册成功时为 null) */
 let unlistenCloseRequested: (() => void) | null = null;
@@ -58,6 +61,7 @@ const narrowViewport = typeof window !== 'undefined' && typeof window.matchMedia
  *  Agent 面板走 hideAgentPanel(程序性退让,不置用户主动抑制标记,不锁死后续自动展开)。 */
 function closeDrawers(): void {
   store.sidebarOpen = false;
+  toolboxOpen.value = false;
   store.hideAgentPanel();
 }
 
@@ -72,12 +76,6 @@ function toggleDrawer(which: 'sidebar' | 'agent'): void {
     store.sidebarOpen = false;
     store.toggleAgentPanel();
   }
-}
-
-/** 底部导航切换角色扮演/任务模式(切换后收起抽屉,让用户直接看到新视图) */
-function toggleAppMode(): void {
-  closeDrawers();
-  store.setAppMode(store.appMode === 'roleplay' ? 'task' : 'roleplay');
 }
 
 /** 从底部导航打开综合设置:先收起抽屉,避免抽屉叠在弹窗下 */
@@ -282,12 +280,14 @@ onMounted(() => {
     });
   if (shouldOpenSettings()) store.settingsOpen = true;
   window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('kedai:toggle-audio', toggleAudio);
   void registerBackButton();
   void registerCloseRequestListener();
 });
 
 onUnmounted(() => {
   window.removeEventListener('hashchange', onHashChange);
+  window.removeEventListener('kedai:toggle-audio', toggleAudio);
   unregisterCloseRequestListener();
 });
 
@@ -406,41 +406,48 @@ watch(
       </Transition>
     </div>
 
-    <!-- 移动端底部导航(桌面端 CSS 隐藏):角色库 / 模式切换 / Agent / 设置 -->
+    <!-- 移动端底部导航(桌面端 CSS 隐藏):角色库 / 酒馆工具箱 / Agent / 音频 / 设置 -->
     <nav class="sv-mobile-nav" aria-label="主导航">
       <button
         class="sv-mobile-nav-item"
         :class="{ active: store.sidebarOpen }"
-        @click="toggleDrawer('sidebar')"
+        @click="toolboxOpen = false; toggleDrawer('sidebar')"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
         <span v-if="store.appMode === 'roleplay'">角色库</span>
         <span v-else>任务面板</span>
       </button>
       <button
-        class="sv-mobile-nav-item sv-mode-nav"
-        :aria-label="store.appMode === 'roleplay' ? '当前角色扮演，切换到任务模式' : '当前任务模式，切换到角色扮演'"
-        :title="store.appMode === 'roleplay' ? '当前:角色扮演;点击切到任务' : '当前:任务;点击切到角色扮演'"
-        @click="toggleAppMode"
+        class="sv-mobile-nav-item"
+        :class="{ active: toolboxOpen }"
+        aria-label="打开酒馆快捷工具箱"
+        title="快捷直达世界书、作者注、预设与脚本"
+        @click="store.sidebarOpen = false; store.hideAgentPanel(); toolboxOpen = !toolboxOpen"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 7h16l-4-4M20 17H4l4 4" />
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
         </svg>
-        <span>{{ store.appMode === 'roleplay' ? '角色中 ⇄' : '任务中 ⇄' }}</span>
+        <span>工具箱</span>
       </button>
       <button
         class="sv-mobile-nav-item"
         :class="{ active: store.agentPanelOpen }"
-        @click="toggleDrawer('agent')"
+        @click="toolboxOpen = false; toggleDrawer('agent')"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="5" width="14" height="14" rx="2" />
+          <path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+        </svg>
         <span>AGENT</span>
       </button>
       <!-- 音频:手机上隐藏了右下角悬浮钮(会压住输入工具行),改由导航栏承载 -->
       <button
         class="sv-mobile-nav-item"
         :class="{ active: store.audioOpen }"
-        @click="toggleAudio"
+        @click="toolboxOpen = false; toggleAudio()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M9 18V6l10-2v12" />
@@ -449,7 +456,7 @@ watch(
         </svg>
         <span>音频</span>
       </button>
-      <button class="sv-mobile-nav-item" @click="openSettingsFromNav">
+      <button class="sv-mobile-nav-item" @click="toolboxOpen = false; openSettingsFromNav()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="3" />
           <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" />
@@ -458,6 +465,8 @@ watch(
       </button>
     </nav>
 
+    <MobileToolboxSheet :open="toolboxOpen" @close="toolboxOpen = false" />
+
     <!-- 各模态弹窗:统一 <Transition name="sv-modal"> 开合过渡。
          列表/组件/顺序均来自 web/src/modals.ts 单点注册表(声明顺序 = 渲染顺序,
          后声明者叠在上层);Android 返回键按同表逆序关闭。 -->
@@ -465,17 +474,8 @@ watch(
       <component :is="modal.component" v-if="isModalOpen(modal.flag)" />
     </Transition>
 
-    <!-- 音频播放器(阶段五 5a):右下角悬浮 -->
-    <template v-if="!store.audioOpen">
-      <button
-        class="sv-audio-toggle"
-        title="音频播放器"
-        @click="store.audioOpen = true"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M9 18V6l10-2v12" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="16.5" cy="16" r="2.5" /></svg>
-      </button>
-    </template>
-    <AudioPlayer v-else class="sv-audio-float" />
+    <!-- 音频播放器浮层（桌面由输入卡底栏音符按钮呼出，手机由底栏「音频」呼出，不再常驻悬浮挡路） -->
+    <AudioPlayer v-if="store.audioOpen" class="sv-audio-float" />
 
     <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
          放在所有模态之后,保证遮罩在最上层(不可关闭,必须选择)。 -->

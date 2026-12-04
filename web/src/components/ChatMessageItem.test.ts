@@ -371,7 +371,9 @@ describe('ChatMessageItem · 酒馆式 HTML 子集渲染(RPFLOW 提交 3)', () =
     const w = mountItem(msg({ id: 5, role: 'assistant', content: '测试回复' }));
     const store = useAppStore();
     store.removeMessage = vi.fn().mockRejectedValueOnce(new Error('后端忙碌'));
-    const delBtn = w.findAll('button').find((b) => b.text().trim() === '删除');
+    // 删除收容在溢出菜单「⋯」内，避免紧贴「编辑」误触
+    await w.find('.sv-msg-more-btn').trigger('click');
+    const delBtn = w.findAll('.sv-msg-more-item').find((b) => b.text().trim() === '删除');
     if (!delBtn) throw new Error('删除消息按钮应存在');
     await delBtn.trigger('click');
     await flushPromises();

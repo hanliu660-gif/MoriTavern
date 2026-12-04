@@ -7,6 +7,7 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { computeHitRate } from '../contextStats';
 import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
+import { askConfirm as confirmDialog } from '../composables/useFeedback';
 import AuthorNoteModal from './AuthorNoteModal.vue';
 
 const emit = defineEmits<{
@@ -168,6 +169,22 @@ const topbarStats = computed(() => {
 const moreOpen = ref(false);
 const topbarEl = ref<HTMLElement | null>(null);
 
+async function onClearCurrentSession(): Promise<void> {
+  moreOpen.value = false;
+  const ok = await confirmDialog({
+    title: '清空当前会话',
+    message: '确定清空当前会话全部消息？',
+    confirmText: '清空',
+    danger: true,
+  });
+  if (ok) void store.clearCurrentChat();
+}
+
+function openAuthorNoteFromMenu(): void {
+  moreOpen.value = false;
+  authorNoteOpen.value = true;
+}
+
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!moreOpen.value) return;
   const target = event.target as Node | null;
@@ -178,13 +195,19 @@ function onDocumentKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') moreOpen.value = false;
 }
 
+function onExternalAuthorNote(): void {
+  if (currentSessionId.value) authorNoteOpen.value = true;
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
   document.addEventListener('keydown', onDocumentKeydown);
+  window.addEventListener('kedai:open-author-note', onExternalAuthorNote);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('keydown', onDocumentKeydown);
+  window.removeEventListener('kedai:open-author-note', onExternalAuthorNote);
 });
 </script>
 
@@ -212,13 +235,6 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </template>
-        <button
-          v-if="currentSessionId"
-          type="button"
-          class="sv-btn ghost sv-btn-sm"
-          title="重命名当前会话"
-          @click="onRenameCurrentSession"
-        >重命名</button>
         <button
           v-if="currentCharacterId"
           class="sv-icon-btn"
@@ -303,15 +319,16 @@ onBeforeUnmount(() => {
         </div>
       </dl>
 
-      <!-- 窄屏收容菜单:HTML/JS 开关 + 技术矩阵;宽屏由 CSS 隐藏 -->
+      <!-- 更多会话与渲染菜单(宽窄屏均可用:桌面承载重命名/清空等低频会话管理,窄屏同时承接 HTML/JS/作者注/用量) -->
       <div class="sv-topbar-more">
         <button
           type="button"
           class="sv-icon-btn sv-topbar-more-btn"
+          :class="{ 'has-active': renderHtml || currentScriptAuthorized }"
           :aria-expanded="moreOpen"
           aria-haspopup="menu"
           aria-label="更多会话与渲染设置"
-          title="更多设置"
+          title="更多会话与渲染设置"
           @click="moreOpen = !moreOpen"
         >⋯</button>
         <div v-if="moreOpen" class="sv-topbar-more-menu" role="menu">
@@ -334,7 +351,44 @@ onBeforeUnmount(() => {
           >
             <span>角色卡 JS</span><b>{{ currentScriptAuthorized ? '已授权' : '未授权' }}</b>
           </button>
-          <div class="sv-topbar-more-title">上下文与用量</div>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="openAuthorNoteFromMenu"
+          >
+            <span>作者注</span><b>配置</b>
+          </button>
+          <div v-if="currentSessionId" class="sv-topbar-more-title">会话管理</div>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; onRenameCurrentSession()"
+          >
+            <span>重命名会话</span>
+          </button>
+          <button
+            v-if="currentGreetings.length > 1"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; emit('open-greeting-picker', 'switch')"
+          >
+            <span>切换开场</span>
+          </button>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item sv-topbar-more-danger"
+            role="menuitem"
+            @click="onClearCurrentSession"
+          >
+            <span>清空当前会话</span>
+          </button>
+          <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与用量</div>
           <dl class="sv-topbar-stats sv-topbar-stats-menu">
             <div v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
               <dt>{{ s.label }}</dt>
@@ -453,8 +507,20 @@ onBeforeUnmount(() => {
 }
 
 /* 窄屏收容菜单 */
-.sv-topbar-more { display: none; position: relative; }
-.sv-topbar-more-btn { font-size: 16px; line-height: 1; }
+.sv-topbar-more { display: block; position: relative; }
+.sv-topbar-more-btn { font-size: 16px; line-height: 1; position: relative; }
+.sv-topbar-more-btn.has-active::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sv-pink-deep);
+}
+.sv-topbar-more-danger { color: var(--sv-red); }
+.sv-topbar-more-danger:hover { background: var(--sv-pink-light); }
 .sv-topbar-more-menu {
   position: absolute;
   right: 0;

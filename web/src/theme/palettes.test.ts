@@ -126,8 +126,8 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
     }
     expect(
       nonDefault.filter((p) => p.tokens?.darkExtras).map((p) => p.id),
-      '额外压暗令牌目前只为纯黑 OLED 设计',
-    ).toEqual(['oled']);
+      '额外压暗令牌目前只为极简纯黑 OLED(zen 深色档)设计',
+    ).toEqual(['zen']);
   });
 
   it('对比度达标:正文 ≥ 7:1、次要文字 ≥ 4.5:1、重块 ≥ 4.5:1、方案 D 强调与用户气泡全部达标', () => {
@@ -146,9 +146,9 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
     }
   });
 
-  it('纯黑:画布 #000,且任何"面/块"令牌都不亮(不允许出现刺眼块)', () => {
-    const oled = PALETTES.find((p) => p.id === 'oled');
-    expect(oled, '缺少纯黑配色').toBeDefined();
+  it('纯黑(zen 深色档):画布 #000,且任何"面/块"令牌都不亮(不允许出现刺眼块)', () => {
+    const oled = PALETTES.find((p) => p.id === 'zen');
+    expect(oled, '缺少极简纯黑配色 zen').toBeDefined();
     const dark = tokensOf(oled as PaletteDefinition, 'dark');
     const extras = (oled as PaletteDefinition).tokens?.darkExtras ?? {};
     expect(dark['--sv-paper']).toBe('#000000');

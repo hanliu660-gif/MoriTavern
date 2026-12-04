@@ -329,6 +329,10 @@ onUnmounted(() => {
   narrowMq = null;
 });
 
+function onToggleDesktopAudio(): void {
+  window.dispatchEvent(new Event('kedai:toggle-audio'));
+}
+
 /** 模型切换 */
 const switchingModel = ref(false);
 async function onModelChange(e: Event): Promise<void> {
@@ -356,6 +360,8 @@ async function onModelChange(e: Event): Promise<void> {
       </div>
     </div>
 
+    <!-- 一体化输入卡：输入区 + 底部工具与发送键合一，省去双层叠罗汉高度 -->
+    <div class="sv-composer-card">
     <!-- 输入框 -->
     <div class="sv-inputbox" @dragover.prevent @drop.prevent="onDropFiles">
       <textarea
@@ -388,38 +394,9 @@ async function onModelChange(e: Event): Promise<void> {
           <span class="sv-slash-desc">{{ c.description }}</span>
         </button>
       </div>
-
-      <!-- 停止 / 发送(SENDFIX-2:「停止中」为等服务端收尾的过渡态,期间不可发送) -->
-      <button
-        v-if="generating"
-        class="sv-btn-send stop"
-        :disabled="stopping"
-        :title="stopping ? '正在停止…' : '停止生成'"
-        :aria-label="stopping ? '正在停止' : '停止生成'"
-        @click="store.stop()"
-      >
-        <svg v-if="stopping" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <circle cx="12" cy="12" r="5" opacity="0.45" />
-        </svg>
-        <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <rect x="6" y="6" width="12" height="12" />
-        </svg>
-      </button>
-      <button
-        v-else
-        class="sv-btn-send"
-        :disabled="sending || (!text.trim() && !attachments.length) || !currentCharacterId"
-        :title="sending ? '正在发送…' : '发送'"
-        :aria-label="sending ? '正在发送' : '发送'"
-        @click="send()"
-      >
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <polygon points="5,3 19,12 5,21 5,3" />
-        </svg>
-      </button>
     </div>
 
-    <!-- 最底部工具栏 -->
+    <!-- 最底部工具栏（含内嵌发送/停止键与桌面音频入口） -->
     <div class="sv-input-toolbar">
       <!-- 模式选择(最左) -->
       <div class="sv-mode">
@@ -461,7 +438,7 @@ async function onModelChange(e: Event): Promise<void> {
         <option v-for="m in [...new Set([model, ...models])].filter(Boolean)" :key="m" :value="m">{{ m }}</option>
       </select>
 
-      <!-- 两个快捷入口整体换行，避免附件单独掉到下一行。 -->
+      <!-- 快捷操作 + 音频 + 发送/停止键 -->
       <div class="sv-composer-actions">
         <div class="sv-rel">
           <button class="sv-btn-attach" aria-label="快速回复" title="快速回复:选择常用回复填入输入框(不自动发送)" @click="toggleQuickMenu">
@@ -492,13 +469,30 @@ async function onModelChange(e: Event): Promise<void> {
           </div>
         </div>
 
-        <!-- 选择文件按钮(最右) -->
+        <!-- 选择文件按钮 -->
         <button class="sv-btn-attach" aria-label="选择文件" title="选择文件发送给模型" @click="fileInput?.click()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
           </svg>
           <span class="sv-btn-label">附件</span>
         </button>
+
+        <!-- 桌面音频入口（收纳进工具行，不再悬浮挡路；移动端由底部导航承载） -->
+        <button
+          type="button"
+          class="sv-btn-attach sv-desktop-audio-btn"
+          :class="{ 'sv-audio-on': store.audioOpen }"
+          aria-label="音频播放器"
+          title="音频播放器"
+          @click="onToggleDesktopAudio"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V6l10-2v12" />
+            <circle cx="6.5" cy="18" r="2.5" />
+            <circle cx="16.5" cy="16" r="2.5" />
+          </svg>
+        </button>
+
         <input
           ref="fileInput"
           type="file"
@@ -507,7 +501,37 @@ async function onModelChange(e: Event): Promise<void> {
           class="hidden"
           @change="onFilePicked"
         />
+
+        <!-- 停止 / 发送(SENDFIX-2:「停止中」为等服务端收尾的过渡态,期间不可发送) -->
+        <button
+          v-if="generating"
+          class="sv-btn-send sv-btn-send-inline stop"
+          :disabled="stopping"
+          :title="stopping ? '正在停止…' : '停止生成'"
+          :aria-label="stopping ? '正在停止' : '停止生成'"
+          @click="store.stop()"
+        >
+          <svg v-if="stopping" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="12" r="5" opacity="0.45" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" />
+          </svg>
+        </button>
+        <button
+          v-else
+          class="sv-btn-send sv-btn-send-inline"
+          :disabled="sending || (!text.trim() && !attachments.length) || !currentCharacterId"
+          :title="sending ? '正在发送…' : '发送'"
+          :aria-label="sending ? '正在发送' : '发送'"
+          @click="send()"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <polygon points="5,3 19,12 5,21 5,3" />
+          </svg>
+        </button>
       </div>
+    </div>
     </div>
   </footer>
 </template>
@@ -522,42 +546,68 @@ async function onModelChange(e: Event): Promise<void> {
   .sv-mode-idx { display: none; }
   .sv-composer-actions .sv-btn-attach { border-color: var(--sv-line-strong); box-shadow: none; }
 }
-/* ===== 输入卡(UIQ-4):白色 composer + 2px 黑框;聚焦时顶线转红 =====
-   输入区整体仍是粉色平面(surface),但真正的输入面是一张白卡;
-   这样文字、光标、发送键都在同一张「纸」上,不再与粉色底混层。 */
+/* ===== 一体化输入卡：消除双层叠罗汉 + 清理旧聚焦红线与悬停纯黑残留 ===== */
+.sv-composer-card {
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-white);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+.sv-composer-card:focus-within {
+  border-color: var(--sv-pink-deep);
+  box-shadow: var(--shadow-pink-strong);
+}
 .sv-inputbox {
   align-items: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-2);
   position: relative;
 }
 .sv-inputbox textarea {
-  border: 1px solid var(--sv-line-strong);
-  background: var(--sv-white);
+  border: 0;
+  background: transparent;
   line-height: var(--lh-ui);
-  padding: var(--space-3-5) var(--space-4);
-  transition: border-color var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard);
+  padding: var(--space-3) var(--space-3-5) var(--space-1-5);
+  box-shadow: none;
 }
 .sv-inputbox textarea:focus,
 .sv-inputbox textarea:focus-visible {
-  border-color: var(--sv-ink);
-  border-top: 3px solid var(--sv-red);
-  box-shadow: var(--shadow-pink);
+  border: 0;
+  box-shadow: none;
   outline: none;
 }
 .sv-inputbox textarea::placeholder {
   color: var(--sv-ink-faint);
 }
-/* 发送键:黑方块;hover 抬 2px + 硬影,active 压回纸面 */
+.sv-composer-card .sv-input-toolbar {
+  padding: var(--space-1-5) var(--space-2-5) var(--space-2);
+  border-top: 1px solid var(--sv-line);
+}
+.sv-btn-send-inline {
+  width: 34px;
+  min-width: 34px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius);
+}
+.sv-desktop-audio-btn.sv-audio-on {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+}
+@media (max-width: 767px) {
+  .sv-desktop-audio-btn { display: none; }
+}
+/* 发送键：统一随主题主色，悬停仅提亮微抬，不再闪回纯黑 */
 .sv-btn-send {
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-sm);
   transition: transform var(--dur-fast) var(--ease-standard),
     box-shadow var(--dur-fast) var(--ease-standard),
-    background var(--dur-fast) var(--ease-standard);
+    filter var(--dur-fast) var(--ease-standard);
 }
 .sv-btn-send:hover:not(:disabled) {
-  background: var(--sv-ink);
-  border-color: var(--sv-ink);
+  background: var(--sv-pink-dark);
+  border-color: var(--sv-pink-dark);
   box-shadow: var(--shadow-hover);
   transform: translate(-2px, -2px);
 }

@@ -1,0 +1,37 @@
+/* ============================================================================
+   worlds/zen.css —— 极简纯境 · 无框留白 / 真 #000000 曜黑 OLED
+   ----------------------------------------------------------------------------
+   零多余装饰、AI 回复彻底去气泡框、深色纯黑 OLED 关灯省电；极轻静默淡入。
+   ============================================================================ */
+
+:root[data-palette='zen'] {
+  --radius: 8px;
+}
+
+html[data-palette='zen'] .sv-msg.assistant .sv-msg-bubble {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--sv-line);
+  border-radius: 0;
+  box-shadow: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+html[data-palette='zen'] .sv-msg.user .sv-msg-bubble {
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+html[data-palette='zen'] .sv-char-item.active {
+  box-shadow: none;
+}
+
+@keyframes sv-world-zen-in {
+  0% { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+html[data-palette='zen']:not([data-motion='reduced']) .sv-msg-enter {
+  animation: sv-world-zen-in var(--dur-normal) ease-out both;
+}

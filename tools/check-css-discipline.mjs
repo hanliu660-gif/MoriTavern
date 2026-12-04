@@ -93,8 +93,8 @@ const VERBOSE = process.argv.includes('--verbose');
  */
 const LINE_BASELINE = {
   'style.css': 41,
-  'styles/palettes.css': 260, /* 2026-12-05 方案 D 每套配色新增 5 枚语义令牌(accent-fg/user/pink-deep-rgb),总全局域净减 31 行 */
-  'styles/tokens.css': 219,   /* 2026-12-05 方案 D 基底同步新增 4 枚语义令牌(明/暗同源生成) */
+  'styles/palettes.css': 285, /* 2026-12-05 六大跨次元世界观全双态(zen 补齐浅色档 + 深色 OLED 压暗) */
+  'styles/tokens.css': 219,   /* 2026-12-05 液态玻璃默认基底明/暗同源生成 */
   'styles/base.css': 101,
   'styles/shell.css': 830,
   'styles/panels.css': 933,

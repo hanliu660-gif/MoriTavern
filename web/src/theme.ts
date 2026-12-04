@@ -26,8 +26,43 @@ import {
   announceUiReady,
 } from './theme/registry';
 import { DEFAULT_PALETTE_ID, paletteById, resolvePaletteId } from './theme/palettes';
+import { loadThemeWorldCss } from './theme/worlds';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
+export type MotionMode = 'full' | 'reduced';
+
+/** 与 web/public/theme-boot.js 的 MOTION_KEY 必须逐字一致。 */
+export const MOTION_STORAGE_KEY = 'kedai.motion.v1';
+
+function readStoredMotion(): MotionMode {
+  try {
+    return localStorage.getItem(MOTION_STORAGE_KEY) === 'reduced' ? 'reduced' : 'full';
+  } catch {
+    return 'full';
+  }
+}
+
+/** 当前动效偏好: 'full'(各世界观专属物理动效) | 'reduced'(减弱动效/省电)。 */
+export const motionMode = ref<MotionMode>(readStoredMotion());
+
+function applyMotionAttr(root: HTMLElement): void {
+  if (motionMode.value === 'reduced') {
+    root.setAttribute('data-motion', 'reduced');
+  } else {
+    root.removeAttribute('data-motion');
+  }
+}
+
+/** 切换动效偏好并立即生效。 */
+export function setMotionMode(next: MotionMode): void {
+  motionMode.value = next;
+  try {
+    localStorage.setItem(MOTION_STORAGE_KEY, next);
+  } catch {
+    /* 存不下也不影响本次会话 */
+  }
+  if (typeof document !== 'undefined') applyMotionAttr(document.documentElement);
+}
 
 /** 与 web/public/theme-boot.js 的 STORAGE_KEY 必须逐字一致。 */
 export const THEME_STORAGE_KEY = 'kedai.theme-mode.v1';
@@ -131,8 +166,9 @@ export function applyTheme(): Promise<boolean> {
     root.removeAttribute('data-theme');
   }
 
-  // 2b. 配色:默认配色不挂属性(走 tokens.css 基底),其余挂 data-palette 由 palettes.css 覆盖
+  // 2b. 配色与动效:默认世界观(glass)不挂属性(走 tokens.css 基底),其余挂 data-palette 并按需加载专属世界观 CSS
   applyPaletteAttr(root);
+  applyMotionAttr(root);
 
   // 3. 异步 Promise 结算后再做一次单一所有权收拢，彻底消除任何晚到微任务的覆盖竞态
   return promise.then((res) => {
@@ -159,6 +195,7 @@ function applyPaletteAttr(root: HTMLElement): void {
   } else {
     root.removeAttribute('data-palette');
   }
+  void loadThemeWorldCss(usable ? def.id : DEFAULT_PALETTE_ID);
 }
 
 /* ===== 「选纯黑时自动切深色」的记忆(2026-11-03) =====

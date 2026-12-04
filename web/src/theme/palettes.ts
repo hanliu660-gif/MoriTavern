@@ -1,15 +1,11 @@
-// palettes.ts —— A+B 精选 6 套配色 + 方案 D 底座(单一事实源 SSOT)
+// palettes.ts —— 六大「跨次元」世界观主题单一事实源（SSOT）
 //
-// 职责:本文件是配色令牌的**唯一事实源**。`web/src/styles/palettes.css` 由
-// `tools/generate-tokens.mjs` 从这里自动生成(门禁 `web: tokens-sync` 用 --check 防漂移),
-// **不要手改 palettes.css**。
-//
-// 2026-12-05 大改造:
-// - 告别「全屏染色脏滤镜」,全系底色回归透亮中性/纯净书房,靠高质感强调色与清晰层级区分气质;
-// - 新增方案 D 五枚语义令牌(--sv-accent-fg / --sv-user-bg / --sv-user-fg / --sv-user-border / --sv-pink-deep-rgb),
-//   彻底根除深色强调色叠白字低对比、用户黑炭砖气泡压抑、以及切换配色后聚焦光晕仍发砖红的互搏问题。
+// 职责:
+// 1. 本文件是 6 套世界观配色令牌与元数据的**唯一事实源**；
+// 2. `web/src/styles/palettes.css` 由 `tools/generate-tokens.mjs` 自动生成（严禁手改）；
+// 3. 每套世界观的独立结构、材质、字体与 60fps 物理动效位于 `web/src/theme/worlds/<id>.css`（按需懒加载）。
 
-/** 配色令牌:与 tokens.css 基底同名、随配色整体替换的 22 个。 */
+/** 配色令牌:与 tokens.css 基底同名、随世界观整体替换的 22 个。 */
 export const PALETTE_TOKEN_KEYS = [
   '--sv-paper',
   '--sv-surface',
@@ -37,7 +33,7 @@ export const PALETTE_TOKEN_KEYS = [
 
 export type PaletteTokenKey = (typeof PALETTE_TOKEN_KEYS)[number];
 
-/** 深色档额外覆盖的令牌(功能色/装饰色),只有 darkOnly 配色需要。 */
+/** 深色档额外覆盖的令牌(极简 OLED 压暗功能色)。 */
 export const PALETTE_EXTRA_TOKEN_KEYS = [
   '--sv-ink-supreme',
   '--sv-red',
@@ -52,345 +48,384 @@ export const PALETTE_EXTRA_TOKEN_KEYS = [
 
 export type PaletteExtraTokenKey = (typeof PALETTE_EXTRA_TOKEN_KEYS)[number];
 
-/** 一套配色的令牌:light 缺省即"无浅色档";dark 必填。 */
+/** 一套世界观的明/暗配色令牌。 */
 export interface PaletteTokenSet {
   light?: Record<PaletteTokenKey, string>;
   dark: Record<PaletteTokenKey, string>;
-  /** 深色档额外覆盖(仅 darkOnly 配色用;键必须属于 PALETTE_EXTRA_TOKEN_KEYS) */
+  /** 深色档额外覆盖(用于极简纯黑 OLED 压暗功能色) */
   darkExtras?: Partial<Record<PaletteExtraTokenKey, string>>;
 }
 
-/** 一套配色。id 用于 data-palette 属性,必须匹配 /^[a-z][a-z0-9-]*$/。 */
+/** 一套世界观主题定义。id 用于 data-palette 属性,必须匹配 /^[a-z][a-z0-9-]*$/。 */
 export interface PaletteDefinition {
   id: string;
   /** 中文名(设置页展示) */
   name: string;
-  /** 一句话说明适用场景(设置页副标题) */
+  /** 风格短标签(卡片右上角角标) */
+  tag: string;
+  /** 专属动效标签(卡片底部提示) */
+  motionLabel: string;
+  /** 一句话材质与场景说明 */
   hint: string;
-  /** 预览色卡:[画布, 面板, 强调色],取浅色档的值(darkOnly 取深色档) */
+  /** 预览三色圆点:[基底, 层次/副色, 强调色] */
   swatch: readonly [string, string, string];
-  /** 生成 CSS 时打印在该配色块上方的设计说明 */
+  /** 生成 CSS 时打印在块上方的说明 */
   note: string;
-  /** 只提供深色档(点选自动切深色,切浅色自动回落默认) */
+  /** 若为 true 表示仅支持深色(当前 6 套全部双态可用,保留字段兼容) */
   darkOnly?: boolean;
-  /** 令牌值;默认配色走 tokens.css 基底,不挂 data-palette。 */
+  /** 令牌值;默认世界观(glass)走 tokens.css 基底,不挂 data-palette */
   tokens?: PaletteTokenSet;
 }
 
-/** 默认配色 = 原纸·暖陶(方案 A 基底,不挂 data-palette,走 tokens.css)。 */
-export const DEFAULT_PALETTE_ID = 'default';
+/** 默认世界观 = 液态玻璃(走 tokens.css 基底 + worlds/glass.css)。 */
+export const DEFAULT_PALETTE_ID = 'glass';
 
-/** 旧配色 ID 平滑迁移映射(2026-12-05 换代后老用户 localStorage 零感升级)。 */
+/** 旧配色 ID 平滑迁移映射(老用户 localStorage 零感升级,绝不白屏)。 */
 export const PALETTE_LEGACY_ALIASES: Readonly<Record<string, string>> = {
-  mist: 'aurora',
-  sage: 'celadon',
-  oat: 'amber',
-  mauve: 'iris',
+  default: 'glass',
+  aurora: 'glass',
+  mist: 'glass',
+  iris: 'clay',
+  mauve: 'clay',
+  celadon: 'book',
+  sage: 'book',
+  amber: 'cathedral',
+  oat: 'cathedral',
+  oled: 'zen',
 };
 
 export const PALETTES: readonly PaletteDefinition[] = [
   {
     id: DEFAULT_PALETTE_ID,
-    name: '原纸 · 暖陶',
-    hint: '现代书房编辑室:透亮暖白/丝绒暖炭 + 暖陶橘，长篇阅读最耐看',
-    swatch: ['#faf9f6', '#ede9e1', '#ad4525'],
-    note: '原纸·暖陶:方案 A 现代书房基底(不挂 data-palette,走 tokens.css)',
+    name: '液态玻璃',
+    tag: '悬浮磨砂岛',
+    motionLabel: '流体弹簧',
+    hint: '悬浮毛玻璃双岛 + 折射高光 + 极光柔雾，通透灵动且手机 60fps 丝滑',
+    swatch: ['#d7e8ff', '#38bdf8', '#7c3aed'],
+    note: '液态玻璃:默认世界观基底(不挂 data-palette,走 tokens.css + worlds/glass.css)',
   },
   {
-    id: 'aurora',
-    name: '极光 · 蓝',
-    hint: '现代旗舰风格:纯净冷白/深空灰 + 清澈极光蓝，干净利落',
-    swatch: ['#ffffff', '#f4f6f9', '#2563eb'],
-    note: '极光·蓝:方案 B 极净中性基底 + 极光蓝强调',
+    id: 'proun',
+    name: '至上构成',
+    tag: '上游 V4 普朗',
+    motionLabel: '机械落印',
+    hint: '0px 锐角构图(反色黑条+朱红左切口+红顶杠) × 正文无框静阅读',
+    swatch: ['#f5eee8', '#d92d26', '#121215'],
+    note: '至上构成:上游 V4 梯宜构成(浅) / 暗房普朗(深)',
+    tokens: {
+      light: {
+        '--sv-paper': '#f5eee8',
+        '--sv-surface': '#ebe2d9',
+        '--sv-surface-elevated': '#fbf7f3',
+        '--sv-white': '#fbf7f3',
+        '--sv-ink': '#161412',
+        '--sv-ink-soft': '#3c3732',
+        '--sv-ink-dim': '#544e47',
+        '--sv-ink-faint': '#605951',
+        '--sv-line': '#d7ccc1',
+        '--sv-line-strong': '#bcae9f',
+        '--sv-pink': '#f6d4d2',
+        '--sv-pink-light': '#fbeeed',
+        '--sv-pink-medium': '#e88b86',
+        '--sv-pink-deep': '#c4231c',
+        '--sv-pink-dark': '#9c1914',
+        '--sv-pink-deep-rgb': '196, 35, 28',
+        '--sv-accent-fg': '#ffffff',
+        '--sv-user-bg': '#fbf7f3',
+        '--sv-user-fg': '#161412',
+        '--sv-user-border': '#bdb1a4',
+        '--sv-block-bg': '#161412',
+        '--sv-block-fg': '#f5eee8',
+      },
+      dark: {
+        '--sv-paper': '#121215',
+        '--sv-surface': '#0d0d10',
+        '--sv-surface-elevated': '#19191e',
+        '--sv-white': '#1d1d23',
+        '--sv-ink': '#f0ece4',
+        '--sv-ink-soft': '#c6c0b5',
+        '--sv-ink-dim': '#9c968d',
+        '--sv-ink-faint': '#918b82',
+        '--sv-line': '#282830',
+        '--sv-line-strong': '#3f3f4c',
+        '--sv-pink': '#3b1c1b',
+        '--sv-pink-light': '#291515',
+        '--sv-pink-medium': '#662825',
+        '--sv-pink-deep': '#f05a52',
+        '--sv-pink-dark': '#ff827a',
+        '--sv-pink-deep-rgb': '240, 90, 82',
+        '--sv-accent-fg': '#140909',
+        '--sv-user-bg': '#1c1c23',
+        '--sv-user-fg': '#f3efe8',
+        '--sv-user-border': '#3e3e4a',
+        '--sv-block-bg': '#22222a',
+        '--sv-block-fg': '#f2efe9',
+      },
+    },
+  },
+  {
+    id: 'cathedral',
+    name: '教堂彩窗',
+    tag: '上游 V3 沙特尔',
+    motionLabel: '圣光缓现',
+    hint: '深色石室彩光漫射 + 铅条金框双窗 + 沙特尔宝石拼接顶楣与衬线排版',
+    swatch: ['#1649be', '#9c2540', '#d4a02c'],
+    note: '教堂彩窗:上游 V3 沙特尔宝石光学(浅象牙素玻璃 / 暗星蓝石室)',
+    tokens: {
+      light: {
+        '--sv-paper': '#ede5d4',
+        '--sv-surface': '#e2d7c0',
+        '--sv-surface-elevated': '#fbf6ea',
+        '--sv-white': '#fdf9ef',
+        '--sv-ink': '#201926',
+        '--sv-ink-soft': '#413644',
+        '--sv-ink-dim': '#55494a',
+        '--sv-ink-faint': '#5c504d',
+        '--sv-line': '#cbbba0',
+        '--sv-line-strong': '#a69170',
+        '--sv-pink': '#ebd0d6',
+        '--sv-pink-light': '#f7e9ec',
+        '--sv-pink-medium': '#cf8a99',
+        '--sv-pink-deep': '#941f3a',
+        '--sv-pink-dark': '#6e1429',
+        '--sv-pink-deep-rgb': '148, 31, 58',
+        '--sv-accent-fg': '#fdf8ec',
+        '--sv-user-bg': '#e3eaf7',
+        '--sv-user-fg': '#13254a',
+        '--sv-user-border': '#a8bee4',
+        '--sv-block-bg': '#152c5b',
+        '--sv-block-fg': '#fdf8ec',
+      },
+      dark: {
+        '--sv-paper': '#0f0e19',
+        '--sv-surface': '#0a0912',
+        '--sv-surface-elevated': '#181626',
+        '--sv-white': '#1d1b2e',
+        '--sv-ink': '#efe7d6',
+        '--sv-ink-soft': '#c9bfa9',
+        '--sv-ink-dim': '#a59b87',
+        '--sv-ink-faint': '#988e7c',
+        '--sv-line': '#2c273d',
+        '--sv-line-strong': '#4b415e',
+        '--sv-pink': '#3e1a27',
+        '--sv-pink-light': '#2a131c',
+        '--sv-pink-medium': '#69273d',
+        '--sv-pink-deep': '#e5ae49',
+        '--sv-pink-dark': '#f2c873',
+        '--sv-pink-deep-rgb': '229, 174, 73',
+        '--sv-accent-fg': '#161108',
+        '--sv-user-bg': '#172546',
+        '--sv-user-fg': '#eef3ff',
+        '--sv-user-border': '#325190',
+        '--sv-block-bg': '#1a2d5c',
+        '--sv-block-fg': '#f6efe0',
+      },
+    },
+  },
+  {
+    id: 'clay',
+    name: '软陶拟态',
+    tag: '3D 凹凸浮雕',
+    motionLabel: '凸→凹触觉',
+    hint: '零边框双光源 3D 软陶浮雕，按键凸起、输入框凹陷，点按有真实回弹手感',
+    swatch: ['#e6ebf2', '#5b5ce6', '#232730'],
+    note: '软陶拟态:双光源 3D 凹凸立体软阴影(冷雾浅陶 / 深石墨软胶)',
+    tokens: {
+      light: {
+        '--sv-paper': '#e6ebf2',
+        '--sv-surface': '#dfe5ee',
+        '--sv-surface-elevated': '#e6ebf2',
+        '--sv-white': '#edf1f7',
+        '--sv-ink': '#232b3a',
+        '--sv-ink-soft': '#3f4b61',
+        '--sv-ink-dim': '#526078',
+        '--sv-ink-faint': '#596780',
+        '--sv-line': '#cfd7e3',
+        '--sv-line-strong': '#bcc6d6',
+        '--sv-pink': '#dfe2fb',
+        '--sv-pink-light': '#eef0fd',
+        '--sv-pink-medium': '#b4b8f7',
+        '--sv-pink-deep': '#4f46e5',
+        '--sv-pink-dark': '#3d35c7',
+        '--sv-pink-deep-rgb': '79, 70, 229',
+        '--sv-accent-fg': '#ffffff',
+        '--sv-user-bg': '#dde2fb',
+        '--sv-user-fg': '#1e1b4b',
+        '--sv-user-border': '#c2c8f5',
+        '--sv-block-bg': '#252a38',
+        '--sv-block-fg': '#eef2f9',
+      },
+      dark: {
+        '--sv-paper': '#232730',
+        '--sv-surface': '#1e222a',
+        '--sv-surface-elevated': '#232730',
+        '--sv-white': '#292e39',
+        '--sv-ink': '#e8ecf5',
+        '--sv-ink-soft': '#c2cadb',
+        '--sv-ink-dim': '#a5b0c6',
+        '--sv-ink-faint': '#9aa5bc',
+        '--sv-line': '#313745',
+        '--sv-line-strong': '#434b5e',
+        '--sv-pink': '#2d2d4a',
+        '--sv-pink-light': '#24253d',
+        '--sv-pink-medium': '#45457a',
+        '--sv-pink-deep': '#9aa5ff',
+        '--sv-pink-dark': '#bbc3ff',
+        '--sv-pink-deep-rgb': '154, 165, 255',
+        '--sv-accent-fg': '#131628',
+        '--sv-user-bg': '#2b2d47',
+        '--sv-user-fg': '#eef0ff',
+        '--sv-user-border': '#484c78',
+        '--sv-block-bg': '#2e3442',
+        '--sv-block-fg': '#eef2fa',
+      },
+    },
+  },
+  {
+    id: 'book',
+    name: '纸质书页',
+    tag: '实体精装书',
+    motionLabel: '翻页轻拂',
+    hint: '摊开在书桌上的精装书:立体书脊弧影 + 层叠纸边 + 燕尾红丝带书签 + 无框宋体',
+    swatch: ['#f5efe0', '#8f2d26', '#3d2f24'],
+    note: '纸质书页:摊开精装纸书(日光胶版纸 / 深夜台灯暖褐旧纸)',
+    tokens: {
+      light: {
+        '--sv-paper': '#f6f0e2',
+        '--sv-surface': '#ede4d1',
+        '--sv-surface-elevated': '#fbf7ed',
+        '--sv-white': '#fdfaf2',
+        '--sv-ink': '#2a2118',
+        '--sv-ink-soft': '#4a3b2c',
+        '--sv-ink-dim': '#5e4c3a',
+        '--sv-ink-faint': '#665340',
+        '--sv-line': '#dacdb6',
+        '--sv-line-strong': '#c1b094',
+        '--sv-pink': '#ecd3ce',
+        '--sv-pink-light': '#f7e9e6',
+        '--sv-pink-medium': '#d4a39a',
+        '--sv-pink-deep': '#8f2d26',
+        '--sv-pink-dark': '#6e201b',
+        '--sv-pink-deep-rgb': '143, 45, 38',
+        '--sv-accent-fg': '#fdf9f0',
+        '--sv-user-bg': '#faf4e6',
+        '--sv-user-fg': '#2d2218',
+        '--sv-user-border': '#cbb899',
+        '--sv-block-bg': '#2d231a',
+        '--sv-block-fg': '#f6f0e2',
+      },
+      dark: {
+        '--sv-paper': '#1e1a15',
+        '--sv-surface': '#171410',
+        '--sv-surface-elevated': '#26211b',
+        '--sv-white': '#2b251e',
+        '--sv-ink': '#e8dcc7',
+        '--sv-ink-soft': '#c7b89e',
+        '--sv-ink-dim': '#a8987e',
+        '--sv-ink-faint': '#9b8b72',
+        '--sv-line': '#342c22',
+        '--sv-line-strong': '#4c4032',
+        '--sv-pink': '#3a241d',
+        '--sv-pink-light': '#2a1b16',
+        '--sv-pink-medium': '#59362b',
+        '--sv-pink-deep': '#db8363',
+        '--sv-pink-dark': '#eb9f84',
+        '--sv-pink-deep-rgb': '219, 131, 99',
+        '--sv-accent-fg': '#19120e',
+        '--sv-user-bg': '#2c251d',
+        '--sv-user-fg': '#f0e5d3',
+        '--sv-user-border': '#524334',
+        '--sv-block-bg': '#2f2820',
+        '--sv-block-fg': '#ede2cf',
+      },
+    },
+  },
+  {
+    id: 'zen',
+    name: '极简纯境',
+    tag: '无框 / OLED',
+    motionLabel: '静默护眼',
+    hint: '极致无框白纸长文阅读流；切深色即真 #000000 曜黑 OLED 关灯省电',
+    swatch: ['#ffffff', '#71717a', '#000000'],
+    note: '极简纯境:浅色极净无框白纸 / 深色真 #000000 曜黑 OLED(带功能色压暗)',
     tokens: {
       light: {
         '--sv-paper': '#ffffff',
-        '--sv-surface': '#f4f6f9',
+        '--sv-surface': '#f6f6f5',
         '--sv-surface-elevated': '#ffffff',
         '--sv-white': '#ffffff',
-        '--sv-ink': '#111827',
-        '--sv-ink-soft': '#374151',
-        '--sv-ink-dim': '#525b6a',
-        '--sv-ink-faint': '#5c6676',
-        '--sv-line': '#e5e9f0',
-        '--sv-line-strong': '#cfd6e2',
-        '--sv-pink': '#dbeafe',
-        '--sv-pink-light': '#eff5ff',
-        '--sv-pink-medium': '#93c5fd',
-        '--sv-pink-deep': '#2563eb',
-        '--sv-pink-dark': '#1d4ed8',
-        '--sv-pink-deep-rgb': '37, 99, 235',
+        '--sv-ink': '#18181b',
+        '--sv-ink-soft': '#3f3f46',
+        '--sv-ink-dim': '#52525b',
+        '--sv-ink-faint': '#60606a',
+        '--sv-line': '#e7e7ea',
+        '--sv-line-strong': '#d4d4d8',
+        '--sv-pink': '#e4e4e7',
+        '--sv-pink-light': '#f1f1f3',
+        '--sv-pink-medium': '#a1a1aa',
+        '--sv-pink-deep': '#18181b',
+        '--sv-pink-dark': '#09090b',
+        '--sv-pink-deep-rgb': '24, 24, 27',
         '--sv-accent-fg': '#ffffff',
-        '--sv-user-bg': '#edf4ff',
-        '--sv-user-fg': '#172554',
-        '--sv-user-border': '#c7ddfe',
-        '--sv-block-bg': '#1e2430',
-        '--sv-block-fg': '#f3f6fb',
+        '--sv-user-bg': '#f4f4f5',
+        '--sv-user-fg': '#18181b',
+        '--sv-user-border': '#e4e4e7',
+        '--sv-block-bg': '#18181b',
+        '--sv-block-fg': '#fafafa',
       },
-      dark: {
-        '--sv-paper': '#0e1014',
-        '--sv-surface': '#090b0f',
-        '--sv-surface-elevated': '#151820',
-        '--sv-white': '#191d26',
-        '--sv-ink': '#edf1f7',
-        '--sv-ink-soft': '#c6ceda',
-        '--sv-ink-dim': '#9aa4b5',
-        '--sv-ink-faint': '#8e98aa',
-        '--sv-line': '#222733',
-        '--sv-line-strong': '#313847',
-        '--sv-pink': '#1b2942',
-        '--sv-pink-light': '#152034',
-        '--sv-pink-medium': '#284068',
-        '--sv-pink-deep': '#60a5fa',
-        '--sv-pink-dark': '#93c5fd',
-        '--sv-pink-deep-rgb': '96, 165, 250',
-        '--sv-accent-fg': '#081224',
-        '--sv-user-bg': '#162236',
-        '--sv-user-fg': '#ebf3ff',
-        '--sv-user-border': '#283f66',
-        '--sv-block-bg': '#1f2530',
-        '--sv-block-fg': '#eef3fa',
-      },
-    },
-  },
-  {
-    id: 'iris',
-    name: '鸢尾 · 紫',
-    hint: '纯净中性基底 + 鸢尾靛紫，优雅有辨识度且不发灰',
-    swatch: ['#ffffff', '#f5f5f9', '#6342e8'],
-    note: '鸢尾·紫:方案 B 极净中性基底 + 鸢尾紫强调',
-    tokens: {
-      light: {
-        '--sv-paper': '#ffffff',
-        '--sv-surface': '#f5f5f9',
-        '--sv-surface-elevated': '#ffffff',
-        '--sv-white': '#ffffff',
-        '--sv-ink': '#161421',
-        '--sv-ink-soft': '#3c384d',
-        '--sv-ink-dim': '#59536d',
-        '--sv-ink-faint': '#625c78',
-        '--sv-line': '#e7e5f0',
-        '--sv-line-strong': '#d3d0e2',
-        '--sv-pink': '#e5dffe',
-        '--sv-pink-light': '#f3f0ff',
-        '--sv-pink-medium': '#c4b5fd',
-        '--sv-pink-deep': '#6342e8',
-        '--sv-pink-dark': '#4f2fd1',
-        '--sv-pink-deep-rgb': '99, 66, 232',
-        '--sv-accent-fg': '#ffffff',
-        '--sv-user-bg': '#f3efff',
-        '--sv-user-fg': '#23144d',
-        '--sv-user-border': '#dcd2fd',
-        '--sv-block-bg': '#221f2e',
-        '--sv-block-fg': '#f6f5fb',
-      },
-      dark: {
-        '--sv-paper': '#0f0e14',
-        '--sv-surface': '#0a090e',
-        '--sv-surface-elevated': '#161520',
-        '--sv-white': '#1b1926',
-        '--sv-ink': '#efedf7',
-        '--sv-ink-soft': '#cbc7db',
-        '--sv-ink-dim': '#a19bb5',
-        '--sv-ink-faint': '#958faa',
-        '--sv-line': '#252333',
-        '--sv-line-strong': '#36334a',
-        '--sv-pink': '#272042',
-        '--sv-pink-light': '#1f1934',
-        '--sv-pink-medium': '#3f326b',
-        '--sv-pink-deep': '#a78bfa',
-        '--sv-pink-dark': '#c4b5fd',
-        '--sv-pink-deep-rgb': '167, 139, 250',
-        '--sv-accent-fg': '#120a24',
-        '--sv-user-bg': '#201a34',
-        '--sv-user-fg': '#f2eeff',
-        '--sv-user-border': '#3b2f61',
-        '--sv-block-bg': '#232030',
-        '--sv-block-fg': '#f2f0fa',
-      },
-    },
-  },
-  {
-    id: 'celadon',
-    name: '青瓷 · 翡翠',
-    hint: '清爽冷白/玄墨 + 黛青翡翠，通透护眼告别发霉绿',
-    swatch: ['#ffffff', '#f3f7f6', '#0c7c72'],
-    note: '青瓷·翡翠:方案 B 极净冷白/玄墨 + 翡翠青强调',
-    tokens: {
-      light: {
-        '--sv-paper': '#ffffff',
-        '--sv-surface': '#f3f7f6',
-        '--sv-surface-elevated': '#ffffff',
-        '--sv-white': '#ffffff',
-        '--sv-ink': '#13201e',
-        '--sv-ink-soft': '#344744',
-        '--sv-ink-dim': '#4d635f',
-        '--sv-ink-faint': '#546b67',
-        '--sv-line': '#e0eae7',
-        '--sv-line-strong': '#c8dad5',
-        '--sv-pink': '#cceee8',
-        '--sv-pink-light': '#eaf7f5',
-        '--sv-pink-medium': '#86d6c9',
-        '--sv-pink-deep': '#0c7c72',
-        '--sv-pink-dark': '#09635b',
-        '--sv-pink-deep-rgb': '12, 124, 114',
-        '--sv-accent-fg': '#ffffff',
-        '--sv-user-bg': '#e7f5f2',
-        '--sv-user-fg': '#0f2e2b',
-        '--sv-user-border': '#bfe3dc',
-        '--sv-block-bg': '#1b2927',
-        '--sv-block-fg': '#f1f8f6',
-      },
-      dark: {
-        '--sv-paper': '#0d1211',
-        '--sv-surface': '#080c0b',
-        '--sv-surface-elevated': '#141b1a',
-        '--sv-white': '#18211f',
-        '--sv-ink': '#e8f0ee',
-        '--sv-ink-soft': '#c0d1cd',
-        '--sv-ink-dim': '#92a8a3',
-        '--sv-ink-faint': '#889e99',
-        '--sv-line': '#202c2a',
-        '--sv-line-strong': '#2f403d',
-        '--sv-pink': '#15332f',
-        '--sv-pink-light': '#112825',
-        '--sv-pink-medium': '#204f49',
-        '--sv-pink-deep': '#38cbb7',
-        '--sv-pink-dark': '#6ee2d2',
-        '--sv-pink-deep-rgb': '56, 203, 183',
-        '--sv-accent-fg': '#051a17',
-        '--sv-user-bg': '#122926',
-        '--sv-user-fg': '#e6f8f5',
-        '--sv-user-border': '#224c46',
-        '--sv-block-bg': '#1c2826',
-        '--sv-block-fg': '#ecf6f4',
-      },
-    },
-  },
-  {
-    id: 'amber',
-    name: '书房 · 古铜金',
-    hint: '羊皮书页/胡桃暗炭 + 琥珀古铜金，深夜文字 RP 极沉浸',
-    swatch: ['#f7f3ea', '#eee8da', '#8f5e21'],
-    note: '书房·古铜金:方案 A 沉浸书房羊皮纸/胡桃炭 + 古铜金',
-    tokens: {
-      light: {
-        '--sv-paper': '#f7f3ea',
-        '--sv-surface': '#eee8da',
-        '--sv-surface-elevated': '#fcf9f2',
-        '--sv-white': '#ffffff',
-        '--sv-ink': '#241f18',
-        '--sv-ink-soft': '#4a4134',
-        '--sv-ink-dim': '#615647',
-        '--sv-ink-faint': '#665b4b',
-        '--sv-line': '#e2d9c8',
-        '--sv-line-strong': '#d0c4ae',
-        '--sv-pink': '#ebdcc2',
-        '--sv-pink-light': '#f5ecdd',
-        '--sv-pink-medium': '#d6bc90',
-        '--sv-pink-deep': '#8f5e21',
-        '--sv-pink-dark': '#734a18',
-        '--sv-pink-deep-rgb': '143, 94, 33',
-        '--sv-accent-fg': '#ffffff',
-        '--sv-user-bg': '#f2e8d6',
-        '--sv-user-fg': '#2b2012',
-        '--sv-user-border': '#dfcca9',
-        '--sv-block-bg': '#2b241c',
-        '--sv-block-fg': '#faf6ee',
-      },
-      dark: {
-        '--sv-paper': '#151310',
-        '--sv-surface': '#100e0c',
-        '--sv-surface-elevated': '#1e1b16',
-        '--sv-white': '#231f19',
-        '--sv-ink': '#ede7dc',
-        '--sv-ink-soft': '#c9c0b2',
-        '--sv-ink-dim': '#a19788',
-        '--sv-ink-faint': '#978d7e',
-        '--sv-line': '#2b261f',
-        '--sv-line-strong': '#3d362c',
-        '--sv-pink': '#332718',
-        '--sv-pink-light': '#292014',
-        '--sv-pink-medium': '#4f3c23',
-        '--sv-pink-deep': '#d8a25e',
-        '--sv-pink-dark': '#e5ba82',
-        '--sv-pink-deep-rgb': '216, 162, 94',
-        '--sv-accent-fg': '#171108',
-        '--sv-user-bg': '#282117',
-        '--sv-user-fg': '#f5eee3',
-        '--sv-user-border': '#483a26',
-        '--sv-block-bg': '#29241d',
-        '--sv-block-fg': '#f3ede3',
-      },
-    },
-  },
-  {
-    id: 'oled',
-    name: '曜黑 · OLED',
-    hint: '真黑省电画布 + 微浮卡片 + 克制冰蓝点缀，夜间护眼不死灰（仅深色）',
-    swatch: ['#000000', '#111216', '#7c9cff'],
-    note: [
-      '曜黑 OLED:纯黑画布 #000000 + 克制冰蓝点缀(仅深色)',
-      '保持零纯白(#ffffff)与低面亮度约束,同时告别旧版纯黑白报纸死灰感。',
-    ].join('\n'),
-    darkOnly: true,
-    tokens: {
       dark: {
         '--sv-paper': '#000000',
-        '--sv-surface': '#08090c',
-        '--sv-surface-elevated': '#111216',
-        '--sv-white': '#14161b',
-        '--sv-ink': '#dce1ea',
-        '--sv-ink-soft': '#b4bcc9',
-        '--sv-ink-dim': '#8e97a6',
-        '--sv-ink-faint': '#828b9a',
-        '--sv-line': '#1d2028',
-        '--sv-line-strong': '#2a2f3b',
-        '--sv-pink': '#182138',
-        '--sv-pink-light': '#121829',
-        '--sv-pink-medium': '#26365e',
-        '--sv-pink-deep': '#7c9cff',
-        '--sv-pink-dark': '#9eb6ff',
-        '--sv-pink-deep-rgb': '124, 156, 255',
-        '--sv-accent-fg': '#060a14',
-        '--sv-user-bg': '#121826',
-        '--sv-user-fg': '#e3ebfa',
-        '--sv-user-border': '#243152',
-        '--sv-block-bg': '#16181f',
-        '--sv-block-fg': '#dfe4ec',
+        '--sv-surface': '#000000',
+        '--sv-surface-elevated': '#0c0c0e',
+        '--sv-white': '#121215',
+        '--sv-ink': '#e0ddd8',
+        '--sv-ink-soft': '#b8b4ae',
+        '--sv-ink-dim': '#928e88',
+        '--sv-ink-faint': '#85817b',
+        '--sv-line': '#1d1d21',
+        '--sv-line-strong': '#2f2f36',
+        '--sv-pink': '#242220',
+        '--sv-pink-light': '#161514',
+        '--sv-pink-medium': '#383430',
+        '--sv-pink-deep': '#c8c4bc',
+        '--sv-pink-dark': '#dad6ce',
+        '--sv-pink-deep-rgb': '200, 196, 188',
+        '--sv-accent-fg': '#0a0a0b',
+        '--sv-user-bg': '#121215',
+        '--sv-user-fg': '#e6e3de',
+        '--sv-user-border': '#28282e',
+        '--sv-block-bg': '#18181c',
+        '--sv-block-fg': '#e0ddd8',
       },
       darkExtras: {
-        '--sv-ink-supreme': '#b9bfc7',
-        '--sv-red': '#b8423c',
-        '--sv-red-deep': '#d06761',
-        '--sv-yellow': '#8a6608',
-        '--sv-yellow-deep': '#ad8616',
-        '--sv-green': '#2f7a4d',
-        '--sv-green-deep': '#4a9c6b',
-        '--sv-orange': '#a86224',
-        '--sv-purple': '#6d3c85',
+        '--sv-ink-supreme': '#a6a29c',
+        '--sv-red': '#c4524c',
+        '--sv-red-deep': '#d46c66',
+        '--sv-yellow': '#b89438',
+        '--sv-yellow-deep': '#c9a64c',
+        '--sv-green': '#368a5c',
+        '--sv-green-deep': '#49a070',
+        '--sv-orange': '#bd7838',
+        '--sv-purple': '#926ab5',
       },
     },
   },
 ];
 
-const PALETTE_IDS = new Set(PALETTES.map((p) => p.id));
+/** 合法配色 id 集合(含默认配色)。 */
+export const PALETTE_IDS: ReadonlySet<string> = new Set(PALETTES.map((p) => p.id));
 
-/** 解析配色 ID(自动兼容旧版 mist/sage/oat/mauve 偏好平滑升级)。 */
-export function resolvePaletteId(value: string | null | undefined): string {
-  if (typeof value !== 'string') return DEFAULT_PALETTE_ID;
-  if (PALETTE_IDS.has(value)) return value;
-  const migrated = PALETTE_LEGACY_ALIASES[value];
-  return migrated && PALETTE_IDS.has(migrated) ? migrated : DEFAULT_PALETTE_ID;
-}
-
-/** 是否为合法配色 id(含可平滑迁移的旧版 id 需经 resolvePaletteId 归一)。 */
-export function isPaletteId(value: string | null | undefined): value is string {
-  return typeof value === 'string' && PALETTE_IDS.has(value);
-}
-
-/** 取配色元数据;未知 id 返回默认配色。 */
+/** 按 id 取配色定义;未知 id 回落默认。 */
 export function paletteById(id: string): PaletteDefinition {
   const resolved = resolvePaletteId(id);
   return PALETTES.find((p) => p.id === resolved) ?? PALETTES[0];
+}
+
+/** 校验并归一任意字符串(含老版本配色 ID 自动迁移):合法返回对应 id,否则回落默认。 */
+export function resolvePaletteId(raw: string | null | undefined): string {
+  if (!raw) return DEFAULT_PALETTE_ID;
+  if (PALETTE_IDS.has(raw)) return raw;
+  const alias = PALETTE_LEGACY_ALIASES[raw];
+  if (alias && PALETTE_IDS.has(alias)) return alias;
+  return DEFAULT_PALETTE_ID;
 }

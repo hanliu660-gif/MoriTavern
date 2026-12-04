@@ -101,24 +101,27 @@ describe('SettingsHub 组件(阶段 A 补测)', () => {
     expect(labels).toContain('执行流程');
   });
 
-  it('任务模式下角色扮演专属 section 仍隐藏,但「对话与提示词」域的双模式入口可见(IMPHUB 步骤 C)', async () => {
+  it('任务模式下角色扮演专属 section 仍隐藏,但「数据与记忆」域的综合导入入口与「酒馆与创作」域的世界书保留', async () => {
     const { store, wrapper } = mountHub();
     store.appMode = 'task';
     await nextTick();
 
-    // 「对话与提示词」域含双模式 action(综合导入 / 导出)→ 域整体保留;
-    // 但角色扮演专属 section(提示词注入)不得出现
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('对话与提示词'));
-    expect(dialogDomain, '任务模式应有「对话与提示词」域(综合导入为两模式入口)').toBeTruthy();
+      .find((b) => b.text().includes('酒馆与创作'));
+    expect(dialogDomain, '任务模式应有「酒馆与创作」域(世界书资料库保留)').toBeTruthy();
     await dialogDomain?.trigger('click');
-    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    // action 项尾部带「→」箭头(提示点开是独立面板),故用包含判定
-    expect(labels.some((l) => l.includes('综合导入 / 导出'))).toBe(true);
-    expect(labels).not.toContain('提示词注入');
-    // USERPERSONA-1:用户设定同为角色扮演专属(任务模式不消费该配置)
-    expect(labels).not.toContain('用户设定');
+    const dialogLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(dialogLabels.some((l) => l.includes('世界书'))).toBe(true);
+    expect(dialogLabels).not.toContain('提示词注入');
+    expect(dialogLabels).not.toContain('用户设定');
+
+    const dataDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('数据与记忆'));
+    await dataDomain?.trigger('click');
+    const dataLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(dataLabels.some((l) => l.includes('综合导入 / 导出'))).toBe(true);
   });
 
   it('「授权与命令执行」是独立二级项且两种模式下都可见(2026-09-17:授权入口曾被埋在 Agent 设置内)', async () => {
@@ -325,42 +328,49 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
   });
 
-  it('P1-2:任务模式隐藏角色专属 action（含清空会话），保留世界书并轻标注资料库', async () => {
-    const { store, wrapper } = mountHub();
-    store.appMode = 'task';
-    await nextTick();
-
-    const toolsDomain = wrapper
-      .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('界面与工具'));
-    expect(toolsDomain).toBeTruthy();
-    await toolsDomain?.trigger('click');
-
-    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    for (const hidden of ['清空会话', '聊天记录', '快速回复', '契约编辑', '提示词管理', '脚本管理', '宏调试', '事件监控', '优化面板']) {
-      expect(labels.some((l) => l.includes(hidden)), `任务模式不应显示 ${hidden}`).toBe(false);
-    }
-    const wb = labels.find((l) => l.includes('世界书'));
-    expect(wb).toBeTruthy();
-    expect(wb).toContain('资料库');
-    expect(labels.some((l) => l.includes('仓库索引'))).toBe(true);
-  });
-
-  it('P1-2:任务模式点击纯工具域「对话与提示词」展示动作引导，不再图文错位显示 API 设置', async () => {
+  it('P1-2:任务模式隐藏角色专属 action，保留世界书并轻标注资料库与仓库索引', async () => {
     const { store, wrapper } = mountHub();
     store.appMode = 'task';
     await nextTick();
 
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('对话与提示词'));
+      .find((b) => b.text().includes('酒馆与创作'));
+    expect(dialogDomain).toBeTruthy();
     await dialogDomain?.trigger('click');
 
-    expect(wrapper.find('.sv-hub-content-title').text()).toBe('对话与提示词');
+    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    for (const hidden of ['快速回复', '契约编辑', '提示词管理', '脚本管理']) {
+      expect(labels.some((l) => l.includes(hidden)), `任务模式不应显示 ${hidden}`).toBe(false);
+    }
+    const wb = labels.find((l) => l.includes('世界书'));
+    expect(wb).toBeTruthy();
+    expect(wb).toContain('资料库');
+
+    const aboutDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('高级与关于'));
+    await aboutDomain?.trigger('click');
+    const aboutLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    for (const hidden of ['宏调试', '事件监控', '优化面板']) {
+      expect(aboutLabels.some((l) => l.includes(hidden)), `任务模式不应显示 ${hidden}`).toBe(false);
+    }
+    expect(aboutLabels.some((l) => l.includes('仓库索引'))).toBe(true);
+  });
+
+  it('P1-2:任务模式点击纯工具域「酒馆与创作」展示动作引导，不再图文错位显示 API 设置', async () => {
+    const { store, wrapper } = mountHub();
+    store.appMode = 'task';
+    await nextTick();
+
+    const dialogDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('酒馆与创作'));
+    await dialogDomain?.trigger('click');
+
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作');
     expect(wrapper.find('.sv-hub-action-stage').exists()).toBe(true);
-    expect(wrapper.find('.sv-hub-action-stage').text()).toContain('综合导入 / 导出');
-    expect(wrapper.find('.sv-hub-action-stage').text()).toContain('附件管理');
-    // SettingsModal 在纯动作域下应隐藏(v-show=false)，杜绝标题与正文错位
+    expect(wrapper.find('.sv-hub-action-stage').text()).toContain('世界书');
     const embedded = wrapper.find('.sv-settings-embedded');
     expect(embedded.attributes('style')).toContain('display: none');
   });
@@ -393,17 +403,17 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
     memStorage.clear();
   });
 
-  it('从「界面与工具」点开子面板再关闭时,自动重开综合设置并还原原功能域与分区', async () => {
+  it('从「酒馆与创作」点开子面板再关闭时,自动重开综合设置并还原原功能域与分区', async () => {
     setActivePinia(createPinia());
     const store = useAppStore();
     store.settingsOpen = true;
     const first = mount(SettingsHub);
 
-    const toolsDomain = first
+    const dialogDomain = first
       .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('界面与工具'));
-    await toolsDomain?.trigger('click');
-    expect(first.find('.sv-hub-content-title').text()).toBe('界面与工具 · 界面');
+      .find((b) => b.text().includes('酒馆与创作'));
+    await dialogDomain?.trigger('click');
+    expect(first.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
 
     const wbBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
     await wbBtn?.trigger('click');
@@ -414,14 +424,14 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
     expect(store.settingsOpen).toBe(false);
     first.unmount();
 
-    // 关闭子面板 → 自动回到综合设置并还原到「界面与工具 · 界面」
+    // 关闭子面板 → 自动回到综合设置并还原到「酒馆与创作 · 提示词注入」
     store.worldBooksOpen = false;
     await nextTick();
     expect(store.settingsOpen).toBe(true);
 
     const restored = mount(SettingsHub);
     await nextTick();
-    expect(restored.find('.sv-hub-content-title').text()).toBe('界面与工具 · 界面');
+    expect(restored.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
     expect(store.settingsRestore).toBeNull();
     restored.unmount();
 
@@ -435,7 +445,7 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
     manual.unmount();
   });
 
-  it('任务模式纯动作域(对话与提示词)点开子面板关闭后,还原回动作引导页', async () => {
+  it('任务模式纯动作域(酒馆与创作)点开子面板关闭后,还原回动作引导页', async () => {
     setActivePinia(createPinia());
     const store = useAppStore();
     store.appMode = 'task';
@@ -444,22 +454,22 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
 
     const dialogDomain = first
       .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('对话与提示词'));
+      .find((b) => b.text().includes('酒馆与创作'));
     await dialogDomain?.trigger('click');
-    const importBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('综合导入 / 导出'));
-    await importBtn?.trigger('click');
+    const wbBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
+    await wbBtn?.trigger('click');
     await nextTick();
-    expect(store.importBundleOpen).toBe(true);
+    expect(store.worldBooksOpen).toBe(true);
     expect(store.settingsOpen).toBe(false);
     first.unmount();
 
-    store.importBundleOpen = false;
+    store.worldBooksOpen = false;
     await nextTick();
     expect(store.settingsOpen).toBe(true);
 
     const restored = mount(SettingsHub);
     await nextTick();
-    expect(restored.find('.sv-hub-content-title').text()).toBe('对话与提示词');
+    expect(restored.find('.sv-hub-content-title').text()).toBe('酒馆与创作');
     expect(restored.find('.sv-hub-action-stage').exists()).toBe(true);
     restored.unmount();
   });
@@ -470,10 +480,10 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
     store.settingsOpen = true;
     const first = mount(SettingsHub);
 
-    const toolsDomain = first
+    const dialogDomain = first
       .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('界面与工具'));
-    await toolsDomain?.trigger('click');
+      .find((b) => b.text().includes('酒馆与创作'));
+    await dialogDomain?.trigger('click');
     const promptsBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('提示词管理'));
     await promptsBtn?.trigger('click');
     await nextTick();
@@ -488,13 +498,13 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
     expect(store.worldBooksOpen).toBe(true);
     expect(store.settingsOpen).toBe(false);
 
-    // 最终关闭世界书才回到综合设置的「界面与工具 · 界面」
+    // 最终关闭世界书才回到综合设置的「酒馆与创作 · 提示词注入」
     store.worldBooksOpen = false;
     await nextTick();
     expect(store.settingsOpen).toBe(true);
     const restored = mount(SettingsHub);
     await nextTick();
-    expect(restored.find('.sv-hub-content-title').text()).toBe('界面与工具 · 界面');
+    expect(restored.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
     restored.unmount();
   });
 
