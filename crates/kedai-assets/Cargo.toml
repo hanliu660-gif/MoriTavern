@@ -1,0 +1,9 @@
+[package]
+name = "kedai-assets"
+version = "0.4.5+st.1"
+edition = "2021"
+description = "Kedai 前端静态资源嵌入与构建指纹(独立极小 crate，消除改前端触发 15.9 万行后端重编)"
+license = "MIT"
+
+[dependencies]
+include_dir = "0.7"

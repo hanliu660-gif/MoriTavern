@@ -1149,6 +1149,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kedai-assets"
+version = "0.4.5+st.1"
+dependencies = [
+ "include_dir",
+]
+
+[[package]]
 name = "kedai-server"
 version = "0.4.5+st.1"
 dependencies = [
@@ -1163,8 +1170,8 @@ dependencies = [
  "futures",
  "http-body-util",
  "image",
- "include_dir",
  "jni",
+ "kedai-assets",
  "kedai-server",
  "r2d2",
  "r2d2_sqlite",

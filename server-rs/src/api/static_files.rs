@@ -224,17 +224,10 @@ fn valid_static_relative_path(rel: &str) -> bool {
         && !rel.split('/').any(|part| matches!(part, "." | ".."))
 }
 
-/// 内嵌 web/dist(编译时嵌入;要求目录存在)
+/// 内嵌 web/dist(由独立极小 crate `kedai-assets` 托管,改前端不再触发 15.9 万行后端重编)
 mod embedded {
-    use include_dir::{include_dir, Dir};
-    pub static DIST: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
-
     pub fn get(rel: &str) -> Option<Vec<u8>> {
-        let norm = rel.trim_start_matches('/');
-        if norm.is_empty() || norm == "index.html" {
-            return DIST.get_file("index.html").map(|f| f.contents().to_vec());
-        }
-        DIST.get_file(norm).map(|f| f.contents().to_vec())
+        kedai_assets::get_file(rel)
     }
 }
 
@@ -552,22 +545,7 @@ mod cache_policy_tests {
     /// 避免用硬编码 hash 自说自话(Vite 每次重建都会换名,硬编码必然过期)。
     #[test]
     fn real_embedded_assets_hit_immutable_branch() {
-        // 遍历内嵌目录,不做文件名假设
-        fn first_asset(dir: &include_dir::Dir<'_>) -> Option<String> {
-            for f in dir.files() {
-                let p = f.path().to_string_lossy().replace('\\', "/");
-                if p.starts_with("assets/") {
-                    return Some(p);
-                }
-            }
-            for sub in dir.dirs() {
-                if let Some(hit) = first_asset(sub) {
-                    return Some(hit);
-                }
-            }
-            None
-        }
-        let Some(asset) = first_asset(&super::embedded::DIST) else {
+        let Some(asset) = kedai_assets::first_asset_path() else {
             // web/dist 未构建时(dist 被 .gitignore,全新克隆可能为空)跳过:
             // 这不是策略回归,构建流程本身要求先产 dist(见 build.ps1)。
             return;
