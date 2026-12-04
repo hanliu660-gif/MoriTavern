@@ -55,8 +55,9 @@ function requestCharacterImport(): void {
   window.dispatchEvent(new Event('kedai:open-character-import'));
 }
 
-/** 回到底部浮钮与智能吸底态:离底 ≤80px 自动跟滚,用户上滚自动松手 */
+/** 回顶/回底浮钮与智能吸底态:离底 ≤80px 自动跟滚,用户上滚自动松手 */
 const showScrollButton = ref(false);
+const showScrollTopButton = ref(false);
 const isPinnedToBottom = ref(true);
 const SCROLL_BOTTOM_THRESHOLD = 400;
 
@@ -64,22 +65,34 @@ function updateScrollButton(): void {
   const el = scrollArea.value;
   if (!el) {
     showScrollButton.value = false;
+    showScrollTopButton.value = false;
     isPinnedToBottom.value = true;
     return;
   }
   const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
   isPinnedToBottom.value = dist <= 80;
   showScrollButton.value = dist > SCROLL_BOTTOM_THRESHOLD;
+  showScrollTopButton.value = el.scrollTop > SCROLL_BOTTOM_THRESHOLD;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function scrollToLatest(): void {
   const el = scrollArea.value;
   if (!el) return;
   isPinnedToBottom.value = true;
-  const reduce = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  el.scrollTo({ top: el.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
+  el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   showScrollButton.value = false;
+}
+
+function scrollToTop(): void {
+  const el = scrollArea.value;
+  if (!el) return;
+  isPinnedToBottom.value = false;
+  el.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  showScrollTopButton.value = false;
 }
 
 /** 角色头像 URL(空态快捷卡用;与聊天头像同一路径规则) */
@@ -245,15 +258,18 @@ async function scrollToBottom(force = false): Promise<void> {
   if (messages.value.length === 0) {
     el.scrollTop = 0;
     showScrollButton.value = false;
+    showScrollTopButton.value = false;
     isPinnedToBottom.value = true;
     return;
   }
   if (!force && !isPinnedToBottom.value) return;
   el.scrollTop = el.scrollHeight;
   showScrollButton.value = false;
+  showScrollTopButton.value = el.scrollTop > SCROLL_BOTTOM_THRESHOLD;
   requestAnimationFrame(() => {
     if (scrollArea.value && (force || isPinnedToBottom.value)) {
       scrollArea.value.scrollTop = scrollArea.value.scrollHeight;
+      showScrollTopButton.value = scrollArea.value.scrollTop > SCROLL_BOTTOM_THRESHOLD;
     }
   });
 }
@@ -595,14 +611,10 @@ function bindRowRef(id: number, target: unknown): void {
         </div>
       </RenderPanelHost>
 
-      <button
-        v-if="showScrollButton && messages.length"
-        type="button"
-        class="sv-scroll-bottom"
-        aria-label="回到最新消息"
-        title="回到最新消息"
-        @click="scrollToLatest"
-      >
+      <button v-if="showScrollTopButton && messages.length" type="button" class="sv-scroll-bottom sv-scroll-top" aria-label="回到顶部" title="回到顶部" @click="scrollToTop">
+        <span aria-hidden="true">↑</span><span>顶部</span>
+      </button>
+      <button v-if="showScrollButton && messages.length" type="button" class="sv-scroll-bottom" aria-label="回到最新消息" title="回到最新消息" @click="scrollToLatest">
         <span aria-hidden="true">↓</span><span>最新</span>
       </button>
     </div>
@@ -678,34 +690,11 @@ function bindRowRef(id: number, target: unknown): void {
 .sv-chat-thinking { gap: var(--chat-avatar-gap); }
 .sv-chat-thinking > .sv-avatar { width: var(--chat-avatar-size); height: var(--chat-avatar-size); }
 
-/* 回到底部:离底 >400px 才出现;不参与阅读路径,只在需要时给一个明确出口 */
-.sv-scroll-bottom {
-  position: absolute;
-  right: clamp(16px, 3vw, 32px);
-  bottom: var(--space-4);
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-h-sm);
-  padding: 0 var(--space-3);
-  border: var(--bw) solid var(--sv-ink);
-  background: var(--sv-white);
-  color: var(--sv-ink);
-  box-shadow: var(--shadow-card);
-  font-size: var(--text-xs);
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  cursor: pointer;
-}
-.sv-scroll-bottom:hover {
-  background: var(--sv-pink-light);
-  box-shadow: var(--shadow-hover);
-}
-.sv-scroll-bottom:active {
-  box-shadow: var(--shadow-press);
-  transform: translate(2px, 2px);
-}
+/* 回到顶部/底部:离顶或离底 >400px 才出现;右上角「↑ 顶部」与右下角「↓ 最新」对称 */
+.sv-scroll-bottom { position: absolute; right: clamp(16px, 3vw, 32px); bottom: var(--space-4); z-index: 3; display: inline-flex; align-items: center; gap: var(--space-1-5); min-height: var(--control-h-sm); padding: 0 var(--space-3); border: var(--bw) solid var(--sv-ink); background: var(--sv-white); color: var(--sv-ink); box-shadow: var(--shadow-card); font-size: var(--text-xs); font-weight: 800; letter-spacing: 0.06em; cursor: pointer; }
+.sv-scroll-top { top: var(--space-4); bottom: auto; }
+.sv-scroll-bottom:hover { background: var(--sv-pink-light); box-shadow: var(--shadow-hover); }
+.sv-scroll-bottom:active { box-shadow: var(--shadow-press); transform: translate(2px, 2px); }
 
 /* ===== 空态:两栏「编辑部开场」 =====
    左栏是介绍与下一步,右栏是角色索引;顶线 2px + 编号 + 箭头,
