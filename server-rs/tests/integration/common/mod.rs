@@ -29,7 +29,7 @@ fn runtime_prompt_isolation() {
         // uuid 唯一名(避免多测试二进制并发共用同名目录);守卫随本闭包析构即回收。
         // 目录是否存在不影响语义:`with_dir` 关闭内置默认回退,读不到文件即视为
         // 「无提示词」,与「指向一个空目录」等价(全仓无测试写该文件)。
-        let dir = kedai_server::utils::test_support::TempDataDir::new("test-runtime-prompt-empty");
+        let dir = kedai_test_support::TempDataDir::new("test-runtime-prompt-empty");
         std::env::set_var("KEDAI_RUNTIME_PROMPT_DIR", dir.path());
     });
 }
@@ -41,7 +41,15 @@ fn runtime_prompt_isolation() {
 /// 需要「生成仍在进行中」窗口的用例,在 goal / 消息里带 `__KEDAI_SLOW_STREAM__` 显式申请慢流。
 pub fn test_app() -> &'static Router {
     static APP: OnceLock<Router> = OnceLock::new();
-    APP.get_or_init(|| kedai_server::build_test_app().expect("构建测试应用失败"))
+    APP.get_or_init(|| {
+        kedai_server::register_assets(kedai_server::EmbeddedAssets {
+            get_file: kedai_assets::get_file,
+            first_asset_path: kedai_assets::first_asset_path,
+            dist_hash: kedai_assets::dist_hash,
+            build_time: kedai_assets::build_time,
+        });
+        kedai_server::build_test_app().expect("构建测试应用失败")
+    })
 }
 
 /// 需要在 app 初始化前强制 `CONNECTOR=mock` 的测试(脚本/导入等会先读环境变量的路径)。

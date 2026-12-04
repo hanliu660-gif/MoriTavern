@@ -4,7 +4,7 @@
 // index.html 缺失 → 任务 partial;修复后引擎用上游两个经典脚本预置 index.html,
 // 中间模板步骤以最终入口为准记 done,交付必需项只剩 index.html。
 use axum::http::StatusCode;
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;

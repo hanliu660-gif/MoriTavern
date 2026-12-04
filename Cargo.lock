@@ -2035,9 +2035,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kedai-assets"
+version = "0.4.5+st.1"
+dependencies = [
+ "include_dir",
+]
+
+[[package]]
 name = "kedai-desktop"
 version = "0.4.5+st.1"
 dependencies = [
+ "kedai-assets",
  "kedai-server",
  "libc",
  "reqwest 0.12.28",
@@ -2066,9 +2074,11 @@ dependencies = [
  "fancy-regex",
  "flate2",
  "futures",
+ "http-body-util",
  "image",
- "include_dir",
  "jni",
+ "kedai-assets",
+ "kedai-test-support",
  "r2d2",
  "r2d2_sqlite",
  "regex",
@@ -2082,12 +2092,33 @@ dependencies = [
  "tiktoken-rs",
  "tokio",
  "tokio-tungstenite",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "kedai-server-bin"
+version = "0.4.5+st.1"
+dependencies = [
+ "kedai-assets",
+ "kedai-server",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "kedai-test-support"
+version = "0.4.5+st.1"
+dependencies = [
+ "image",
+ "uuid",
 ]
 
 [[package]]
@@ -4518,7 +4549,6 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",

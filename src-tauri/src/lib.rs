@@ -528,6 +528,12 @@ async fn start_and_wait_ready(
 
     let (server_error_tx, mut server_error_rx) = tokio::sync::oneshot::channel();
     let server_config = config.clone();
+    kedai_server::register_assets(kedai_server::EmbeddedAssets {
+        get_file: kedai_assets::get_file,
+        first_asset_path: kedai_assets::first_asset_path,
+        dist_hash: kedai_assets::dist_hash,
+        build_time: kedai_assets::build_time,
+    });
     tauri::async_runtime::spawn(async move {
         if let Err(error) = kedai_server::run_server(server_config).await {
             let _ = server_error_tx.send(error);

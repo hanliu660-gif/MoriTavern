@@ -9,7 +9,7 @@
 // `build_test_app()` 的 DATA_DIR 是 `%TEMP%\kedai-test-<pid>`,与本文件的夹具目录平级。
 
 use axum::http::StatusCode;
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use crate::common;
 use common::{send_json, test_app};

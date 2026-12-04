@@ -9,7 +9,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tower::ServiceExt;

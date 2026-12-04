@@ -22,7 +22,7 @@ use kedai_server::models::db::Db;
 use kedai_server::services::character_service::CharacterService;
 use kedai_server::services::user_script_service::UserScriptService;
 use kedai_server::services::world_book_service::WorldBookService;
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::sync::Arc;

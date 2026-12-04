@@ -8,7 +8,7 @@
 // 为什么单独一个文件:本用例要翻转编码包开关,而设置与流程库是进程内共享全局
 // (仓库既有裁定:共享全局状态的用例拆文件 + 独立 DATA_DIR,见 coding_pack_flows.rs 头注)。
 use axum::http::StatusCode;
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use serde_json::json;
 use crate::common;
 use common::{send_json, test_app, wait_terminal};

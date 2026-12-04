@@ -433,7 +433,7 @@ fn truncate(text: &str, max_chars: usize) -> String {
 /// 测试构建(`cfg(test)` 或 `test-support`)直接跳过:CI 没有浏览器,真实浏览器
 /// 路径由 `#[ignore]` 的手工用例与真机实测覆盖;判定规则由 [`evaluate`] 单测覆盖。
 pub(crate) async fn probe(workspace: &Path, entry_rel: &str, goal: &str) -> RuntimeOutcome {
-    if cfg!(test) || cfg!(feature = "test-support") {
+    if crate::is_test_mode() {
         return RuntimeOutcome::unavailable("测试构建跳过运行期自检");
     }
     let Some(browser) = browser_path() else {

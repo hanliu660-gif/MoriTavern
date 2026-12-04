@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 
 struct RunOut {
     code: i32,

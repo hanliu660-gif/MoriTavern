@@ -158,8 +158,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                         "ok": true,
                         "ts": chrono::Utc::now().timestamp_millis(),
                         "version": env!("CARGO_PKG_VERSION"),
-                        "build_id": kedai_assets::dist_hash(),
-                        "build_time": kedai_assets::build_time(),
+                        "build_id": crate::assets_dist_hash(),
+                        "build_time": crate::assets_build_time(),
                         "data_dir": data_dir,
                         // 依赖态:db 不可用时置 "error",但 ok 仍为 true(依赖降级 ≠ 进程不活)
                         "dependencies": { "db": db_status },

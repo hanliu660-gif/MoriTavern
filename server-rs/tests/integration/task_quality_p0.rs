@@ -1,6 +1,6 @@
 //! TQUAL P0：用确定的上游工具序列走真实任务引擎，复现正常探索/修复被守卫截断。
 use axum::{http::StatusCode, routing::post, Json, Router};
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 

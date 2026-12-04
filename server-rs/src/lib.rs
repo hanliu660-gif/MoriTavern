@@ -19,7 +19,56 @@ pub mod slash;
 pub mod tools;
 pub mod utils;
 
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Once, OnceLock};
+
+/// 由顶层可执行入口(src-tauri / kedai-server-bin)通过依赖反转注入的前端静态资源提供者。
+/// 让 15.9 万行的 `kedai-server` 库彻底不依赖 `kedai-assets`：改前端只重编 40 行 `kedai-assets` + 链接，
+/// `kedai-server` 0 行重编。
+#[derive(Clone, Copy)]
+pub struct EmbeddedAssets {
+    pub get_file: fn(&str) -> Option<Vec<u8>>,
+    pub first_asset_path: fn() -> Option<String>,
+    pub dist_hash: fn() -> &'static str,
+    pub build_time: fn() -> &'static str,
+}
+
+static REGISTERED_ASSETS: OnceLock<EmbeddedAssets> = OnceLock::new();
+
+pub fn register_assets(assets: EmbeddedAssets) {
+    let _ = REGISTERED_ASSETS.set(assets);
+}
+
+pub(crate) fn assets_get_file(rel: &str) -> Option<Vec<u8>> {
+    REGISTERED_ASSETS.get().and_then(|a| (a.get_file)(rel))
+}
+
+pub(crate) fn assets_dist_hash() -> &'static str {
+    REGISTERED_ASSETS
+        .get()
+        .map(|a| (a.dist_hash)())
+        .unwrap_or("unregistered")
+}
+
+pub(crate) fn assets_build_time() -> &'static str {
+    REGISTERED_ASSETS
+        .get()
+        .map(|a| (a.build_time)())
+        .unwrap_or("0")
+}
+
+static INTEGRATION_TEST_MODE: AtomicBool = AtomicBool::new(false);
+
+/// 由集成测试夹具启用测试模式(零延迟 mock + 跳过无头浏览器探活)，
+/// 替代旧 `test-support` feature，彻底消除 server-rs 与 src-tauri 的 Cargo 特性指纹分裂。
+#[doc(hidden)]
+pub fn enable_test_mode() {
+    INTEGRATION_TEST_MODE.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn is_test_mode() -> bool {
+    cfg!(test) || INTEGRATION_TEST_MODE.load(Ordering::Relaxed)
+}
 
 /// 构建测试应用:mock 连接器 + 临时数据目录。
 ///
@@ -46,6 +95,7 @@ pub fn build_test_app() -> Result<axum::Router, String> {
 pub fn build_test_app_configured(
     configure: impl FnOnce(&api::app_state::AppState),
 ) -> Result<axum::Router, String> {
+    enable_test_mode();
     static INIT: Once = Once::new();
     let mut data_dir = std::env::temp_dir();
     data_dir.push(format!("kedai-test-{}", std::process::id()));

@@ -225,7 +225,7 @@ async fn repo_index_unavailable_reports_code_without_parse_detail() {
     let _guard = test_lock().await;
     // 指向一个存在但内容非法的索引文件,命中「解析失败」分支
     // (守卫目录:断言失败/panic 时也不在 TEMP 残留)
-    let bad_dir = kedai_server::utils::test_support::TempDataDir::new("bad-index");
+    let bad_dir = kedai_test_support::TempDataDir::new("bad-index");
     let bad = bad_dir.join("index.json");
     std::fs::write(&bad, b"{ this is not json").unwrap();
     let prev = std::env::var_os("KEDAI_REPO_INDEX");

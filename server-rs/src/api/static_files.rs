@@ -224,10 +224,10 @@ fn valid_static_relative_path(rel: &str) -> bool {
         && !rel.split('/').any(|part| matches!(part, "." | ".."))
 }
 
-/// 内嵌 web/dist(由独立极小 crate `kedai-assets` 托管,改前端不再触发 15.9 万行后端重编)
+/// 内嵌 web/dist(经依赖反转由顶层入口注册 `kedai-assets`,改前端 0 行重编后端)
 mod embedded {
     pub fn get(rel: &str) -> Option<Vec<u8>> {
-        kedai_assets::get_file(rel)
+        crate::assets_get_file(rel)
     }
 }
 

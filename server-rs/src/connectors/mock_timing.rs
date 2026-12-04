@@ -40,15 +40,12 @@ pub(crate) fn char_delay_for(messages: &[LlmMessage]) -> Duration {
 /// 需要「生成仍在进行中」窗口的用例不要依赖本延时(那是墙钟赌博),应在 goal / 消息里
 /// 带 [`SLOW_STREAM_SENTINEL`] 显式申请——窗口由用例自己声明,与其他用例的默认值解耦。
 pub(crate) fn mock_char_delay() -> Duration {
+    // 环境变量可随时覆盖;未设时若处于单测或集成测试模式则归零延时(跳过 sleep 周期),生产保留 8ms 手感。
+    if std::env::var_os("KEDAI_MOCK_CHAR_DELAY_MS").is_none() && crate::is_test_mode() {
+        return Duration::ZERO;
+    }
     static DELAY: OnceLock<Duration> = OnceLock::new();
     *DELAY.get_or_init(|| {
-        // 测试进程默认零延时:cfg(test) 覆盖 lib 单元测试,`feature = "test-support"`
-        // 覆盖 tests/** 集成测试(独立 crate,看不到 cfg(test))。两处都不命中即
-        // 生产/演示构建 → 保留 8ms 手感。环境变量始终可覆盖,便于排查慢流问题。
-        let in_test_build = cfg!(any(test, feature = "test-support"));
-        if in_test_build && std::env::var_os("KEDAI_MOCK_CHAR_DELAY_MS").is_none() {
-            return Duration::ZERO;
-        }
         std::env::var("KEDAI_MOCK_CHAR_DELAY_MS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())

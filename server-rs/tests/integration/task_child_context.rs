@@ -1,6 +1,6 @@
 //! TQUAL-19/20：子 agent 的连接、工作区和只读工具面必须与父任务一致。
 use axum::{http::StatusCode, routing::post, Json, Router};
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{

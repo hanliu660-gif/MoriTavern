@@ -21,7 +21,7 @@
 //   6. 合并产物/工作库的 user_version 对齐;
 //   7. 静态护栏:migration/ddl.rs 的 *_DDL 文本必须与 CREATE_TABLES normalize 后一致。
 use kedai_server::models::db::{Db, SCHEMA_VERSION};
-use kedai_server::utils::test_support::TempDataDir;
+use kedai_test_support::TempDataDir;
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::Path;

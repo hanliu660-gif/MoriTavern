@@ -13,6 +13,10 @@
 #
 # 参考:https://developer.android.com/guide/practices/page-sizes
 
+# 本机编译缓存代理(sccache):跨 Windows/Android/分支/-Dist 发布档复用 300+ 第三方 crate 编译产物
+[build]
+rustc-wrapper = "sccache"
+
 # Windows MSVC 快速多线程链接器(rust-lld):
 # 使用 Rust 工具链内置的 rust-lld 替代单线程 MSVC link.exe,
 # 将大型二进制链接阶段耗时降低 60%~75%,产物功能与 MSVC 保持 100% 兼容。
