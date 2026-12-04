@@ -84,27 +84,12 @@ export function splitJsRegex(input: string): { pattern: string; flags: string } 
  * 函数式 replace 回调的返回值不会做 $ 展开,角色卡脚本 find:/...(\d+).../ replace:'<b>$1</b>'
  * 会原样输出 $1——这里补上标准展开。args 为回调原始参数(match, ...groups, offset, input)。
  */
-export function expandReplaceRefs(replaceString: string, args: unknown[]): string {
-  // 对齐 SillyTavern regex 引擎(engine.js runRegexScript):替换串经函数返回值插入,
-  // 引擎只手工展开 {{match}}/$0、$n、$<name>;其余 $ 序列($$、$&、$`、$')一律字面保留——
-  // 作者模板字面量里的 `$` 组合(如 wuwa 卡 `(.*)$\``)不会被吞,且 $& 在 ST 中也是字面量。
-  const withMatch = replaceString.replace(/{{match}}/gi, '$0');
-  const match = args[0] as string;
-  // String.replace 回调参数:[match, p1..pn, offset, input] 或带命名组时尾部再跟 groups
-  const maybeGroups = args[args.length - 1];
-  const namedGroups =
-    maybeGroups !== null && typeof maybeGroups === 'object'
-      ? (maybeGroups as Record<string, string | undefined>)
-      : undefined;
-  const offsetIndex = namedGroups ? args.length - 3 : args.length - 2;
-  const groupCount = offsetIndex - 1;
-  return withMatch.replaceAll(/\$(\d+)|\$<([^>]+)>/g, (_m, num: string | undefined, name: string | undefined) => {
-    if (name !== undefined) return namedGroups?.[name] ?? '';
-    const i = Number(num);
-    if (i === 0) return match;
-    return i <= groupCount ? ((args[i] as string | undefined) ?? '') : '';
-  });
-}
+import {
+  applyTrimStrings,
+  expandReplaceRefs,
+  substituteFindMacros,
+} from './utils/regexReplace';
+export { expandReplaceRefs };
 
 /** 显示层身份宏上下文:charName 当前角色名,userName 用户名,placement(1=用户输入,2=AI输出) */
 export interface DisplayMacroCtx {
@@ -490,6 +475,8 @@ function isolateReplaceRefs(
   replaceString: string,
   args: unknown[],
   nonce: string,
+  trimStrings?: string[],
+  macros?: DisplayMacroCtx,
 ): { template: string; captures: Array<{ token: string; raw: string }> } {
   const withMatch = replaceString.replace(/{{match}}/gi, '$0');
   const match = args[0] as string;
@@ -511,6 +498,7 @@ function isolateReplaceRefs(
         const i = Number(num);
         raw = i === 0 ? match : i <= groupCount ? ((args[i] as string | undefined) ?? '') : '';
       }
+      raw = applyTrimStrings(raw, trimStrings, macros);
       const token = `\uE002KDAI_CAP_${captures.length}_${nonce}\uE003`;
       captures.push({ token, raw });
       return token;
@@ -587,15 +575,23 @@ export function renderScriptedHtml(text: string, scripts: RegexScript[], depth?:
     if (!script.replace_string) continue;
     const parsed = splitJsRegex(script.find_regex);
     if (!parsed || !parsed.pattern) continue;
+    const pat = substituteFindMacros(parsed.pattern, script.substitute_regex, macros);
+    if (!pat) continue;
     let re: RegExp;
     try {
-      re = new RegExp(parsed.pattern, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
+      re = new RegExp(pat, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
     } catch {
       continue; // 无效正则跳过
     }
     source = source.replace(re, (...args: unknown[]) => {
       const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
-      const { template, captures } = isolateReplaceRefs(script.replace_string, args, nonce);
+      const { template, captures } = isolateReplaceRefs(
+        script.replace_string,
+        args,
+        nonce,
+        script.trim_strings,
+        macros,
+      );
       let tpl = template;
       if (macros) tpl = expandDisplayMacros(tpl, macros);
       const cleaned = restoreIsolatedCaptures(cleanScriptHtml(tpl), captures);
@@ -672,9 +668,11 @@ export function renderScopedScripts(
     if (!script.markdown_only) continue; // 显示层只应用 markdown_only 脚本
     const parsed = splitJsRegex(script.find_regex);
     if (!parsed || !parsed.pattern) continue;
+    const pat = substituteFindMacros(parsed.pattern, script.substitute_regex, macros);
+    if (!pat) continue;
     let re: RegExp;
     try {
-      re = new RegExp(parsed.pattern, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
+      re = new RegExp(pat, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
     } catch {
       continue;
     }
@@ -701,20 +699,28 @@ export function renderScopedScripts(
     if (!script.replace_string) continue;
     const parsed = splitJsRegex(script.find_regex);
     if (!parsed || !parsed.pattern) continue;
+    const pat = substituteFindMacros(parsed.pattern, script.substitute_regex, macros);
+    if (!pat) continue;
     let re: RegExp;
     try {
-      re = new RegExp(parsed.pattern, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
+      re = new RegExp(pat, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
     } catch {
       continue;
     }
     source = source.replace(re, (...args: unknown[]) => {
       const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
-      const { template: rawTpl, captures } = isolateReplaceRefs(script.replace_string, args, nonce);
+      const { template: rawTpl, captures } = isolateReplaceRefs(
+        script.replace_string,
+        args,
+        nonce,
+        script.trim_strings,
+        macros,
+      );
       const template = macros ? expandDisplayMacros(rawTpl, macros) : rawTpl;
       const isPlainTextTemplate = isInlineReplacement(template) && !/<[a-zA-Z!/]/.test(template);
       let plainExpanded = '';
       if (isPlainTextTemplate) {
-        plainExpanded = expandReplaceRefs(script.replace_string, args);
+        plainExpanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
         if (macros) plainExpanded = expandDisplayMacros(plainExpanded, macros);
       }
       placeholders.push({ ph, template, captures, plainExpanded, isPlainTextTemplate });

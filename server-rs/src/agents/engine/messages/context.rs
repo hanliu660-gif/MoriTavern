@@ -85,6 +85,9 @@ pub(in crate::agents::engine) struct CollectedCtx {
     pub(in crate::agents::engine) world_triggered: Vec<WorldInjection>,
     /// C7:ST `@D`（position=4）深度注入世界书条目,在 finalize_messages 展开宏后按 depth+role 插入消息流
     pub(in crate::agents::engine) world_at_depth: Vec<WorldInjection>,
+    /// Phase 3:ST 八档世界书位置桶(0..=7,供 StPreset 原生装配器消费)
+    pub(in crate::agents::engine) world_st_buckets:
+        crate::agents::engine::worldbook::StWorldBuckets,
     pub(in crate::agents::engine) inject_insertions: Vec<(InjectInsertion, String)>,
     pub(in crate::agents::engine) generate_before: Vec<String>,
     pub(in crate::agents::engine) generate_after: Vec<String>,
@@ -325,7 +328,26 @@ impl AgentEngine {
             }
             world_entries.push(e);
         }
-        // 世界书分组(C7):常温 + 激发 + 有界递归(深度3) + 会话级粘性/冷却 + 字符预算裁剪
+        // 提前收集后端提示词侧正则脚本(全局在前 + 角色卡在后),同时供世界书组装期(placement=5)与历史消息(placement=1/2)使用
+        let mut prompt_regex: Vec<RegexScript> = Vec::new();
+        if let Some(ref regex_svc) = self.regex_service {
+            let global = regex_svc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get()
+                .scripts
+                .clone();
+            prompt_regex.extend(global);
+        }
+        if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
+            prompt_regex.extend(extract_regex_scripts(raw));
+        }
+        prompt_regex.retain(|s| s.enabled && (s.prompt_only || !s.markdown_only));
+        let regex_macro_ctx = RegexMacroCtx {
+            user_name: &user_name,
+            char_name: &chara_name,
+        };
+        // 世界书分组(C7+Phase3):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却 + placement=5 正则 + 预算裁剪
         let max_triggered_chars = Some((((snip_max_context.max(4096) / 4).max(4096)) as usize) * 3);
         let mut world = {
             let mut timing_map = self.world_timing.lock().unwrap_or_else(|e| e.into_inner());
@@ -338,6 +360,9 @@ impl AgentEngine {
                     max_recursion_depth: 3,
                     timing: Some(session_timing),
                     max_triggered_chars,
+                    global_group_scoring: false,
+                    prompt_regex: &prompt_regex,
+                    regex_macros: Some(regex_macro_ctx),
                 },
             )
         };
@@ -466,29 +491,11 @@ impl AgentEngine {
         }
         // 模型可见历史 = 投影(摘要截止点之后)经 snip 零成本裁剪后的视图;
         // 原文 history(完整)继续供世界书/EJS 等读取。
-        // C8:后端提示词侧正则管线(全局在前 + 角色卡在后,按 placement 与 min_depth/max_depth 过滤)
-        let mut prompt_regex: Vec<RegexScript> = Vec::new();
-        if let Some(ref regex_svc) = self.regex_service {
-            let global = regex_svc
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get()
-                .scripts
-                .clone();
-            prompt_regex.extend(global);
-        }
-        if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
-            prompt_regex.extend(extract_regex_scripts(raw));
-        }
-        prompt_regex.retain(|s| s.enabled && (s.prompt_only || !s.markdown_only));
+        // C8:后端提示词侧正则管线(复用上方已收集的 prompt_regex,按 placement=1/2 与 depth 过滤)
         let history_tuples: Vec<(String, String)> = if prompt_regex.is_empty() {
             tuples
         } else {
             let non_sys_total = tuples.iter().filter(|(r, _)| r != "system").count();
-            let macro_ctx = RegexMacroCtx {
-                user_name: &user_name,
-                char_name: &chara_name,
-            };
             let mut non_sys_idx = 0usize;
             tuples
                 .into_iter()
@@ -508,7 +515,7 @@ impl AgentEngine {
                         &prompt_regex,
                         placement,
                         depth,
-                        Some(macro_ctx),
+                        Some(regex_macro_ctx),
                     );
                     (role, cleaned)
                 })
@@ -616,6 +623,7 @@ impl AgentEngine {
             world_constant: world.constant,
             world_triggered: world.triggered,
             world_at_depth,
+            world_st_buckets: world.st_buckets,
             inject_insertions,
             generate_before,
             generate_after,

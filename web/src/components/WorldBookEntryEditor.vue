@@ -27,11 +27,14 @@ const emit = defineEmits<{
 }>();
 
 const POSITION_OPTIONS = [
-  { value: 0, label: '0(before_char)' },
-  { value: 1, label: '1(激发/追加用户消息)' },
-  { value: 2, label: '2(normal)' },
-  { value: 3, label: '3(常态/系统提示词)' },
-  { value: 4, label: '4(after_char)' },
+  { value: 0, label: '0 (角色前 before_char)' },
+  { value: 1, label: '1 (角色后 after_char)' },
+  { value: 2, label: '2 (作者注前 ANTop)' },
+  { value: 3, label: '3 (作者注后 ANBottom)' },
+  { value: 4, label: '4 (@D 聊天流深度)' },
+  { value: 5, label: '5 (示例对话前 EMTop)' },
+  { value: 6, label: '6 (示例对话后 EMBottom)' },
+  { value: 7, label: '7 (Outlet 宏槽)' },
 ];
 
 const ROLE_OPTIONS = [

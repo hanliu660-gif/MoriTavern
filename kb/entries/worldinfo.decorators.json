@@ -49,14 +49,13 @@
     "pseudocode": "解析装饰器(正文) → (装饰器行集合, 剥离后的正文):\n  若 正文 不以 '@@' 开头: 返回 (空, 正文)\n  逐行扫描:\n    空行 → 装饰器区结束,该空行保留进正文\n    以 '@@@' 开头 → 剥一个 @ 后作为字面量放进正文,装饰器区继续\n    以 '@@' 开头 → 收进集合,该行不进正文\n    其它 → 装饰器区结束,该行及后续全进正文\n\n激活判定:\n  若 装饰器含 强制激活标记 → 激活; 跳过后续全部判定\n  若 装饰器含 禁止激活标记 → 跳过\n  ...(其余 16 关)...\n  若 constant → 激活\n\n渲染期(扩展侧):\n  for 装饰器 in 集合:\n    @@if <表达式> → 若求值为假: 本条不注入\n    @@unless <表达式> → 若求值为真: 本条不注入\n    @@var/@@set <路径> = <表达式> → 写入变量树(渲染本条之前)\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:116-120",
-      "server-rs/src/parsing/world_book.rs:147-177",
-      "server-rs/src/parsing/assistant/ctx.rs:104-125",
-      "server-rs/src/agents/engine/worldbook.rs:177-184"
+      "server-rs/src/parsing/world_book.rs:147-236",
+      "server-rs/src/agents/engine/worldbook.rs:210-240",
+      "server-rs/src/agents/engine/worldbook_tests.rs:562-578"
     ],
-    "note": "0.4.5+st.1 复核：parse_decorators 完整解析开头 @@ 行与 @@@ 转义并保留未知装饰器，但 apply_entry_decorators 仍只消费扩展侧四个（@@if / @@unless / @@var / @@set），未识别装饰器静默忽略。ST 内核的 @@activate 与 @@dont_activate 仍未消费，无法强制激活无关键词条目，也无法用 @@dont_activate 压住 constant。"
+    "note": "已同时支持 ST 内核核心装饰器 @@activate（强制激活，压住 @@dont_activate 与无关键词）与 @@dont_activate（禁止激活，压住 constant），以及 ST-Prompt-Template 扩展装饰器（@@if/@@unless/@@var/@@set）与 @@@ 转义。"
   },
   "sources": [
     {
@@ -80,6 +79,9 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/world-info.js#L4875-L4884"
     }
   ],
-  "related": ["worldinfo.activation.flow", "worldinfo.book.convert"],
+  "related": [
+    "worldinfo.activation.flow",
+    "worldinfo.book.convert"
+  ],
   "updated": "2026-12-04"
 }

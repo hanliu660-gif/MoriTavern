@@ -38,15 +38,14 @@
     "pseudocode": "执行单条替换(脚本, 原文):\n  若 脚本停用 或 查找串为空 或 原文非字符串: 返回 原文\n  正则 = 编译(按模式宏替换(脚本.查找串))\n  若 编译失败: 返回 原文\n  若 正则带 g/y 标志: 匹配游标归零\n  模板 = 把 脚本.替换串 里的 {{match}}(忽略大小写) 全改为 $0\n  输出 = 原文.按正则替换(正则, 每次命中(完整匹配, 位置组, 命名组) =>\n    展开模板里每个 $数字 / $<名>:\n      取值 = 对应捕获组(缺组取空串)\n      对 脚本.trimStrings 逐项做宏展开后从 取值 全量剥除\n    其余 $ 序列($$/$&/$`/$')原样保留\n    对本次拼出的替换结果执行宏展开\n  )\n  返回 输出\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:300-360",
-      "server-rs/src/parsing/regex_script.rs:425-478",
-      "web/src/render.ts:87-128",
-      "web/src/render.ts:489-532",
-      "web/src/render.ts:709-721"
+      "server-rs/src/parsing/regex_script.rs:363-440",
+      "server-rs/src/parsing/regex_script.rs:455-545",
+      "web/src/utils/regexReplace.ts:1-75",
+      "web/src/render.ts:475-540"
     ],
-    "note": "0.4.5+st.1 后端 apply_prompt_regex_scripts 已实现 {{match}}→$0、$0/$n/$<name>、缺组空串、保留其余 $ 字面量、空替换删除及对捕获组执行 trim_strings；前端 render.ts 也对齐 {{match}}(/gi)/$n/$<name>/保留 $ 与防 XSS 两阶段捕获隔离。残留差异：① 后端 {{match}} 大小写敏感、trim_strings 不做宏展开、替换后不跑宏展开；② 前端完全不消费 trim_strings 且仅对静态模板展开 {{user}}/{{char}}；③ 旧 apply_regex_scripts 仍跳过空替换且不展开捕获组。"
+    "note": "前后端均已对齐 ST 替换契约：{{match}} 大小写不敏感→$0、$0/$n/$<name> 缺组空串、其余 $ 字面保留、trim_strings 仅作用于捕获组且先展开身份宏、前后端均支持 substitute_regex(0/1/2) 与匹配后置宏展开（零命中无操作）。"
   },
   "sources": [
     {
@@ -65,6 +64,11 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L467-L495"
     }
   ],
-  "related": ["regex.substitute.modes", "regex.engine.chain", "regex.only.matrix", "macro.eval.order"],
+  "related": [
+    "regex.substitute.modes",
+    "regex.engine.chain",
+    "regex.only.matrix",
+    "macro.eval.order"
+  ],
   "updated": "2026-12-04"
 }

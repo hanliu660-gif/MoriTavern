@@ -7,14 +7,78 @@
   "spec": {
     "取值域": "0..7 共八档。数值顺序与文档的列举顺序不同，不可按文档次序推断枚举值。",
     "八档表": [
-      { "值": 0, "名": "before", "文档名": "Before Char Defs", "落点": "角色定义（描述 + 场景）之前", "排序动作": "unshift", "最终顺序": "order 升序（低 order 在前）", "消费点": "worldInfoBefore 段；Chat Completion 模式下是位于 main 之前的独立 system 消息" },
-      { "值": 1, "名": "after", "文档名": "After Char Defs", "落点": "角色定义之后", "排序动作": "unshift", "最终顺序": "order 升序", "消费点": "worldInfoAfter 段；位于 main 之后的独立消息" },
-      { "值": 2, "名": "ANTop", "文档名": "Top of AN", "落点": "Author's Note 内容顶部", "排序动作": "unshift", "最终顺序": "order 升序", "消费点": "仅当 A/N 本轮被注入时并入 AN 前部；否则整档条目**不进任何 prompt**" },
-      { "值": 3, "名": "ANBottom", "文档名": "Bottom of AN", "落点": "Author's Note 内容底部", "排序动作": "unshift", "最终顺序": "order 升序", "消费点": "同上，并入 AN 后部；A/N 禁用时同样被忽略" },
-      { "值": 4, "名": "atDepth", "文档名": "@ D", "落点": "聊天中段指定深度（深度 0 = prompt 最底部）", "排序动作": "同 (depth, role) 桶内 unshift，异桶 push 新桶", "最终顺序": "同桶内 order 升序", "消费点": "按深度插入聊天消息；同一深度同角色多条合并为一条注入，不同角色按 system → user → assistant 顺序依次插入同一位置" },
-      { "值": 5, "名": "EMTop", "文档名": "Before Example Messages", "落点": "示例对话块之前", "排序动作": "unshift", "最终顺序": "order 升序", "消费点": "作为示例消息分流到示例数组最前；桶自身的顺序不决定最终文本顺序" },
-      { "值": 6, "名": "EMBottom", "文档名": "After Example Messages", "落点": "示例对话块之后", "排序动作": "unshift", "最终顺序": "order 升序", "消费点": "分流到示例数组末尾" },
-      { "值": 7, "名": "outlet", "文档名": "Outlet", "落点": "不自动注入，存进以 outletName 命名的桶", "排序动作": "push（八档中唯一用 push 的）", "最终顺序": "order **降序**（高 order 在前，方向与其余七档相反）", "消费点": "由任意 prompt 文本里的取用宏按名字取出，多个同名条目按 order 降序换行拼接" }
+      {
+        "值": 0,
+        "名": "before",
+        "文档名": "Before Char Defs",
+        "落点": "角色定义（描述 + 场景）之前",
+        "排序动作": "unshift",
+        "最终顺序": "order 升序（低 order 在前）",
+        "消费点": "worldInfoBefore 段；Chat Completion 模式下是位于 main 之前的独立 system 消息"
+      },
+      {
+        "值": 1,
+        "名": "after",
+        "文档名": "After Char Defs",
+        "落点": "角色定义之后",
+        "排序动作": "unshift",
+        "最终顺序": "order 升序",
+        "消费点": "worldInfoAfter 段；位于 main 之后的独立消息"
+      },
+      {
+        "值": 2,
+        "名": "ANTop",
+        "文档名": "Top of AN",
+        "落点": "Author's Note 内容顶部",
+        "排序动作": "unshift",
+        "最终顺序": "order 升序",
+        "消费点": "仅当 A/N 本轮被注入时并入 AN 前部；否则整档条目**不进任何 prompt**"
+      },
+      {
+        "值": 3,
+        "名": "ANBottom",
+        "文档名": "Bottom of AN",
+        "落点": "Author's Note 内容底部",
+        "排序动作": "unshift",
+        "最终顺序": "order 升序",
+        "消费点": "同上，并入 AN 后部；A/N 禁用时同样被忽略"
+      },
+      {
+        "值": 4,
+        "名": "atDepth",
+        "文档名": "@ D",
+        "落点": "聊天中段指定深度（深度 0 = prompt 最底部）",
+        "排序动作": "同 (depth, role) 桶内 unshift，异桶 push 新桶",
+        "最终顺序": "同桶内 order 升序",
+        "消费点": "按深度插入聊天消息；同一深度同角色多条合并为一条注入，不同角色按 system → user → assistant 顺序依次插入同一位置"
+      },
+      {
+        "值": 5,
+        "名": "EMTop",
+        "文档名": "Before Example Messages",
+        "落点": "示例对话块之前",
+        "排序动作": "unshift",
+        "最终顺序": "order 升序",
+        "消费点": "作为示例消息分流到示例数组最前；桶自身的顺序不决定最终文本顺序"
+      },
+      {
+        "值": 6,
+        "名": "EMBottom",
+        "文档名": "After Example Messages",
+        "落点": "示例对话块之后",
+        "排序动作": "unshift",
+        "最终顺序": "order 升序",
+        "消费点": "分流到示例数组末尾"
+      },
+      {
+        "值": 7,
+        "名": "outlet",
+        "文档名": "Outlet",
+        "落点": "不自动注入，存进以 outletName 命名的桶",
+        "排序动作": "push（八档中唯一用 push 的）",
+        "最终顺序": "order **降序**（高 order 在前，方向与其余七档相反）",
+        "消费点": "由任意 prompt 文本里的取用宏按名字取出，多个同名条目按 order 降序换行拼接"
+      }
     ],
     "排序总则": "组装阶段先按 order **降序**遍历所有已激活条目，逐档落桶。因为七档用前插（unshift），最终呈现顺序反转成 order 升序；outlet 用后插（push）于是保持降序。实测（八档混排 + 多级别 order）验证了该方向。",
     "outlet 语义": {
@@ -39,18 +103,14 @@
     "pseudocode": "for 条目 in 已激活集合(按 order 降序):\n  正文 = 正则扩展替换(正文)   # 空串则丢弃\n  switch 位置:\n    0..1,2..3,5..6 → 该桶前插\n    4 → 桶键=(depth, role);同键前插,异键新建桶后插入\n    7 → 该名字桶后插\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:83-84",
-      "server-rs/src/parsing/world_book.rs:311-318",
-      "server-rs/src/parsing/world_book_convert.rs:250-277",
-      "server-rs/src/agents/engine/worldbook.rs:192-201",
-      "server-rs/src/agents/engine/worldbook.rs:342-350",
-      "server-rs/src/agents/engine/messages/context.rs:340-361",
-      "server-rs/src/agents/engine/messages/context.rs:824-857",
-      "web/src/components/WorldBookEntryEditor.vue:29-35"
+      "server-rs/src/agents/engine/worldbook.rs:35-65",
+      "server-rs/src/agents/engine/worldbook.rs:420-485",
+      "server-rs/src/agents/engine/messages/st_assemble.rs:175-395",
+      "web/src/components/WorldBookEntryEditor.vue:29-38"
     ],
-    "note": "0.4.5+st.1 已支持读取 extensions.position(0..4) 且对 position=4(@D) 实现真实深度插入（world_at_depth → InjectInsertion::Depth，默认 role=system）。仍缺失/差异：① 0..3 未拆出 before/after/ANTop/ANBottom 四档，仍归为常态(system)与激发(用户消息尾)两桶，仅作排序键；② 缺 5(EMTop)/6(EMBottom)/7(outlet)；③ 同 (depth,role) @D 未合并且不固定 system→user→assistant；④ 组装期不跑 placement=5 正则；⑤ 编辑器下拉文案仍把 4 标成 after_char。"
+    "note": "已完整实现 ST position 0..=7 八档落桶（0=before/1=after/2=ANTop/3=ANBottom/4=@D/5=EMTop/6=EMBottom 均为升序，7=Outlet 唯一降序 push 且按名字落桶供 {{outlet::name}} 宏取用），组装期先跑 placement=5 正则，前端编辑器同步更新全部 8 档选项。"
   },
   "sources": [
     {
@@ -79,6 +139,9 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/script.js#L5628-L5687"
     }
   ],
-  "related": ["worldinfo.field.schema", "worldinfo.depth.atdepth"],
+  "related": [
+    "worldinfo.field.schema",
+    "worldinfo.depth.atdepth"
+  ],
   "updated": "2026-12-04"
 }

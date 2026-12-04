@@ -32,11 +32,29 @@ pub(crate) struct WorldTimingState {
     pub cooldown_until: usize,
 }
 
-/// 世界书扫描高级选项(递归深度、粘性/冷却状态表、激发条目字符预算)
+/// ST 八档世界书位置桶(position 0..=7,供 ST 原生预设装配器精准落位):
+/// - 0..=6:按 order 升序(先按 order 降序遍历再前插,等价于最终升序)
+/// - 7(outlet):按 order 降序(后插 push),同名用换行拼接,空 outlet_name 丢弃
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StWorldBuckets {
+    pub before_char: Vec<String>,
+    pub after_char: Vec<String>,
+    pub an_top: Vec<String>,
+    pub an_bottom: Vec<String>,
+    pub at_depth: Vec<super::messages::st_assemble::DepthInjectItem>,
+    pub em_top: Vec<String>,
+    pub em_bottom: Vec<String>,
+    pub outlets: HashMap<String, String>,
+}
+
+/// 世界书扫描高级选项(递归深度、粘性/冷却状态表、激发条目字符预算、组评分开关、组装期 placement=5 正则)
 pub(crate) struct WorldScanOptions<'a> {
     pub max_recursion_depth: usize,
     pub timing: Option<&'a mut HashMap<i64, WorldTimingState>>,
     pub max_triggered_chars: Option<usize>,
+    pub global_group_scoring: bool,
+    pub prompt_regex: &'a [crate::parsing::regex_script::RegexScript],
+    pub regex_macros: Option<crate::parsing::regex_script::RegexMacroCtx<'a>>,
 }
 
 impl Default for WorldScanOptions<'_> {
@@ -45,13 +63,15 @@ impl Default for WorldScanOptions<'_> {
             max_recursion_depth: 3,
             timing: None,
             max_triggered_chars: None,
+            global_group_scoring: false,
+            prompt_regex: &[],
+            regex_macros: None,
         }
     }
 }
 
-/// 世界书收集结果(6 层规范):按注入位置分为两组——
-/// constant(常态,位置3)与 triggered(激发,位置1),每组内每条带注入角色
-/// (条目显式 role 优先;缺省:常驻 → system,激发 → user)。
+/// 世界书收集结果(6 层规范 + ST 八档桶):按注入位置分为两组——
+/// constant(常态,位置3)与 triggered(激发,位置1),并附带完整 ST 8 档落桶 `st_buckets`。
 #[derive(Debug, Default)]
 pub(crate) struct WorldText {
     /// 常态条目(位置3):role=system 拼入 system 文本;role=user/assistant 作独立消息紧跟 system
@@ -59,6 +79,8 @@ pub(crate) struct WorldText {
     /// 激发条目(位置1):role=user 追加最新用户消息尾部;role=assistant 作独立消息;
     /// role=system 在尾部钳制为 user
     pub triggered: Vec<WorldInjection>,
+    /// ST 原生 8 档位置桶(0=before,1=after,2=ANTop,3=ANBottom,4=@D,5=EMTop,6=EMBottom,7=Outlet)
+    pub st_buckets: StWorldBuckets,
 }
 
 impl WorldInjection {
@@ -171,24 +193,61 @@ pub(crate) fn collect_world_text_grouped_with_opts(
     let mut constant_parts: Vec<WorldInjection> = Vec::new();
     let mut allowed = vec![false; entries.len()];
     let mut activated: Vec<Option<String>> = vec![None; entries.len()];
+    let mut activated_is_sticky = vec![false; entries.len()];
+    let mut activated_is_constant = vec![false; entries.len()];
+    let mut activated_raw_for_buckets: Vec<(usize, String)> = Vec::new();
     let mut recursion_sources: Vec<String> = Vec::new();
+    let mut already_activated_groups: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
 
-    // 第 0 轮:按原顺序执行 @@ 装饰器(保留 var/set 副作用顺序),同步处理常驻与首轮激发
+    // 辅助:组装期对世界书正文应用 placement=5(WORLD_INFO)正则
+    let apply_wi_regex = |raw: &str, depth: u32| -> String {
+        if opts.prompt_regex.is_empty() {
+            return raw.to_string();
+        }
+        crate::parsing::regex_script::apply_prompt_regex_scripts(
+            raw,
+            opts.prompt_regex,
+            crate::parsing::regex_script::PLACEMENT_WORLD_INFO,
+            depth,
+            opts.regex_macros,
+        )
+    };
+
+    // 第 0 轮:按原顺序执行 @@ 装饰器(保留 var/set 副作用顺序),同步处理核心装饰器/常驻与首轮候选
+    let mut round0_candidates: Vec<super::worldbook_group::GroupCandidate> = Vec::new();
     for (idx, e) in entries.iter().enumerate() {
         if !e.enabled {
+            continue;
+        }
+        // ST 核心装饰器(第 11/12 关,优先于第 14 关 constant!):
+        // @@activate 压住 @@dont_activate 与无关键词;@@dont_activate 压住 constant!
+        let dec = crate::parsing::world_book::parse_entry_decorators(e);
+        let force_activate = dec.has("@@activate");
+        if !force_activate && dec.has("@@dont_activate") {
             continue;
         }
         if !apply_entry_decorators(e, ctx) {
             continue;
         }
+        // 初始延迟(ST delay):回合数未到时跳过(除非 @@activate 强制激活)
+        if !force_activate && e.st.delay > 0 && user_turn < (e.st.delay as usize) {
+            continue;
+        }
         allowed[idx] = true;
-        if e.constant {
+        if force_activate || e.constant {
             let rendered = render_assistant_content_with(&e.content, ctx);
-            if !rendered.trim().is_empty() {
+            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32);
+            if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
-                    recursion_sources.push(rendered.clone());
+                    recursion_sources.push(after_re.clone());
                 }
-                let formatted = world_entry_text(&e.comment, &rendered, true);
+                if !e.st.group.trim().is_empty() {
+                    already_activated_groups.insert(e.st.group.clone());
+                }
+                activated_is_constant[idx] = true;
+                activated_raw_for_buckets.push((idx, after_re.clone()));
+                let formatted = world_entry_text(&e.comment, &after_re, true);
                 let inj = if e.position == 4 {
                     WorldInjection::entry_at_depth(
                         WorldInjection::from_entry(e, "system"),
@@ -205,6 +264,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
 
         // 检查会话级粘性/冷却状态(仅在有 user 回合时生效)
         let mut sticky_hit = false;
+        let mut cooldown_hit = false;
         if user_turn > 0 {
             if let Some(st) = opts.timing.as_deref().and_then(|t| t.get(&e.id)) {
                 if e.sticky > 0 && user_turn > st.triggered_at && user_turn <= st.sticky_until {
@@ -213,29 +273,65 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                     && user_turn > st.triggered_at
                     && user_turn <= st.cooldown_until
                 {
-                    // 冷却期中,跳过本轮(含递归阶段)
-                    allowed[idx] = false;
-                    continue;
+                    cooldown_hit = true;
                 }
             }
+        }
+        if cooldown_hit {
+            allowed[idx] = false;
+            continue;
         }
         if !sticky_hit && e.st.delay_until_recursion {
             continue;
         }
-        // @D(position=4) 的 depth 是插入深度而非扫描窗口,未声明 scan_depth 时兜底 4;
-        // 其余位置沿用 e.depth 兼容存量卡行为。
         let window_fallback = if e.position == 4 { 4 } else { e.depth };
-        let hit = sticky_hit || scan_pool.triggered_hits(e, window_fallback, world_entry_roll());
-        if !hit {
+        // 先判关键词命中(不含概率:ST 契约要求包含组竞争在摇概率之前!)
+        let matched = sticky_hit || scan_pool.triggered_hits(e, window_fallback, 0);
+        if !matched {
+            continue;
+        }
+        let score = if sticky_hit {
+            e.keys.len().max(1)
+        } else {
+            count_matched_keys(e, &scan_texts)
+        };
+        round0_candidates.push(super::worldbook_group::GroupCandidate {
+            idx,
+            sticky_active: sticky_hit,
+            cooldown_active: false,
+            delay_active: false,
+            match_score: score,
+        });
+    }
+
+    // 第 0 轮包含组竞争(在摇概率/扣预算之前!)
+    let round0_winners = super::worldbook_group::resolve_inclusion_groups(
+        entries,
+        &round0_candidates,
+        &already_activated_groups,
+        opts.global_group_scoring,
+        |total| (world_entry_roll() as f64 / 100.0) * total,
+    );
+    for cand in &round0_candidates {
+        if !round0_winners.contains(&cand.idx) {
+            continue;
+        }
+        let e = &entries[cand.idx];
+        // 非粘性条目在组胜出后再摇概率
+        if !cand.sticky_active && !entry_probability_pass(e, world_entry_roll()) {
             continue;
         }
         if !e.content.trim().is_empty() {
             let rendered = render_assistant_content_with(&e.content, ctx);
-            if !rendered.trim().is_empty() {
+            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32);
+            if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
-                    recursion_sources.push(rendered.clone());
+                    recursion_sources.push(after_re.clone());
                 }
-                if !sticky_hit && user_turn > 0 && (e.sticky > 0 || e.cooldown > 0) {
+                if !e.st.group.trim().is_empty() {
+                    already_activated_groups.insert(e.st.group.clone());
+                }
+                if !cand.sticky_active && user_turn > 0 && (e.sticky > 0 || e.cooldown > 0) {
                     if let Some(timing) = opts.timing.as_deref_mut() {
                         let s = e.sticky.max(0) as usize;
                         let c = e.cooldown.max(0) as usize;
@@ -249,33 +345,63 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                         );
                     }
                 }
-                activated[idx] = Some(rendered);
+                activated_is_sticky[cand.idx] = cand.sticky_active;
+                activated[cand.idx] = Some(after_re);
             }
         }
     }
 
-    // 有界递归扫描(深度 1..=max_recursion_depth,防循环,仅在有非空触发源且存在 user 历史时运行)
+    // 有界递归扫描(深度 1..=max_recursion_depth,同样支持包含组竞争与 placement=5 正则)
     if user_turn > 0 && opts.max_recursion_depth > 0 {
         for _step in 0..opts.max_recursion_depth {
             if recursion_sources.is_empty() {
                 break;
             }
-            let mut next_sources: Vec<String> = Vec::new();
+            let mut rec_cands: Vec<super::worldbook_group::GroupCandidate> = Vec::new();
             for (idx, e) in entries.iter().enumerate() {
-                if !allowed[idx] || e.constant || activated[idx].is_some() || e.st.exclude_recursion
+                if !allowed[idx]
+                    || activated_is_constant[idx]
+                    || activated[idx].is_some()
+                    || e.st.exclude_recursion
                 {
                     continue;
                 }
-                if !entry_matches_texts(e, &recursion_sources)
-                    || !entry_probability_pass(e, world_entry_roll())
-                {
+                if !entry_matches_texts(e, &recursion_sources) {
+                    continue;
+                }
+                rec_cands.push(super::worldbook_group::GroupCandidate {
+                    idx,
+                    sticky_active: false,
+                    cooldown_active: false,
+                    delay_active: false,
+                    match_score: count_matched_keys(e, &recursion_sources),
+                });
+            }
+            let rec_winners = super::worldbook_group::resolve_inclusion_groups(
+                entries,
+                &rec_cands,
+                &already_activated_groups,
+                opts.global_group_scoring,
+                |total| (world_entry_roll() as f64 / 100.0) * total,
+            );
+            let mut next_sources: Vec<String> = Vec::new();
+            for cand in &rec_cands {
+                if !rec_winners.contains(&cand.idx) {
+                    continue;
+                }
+                let e = &entries[cand.idx];
+                if !entry_probability_pass(e, world_entry_roll()) {
                     continue;
                 }
                 if !e.content.trim().is_empty() {
                     let rendered = render_assistant_content_with(&e.content, ctx);
-                    if !rendered.trim().is_empty() {
+                    let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32);
+                    if !after_re.trim().is_empty() {
                         if !e.st.prevent_recursion {
-                            next_sources.push(rendered.clone());
+                            next_sources.push(after_re.clone());
+                        }
+                        if !e.st.group.trim().is_empty() {
+                            already_activated_groups.insert(e.st.group.clone());
                         }
                         if e.sticky > 0 || e.cooldown > 0 {
                             if let Some(timing) = opts.timing.as_deref_mut() {
@@ -291,7 +417,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                                 );
                             }
                         }
-                        activated[idx] = Some(rendered);
+                        activated[cand.idx] = Some(after_re);
                     }
                 }
             }
@@ -299,25 +425,25 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         }
     }
 
-    // Token/字符预算裁剪:超出预算时按 (order, id) 优先级保留高优激发条目,输出仍保原始序
+    // Token/字符预算裁剪:ignore_budget 与粘性条目绕过预算上限,其余按 (order, id) 保留高优条目
     let keep_mask: Vec<bool> = if let Some(budget) = opts.max_triggered_chars {
-        let mut candidates: Vec<(i64, i64, usize, usize)> = activated
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, r)| {
-                r.as_ref().map(|text| {
-                    (
-                        entries[idx].order,
-                        entries[idx].id,
-                        idx,
-                        text.chars().count(),
-                    )
-                })
-            })
-            .collect();
+        let mut mask = vec![false; entries.len()];
+        let mut candidates: Vec<(i64, i64, usize, usize)> = Vec::new();
+        for (idx, r) in activated.iter().enumerate() {
+            let Some(text) = r.as_ref() else { continue };
+            if entries[idx].st.ignore_budget || activated_is_sticky[idx] {
+                mask[idx] = true;
+            } else {
+                candidates.push((
+                    entries[idx].order,
+                    entries[idx].id,
+                    idx,
+                    text.chars().count(),
+                ));
+            }
+        }
         candidates.sort_by_key(|(order, id, _, _)| (*order, *id));
         let mut used = 0usize;
-        let mut mask = vec![false; entries.len()];
         for (_, _, idx, len) in candidates {
             if used == 0 || used + len <= budget {
                 used += len;
@@ -337,6 +463,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         let Some(rendered) = rendered_opt else {
             continue;
         };
+        activated_raw_for_buckets.push((idx, rendered.clone()));
         let e = &entries[idx];
         let formatted = world_entry_text(&e.comment, &rendered, true);
         let inj = if e.position == 4 {
@@ -351,9 +478,82 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         triggered_parts.push(inj);
     }
 
+    // ===== ST 八档位置落桶(worldinfo.position.slots) =====
+    // 先按 order 降序排序:0..=6 档用 insert(0)(最终升序),7(outlet) 用 push(最终降序)!
+    let mut bucket_items = activated_raw_for_buckets;
+    bucket_items.sort_by(|(a, _), (b, _)| {
+        entries[*b]
+            .order
+            .cmp(&entries[*a].order)
+            .then_with(|| entries[*a].id.cmp(&entries[*b].id))
+    });
+    let mut buckets = StWorldBuckets::default();
+    let mut outlet_lists: HashMap<String, Vec<String>> = HashMap::new();
+    for (idx, text) in bucket_items {
+        let e = &entries[idx];
+        match e.position {
+            0 => buckets.before_char.insert(0, text),
+            1 => buckets.after_char.insert(0, text),
+            2 => buckets.an_top.insert(0, text),
+            3 => buckets.an_bottom.insert(0, text),
+            4 => buckets.at_depth.insert(
+                0,
+                super::messages::st_assemble::DepthInjectItem {
+                    source_id: format!("wi-{}", e.id),
+                    source_name: if e.comment.trim().is_empty() {
+                        format!("世界书 #{}", e.id)
+                    } else {
+                        e.comment.clone()
+                    },
+                    role: WorldInjection::from_entry(e, "system"),
+                    content: text,
+                    depth: e.depth.max(0) as u32,
+                    order: e.order.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    kind: "absolute",
+                },
+            ),
+            5 => buckets.em_top.insert(0, text),
+            6 => buckets.em_bottom.insert(0, text),
+            7 => {
+                let name = e.st.outlet_name.trim();
+                if !name.is_empty() {
+                    // 7 档唯一用 push(order 降序保留)
+                    outlet_lists.entry(name.to_string()).or_default().push(text);
+                }
+            }
+            _ => buckets.after_char.insert(0, text),
+        }
+    }
+    for (k, v) in outlet_lists {
+        buckets.outlets.insert(k, v.join("\n"));
+    }
+
     world.constant = constant_parts;
     world.triggered = triggered_parts;
+    world.st_buckets = buckets;
     world
+}
+
+/// 计算单条世界书在文本池中命中的关键词条数(供阶段二组评分使用)
+fn count_matched_keys(e: &crate::parsing::world_book::WorldEntry, texts: &[String]) -> usize {
+    let mut score = 0usize;
+    let joined = texts.join("\n");
+    let joined_lower = joined.to_lowercase();
+    for k in e.keys.iter().chain(e.keys_secondary.iter()) {
+        let kw = k.trim();
+        if kw.is_empty() {
+            continue;
+        }
+        let hit = if e.case_sensitive {
+            joined.contains(kw)
+        } else {
+            joined_lower.contains(&kw.to_lowercase())
+        };
+        if hit {
+            score += 1;
+        }
+    }
+    score
 }
 
 /// 兼容合并视图(旧行为:常态与激发混为一段文本;运行时请用 collect_world_text_grouped

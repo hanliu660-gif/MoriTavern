@@ -7,13 +7,48 @@
   "spec": {
     "作用": "placement 决定这条正则脚本挂在哪个处理链路上跑。它是**数组**，一条脚本可同时挂多条链路。",
     "取值表": [
-      { "值": 0, "名": "MD_DISPLAY", "状态": "**已弃用**，不要用于新卡", "迁移处理": "旧数据里带 0 的会被迁移成「双 only 都置真」并从数组里剔除" },
-      { "值": 1, "名": "USER_INPUT", "状态": "有效", "语义": "用户输入链路" },
-      { "值": 2, "名": "AI_OUTPUT", "状态": "有效", "语义": "模型输出链路" },
-      { "值": 3, "名": "SLASH_COMMAND", "状态": "有效", "语义": "slash 命令链路（含叙述者消息）" },
-      { "值": 4, "名": "sendAs（历史）", "状态": "**空号**，枚举里没有定义", "迁移处理": "旧数据里带 4 的：若数组只剩它则改成 3（slash 命令），否则从数组剔除" },
-      { "值": 5, "名": "WORLD_INFO", "状态": "有效", "语义": "世界书条目正文（在组装期替换，不在扫描期）" },
-      { "值": 6, "名": "REASONING", "状态": "有效", "语义": "推理内容链路" }
+      {
+        "值": 0,
+        "名": "MD_DISPLAY",
+        "状态": "**已弃用**，不要用于新卡",
+        "迁移处理": "旧数据里带 0 的会被迁移成「双 only 都置真」并从数组里剔除"
+      },
+      {
+        "值": 1,
+        "名": "USER_INPUT",
+        "状态": "有效",
+        "语义": "用户输入链路"
+      },
+      {
+        "值": 2,
+        "名": "AI_OUTPUT",
+        "状态": "有效",
+        "语义": "模型输出链路"
+      },
+      {
+        "值": 3,
+        "名": "SLASH_COMMAND",
+        "状态": "有效",
+        "语义": "slash 命令链路（含叙述者消息）"
+      },
+      {
+        "值": 4,
+        "名": "sendAs（历史）",
+        "状态": "**空号**，枚举里没有定义",
+        "迁移处理": "旧数据里带 4 的：若数组只剩它则改成 3（slash 命令），否则从数组剔除"
+      },
+      {
+        "值": 5,
+        "名": "WORLD_INFO",
+        "状态": "有效",
+        "语义": "世界书条目正文（在组装期替换，不在扫描期）"
+      },
+      {
+        "值": 6,
+        "名": "REASONING",
+        "状态": "有效",
+        "语义": "推理内容链路"
+      }
     ],
     "空数组的语义": "**永不自动触发**（数组不含任何链路值 ⇒ 判定恒不通过），只能被用户手动执行的正则命令调用。编辑器在为空时只弹警告但仍会保存。",
     "新建脚本的默认值": "新脚本默认勾选「用户输入」（即 `[1]`），同时默认勾上「显示面」与「编辑时运行」两个开关。",
@@ -34,14 +69,12 @@
     "evidence": [
       "server-rs/src/parsing/regex_script.rs:35-37",
       "server-rs/src/parsing/regex_script.rs:107-151",
-      "server-rs/src/parsing/regex_script.rs:315-324",
-      "server-rs/src/parsing/regex_script.rs:444-460",
-      "server-rs/src/agents/engine/messages/context.rs:496-507",
-      "web/src/api/types/character.ts:60-61",
-      "web/src/render.ts:557-563",
-      "web/src/components/ChatMessageItem.vue:339-351"
+      "server-rs/src/parsing/regex_script.rs:455-485",
+      "server-rs/src/agents/engine/worldbook.rs:195-210",
+      "server-rs/src/agents/engine/messages/context.rs:495-525",
+      "web/src/render.ts:515-530"
     ],
-    "note": "前后端均已对齐显式空数组 placement=[] 永不自动触发（缺失 placement 字段的旧格式兜底 [1,2]），并补齐 0(MD_DISPLAY) 与 4(sendAs) 老数据迁移及 1/2/3/5/6 五个常量定义。剩余缺口：运行时调用点目前接入 1(USER_INPUT) 与 2(AI_OUTPUT)，3(SLASH_COMMAND)/5(WORLD_INFO)/6(REASONING) 尚未在各自引擎调用点接通。"
+    "note": "已支持全部 1/2/3/5/6 常量、0/4 老数据迁移与显式 placement=[] 永不触发；运行时已接通 1(USER_INPUT)、2(AI_OUTPUT) 与 5(WORLD_INFO 组装期世界书正则)，3(SLASH_COMMAND) 与 6(REASONING) 随 Phase 4 斜杠引擎接入。"
   },
   "sources": [
     {
@@ -65,6 +98,11 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/index.js#L1374-L1417"
     }
   ],
-  "related": ["regex.engine.chain", "regex.only.matrix", "regex.call.sites", "regex.migration"],
+  "related": [
+    "regex.engine.chain",
+    "regex.only.matrix",
+    "regex.call.sites",
+    "regex.migration"
+  ],
   "updated": "2026-12-04"
 }

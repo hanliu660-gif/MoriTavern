@@ -516,6 +516,7 @@ fn sticky_and_cooldown_track_turns_and_reset_on_rollback() {
                 max_recursion_depth: 0,
                 timing: Some(timing),
                 max_triggered_chars: None,
+                ..Default::default()
             },
         )
         .triggered
@@ -558,4 +559,78 @@ fn at_depth_position_marks_depth_metadata() {
     assert_eq!(grouped.triggered.len(), 1);
     assert_eq!(grouped.triggered[0].at_depth, Some(1));
     assert_eq!(grouped.triggered[0].role, "system");
+}
+
+/// Phase 3: ST 核心装饰器 @@activate / @@dont_activate 优先级高于 constant
+#[test]
+fn core_decorators_activate_and_dont_activate_override_constant() {
+    let mut blocked_const = entry("被禁常驻", vec![], "不应出现", true, true);
+    blocked_const.decorators = vec!["@@dont_activate".into()];
+
+    let mut forced = entry("无词强制", vec![], "必须出现", false, true);
+    forced.decorators = vec!["@@activate".into(), "@@dont_activate".into()]; // @@activate 胜出
+
+    let history = vec![message("user", "普通消息")];
+    let mut vars = AssistantVars::new();
+    let grouped = collect_world_text_grouped(&[blocked_const, forced], &history, &mut vars);
+    assert_eq!(grouped.constant.len(), 1);
+    assert!(grouped.constant[0].text.contains("必须出现"));
+}
+
+/// Phase 3: 八档位置落桶(含 outlet 降序 push) + placement=5 世界书正则 + delay/ignore_budget
+#[test]
+fn eight_position_buckets_outlet_desc_and_world_info_regex() {
+    let mut e_before = entry("前置", vec![], "BEFORE_TXT", true, true);
+    e_before.position = 0;
+    e_before.order = 10;
+
+    let mut e_out_hi = entry("出1", vec![], "OUT_HI", true, true);
+    e_out_hi.position = 7;
+    e_out_hi.order = 200;
+    e_out_hi.st.outlet_name = "lore".into();
+
+    let mut e_out_lo = entry("出2", vec![], "OUT_LO", true, true);
+    e_out_lo.position = 7;
+    e_out_lo.order = 50;
+    e_out_lo.st.outlet_name = "lore".into();
+
+    let mut e_delayed = entry("延迟", vec!["触发"], "DELAYED", false, true);
+    e_delayed.st.delay = 3;
+
+    let wi_regex = crate::parsing::regex_script::RegexScript {
+        id: "r-wi".into(),
+        script_name: "wi-clean".into(),
+        find_regex: "/BEFORE_TXT/g".into(),
+        replace_string: "CLEAN_BEFORE".into(),
+        enabled: true,
+        markdown_only: false,
+        prompt_only: true,
+        min_depth: None,
+        max_depth: None,
+        placement: vec![crate::parsing::regex_script::PLACEMENT_WORLD_INFO],
+        trim_strings: vec![],
+        substitute_regex: 0,
+    };
+
+    let history = vec![message("user", "触发")];
+    let mut vars = AssistantVars::new();
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let grouped = collect_world_text_grouped_with_opts(
+        &[e_before, e_out_hi, e_out_lo, e_delayed],
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            prompt_regex: &[wi_regex],
+            ..Default::default()
+        },
+    );
+    // placement=5 正则已作用于世界书正文
+    assert_eq!(grouped.st_buckets.before_char, vec!["CLEAN_BEFORE"]);
+    // 7 档 outlet 唯一保持 order 降序(200 在 50 之前)
+    assert_eq!(
+        grouped.st_buckets.outlets.get("lore").map(String::as_str),
+        Some("OUT_HI\nOUT_LO")
+    );
+    // delay=3 在 user_turn=1 时不得激活
+    assert!(grouped.triggered.is_empty());
 }

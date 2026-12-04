@@ -11,8 +11,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// ST 世界书扩展匹配与递归控制标记(扁平序列化到 WorldEntry)
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// ST 世界书扩展匹配、包含组与递归控制标记(扁平序列化到 WorldEntry)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorldStFlags {
     /// 是否启用主/副关键词选择性逻辑(false 时保持旧兼容:keys 与 keys_secondary 并列 OR)
     #[serde(default, skip_serializing_if = "is_false")]
@@ -32,6 +32,50 @@ pub struct WorldStFlags {
     /// 仅在递归扫描阶段触发(第 0 轮历史消息扫描跳过)
     #[serde(default, skip_serializing_if = "is_false")]
     pub delay_until_recursion: bool,
+    /// 包含组名(ST `group`,逗号分隔多组;空串不参与竞争)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// 组内优先(ST `groupOverride`:true 时同组按最高 order 胜出,不走加权随机)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub group_override: bool,
+    /// 组内权重(ST `groupWeight`,默认 100,范围 1..=10000)
+    #[serde(
+        default = "default_group_weight",
+        skip_serializing_if = "is_default_group_weight"
+    )]
+    pub group_weight: i64,
+    /// 启用组内关键词命中评分(ST `useGroupScoring`)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub use_group_scoring: bool,
+    /// 初始延迟(ST `delay`:会话 user 回合数低于该值时不触发)
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub delay: i64,
+    /// 忽略字符/token 预算上限(ST `ignoreBudget`)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignore_budget: bool,
+    /// Outlet 桶名(ST `outletName`,仅 position == 7 时生效)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outlet_name: String,
+}
+
+impl Default for WorldStFlags {
+    fn default() -> Self {
+        Self {
+            selective: false,
+            selective_logic: 0,
+            match_whole_words: false,
+            exclude_recursion: false,
+            prevent_recursion: false,
+            delay_until_recursion: false,
+            group: String::new(),
+            group_override: false,
+            group_weight: 100,
+            use_group_scoring: false,
+            delay: 0,
+            ignore_budget: false,
+            outlet_name: String::new(),
+        }
+    }
 }
 
 fn is_false(v: &bool) -> bool {
@@ -39,6 +83,15 @@ fn is_false(v: &bool) -> bool {
 }
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
+}
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+fn default_group_weight() -> i64 {
+    100
+}
+fn is_default_group_weight(v: &i64) -> bool {
+    *v == 100
 }
 
 /// 从条目 JSON(顶层优先,extensions 兜底)提取 ST 扩展匹配与递归标记
@@ -68,10 +121,47 @@ pub(crate) fn read_st_flags(v: &Value) -> WorldStFlags {
         .and_then(|x| x.as_u64())
         .map(|n| n.min(3) as u8)
         .unwrap_or(0);
+    let read_str = |keys: &[&str]| -> String {
+        for k in keys {
+            if let Some(s) = v.get(*k).and_then(|x| x.as_str()) {
+                return s.to_string();
+            }
+        }
+        if let Some(e) = ext {
+            for k in keys {
+                if let Some(s) = e.get(*k).and_then(|x| x.as_str()) {
+                    return s.to_string();
+                }
+            }
+        }
+        String::new()
+    };
+    let read_i64 = |keys: &[&str], default: i64| -> i64 {
+        for k in keys {
+            if let Some(n) = v.get(*k).and_then(|x| x.as_i64()) {
+                return n;
+            }
+        }
+        if let Some(e) = ext {
+            for k in keys {
+                if let Some(n) = e.get(*k).and_then(|x| x.as_i64()) {
+                    return n;
+                }
+            }
+        }
+        default
+    };
     let match_whole_words = read_bool(&["match_whole_words", "matchWholeWords"]);
     let exclude_recursion = read_bool(&["exclude_recursion", "excludeRecursion"]);
     let prevent_recursion = read_bool(&["prevent_recursion", "preventRecursion"]);
     let delay_until_recursion = read_bool(&["delay_until_recursion", "delayUntilRecursion"]);
+    let group = read_str(&["group"]);
+    let group_override = read_bool(&["groupOverride", "group_override"]);
+    let group_weight = read_i64(&["groupWeight", "group_weight"], 100).clamp(1, 10000);
+    let use_group_scoring = read_bool(&["useGroupScoring", "use_group_scoring"]);
+    let delay = read_i64(&["delay"], 0).max(0);
+    let ignore_budget = read_bool(&["ignoreBudget", "ignore_budget"]);
+    let outlet_name = read_str(&["outletName", "outlet_name"]).trim().to_string();
     WorldStFlags {
         selective,
         selective_logic,
@@ -79,6 +169,13 @@ pub(crate) fn read_st_flags(v: &Value) -> WorldStFlags {
         exclude_recursion,
         prevent_recursion,
         delay_until_recursion,
+        group,
+        group_override,
+        group_weight,
+        use_group_scoring,
+        delay,
+        ignore_budget,
+        outlet_name,
     }
 }
 

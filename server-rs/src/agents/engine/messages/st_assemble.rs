@@ -759,24 +759,7 @@ pub(in crate::agents::engine) fn assemble_for_engine(
     assistant_vars: &mut crate::parsing::assistant::AssistantVars,
     scopes: &mut crate::parsing::scopes::ScopeVars,
 ) -> (Vec<LlmMessage>, usize) {
-    let world_before: Vec<String> = ctx.world_constant.iter().map(|i| i.text.clone()).collect();
-    let world_after: Vec<String> = ctx.world_triggered.iter().map(|i| i.text.clone()).collect();
-    let world_depth: Vec<DepthInjectItem> = ctx
-        .world_at_depth
-        .iter()
-        .filter_map(|i| {
-            let d = i.at_depth?;
-            Some(DepthInjectItem {
-                source_id: "worldInfoDepth".to_string(),
-                source_name: "世界书 @D".to_string(),
-                role: i.role.clone(),
-                content: i.text.clone(),
-                depth: d.max(0) as u32,
-                order: 100,
-                kind: "absolute",
-            })
-        })
-        .collect();
+    let b = &ctx.world_st_buckets;
     let mut mctx = MacroCtx {
         character_name: &ctx.chara_name,
         character_description: &ctx.chara_desc,
@@ -807,14 +790,14 @@ pub(in crate::agents::engine) fn assemble_for_engine(
             user_description: &ctx.user_description,
             block: ctx.user_persona_block.as_deref(),
         },
-        world_before: &world_before,
-        world_after: &world_after,
-        world_em_top: &[],
-        world_em_bottom: &[],
-        world_an_top: &[],
-        world_an_bottom: &[],
-        world_at_depth: &world_depth,
-        world_outlets: None,
+        world_before: &b.before_char,
+        world_after: &b.after_char,
+        world_em_top: &b.em_top,
+        world_em_bottom: &b.em_bottom,
+        world_an_top: &b.an_top,
+        world_an_bottom: &b.an_bottom,
+        world_at_depth: &b.at_depth,
+        world_outlets: Some(&b.outlets),
         author_note: ctx.author_note.as_ref(),
         history: &ctx.history_tuples,
         history_images: &ctx.history_images,
