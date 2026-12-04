@@ -15,7 +15,7 @@ describe('MobileToolboxSheet', () => {
 
     const w = mount(MobileToolboxSheet, { props: { open: true } });
     const btns = w.findAll('.sv-tb-item');
-    expect(btns).toHaveLength(6);
+    expect(btns).toHaveLength(8);
 
     await btns[0].trigger('click');
     expect(store.worldBooksOpen).toBe(true);

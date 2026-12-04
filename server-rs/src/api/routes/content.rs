@@ -1,10 +1,10 @@
 // 世界书 / 契约 / 契约历史 / 变量引擎 / 提示词注入 / 全局正则 / 快速回复路由(自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    contract_history, contracts, kaleido, presets, prompt_inject, quick_replies, regex_scripts,
-    user_persona, world_books,
+    contract_history, contracts, image_gen, kaleido, presets, prompt_inject, quick_replies,
+    regex_scripts, user_persona, world_books,
 };
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::Router;
 use std::sync::Arc;
 
@@ -96,4 +96,44 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/quick-replies/{id}",
             put(quick_replies::update).delete(quick_replies::delete),
         )
+        // 全栈生图系统(A+B+C:5大引擎/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
+        .route(
+            "/api/image-gen/config",
+            get(image_gen::get_config).put(image_gen::update_config),
+        )
+        .route("/api/image-gen/probe", post(image_gen::probe))
+        .route("/api/image-gen/test", post(image_gen::generate_direct))
+        .route("/api/image-gen/direct", post(image_gen::generate_direct))
+        .route(
+            "/api/image-gen/generate",
+            post(image_gen::generate_for_message),
+        )
+        .route("/api/image-gen/cancel/{job_id}", post(image_gen::cancel_job))
+        .route(
+            "/api/image-gen/messages/{session_id}/{message_id}/slot",
+            patch(image_gen::mutate_slot),
+        )
+        .route(
+            "/api/image-gen/rewrite",
+            post(image_gen::rewrite_and_regenerate),
+        )
+        .route("/api/image-gen/extract-dna", post(image_gen::extract_dna))
+        .route("/api/image-gen/gallery", get(image_gen::gallery))
+        .route(
+            "/api/image-gen/export/{session_id}",
+            get(image_gen::export_session_html),
+        )
+        .route(
+            "/api/image-gen/comfy/analyze",
+            post(image_gen::analyze_comfy),
+        )
+        .route(
+            "/api/image-gen/nai/parse-vibe",
+            post(image_gen::parse_nai_vibe),
+        )
+        .route(
+            "/api/image-gen/nai/upload-reference",
+            post(image_gen::upload_nai_reference),
+        )
+        .route("/api/image-gen/inpaint", post(image_gen::inpaint))
 }

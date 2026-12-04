@@ -27,6 +27,7 @@ mod agent_tools_write;
 pub mod calculator;
 pub mod censor;
 pub mod command_risk;
+pub mod image_gen_tool;
 pub mod memory;
 pub mod multistep;
 pub mod permissions;
@@ -133,6 +134,8 @@ pub fn register_builtin_tools(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
     agent_tools_fs::register_fs_tools(registry, deps.clone());
     // 视觉工具三件(视觉能力包 D4):始终注册;可见性 = 工作区族闸门 ∩ 视觉能力位闸门
     vision_tools::register_vision_tools(registry, deps.clone());
+    // 全栈生图工具:Agent 模式原生直通配图(返回约定式 {text, images})
+    image_gen_tool::register_image_gen_tool(registry, deps.clone());
     // 截图工具(视觉能力包 D5):始终注册;可见性由「视觉与截图」总开关过滤(默认关)
     screenshot::register_screenshot_tool(registry, deps.clone());
     // 急停工具(CU-1):始终注册且始终可见(不随截图开关隐藏——「停止操作电脑」任何时刻都要有出口)

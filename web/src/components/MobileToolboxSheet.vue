@@ -64,6 +64,14 @@ function openPromptInject(): void {
             <b>记忆库</b>
             <span>长期记忆检索</span>
           </button>
+          <button type="button" class="sv-tb-item" @click="openModal('imageGalleryOpen')">
+            <b>艺术画廊</b>
+            <span>插画与书页导出</span>
+          </button>
+          <button type="button" class="sv-tb-item" @click="emit('close'); store.openSettingsAt('imageGen')">
+            <b>生图工作台</b>
+            <span>引擎/画风/DNA</span>
+          </button>
         </div>
       </div>
     </div>

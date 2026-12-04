@@ -23,6 +23,7 @@ mod data_activity;
 pub mod data_location;
 pub mod diagnostics;
 pub mod exec;
+pub mod image_gen;
 pub mod import_export;
 pub mod imports;
 pub mod kaleido;

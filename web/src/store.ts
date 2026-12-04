@@ -76,6 +76,7 @@ export const useAppStore = defineStore('app', () => {
     dismissLastError: chat.dismissLastError,
     removeMessage: chat.removeMessage,
     updateMessage: chat.updateMessage,
+    setMessageGeneratedImages: chat.setMessageGeneratedImages,
     resendMessage: chat.resendMessage,
     regenerateMessage: chat.regenerateMessage,
     continueMessage: chat.continueMessage,
@@ -167,6 +168,8 @@ export const useAppStore = defineStore('app', () => {
     // Agent 面板开合(自动展开一次 + 用户主动收起后不再打扰)
     openSidebar: uiPrefs.openSidebar,
     openTaskExecutors: uiPrefs.openTaskExecutors,
+    openImageGallery: uiPrefs.openImageGallery,
+    closeImageGallery: uiPrefs.closeImageGallery,
     openAgentPanel: uiPrefs.openAgentPanel,
     collapseAgentPanel: uiPrefs.collapseAgentPanel,
     hideAgentPanel: uiPrefs.hideAgentPanel,

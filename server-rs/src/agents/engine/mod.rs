@@ -146,7 +146,7 @@ pub struct EngineExt {
 pub struct AgentEngine {
     pub connector: Arc<RwLock<Connector>>,
     /// 连接器池(二维批次 5b):`resolve_connector` 的缓存来源,见 `EngineCore`。
-    connector_pool: Arc<crate::services::settings_service::ConnectorPool>,
+    pub(crate) connector_pool: Arc<crate::services::settings_service::ConnectorPool>,
     current_model: Mutex<String>,
     characters: Arc<CharacterService>,
     sessions: Arc<SessionService>,
@@ -197,6 +197,8 @@ pub struct AgentEngine {
     /// ST 兼容 Phase 1:多预设库与会话级作者注存储
     preset_library:
         Option<Arc<Mutex<crate::services::preset_library_service::PresetLibraryService>>>,
+    /// 全栈生图服务(供上下文历史剥离社区内联生图标签)
+    image_gen: Option<Arc<crate::services::image_gen::ImageGenService>>,
 }
 
 impl AgentEngine {
@@ -235,6 +237,7 @@ impl AgentEngine {
             world_timing: Mutex::new(HashMap::new()),
             regex_service: None,
             preset_library: None,
+            image_gen: None,
             contract_registry: storage.contract_registry,
             kaleido_state: storage.kaleido_state,
             user_scripts: ext.user_scripts,
@@ -249,6 +252,15 @@ impl AgentEngine {
         regex: Arc<Mutex<crate::services::regex_service::RegexScriptService>>,
     ) -> Self {
         self.regex_service = Some(regex);
+        self
+    }
+
+    /// 挂接全栈生图服务(用于组装历史消息给主模型前剥离内联生图标签)
+    pub fn with_image_gen(
+        mut self,
+        image_gen: Arc<crate::services::image_gen::ImageGenService>,
+    ) -> Self {
+        self.image_gen = Some(image_gen);
         self
     }
 

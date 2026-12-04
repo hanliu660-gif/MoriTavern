@@ -102,6 +102,8 @@ pub struct CoreServices {
     /// 图像通道(DATA_DIR/images;视觉能力包 D2):聊天附件落盘、
     /// /api/images 路由与引擎历史图像解析共用同一实例
     pub images: Arc<crate::services::image_service::ImageService>,
+    /// 全栈生图服务(A+B+C:5大后端/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
+    pub image_gen: Arc<crate::services::image_gen::ImageGenService>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
     pub data_location: Arc<crate::services::data_location_service::DataLocationService>,
 }
@@ -152,6 +154,11 @@ impl AppState {
         // 历史解析 / 图像路由共用同一实例。目录由配置派生,服务本身仍按文件名白名单读。
         let images = Arc::new(crate::services::image_service::ImageService::new_in(
             config.images_dir.clone(),
+        ));
+        let image_gen = Arc::new(crate::services::image_gen::ImageGenService::new(
+            config.data_dir.clone(),
+            images.clone(),
+            sessions.clone(),
         ));
         // 数据位置服务:持有配置快照(数据目录/图像/任务草稿的当前来源),迁移在
         // spawn_blocking 里跑(见 api/data_location.rs);此处只需装配。
@@ -247,6 +254,7 @@ impl AppState {
             data_dir: config.data_dir.clone(),
             // 图像通道(视觉能力包 D4 视觉工具):与引擎/路由共用同一实例
             images: images.clone(),
+            image_gen: image_gen.clone(),
             memory: memory.clone(),
             // bash 工具审计落库用(exec_audit);与 AppState 同源同一 Arc<Db>
             db: db.clone(),
@@ -444,7 +452,8 @@ impl AppState {
                 },
             )
             .with_regex_service(regex.clone())
-            .with_preset_library(preset_library.clone()),
+            .with_preset_library(preset_library.clone())
+            .with_image_gen(image_gen.clone()),
         );
         let engine_model = engine.model();
         // 批次 4.3b:引擎弱引用注入 ToolDeps(子 agent 工具化经 run_tool_loop 跑
@@ -507,6 +516,7 @@ impl AppState {
                 flow,
                 executors,
                 images,
+                image_gen,
                 data_location,
                 tasks,
             },

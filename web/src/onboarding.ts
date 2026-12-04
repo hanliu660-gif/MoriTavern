@@ -31,7 +31,7 @@ export type AppMode = 'roleplay' | 'task';
  */
 export type SettingsSectionKey =
   | 'api' | 'connections' | 'mcp' | 'embedding'
-  | 'prompt' | 'userPersona'
+  | 'prompt' | 'userPersona' | 'imageGen'
   | 'agent' | 'flow' | 'exec' | 'coding' | 'literary' | 'vision'
   | 'data'
   | 'ui'

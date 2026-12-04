@@ -912,6 +912,14 @@ export const useChatStore = defineStore('app.chat', () => {
   // 免去 task → chat 的顶层 import。行为与直接调用 onSseEvent 完全一致。
   registerChatEventSink(onSseEvent);
 
+  function setMessageGeneratedImages(sessionId: string, messageId: number, slots: unknown[]): void {
+    if (currentSessionId.value !== sessionId) return;
+    const hit = messages.value.find((m) => m.id === messageId);
+    if (hit) {
+      hit.extra = { ...(hit.extra ?? {}), generated_images: slots };
+    }
+  }
+
   return {
     currentSessionId,
     sessions,
@@ -959,6 +967,7 @@ export const useChatStore = defineStore('app.chat', () => {
     clearCurrentCompaction,
     removeMessage,
     updateMessage,
+    setMessageGeneratedImages,
     clearCurrentChat,
     exportCurrentChat,
   };

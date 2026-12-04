@@ -10,6 +10,8 @@ import type { AgentMode } from '../api';
 import { filterCommands, wordBeforeCursor } from './slashSuggest';
 import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { showToast } from '../composables/useFeedback';
+import { useImageGenStore } from '../stores/imageGen';
+import { parseImgSlashCommand } from '../utils/imageTags';
 
 const store = useAppStore();
 const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models } = storeToRefs(store);
@@ -182,6 +184,27 @@ async function send(): Promise<void> {
   const characterId = currentCharacterId.value;
   const sessionId = currentSessionId.value;
   if ((!value && !files.length) || generating.value || source.sending || !characterId) return;
+  // 拦截 /img 斜杠命令：直接调用全栈生图，不走普通聊天发送
+  const imgCmd = !files.length ? parseImgSlashCommand(value) : null;
+  if (imgCmd && sessionId) {
+    const imgStore = useImageGenStore();
+    if (!imgStore.enabled) {
+      showToast('请先在「生图工作台」开启并配置生图引擎', 'info');
+      store.openSettingsAt('imageGen');
+      return;
+    }
+    const lastAssistant = [...store.messages].reverse().find((m) => m.role === 'assistant' && m.id > 0);
+    drafts.acceptChatSend(source, originalText, []);
+    void imgStore.generateFromSlash({
+      sessionId,
+      targetMessageId: lastAssistant?.id,
+      prompt: imgCmd.prompt,
+      aspect: imgCmd.aspect,
+      negative: imgCmd.negative,
+      profileId: imgCmd.profileId,
+    });
+    return;
+  }
   drafts.setSending(source, true);
   try {
     const parts: string[] = [];

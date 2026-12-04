@@ -360,6 +360,14 @@ onBeforeUnmount(() => {
           >
             <span>作者注</span><b>配置</b>
           </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; store.openImageGallery()"
+          >
+            <span>艺术画廊</span><b>查看</b>
+          </button>
           <div v-if="currentSessionId" class="sv-topbar-more-title">会话管理</div>
           <button
             v-if="currentSessionId"

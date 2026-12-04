@@ -101,6 +101,8 @@ const domains: Domain[] = [
     items: [
       { type: 'section', key: 'prompt', label: '提示词注入' },
       { type: 'section', key: 'userPersona', label: '用户设定' },
+      { type: 'section', key: 'imageGen', label: '生图工作台' },
+      { type: 'action', key: 'imageGallery', label: '艺术画廊', run: openPanel('imageGalleryOpen') },
       { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
       { type: 'action', key: 'prompts', label: '提示词管理', run: openPanel('promptsOpen') },
       { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
@@ -147,7 +149,7 @@ const domains: Domain[] = [
  *  (IFW-3 入口错位修复,见 docs/遗留.md §九 已封堵项索引)。
  *  'preset'(预设导入)随 IMPHUB 步骤 C 删除:能力并入「综合导入」①;「对话与提示词」
  *  域的 action(综合导入/导出)两模式可见,故任务模式下本域不再整域隐藏。 */
-const ROLEPLAY_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['prompt', 'userPersona']);
+const ROLEPLAY_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['prompt', 'userPersona', 'imageGen']);
 
 /** 角色扮演专属 action:任务模式下隐藏（防误清后台聊天或露出纯角色工具；世界书保留作资料库） */
 const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
@@ -156,6 +158,7 @@ const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   'prompts',
   'scripts',
   'quickReplies',
+  'imageGallery',
   'macros',
   'events',
   'optimize',

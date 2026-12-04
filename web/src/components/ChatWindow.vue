@@ -13,6 +13,7 @@ import { useVirtualMessages } from '../composables/useVirtualMessages';
 import { useResourceFrames } from '../composables/useResourceFrames';
 import { useUserPersona } from '../composables/useUserPersona';
 import { showToast } from '../composables/useFeedback';
+import { useChatImageGen } from '../composables/useChatImageGen';
 import { createScriptBlocksRender } from '../scriptBlocksRender';
 import { mergedRegexScripts } from '../utils/regexMerge';
 import type { UiMessage } from '../sseReducer';
@@ -31,10 +32,8 @@ const {
   renderHtml, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
   regexScripts, characters, sessions, model, connStatus,
 } = storeToRefs(store);
-/** 显示层渲染版本键(拼接全局正则版本号,改全局正则即刷新缓存且不吊销 JS 授权) */
+useChatImageGen(generating, currentSessionId, messages);
 const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
-
-/** 空态快捷角色:最多 3 个,复用列表已有数据,不额外请求 */
 const quickStartCharacters = computed(() => characters.value.slice(0, 3));
 
 /** 会话标题放在正文页眉，不与顶栏的角色名混排。 */

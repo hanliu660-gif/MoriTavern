@@ -14,6 +14,7 @@ import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useUserPersona } from './composables/useUserPersona';
+import { registerImageSlotsSyncHandler, useImageGenStore } from './stores/imageGen';
 import { showToast } from './composables/useFeedback';
 import Sidebar from './components/Sidebar.vue';
 import AgentPanel from './components/AgentPanel.vue';
@@ -34,8 +35,13 @@ const AudioPlayer = lazyModal(() => import('./components/AudioPlayer.vue'), '音
 const MobileToolboxSheet = defineAsyncComponent(() => import('./components/MobileToolboxSheet.vue'));
 /** 老用户升级后的数据位置强制弹窗(新用户由教程第二步选择;教程打开时本组件让位)。 */
 const DataLocationGate = defineAsyncComponent(() => import('./components/DataLocationGate.vue'));
+/** 全栈生图全屏灯箱 / 局部重绘画板 / 划词浮标（全部异步懒加载，首屏零体积） */
+const ImageLightbox = defineAsyncComponent(() => import('./components/image-gen/ImageLightbox.vue'));
+const ImageInpaintModal = defineAsyncComponent(() => import('./components/image-gen/ImageInpaintModal.vue'));
+const SelectionIllustPill = defineAsyncComponent(() => import('./components/image-gen/SelectionIllustPill.vue'));
 
 const store = useAppStore();
+const imgStore = useImageGenStore();
 const toolboxOpen = ref(false);
 
 /** 壳事件监听的注销句柄(listen 返回的 unlisten;未注册成功时为 null) */
@@ -253,6 +259,11 @@ onMounted(() => {
   const parallelLoads = [store.loadCharacters(), store.testConnection(), store.loadModel(), store.loadModels()];
   // 用户设定(USERPERSONA-1):启动懒加载,供显示层 {{user}} 展开;失败静默回退「用户」。
   void useUserPersona().ensureLoaded();
+  // 全栈生图配置懒加载 + 消息插画槽位实时同步回调
+  registerImageSlotsSyncHandler((sessionId, messageId, slots) => {
+    store.setMessageGeneratedImages(sessionId, messageId, slots);
+  });
+  void imgStore.ensureLoaded();
   void Promise.allSettled(parallelLoads).then((results) => {
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed.length > 0) {
@@ -476,6 +487,10 @@ watch(
 
     <!-- 音频播放器浮层（桌面由输入卡底栏音符按钮呼出，手机由底栏「音频」呼出，不再常驻悬浮挡路） -->
     <AudioPlayer v-if="store.audioOpen" class="sv-audio-float" />
+    <!-- 全栈生图浮层：划词浮标 / 全屏摄影展灯箱 / 局部涂抹重绘画板 -->
+    <SelectionIllustPill v-if="imgStore.enabled" />
+    <ImageLightbox v-if="imgStore.lightbox" />
+    <ImageInpaintModal v-if="imgStore.inpaintTarget" />
 
     <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
          放在所有模态之后,保证遮罩在最上层(不可关闭,必须选择)。 -->

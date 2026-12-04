@@ -23,9 +23,14 @@ import { isRenderCodeBlock } from '../renderPanel';
 import { formatFencedYamlCards } from '../utils/htmlCompat';
 import { messageHtmlCache, buildMessageRenderKey } from '../renderCache';
 import { useUserPersona } from '../composables/useUserPersona';
+import { useImageGenStore } from '../stores/imageGen';
+import { stripInlineImageTagsForDisplay } from '../utils/imageTags';
+import type { GeneratedImageSlot } from '../api/imageGen';
 const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
+const MessageIllustCard = defineAsyncComponent(() => import('./image-gen/MessageIllustCard.vue'));
 
 const { userName } = useUserPersona();
+const imgStore = useImageGenStore();
 
 const props = defineProps<{
   /** 消息对象(store 响应式;流式期间 content 被就地追加) */
@@ -222,13 +227,43 @@ function buildRenderPanelHtml(code: string, seed: string): string {
  *
  * rAF 在 node 测试环境不存在,退化用 16ms 定时器。
  */
+/** 当前消息附带的生成插画槽位（extra.generated_images）与当前 swipe 索引 */
+const generatedSlots = computed<GeneratedImageSlot[]>(() => {
+  const raw = props.m.extra?.generated_images;
+  return Array.isArray(raw) ? (raw as GeneratedImageSlot[]) : [];
+});
+
+const currentSwipeIdx = computed<number>(() => {
+  const idx = props.m.extra?.swipe_id;
+  return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 ? idx : 0;
+});
+
+function onIllustrateMessage(): void {
+  const sid = store.currentSessionId;
+  if (!sid || props.m.id <= 0) return;
+  if (!imgStore.enabled) {
+    showToast('请先在「生图工作台」开启并配置生图引擎', 'info');
+    store.openSettingsAt('imageGen');
+    return;
+  }
+  void imgStore.generateForMessage({
+    sessionId: sid,
+    messageId: props.m.id,
+    swipeIndex: currentSwipeIdx.value,
+  });
+}
+
 const renderTextSource = computed(() => {
   void props.scriptHash; // 脚本版本变化时强制重算依赖链
-  return buildMessageRenderText(
+  const raw = buildMessageRenderText(
     displayText(props.m),
     statusBar(props.m),
     hasStatusScript.value,
   );
+  if (imgStore.enabled && imgStore.config) {
+    return stripInlineImageTagsForDisplay(raw, imgStore.config.tag_rules);
+  }
+  return raw;
 });
 
 /** 实际参与渲染的文本:非流式直通;流式按帧推进(见上方说明) */
@@ -696,6 +731,13 @@ defineExpose({ rootEl });
           >继续生成</button>
         </div>
         <div v-if="statusBarVisible" class="sv-status-bar">{{ statusBar(m) }}</div>
+        <MessageIllustCard
+          v-if="m.id > 0 && store.currentSessionId && (generatedSlots.length > 0 || imgStore.jobsForMessage(m.id).length > 0)"
+          :session-id="store.currentSessionId"
+          :message-id="m.id"
+          :slots="generatedSlots"
+          :swipe-index="currentSwipeIdx"
+        />
         <div v-if="!m.streaming" class="sv-msg-actions">
           <!-- 阶段六 6f:多版本切换(◀ n/N ▶)+ 生成新版本;单版本不显示切换 -->
           <template v-if="swipeTotal(m) > 1">
@@ -714,6 +756,14 @@ defineExpose({ rootEl });
             >▶</button>
           </template>
           <button class="sv-msg-action" @click="copyMessage(displayText(m))">{{ copied ? '已复制' : '复制' }}</button>
+          <button
+            v-if="m.id > 0"
+            type="button"
+            class="sv-msg-action"
+            :disabled="store.generating"
+            title="为本条剧情生成插画配图"
+            @click="onIllustrateMessage"
+          >配图</button>
           <button
             v-if="canRegenerate"
             class="sv-msg-action"

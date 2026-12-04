@@ -106,6 +106,7 @@ impl SlashRegistry {
         };
         let builtins: &[(&str, &str, &str)] = &[
             ("help", "列出全部 Slash 命令与用法", ""),
+            ("img", "根据提示词直接生成插画并插入当前会话", "<提示词> [--aspect 2:3]"),
             (
                 "if",
                 "条件分支(支持 12 种 rule 与 else 闭包)",

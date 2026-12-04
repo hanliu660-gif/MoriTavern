@@ -51,8 +51,8 @@ pub struct ToolDeps {
     pub connector: Arc<RwLock<Connector>>,
     pub data_dir: PathBuf,
     /// 图像通道(视觉能力包 D4):视觉工具的图像输出落盘与引用构造复用同一实例
-    /// (与引擎/图像路由共用的那份,启动时经 AppState 注入同一 Arc)
     pub images: Arc<crate::services::image_service::ImageService>,
+    pub image_gen: Arc<crate::services::image_gen::ImageGenService>,
     /// 跨会话记忆蒸馏(落地项 2):memory_write / memory_read 共用
     pub memory: Arc<crate::services::memory_service::MemoryService>,
     /// 聊天引擎(批次 4.3b 子 agent 工具化:run_subtask 经 run_tool_loop 跑白名单
@@ -89,29 +89,25 @@ impl ToolDeps {
     pub(crate) fn dummy_for_test() -> (crate::utils::test_support::TempDataDir, Self) {
         let dir = crate::utils::test_support::TempDataDir::new("tool-test");
         let db = Arc::new(crate::models::db::Db::open(&dir.join("t.db"), &dir).unwrap());
+        let sessions = Arc::new(SessionService::new(db.clone()));
+        let images = Arc::new(crate::services::image_service::ImageService::new(dir.path().to_path_buf()));
+        let image_gen = Arc::new(crate::services::image_gen::ImageGenService::new(dir.path().to_path_buf(), images.clone(), sessions.clone()));
         let deps = ToolDeps {
-            sessions: Arc::new(SessionService::new(db.clone())),
+            sessions,
             characters: Arc::new(CharacterService::new(db.clone(), dir.path().to_path_buf())),
             world_books: Arc::new(WorldBookService::new(db.clone())),
             agent_sessions: Arc::new(AgentSessionService::new(db.clone())),
             subtasks: Arc::new(AgentSubtaskService::new(db.clone())),
             db: db.clone(),
             skills: Arc::new(SkillService::new(db.clone())),
-            settings: Arc::new(Mutex::new(RuntimeSettings::from_config(
-                &crate::config::AppConfig::from_env(),
-            ))),
-            connector: Arc::new(RwLock::new(Connector::Mock(
-                crate::connectors::mock::MockConnector::new(),
-            ))),
+            settings: Arc::new(Mutex::new(RuntimeSettings::from_config(&crate::config::AppConfig::from_env()))),
+            connector: Arc::new(RwLock::new(Connector::Mock(crate::connectors::mock::MockConnector::new()))),
             data_dir: dir.path().to_path_buf(),
-            images: Arc::new(crate::services::image_service::ImageService::new(
-                dir.path().to_path_buf(),
-            )),
+            images,
+            image_gen,
             memory: Arc::new(crate::services::memory_service::MemoryService::new(db)),
-            // 测试缺省不注入引擎/任务服务:子任务走纯生成回退路径
             engine: std::sync::OnceLock::new(),
             tasks: std::sync::OnceLock::new(),
-            // 测试各自的急停实例(默认未置位;用例可直接 stop() 验证拒绝路径)
             cu_control: Arc::new(crate::services::computer_use::ComputerUseControl::new()),
         };
         (dir, deps)

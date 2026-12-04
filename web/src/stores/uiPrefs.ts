@@ -68,8 +68,16 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   function openTaskExecutors(): void {
     taskExecutorsOpen.value = true;
   }
+  function openImageGallery(): void {
+    imageGalleryOpen.value = true;
+  }
+  function closeImageGallery(): void {
+    imageGalleryOpen.value = false;
+  }
   const worldBooksOpen = ref(false);
   const quickRepliesOpen = ref(false);
+  /** 全会话艺术画廊弹窗开关 */
+  const imageGalleryOpen = ref(false);
   const audioOpen = ref(false);
   /** 附件管理弹窗开关(IMPHUB 步骤 D) */
   const assetsOpen = ref(false);
@@ -110,6 +118,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     promptsOpen,
     worldBooksOpen,
     quickRepliesOpen,
+    imageGalleryOpen,
     assetsOpen,
     importBundleOpen,
     contractsOpen,
@@ -130,6 +139,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     'promptsOpen',
     'worldBooksOpen',
     'quickRepliesOpen',
+    'imageGalleryOpen',
     'assetsOpen',
     'importBundleOpen',
     'contractsOpen',
@@ -576,8 +586,11 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     sidebarOpen,
     openSidebar,
     openTaskExecutors,
+    openImageGallery,
+    closeImageGallery,
     worldBooksOpen,
     quickRepliesOpen,
+    imageGalleryOpen,
     audioOpen,
     assetsOpen,
     importBundleOpen,

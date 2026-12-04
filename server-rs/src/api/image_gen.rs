@@ -1,0 +1,419 @@
+// 全栈生图 HTTP 端点（/api/image-gen/*）：
+// 薄路由层，全部委托 services/image_gen；副 API / DNA 提炼 / AI 改图 / ComfyUI 节点识别
+// 统一复用 state.engine.connector_pool 与现有连接配置，零重复 LLM 配置。
+use axum::extract::{Path, Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tokio::sync::watch;
+
+use crate::api::app_state::AppState;
+use crate::api::json_body::JsonBody;
+use crate::api::{not_found, upstream, validation};
+use crate::connectors::Connector;
+
+type ApiResult = Response;
+
+fn ok_json(v: Value) -> Response {
+    (StatusCode::OK, Json(v)).into_response()
+}
+
+fn conflict_json(v: Value) -> Response {
+    (StatusCode::CONFLICT, Json(v)).into_response()
+}
+use crate::services::image_gen::config::{ImageGenConfig, ImageProviderKind};
+use crate::services::image_gen::nai_advanced::parse_naiv4vibe_json;
+use crate::services::image_gen::prompt_director;
+use crate::services::image_gen::{DirectGenerateInput, GenerateMessageInput, InpaintInput};
+
+/// 按生图导演配置从现有连接池解析副 API 连接器；未指定连接时回退默认聊天连接。
+async fn resolve_director_connector(state: &AppState, connection_id: &str) -> Connector {
+    let cid = connection_id.trim();
+    if !cid.is_empty() {
+        let profile = {
+            let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+            s.connections.iter().find(|c| c.id == cid).cloned()
+        };
+        if let Some(p) = profile {
+            return state.engine.connector_pool.connector_for(&p);
+        }
+    }
+    state.engine.connector.read().await.clone()
+}
+
+/// GET /api/image-gen/config — 返回脱敏后的完整生图配置。
+pub async fn get_config(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let view = state.image_gen.get_public_config();
+    Json(json!({ "config": view }))
+}
+
+/// PUT /api/image-gen/config — 保存生图配置（自动保留脱敏密钥并 DPAPI/Keystore 加密落盘）。
+pub async fn update_config(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<Value>,
+) -> ApiResult {
+    let raw = body.get("config").cloned().unwrap_or(body);
+    let incoming: ImageGenConfig = match serde_json::from_value(raw) {
+        Ok(c) => c,
+        Err(e) => return validation(format!("生图配置格式无效: {e}")),
+    };
+    match state.image_gen.update_config(incoming) {
+        Ok(view) => ok_json(json!({ "ok": true, "config": view })),
+        Err(e) => validation(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ProbeBody {
+    #[serde(default)]
+    pub profile_id: String,
+}
+
+/// POST /api/image-gen/probe — 探测引擎连通性与可用模型/采样器/Anlas。
+pub async fn probe(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<ProbeBody>,
+) -> ApiResult {
+    match state.image_gen.probe_profile(&body.profile_id).await {
+        Ok(v) => ok_json(v),
+        Err(e) => upstream(e),
+    }
+}
+
+/// POST /api/image-gen/test & /api/image-gen/direct — 一键试画或 /img 直接生图。
+pub async fn generate_direct(
+    State(state): State<Arc<AppState>>,
+    JsonBody(input): JsonBody<DirectGenerateInput>,
+) -> ApiResult {
+    match state.image_gen.generate_direct(input).await {
+        Ok(res) => ok_json(json!({ "ok": true, "result": res })),
+        Err(e) => {
+            if let Some(rest) = e.strip_prefix("ANLAS_CONFIRM_REQUIRED:") {
+                let (cost, reason) = rest.split_once('|').unwrap_or((rest, ""));
+                return conflict_json(json!({
+                    "error": format!("本次生成预计消耗约 {cost} Anlas（{reason}），确认继续？"),
+                    "code": "ANLAS_CONFIRM_REQUIRED",
+                    "estimated_anlas": cost.parse::<u32>().unwrap_or(0),
+                    "reason": reason
+                }));
+            }
+            upstream(e)
+        }
+    }
+}
+
+/// POST /api/image-gen/generate — 为消息生成插画（楼层按钮 / 划词 / 自动析图 / 改词重绘）。
+pub async fn generate_for_message(
+    State(state): State<Arc<AppState>>,
+    JsonBody(input): JsonBody<GenerateMessageInput>,
+) -> ApiResult {
+    let cfg = state.image_gen.get_config();
+    let director_conn = if cfg.director.enabled && input.prompt_override.is_none() {
+        Some(resolve_director_connector(&state, &cfg.director.connection_id).await)
+    } else {
+        None
+    };
+
+    match state
+        .image_gen
+        .generate_for_message(input, director_conn)
+        .await
+    {
+        Ok(res) => ok_json(json!({ "ok": true, "result": res })),
+        Err(e) => {
+            if let Some(rest) = e.strip_prefix("ANLAS_CONFIRM_REQUIRED:") {
+                let (cost, reason) = rest.split_once('|').unwrap_or((rest, ""));
+                return conflict_json(json!({
+                    "error": format!("本次生成预计消耗约 {cost} Anlas（{reason}），确认继续？"),
+                    "code": "ANLAS_CONFIRM_REQUIRED",
+                    "estimated_anlas": cost.parse::<u32>().unwrap_or(0),
+                    "reason": reason
+                }));
+            }
+            upstream(e)
+        }
+    }
+}
+
+/// POST /api/image-gen/cancel/{job_id} — 取消进行中的生图任务。
+pub async fn cancel_job(
+    State(state): State<Arc<AppState>>,
+    Path(job_id): Path<String>,
+) -> Json<Value> {
+    let cancelled = state.image_gen.cancel_job(&job_id);
+    Json(json!({ "ok": true, "cancelled": cancelled }))
+}
+
+#[derive(Deserialize)]
+pub struct SlotMutateBody {
+    pub slot_id: String,
+    /// select | delete_item | delete_slot
+    pub action: String,
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+/// PATCH /api/image-gen/messages/{session_id}/{message_id}/slot — 切换版本或删除版本/槽位。
+pub async fn mutate_slot(
+    State(state): State<Arc<AppState>>,
+    Path((session_id, message_id)): Path<(String, i64)>,
+    JsonBody(body): JsonBody<SlotMutateBody>,
+) -> ApiResult {
+    match state
+        .image_gen
+        .mutate_slot(&session_id, message_id, &body.slot_id, &body.action, body.index)
+    {
+        Ok(slots) => ok_json(json!({ "ok": true, "slots": slots })),
+        Err(e) => validation(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RewriteBody {
+    pub session_id: String,
+    pub message_id: i64,
+    pub slot_id: String,
+    pub original_prompt: String,
+    #[serde(default)]
+    pub original_negative: String,
+    pub instruction: String,
+    #[serde(default)]
+    pub aspect: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub confirmed_spend: bool,
+}
+
+/// POST /api/image-gen/rewrite — Milestone B：AI 自然语言微调提示词并直接重绘追加版本。
+pub async fn rewrite_and_regenerate(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<RewriteBody>,
+) -> ApiResult {
+    if body.instruction.trim().is_empty() {
+        return validation("请描述你希望修改的画面细节");
+    }
+    let cfg = state.image_gen.get_config();
+    let conn = resolve_director_connector(&state, &cfg.director.connection_id).await;
+    let provider_kind = cfg
+        .profile_by_id(body.profile_id.as_deref().unwrap_or(""))
+        .map(|p| p.provider.clone())
+        .unwrap_or(ImageProviderKind::OpenaiCompat);
+    let (_tx, cancel) = watch::channel(false);
+
+    let rewritten = match prompt_director::rewrite_prompt(
+        &conn,
+        &body.original_prompt,
+        &body.original_negative,
+        &body.instruction,
+        &provider_kind,
+        cancel,
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return upstream(e),
+    };
+
+    let gen_input = GenerateMessageInput {
+        session_id: body.session_id,
+        message_id: body.message_id,
+        slot_id: Some(body.slot_id),
+        swipe_index: None,
+        anchor_text: None,
+        prompt_override: Some(rewritten.prompt.clone()),
+        negative_override: Some(rewritten.negative_prompt.clone()),
+        caption_override: (!rewritten.caption.is_empty()).then_some(rewritten.caption),
+        aspect_override: body.aspect,
+        profile_id_override: body.profile_id,
+        style_id_override: Some("style-none".to_string()), // 原 prompt 已含画风，避免重复叠两次
+        seed_override: None,
+        position: None,
+        confirmed_spend: body.confirmed_spend,
+        job_id: None,
+    };
+
+    match state.image_gen.generate_for_message(gen_input, None).await {
+        Ok(res) => ok_json(json!({ "ok": true, "result": res })),
+        Err(e) => upstream(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ExtractDnaBody {
+    pub character_id: String,
+}
+
+/// POST /api/image-gen/extract-dna — Milestone B：从角色卡与绑定世界书一键提炼外貌 DNA。
+pub async fn extract_dna(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<ExtractDnaBody>,
+) -> ApiResult {
+    let Some(ch) = state.characters.get(&body.character_id) else {
+        return validation("未找到指定角色卡");
+    };
+    let wb_entries = state
+        .world_books
+        .collect_entries_for_character(&body.character_id);
+    let wb_excerpt: String = wb_entries
+        .iter()
+        .take(12)
+        .map(|e| format!("{}: {}", e.comment, e.content))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(2400)
+        .collect();
+
+    let cfg = state.image_gen.get_config();
+    let conn = resolve_director_connector(&state, &cfg.director.connection_id).await;
+    match state
+        .image_gen
+        .extract_dna(&conn, &ch.id, &ch.chara_name, &ch.description, &wb_excerpt)
+        .await
+    {
+        Ok(dna) => ok_json(json!({ "ok": true, "dna": dna })),
+        Err(e) => upstream(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct GalleryQuery {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub character_id: Option<String>,
+    #[serde(default)]
+    pub rating: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// GET /api/image-gen/gallery — Milestone B：全会话艺术画廊聚合检索。
+pub async fn gallery(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<GalleryQuery>,
+) -> Json<Value> {
+    let items = state.image_gen.list_gallery(
+        q.session_id.as_deref(),
+        q.character_id.as_deref(),
+        q.rating.as_deref(),
+        q.limit.unwrap_or(200),
+    );
+    Json(json!({ "items": items, "total": items.len() }))
+}
+
+/// GET /api/image-gen/export/{session_id} — Milestone B：导出纸质书页式自包含图文 HTML。
+pub async fn export_session_html(
+    State(state): State<Arc<AppState>>,
+    Path(session_id): Path<String>,
+) -> Response {
+    match state.image_gen.export_illustrated_html(&session_id) {
+        Ok(html) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"kedai-illustrated-book.html\"",
+                ),
+            ],
+            html,
+        )
+            .into_response(),
+        Err(e) => not_found(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AnalyzeComfyBody {
+    #[serde(default)]
+    pub workflow_json: Option<String>,
+    #[serde(default)]
+    pub png_base64: Option<String>,
+    #[serde(default)]
+    pub use_llm: bool,
+}
+
+/// POST /api/image-gen/comfy/analyze — Milestone C：拖拽 ComfyUI PNG/JSON 自动节点绑定 + Diff 预览。
+pub async fn analyze_comfy(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<AnalyzeComfyBody>,
+) -> ApiResult {
+    let conn = if body.use_llm {
+        let cfg = state.image_gen.get_config();
+        Some(resolve_director_connector(&state, &cfg.director.connection_id).await)
+    } else {
+        None
+    };
+    match state
+        .image_gen
+        .analyze_comfy_workflow(body.workflow_json, body.png_base64, conn)
+        .await
+    {
+        Ok((workflow_json, proposal)) => ok_json(json!({
+            "ok": true,
+            "workflow_json": workflow_json,
+            "proposal": proposal
+        })),
+        Err(e) => validation(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ParseVibeBody {
+    pub raw_json: String,
+    #[serde(default)]
+    pub fallback_name: String,
+}
+
+/// POST /api/image-gen/nai/parse-vibe — Milestone C：解析 .naiv4vibe 文件。
+pub async fn parse_nai_vibe(JsonBody(body): JsonBody<ParseVibeBody>) -> ApiResult {
+    let fallback = if body.fallback_name.trim().is_empty() {
+        "导入 Vibe"
+    } else {
+        body.fallback_name.trim()
+    };
+    match parse_naiv4vibe_json(&body.raw_json, fallback) {
+        Ok(items) => ok_json(json!({ "ok": true, "items": items })),
+        Err(e) => validation(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UploadRefBody {
+    pub name: String,
+    pub data_url: String,
+}
+
+/// POST /api/image-gen/nai/upload-reference — Milestone C：上传 V5 Precise Reference 参考图落盘。
+pub async fn upload_nai_reference(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<UploadRefBody>,
+) -> ApiResult {
+    let (mime, bytes) = match crate::services::image_service::ImageService::decode_data_url(
+        &body.name,
+        &body.data_url,
+    ) {
+        Ok(v) => v,
+        Err(e) => return validation(e),
+    };
+    match state.images.save(&body.name, &mime, &bytes) {
+        Ok(r) => ok_json(json!({ "ok": true, "image_ref": r })),
+        Err(e) => validation(e),
+    }
+}
+
+/// POST /api/image-gen/inpaint — Milestone C：SD WebUI / ComfyUI 局部涂抹重绘。
+pub async fn inpaint(
+    State(state): State<Arc<AppState>>,
+    JsonBody(input): JsonBody<InpaintInput>,
+) -> ApiResult {
+    match state.image_gen.inpaint_slot(input).await {
+        Ok(res) => ok_json(json!({ "ok": true, "result": res })),
+        Err(e) => upstream(e),
+    }
+}

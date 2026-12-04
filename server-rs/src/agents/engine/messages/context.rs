@@ -142,7 +142,7 @@ impl AgentEngine {
                 s.max_context_tokens,
             )
         };
-        let tuples = if snip_mode == "auto" && snip_bytes > 0 && !projected.tuples.is_empty() {
+        let mut tuples = if snip_mode == "auto" && snip_bytes > 0 && !projected.tuples.is_empty() {
             let history_tokens = {
                 let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
                 crate::agents::engine::compaction::count_projected_tokens(
@@ -159,6 +159,15 @@ impl AgentEngine {
         } else {
             projected.tuples
         };
+        // 历史生图标签剥离：避免把 <images>/image###/[ILLUST] 原始标签送给主 LLM 浪费 Token
+        if let Some(ig) = &self.image_gen {
+            for (_role, content) in &mut tuples {
+                let stripped = ig.strip_tags_for_history(content);
+                if !stripped.is_empty() {
+                    *content = stripped;
+                }
+            }
+        }
         // 角色名/描述(供消息构建与自定义流程步骤提示词的宏上下文)
         let chara_name = character
             .as_ref()
