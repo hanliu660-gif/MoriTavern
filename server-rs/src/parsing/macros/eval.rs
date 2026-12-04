@@ -13,7 +13,7 @@ pub(super) fn run_pipeline(
     ext: &MacroExt<'_>,
     readonly: bool,
 ) -> String {
-    let preprocessed = preprocess(text);
+    let preprocessed = preprocess_legacy_tags(text);
     let mut state = EvalState::default();
     let evaluated = eval_slice_depth(
         &preprocessed,
@@ -29,7 +29,7 @@ pub(super) fn run_pipeline(
 }
 
 /// 第 1 层:预处理(兼容旧式 <USER> / <BOT> 写法;精准大写避免碰撞小写 HTML/XML 标签)。
-fn preprocess(text: &str) -> String {
+pub(super) fn preprocess_legacy_tags(text: &str) -> String {
     if !text.contains("<USER>") && !text.contains("<BOT>") {
         return text.to_string();
     }

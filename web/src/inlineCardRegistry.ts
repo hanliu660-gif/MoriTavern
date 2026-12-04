@@ -153,3 +153,50 @@ export function clearScriptErrorNotices(root: ParentNode): number {
   for (const node of nodes) node.remove();
   return nodes.length;
 }
+
+let remoteResSeq = 0;
+
+/** 资源界面 URL 白名单:仅 https,拒绝本地/数据/脚本协议 */
+export function isSafeResourceUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 从消息文本提取「远程资源界面」加载目标(`$('body').load('https://...')`),
+ * 仅接受 https URL(拒绝 http/javascript:/data: 等)。未命中返回 null。
+ */
+export function extractBodyLoadUrl(text: string): string | null {
+  if (!text) return null;
+  const re = /\.load\s*\(\s*['"]([^'"]+)['"]\s*\)/i;
+  const m = re.exec(text);
+  if (!m) return null;
+  const url = m[1].trim();
+  return isSafeResourceUrl(url) ? url : null;
+}
+
+/** 构建「远程资源界面」卡片 HTML(隔离沙箱 iframe 壳 + 宽屏切换 + 新窗口打开) */
+export function buildRemoteResourceHtml(url: string, seed?: string): string {
+  const id = seed ? `sv-res-${seed}` : `sv-res-${Date.now().toString(36)}${(remoteResSeq++).toString(36)}`;
+  const escUrl = escapeAttr(url);
+  const urlAttr = encodeURIComponent(url);
+  const nonce = stableFrameNonce(`${url}${seed ?? ''}`);
+  return (
+    `<div class="sv-resource-card" id="${escapeAttr(id)}" data-kd-resource="1" data-kd-resource-url="${escapeAttr(urlAttr)}" data-kd-resource-nonce="${escapeAttr(nonce)}">` +
+    `<div class="sv-resource-card-head">` +
+    `<span class="sv-resource-card-title">角色卡资源界面</span>` +
+    `<span class="sv-resource-card-side">` +
+    `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
+    `<a class="sv-resource-card-open" href="${escUrl}" target="_blank" rel="noopener noreferrer">在新窗口打开</a>` +
+    `</span>` +
+    `</div>` +
+    `<iframe class="sv-resource-card-frame" data-kd-resource-frame="1" sandbox="allow-scripts allow-popups allow-forms allow-modals" ` +
+    `referrerpolicy="no-referrer" src="/resource-frame.html#${escapeAttr(nonce)}" title="角色卡资源界面"></iframe>` +
+    `<div class="sv-resource-card-note">资源页面由角色卡作者提供,已隔离加载;若未显示,请使用上方链接在新窗口打开。</div>` +
+    `</div>`
+  );
+}

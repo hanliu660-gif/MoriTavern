@@ -420,3 +420,40 @@ fn scoped_variable_macros_preserved() {
     let out4 = expand_macros("[{{format_global_variable::g}}]", &mut c4);
     assert!(out4.contains("\"全局\""), "out4: {out4}");
 }
+
+#[test]
+fn card_field_macros_expand_inner_char_user_with_cycle_guard() {
+    let history = vec![];
+    let mut vars = HashMap::new();
+    let mut c = ctx(&history, &mut vars);
+    c.character_name = "Hogwarts RPG";
+    c.user_name = "千夏";
+    c.character_description = "{{char}} 为 {{user}} 主持魔法学院；防自递归：{{description}}";
+    c.personality = "<BOT> 严谨而温和，面向 <USER>";
+    let ext = MacroExt {
+        original: Some("原词属于 {{char}} 与 {{user}}"),
+        ..Default::default()
+    };
+    let out = expand_macros_with_ext(
+        "D={{description}}|P={{personality}}|O={{original}}",
+        &mut c,
+        &ext,
+        false,
+    );
+    assert!(
+        out.contains("D=Hogwarts RPG 为 千夏 主持魔法学院"),
+        "out: {out}"
+    );
+    assert!(
+        out.contains("P=Hogwarts RPG 严谨而温和，面向 千夏"),
+        "out: {out}"
+    );
+    assert!(
+        out.contains("O=原词属于 Hogwarts RPG 与 千夏"),
+        "out: {out}"
+    );
+    assert!(
+        !out.contains("{{char}}") && !out.contains("{{user}}"),
+        "out: {out}"
+    );
+}

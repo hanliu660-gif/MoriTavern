@@ -87,9 +87,60 @@ describe('StPresetPanel', () => {
 
     const previewBtn = wrapper.findAll('button').find((b) => b.text().includes('预览完整消息'));
     expect(previewBtn).toBeTruthy();
-    await previewBtn!.trigger('click');
+    if (!previewBtn) throw new Error('missing preview button');
+    await previewBtn.trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('完整 messages[] 预览');
     expect(wrapper.text()).toContain('主词正文');
+  });
+
+  it('paginates huge presets to 40 rows by default and supports search/expand', async () => {
+    const prompts: api.StPromptItem[] = Array.from({ length: 120 }, (_, i) => ({
+      identifier: `p-${i}`,
+      name: `条目 ${i}`,
+      role: 'system',
+      content: `内容 ${i}`,
+      system_prompt: false,
+      marker: false,
+      enabled: i % 2 === 0,
+      injection_position: 0,
+      injection_depth: null,
+      injection_order: 100,
+      forbid_overrides: false,
+    }));
+    vi.spyOn(api, 'listPresets').mockResolvedValue({
+      ok: true,
+      active_id: 'big',
+      presets: [{ id: 'big', name: '巨型预设', updated_at: 1, prompt_count: 120, has_sampling: false, is_active: true }],
+    });
+    const draft: api.PromptInjectConfig = {
+      mode: 'st_preset',
+      simple: {
+        word_count_enabled: false,
+        word_count: 200,
+        paraphrase_enabled: false,
+        dialogue_enabled: false,
+        perspective_enabled: false,
+        perspective: '第三人称',
+      },
+      floors: [],
+      active_preset_id: 'big',
+      st_preset: {
+        name: '巨型预设',
+        prompts,
+        prompt_order: prompts.map((p) => ({ identifier: p.identifier, enabled: p.enabled })),
+        sampling: {},
+      },
+    };
+    const wrapper = mount(StPresetPanel, { props: { draft } });
+    await flushPromises();
+    expect(wrapper.findAll('.floor-row')).toHaveLength(40);
+    expect(wrapper.text()).toContain('显示 40 / 120');
+
+    const expandBtn = wrapper.findAll('button').find((b) => b.text().includes('展开更多'));
+    expect(expandBtn).toBeTruthy();
+    if (!expandBtn) throw new Error('missing expand button');
+    await expandBtn.trigger('click');
+    expect(wrapper.findAll('.floor-row')).toHaveLength(80);
   });
 });

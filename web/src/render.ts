@@ -25,7 +25,6 @@ import {
 } from './utils/htmlCompat';
 import {
   registerInlineCard,
-  stableFrameNonce,
   isScriptedPageDocument,
   stripDocumentFence,
   buildInlineCardHtml,
@@ -499,6 +498,9 @@ function isolateReplaceRefs(
         raw = i === 0 ? match : i <= groupCount ? ((args[i] as string | undefined) ?? '') : '';
       }
       raw = applyTrimStrings(raw, trimStrings, macros);
+      // 空捕获直接内联为空串,不生成不透明 token:既保证非空 LLM 文本 100% 隔离(F-P0-4),
+      // 又让成对清理正则(如 Atelier/Nemo 的 data-outcome="" / <em></em>)能精准识别空哨兵
+      if (!raw) return '';
       const token = `\uE002KDAI_CAP_${captures.length}_${nonce}\uE003`;
       captures.push({ token, raw });
       return token;
@@ -605,9 +607,10 @@ export function renderScriptedHtml(text: string, scripts: RegexScript[], depth?:
   }
   // 第 2 步:整体转义(占位符为私有区字符,不受转义影响)
   let html = escapeHtml(source);
-  // 第 3 步:还原占位符(不二次转义)
-  for (const { ph, value } of placeholders) {
-    html = html.split(ph).join(value);
+  // 第 3 步:逆序还原占位符(支持后层脚本捕获前层占位符的嵌套链路,杜绝 KDAI_PH 泄露)
+  for (let i = placeholders.length - 1; i >= 0; i--) {
+    const { ph, value } = placeholders[i];
+    if (html.includes(ph)) html = html.split(ph).join(value);
   }
   return html;
 }
@@ -690,13 +693,14 @@ export function renderScopedScripts(
     captures: Array<{ token: string; raw: string }>;
     plainExpanded: string;
     isPlainTextTemplate: boolean;
+    cancelled: boolean;
   }> = [];
+  const sourceAfterHide = source;
   for (const script of ordered) {
     if (!scriptAppliesAtDepth(script, depth)) continue;
     if (!scriptAppliesAtPlacement(script, macros?.placement)) continue;
     if (!script.enabled) continue;
     if (isPromptOnlyDisplaySkip(script)) continue;
-    if (!script.replace_string) continue;
     const parsed = splitJsRegex(script.find_regex);
     if (!parsed || !parsed.pattern) continue;
     const pat = substituteFindMacros(parsed.pattern, script.substitute_regex, macros);
@@ -705,6 +709,32 @@ export function renderScopedScripts(
     try {
       re = new RegExp(pat, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
     } catch {
+      continue;
+    }
+    // 紧随渲染脚本的清理型隐藏脚本(如 Atelier Dice 02 / Nemo Internal thoughts end cleanup):
+    // 作用在前序已生成模板上剥除空哨兵;若模板退化为纯捕获文本则立即回滚至 source,让后续脚本看到真实正文
+    if (!script.replace_string || !script.replace_string.trim()) {
+      if (!script.markdown_only || placeholders.length === 0) continue;
+      for (let pi = placeholders.length - 1; pi >= 0; pi--) {
+        const p = placeholders[pi];
+        if (p.cancelled) continue;
+        const nextTpl = p.template.replace(re, '');
+        if (nextTpl === p.template) continue;
+        p.template = nextTpl;
+        const nowPlain = isInlineReplacement(nextTpl) && !/<[a-zA-Z!/]/.test(nextTpl);
+        p.isPlainTextTemplate = nowPlain;
+        if (nowPlain) {
+          let restored = nextTpl;
+          for (const { token, raw } of p.captures) {
+            if (restored.includes(token)) restored = restored.split(token).join(raw);
+          }
+          p.plainExpanded = restored;
+          if (source.includes(p.ph)) {
+            source = source.split(p.ph).join(restored);
+            p.cancelled = true;
+          }
+        }
+      }
       continue;
     }
     source = source.replace(re, (...args: unknown[]) => {
@@ -723,34 +753,55 @@ export function renderScopedScripts(
         plainExpanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
         if (macros) plainExpanded = expandDisplayMacros(plainExpanded, macros);
       }
-      placeholders.push({ ph, template, captures, plainExpanded, isPlainTextTemplate });
+      placeholders.push({ ph, template, captures, plainExpanded, isPlainTextTemplate, cancelled: false });
       return ph;
     });
   }
-  if (placeholders.length === 0) return null;
+  const activeCount = placeholders.filter((p) => !p.cancelled).length;
+  if (activeCount === 0) {
+    // 无活跃渲染脚本(含空哨兵全部清理回滚为原文):若正文与隐藏脚本阶段一致,返回 null 交由外层路径处理
+    if (source === sourceAfterHide) return null;
+    return { html: renderMdSegment(source), blocks: [] };
+  }
+  // 逆序先将纯文本占位符回填到 source 与外层捕获组(处理链式嵌套替换)
+  for (let i = placeholders.length - 1; i >= 0; i--) {
+    const p = placeholders[i];
+    if (p.cancelled || !p.isPlainTextTemplate) continue;
+    if (source.includes(p.ph)) source = source.split(p.ph).join(p.plainExpanded);
+    for (let j = i + 1; j < placeholders.length; j++) {
+      const outer = placeholders[j];
+      if (outer.cancelled) continue;
+      for (const cap of outer.captures) {
+        if (cap.raw.includes(p.ph)) cap.raw = cap.raw.split(p.ph).join(p.plainExpanded);
+      }
+    }
+  }
   // 区分行内替换(纯文本/行内标签,不拆段落)、整页脚本文档(framePages 开,走隔离文档宿主)
   // 与块级组件(scoped <div> 容器 + 样式/脚本);
   // F-P0-4:HTML/脚本替换仅从静态 template 提取 <script> 与降级 onclick,捕获组最后以 escapeHtml 还原。
   const inlineHtmlMap = new Map<string, string>();
+  const resolvedHtmlByIndex = new Map<number, string>();
   const built: Array<{ index: number; pageFrame?: boolean; scoped: ScopedScriptHtml }> = [];
   for (let i = 0; i < placeholders.length; i++) {
     const p = placeholders[i];
+    if (p.cancelled) continue;
     if (framePages && seed && isScriptedPageDocument(p.template)) {
       const shellSeed = `${seed}-${i}`;
       registerInlineCard(
         inlineCardNonce(shellSeed),
         restoreIsolatedCaptures(stripDocumentFence(p.template), p.captures),
       );
+      const frameHtml = buildInlineCardHtml(shellSeed);
+      resolvedHtmlByIndex.set(i, frameHtml);
       built.push({
         index: i,
         pageFrame: true,
-        scoped: { html: buildInlineCardHtml(shellSeed), scripts: [], scopeId: '' },
+        scoped: { html: frameHtml, scripts: [], scopeId: '' },
       });
       continue;
     }
     if (p.isPlainTextTemplate) {
-      // 纯文本词替换(如赛马娘「不行了→牡蛎」「笨蛋→baka」):直接回填正文再走单一 markdown(html:false)
-      source = source.split(p.ph).join(p.plainExpanded);
+      resolvedHtmlByIndex.set(i, escapeHtml(p.plainExpanded));
       continue;
     }
     if (isInlineReplacement(p.template)) {
@@ -760,6 +811,7 @@ export function renderScopedScripts(
         p.captures,
       );
       inlineHtmlMap.set(token, cleanInline);
+      resolvedHtmlByIndex.set(i, cleanInline);
       source = source.split(p.ph).join(token);
       continue;
     }
@@ -772,12 +824,14 @@ export function renderScopedScripts(
       }
       return cleanCode;
     });
+    const finalScopedHtml = restoreIsolatedCaptures(scoped.html, p.captures);
+    resolvedHtmlByIndex.set(i, finalScopedHtml);
     built.push({
       index: i,
       pageFrame: false,
       scoped: {
         ...scoped,
-        html: restoreIsolatedCaptures(scoped.html, p.captures),
+        html: finalScopedHtml,
         scripts: safeScripts,
       },
     });
@@ -798,6 +852,7 @@ export function renderScopedScripts(
   // 空容器占位符剥除,避免占位符裸露在正文中
   for (const b of built) {
     if (!builtByIndex.has(b.index)) {
+      resolvedHtmlByIndex.set(b.index, '');
       source = source.split(placeholders[b.index].ph).join('');
     }
   }
@@ -816,6 +871,18 @@ export function renderScopedScripts(
       }
       html += rendered;
     }
+  }
+  // 最终逆序兜底还原:确保任何被外层 HTML 脚本捕获的嵌套 KDAI_PH / KDAIINL 占位符绝不裸露到页面
+  for (let i = placeholders.length - 1; i >= 0; i--) {
+    const p = placeholders[i];
+    if (html.includes(p.ph)) {
+      html = html.split(p.ph).join(resolvedHtmlByIndex.get(i) ?? '');
+    }
+  }
+  const inlineEntries = [...inlineHtmlMap.entries()];
+  for (let i = inlineEntries.length - 1; i >= 0; i--) {
+    const [token, inlineHtml] = inlineEntries[i];
+    if (html.includes(token)) html = html.split(token).join(inlineHtml);
   }
   return { html, blocks };
 }
@@ -890,73 +957,8 @@ export function stripHiddenPlaceholders(
   return out;
 }
 
-/**
- * 从消息文本提取「远程资源界面」加载目标。
- * 兼容酒馆角色卡常见开场模式 —— `$('body').load('https://…')` /
- * `$("body").load("https://…")`(作者把资源下载界面挂到开场消息):
- * 原版酒馆助手直接注入 body 执行,kedai 改为沙箱 iframe 隔离加载。
- * 仅接受 https URL(拒绝 http/javascript:/data: 等,防本地读取与注入)。
- * 返回 URL;未命中返回 null。
- */
-export function extractBodyLoadUrl(text: string): string | null {
-  if (!text) return null;
-  // $('body').load('URL') / $("body").load("URL") / body.load(...) / #id.load(...):
-  // 兼容 jQuery 选择器写法与引号变体,URL 一律经 isSafeResourceUrl(https) 把关
-  const re = /\.load\s*\(\s*['"]([^'"]+)['"]\s*\)/i;
-  const m = re.exec(text);
-  if (!m) return null;
-  const url = m[1].trim();
-  return isSafeResourceUrl(url) ? url : null;
-}
-
-/** 资源界面 URL 白名单:仅 https,拒绝本地/数据/脚本协议 */
-export function isSafeResourceUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === 'https:' && !u.username && !u.password;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 构建「远程资源界面」卡片 HTML(下载资源界面)。
- *
- * 加载流程(绕开作者服务器的 X-Frame-Options / CSP frame-ancestors 与父页面
- * CSP 对内联脚本的拦截):
- *   1) 父页面(带 API token)经后端 /api/resource/proxy 取作者页面 HTML
- *      (后端 https + SSRF 防护 + 禁重定向;服务端 fetch 不受 XFO 限制);
- *   2) iframe 用 src 加载独立宿主文档 /resource-frame.html(不继承父 CSP,
- *      允许作者页面脚本执行,见后端 resource_frame_headers);父页面把抓取的
- *      HTML 通过 postMessage 投递,宿主文档用 DOM 重建(appendChild)触发脚本
- *      执行——srcdoc/blob 都会继承父 CSP、document.write 会丢 module script,
- *      独立文档 + appendChild 是已验证可行的组合;
- *   3) iframe sandbox="allow-scripts" 无 allow-same-origin → opaque origin,
- *      作者页面脚本可运行(界面功能所需),但拿不到父页面 DOM/localStorage/token。
- * 本函数只生成卡片壳(标题栏 + iframe + 说明),投递由调用方 hydrate 完成。
- * seed 用于生成稳定容器 id(同一消息重渲染复用,避免 iframe 重复创建)。
- */
-export function buildRemoteResourceHtml(url: string, seed?: string): string {
-  const id = seed ? `sv-res-${seed}` : `sv-res-${Date.now().toString(36)}${(scopeSeq++).toString(36)}`;
-  const escUrl = escapeHtml(url);
-  const urlAttr = encodeURIComponent(url);
-  // nonce 按 (url+seed) 稳定派生(见 stableFrameNonce);放 URL fragment(不随 HTTP 请求发送)
-  const nonce = stableFrameNonce(`${url}${seed ?? ''}`);
-  return (
-    `<div class="sv-resource-card" id="${escapeHtml(id)}" data-kd-resource="1" data-kd-resource-url="${escapeHtml(urlAttr)}" data-kd-resource-nonce="${escapeHtml(nonce)}">` +
-    `<div class="sv-resource-card-head">` +
-    `<span class="sv-resource-card-title">角色卡资源界面</span>` +
-    `<span class="sv-resource-card-side">` +
-    // 宽屏切换:作者页(如吸血鬼卡)的游戏界面为全屏设计,沙箱 iframe 无法把
-    // 撑满样式注入宿主文档(见 resource_frame_template 的 parent shim),由宿主
-    // 侧把整卡 fixed 撑满视口来补足;点击委托在 ChatWindow(scrollArea 全局委托)。
-    `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
-    `<a class="sv-resource-card-open" href="${escUrl}" target="_blank" rel="noopener noreferrer">在新窗口打开</a>` +
-    `</span>` +
-    `</div>` +
-    `<iframe class="sv-resource-card-frame" data-kd-resource-frame="1" sandbox="allow-scripts allow-popups allow-forms allow-modals" ` +
-    `referrerpolicy="no-referrer" src="/resource-frame.html#${escapeHtml(nonce)}" title="角色卡资源界面"></iframe>` +
-    `<div class="sv-resource-card-note">资源页面由角色卡作者提供,已隔离加载;若未显示,请使用上方链接在新窗口打开。</div>` +
-    `</div>`
-  );
-}
+export {
+  extractBodyLoadUrl,
+  isSafeResourceUrl,
+  buildRemoteResourceHtml,
+} from './inlineCardRegistry';

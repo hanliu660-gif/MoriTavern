@@ -7,11 +7,12 @@ use crate::parsing::scopes::Scope;
 
 use super::MacroCtx;
 
-/// 单次展开内临时状态(无 scopes 时的 global 变量兜底 + {{original}} 一次性消费标记)
+/// 单次展开内临时状态(无 scopes 时的 global 变量兜底 + {{original}} 一次性消费标记 + 卡字段防自递归掩码)
 #[derive(Default)]
 pub(super) struct EvalState {
     pub fallback_globals: HashMap<String, String>,
     pub original_consumed: bool,
+    pub active_fields: u16,
 }
 
 /// ST 共用 falsy 判定:空串、"false"、"0"、"off"、"no"(ASCII 大小写不敏感)均视为假。

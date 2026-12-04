@@ -448,7 +448,13 @@ pub async fn preview_assembled_messages(
         .and_then(|cid| state.characters.get(cid));
     let chara_name = character
         .as_ref()
-        .map(|c| c.name.clone())
+        .map(|c| {
+            if !c.chara_name.trim().is_empty() {
+                c.chara_name.clone()
+            } else {
+                c.name.clone()
+            }
+        })
         .unwrap_or_else(|| "角色".to_string());
     let chara_desc = character
         .as_ref()

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // SillyTavern 原生预设管理面板:多预设库 CRUD / 导入 / 一键切换 / 按需一键同步采样参数 /
 // 完整 messages[] 装配预览 / prompt_order 顺序与 RELATIVE/ABSOLUTE 深度编辑。
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import * as api from '../../api';
 import { useAppStore } from '../../store';
 import { FLOOR_ROLE_LABELS } from '../../composables/usePromptInject';
+
+const PAGE_SIZE = 40;
 
 const PINNED_IDS = new Set([
   'main',
@@ -40,6 +42,9 @@ const previewOpen = ref(false);
 const previewLoading = ref(false);
 const previewList = ref<api.AssembledMessagePreview[]>([]);
 const fileInput = ref<HTMLInputElement | null>(null);
+const filterQuery = ref('');
+const onlyEnabled = ref(false);
+const visibleLimit = ref(PAGE_SIZE);
 
 const activeDoc = computed<api.StPresetDocument | null>(() => props.draft.st_preset ?? null);
 
@@ -59,6 +64,24 @@ const orderedRows = computed(() => {
     .filter((row): row is { entry: api.StPromptOrderEntry; item: api.StPromptItem; index: number } =>
       row.item !== null,
     );
+});
+
+const filteredRows = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase();
+  return orderedRows.value.filter((row) => {
+    if (onlyEnabled.value && !row.entry.enabled) return false;
+    if (!q) return true;
+    return (
+      row.item.name.toLowerCase().includes(q) ||
+      row.entry.identifier.toLowerCase().includes(q)
+    );
+  });
+});
+
+const visibleRows = computed(() => filteredRows.value.slice(0, visibleLimit.value));
+
+watch([activeDoc, filterQuery, onlyEnabled], () => {
+  visibleLimit.value = PAGE_SIZE;
 });
 
 const selectedMeta = computed(
@@ -331,8 +354,27 @@ onMounted(() => {
         <input v-model="activeDoc.name" type="text" class="sv-input" spellcheck="false" />
       </div>
 
+      <div class="sv-inp-row">
+        <input
+          v-model="filterQuery"
+          type="text"
+          class="sv-input"
+          placeholder="搜索条目名称或标识"
+          spellcheck="false"
+        />
+        <button
+          type="button"
+          class="sv-btn ghost"
+          :class="{ 'sv-btn-on': onlyEnabled }"
+          @click="onlyEnabled = !onlyEnabled"
+        >
+          仅看已启用
+        </button>
+        <span class="st-count-note">显示 {{ visibleRows.length }} / {{ filteredRows.length }}（共 {{ orderedRows.length }} 项）</span>
+      </div>
+
       <div
-        v-for="row in orderedRows"
+        v-for="row in visibleRows"
         :key="row.entry.identifier"
         class="floor-row"
         :class="{ 'st-history-divider': row.entry.identifier === 'chatHistory' }"
@@ -401,6 +443,15 @@ onMounted(() => {
         </div>
       </div>
 
+      <div v-if="visibleRows.length < filteredRows.length" class="sv-btn-row">
+        <button type="button" class="sv-btn ghost sv-btn-fill" @click="visibleLimit += PAGE_SIZE">
+          展开更多（剩余 {{ filteredRows.length - visibleRows.length }} 项）
+        </button>
+        <button type="button" class="sv-btn ghost" @click="visibleLimit = filteredRows.length">
+          全部显示
+        </button>
+      </div>
+
       <div class="sv-btn-row">
         <button type="button" class="sv-btn ghost sv-btn-fill" @click="addCustomPrompt">+ 新增预设条目</button>
       </div>
@@ -416,6 +467,14 @@ onMounted(() => {
 .st-preset-select {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-count-note {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  white-space: nowrap;
 }
 .st-item-name {
   flex: 1;

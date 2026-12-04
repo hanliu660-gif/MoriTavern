@@ -257,33 +257,45 @@ pub(super) fn invoke_builtin(
         }
         "user" | "user_name" | "notchar" => ctx.user_name.to_string(),
 
-        // 卡字段类
-        "user_description" | "persona" => ctx.user_description.to_string(),
-        "personality" | "charpersonality" => ctx.personality.to_string(),
-        "scenario" | "charscenario" => ctx.scenario.to_string(),
-        "character_description" | "chardescription" | "description" => {
-            ctx.character_description.to_string()
+        // 卡字段类(展开内嵌 {{char}}/{{user}} 等只读宏,位掩码防自递归)
+        "user_description" | "persona" => {
+            expand_card_field(1 << 0, ctx.user_description, ctx, ext, state)
         }
-        "mes_example" | "mesexamples" | "mesexamplesraw" => ctx.mes_example.to_string(),
+        "personality" | "charpersonality" => {
+            expand_card_field(1 << 1, ctx.personality, ctx, ext, state)
+        }
+        "scenario" | "charscenario" => expand_card_field(1 << 2, ctx.scenario, ctx, ext, state),
+        "character_description" | "chardescription" | "description" => {
+            expand_card_field(1 << 3, ctx.character_description, ctx, ext, state)
+        }
+        "mes_example" | "mesexamples" | "mesexamplesraw" => {
+            expand_card_field(1 << 4, ctx.mes_example, ctx, ext, state)
+        }
         "mes_example_block" => {
             if ctx.mes_example.trim().is_empty() {
                 String::new()
             } else {
-                format!("【对话示例】\n{}", ctx.mes_example)
+                let body = expand_card_field(1 << 4, ctx.mes_example, ctx, ext, state);
+                format!("【对话示例】\n{body}")
             }
         }
-        "charprompt" => ext.char_prompt.unwrap_or("").to_string(),
-        "charinstruction" => ext.char_instruction.unwrap_or("").to_string(),
+        "charprompt" => expand_card_field(1 << 5, ext.char_prompt.unwrap_or(""), ctx, ext, state),
+        "charinstruction" => {
+            expand_card_field(1 << 6, ext.char_instruction.unwrap_or(""), ctx, ext, state)
+        }
         "charcreatornotes" | "creatornotes" => ext.char_creator_notes.unwrap_or("").to_string(),
-        "charfirstmessage" | "greeting" => ext
-            .char_first_message
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                ctx.history
-                    .first()
-                    .map(|(_, c)| c.clone())
-                    .unwrap_or_default()
-            }),
+        "charfirstmessage" | "greeting" => {
+            let raw = ext
+                .char_first_message
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    ctx.history
+                        .first()
+                        .map(|(_, c)| c.clone())
+                        .unwrap_or_default()
+                });
+            expand_card_field(1 << 7, &raw, ctx, ext, state)
+        }
         "charversion" | "version" | "char_version" => ext.char_version.unwrap_or("").to_string(),
         "model" => ext.model.unwrap_or("").to_string(),
         "original" => {
@@ -291,7 +303,7 @@ pub(super) fn invoke_builtin(
                 String::new()
             } else {
                 state.original_consumed = true;
-                ext.original.unwrap_or("").to_string()
+                expand_card_field(1 << 8, ext.original.unwrap_or(""), ctx, ext, state)
             }
         }
 
@@ -649,4 +661,26 @@ fn format_time_with_offset(tz: &str, fmt: &str) -> String {
         }
     }
     now_str(fmt)
+}
+
+/// 展开角色卡字段内部嵌套的只读宏({{char}}/{{user}}/<BOT>/<USER>/{{getvar}}等),
+/// 通过 EvalState.active_fields 位掩码防止自递归(如 description="{{description}}")死循环。
+fn expand_card_field(
+    bit: u16,
+    raw: &str,
+    ctx: &mut MacroCtx<'_>,
+    ext: &MacroExt<'_>,
+    state: &mut EvalState,
+) -> String {
+    if (state.active_fields & bit) != 0 {
+        return String::new();
+    }
+    if !raw.contains("{{") && !raw.contains("<USER>") && !raw.contains("<BOT>") {
+        return raw.to_string();
+    }
+    state.active_fields |= bit;
+    let pre = super::eval::preprocess_legacy_tags(raw);
+    let out = super::eval::eval_slice_depth(&pre, 0, &pre, ctx, ext, state, true, 1);
+    state.active_fields &= !bit;
+    out
 }
