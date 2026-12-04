@@ -16,7 +16,9 @@ use std::collections::HashMap;
 
 use super::registry::{parse_args, split_key_value, SlashRegistry};
 
-pub use super::stscript_parse::{ArgValue, ArgumentType, ParsedCommand, PipelineSegment, parse_command, split_pipeline};
+pub use super::stscript_parse::{
+    parse_command, split_pipeline, ArgValue, ArgumentType, ParsedCommand, PipelineSegment,
+};
 
 /// 执行流控制信号:单层 `/break` 仅中止当前循环/闭包,`/abort` 中止整条脚本栈。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +38,6 @@ impl Flow {
 
 const DEFAULT_WHILE_GUARD: usize = 100;
 const MAX_TIMES_GUARD: usize = 10_000;
-
 
 /// 判断名称是否为 STscript 引擎内建命令(用于区分未知命令 → None)。
 pub fn is_builtin_stscript(name: &str) -> bool {
@@ -164,7 +165,9 @@ impl<'a> StScriptEvaluator<'a> {
                 Flow::Normal(val)
             }
             "break" => {
-                let val = self.unnamed_text_optional(cmd, pipe).unwrap_or_else(|| pipe.to_string());
+                let val = self
+                    .unnamed_text_optional(cmd, pipe)
+                    .unwrap_or_else(|| pipe.to_string());
                 Flow::Break(val)
             }
             "abort" => {
@@ -220,7 +223,10 @@ impl<'a> StScriptEvaluator<'a> {
                 } else {
                     self.expand_text(&cmd.raw_args, pipe)
                 };
-                if let Some(out) = self.registry.execute_registered(name, &expanded_args, self.vars) {
+                if let Some(out) = self
+                    .registry
+                    .execute_registered(name, &expanded_args, self.vars)
+                {
                     Flow::Normal(out)
                 } else {
                     Flow::Normal(String::new())
@@ -324,7 +330,11 @@ impl<'a> StScriptEvaluator<'a> {
             return Flow::Normal(String::new());
         }
         let count_s = self.expand_text(cmd.unnamed[0].as_str(), pipe);
-        let count: usize = count_s.trim().parse::<usize>().unwrap_or(0).min(MAX_TIMES_GUARD);
+        let count: usize = count_s
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(0)
+            .min(MAX_TIMES_GUARD);
         let body = cmd.unnamed[1].clone();
         let prev_idx = self.times_index;
         let mut last = pipe.to_string();
@@ -399,7 +409,10 @@ impl<'a> StScriptEvaluator<'a> {
                         .map(|a| self.expand_text(a.as_str(), pipe))
                         .collect();
                     let joined = rest.join(" ");
-                    joined.strip_prefix("::").map(|s| s.trim().to_string()).unwrap_or(joined)
+                    joined
+                        .strip_prefix("::")
+                        .map(|s| s.trim().to_string())
+                        .unwrap_or(joined)
                 }
                 None => pipe.to_string(),
             };
@@ -514,12 +527,22 @@ impl<'a> StScriptEvaluator<'a> {
         } else {
             Scope::Chat
         };
-        let current = self
-            .vars
-            .view(&key)
-            .and_then(|v| value_to_f64(&v))
-            .unwrap_or(0.0);
+        let current = if !force_global && !is_legacy {
+            self.read_lexical(&key)
+                .and_then(value_to_f64)
+                .or_else(|| self.vars.view(&key).and_then(|v| value_to_f64(&v)))
+                .unwrap_or(0.0)
+        } else {
+            self.vars
+                .view(&key)
+                .and_then(|v| value_to_f64(&v))
+                .unwrap_or(0.0)
+        };
         let next = current + delta;
+        if !force_global && !is_legacy && self.update_lexical(&key, Value::String(format_num(next)))
+        {
+            return Flow::Normal(format_num(next));
+        }
         write_scope_key(self.vars, scope, &key, json!(next));
         if is_legacy {
             Flow::Normal(format!("{key} = {next}"))
@@ -543,7 +566,11 @@ impl<'a> StScriptEvaluator<'a> {
         if key.is_empty() {
             return Flow::Normal(String::new());
         }
-        let scope = if force_global { Scope::Global } else { Scope::Chat };
+        let scope = if force_global {
+            Scope::Global
+        } else {
+            Scope::Chat
+        };
         let cur = if force_global {
             self.vars
                 .scope_data(Scope::Global, "")
@@ -572,7 +599,11 @@ impl<'a> StScriptEvaluator<'a> {
             .unwrap_or_default();
         let key = key.trim();
         if !key.is_empty() {
-            let scope = if force_global { Scope::Global } else { Scope::Chat };
+            let scope = if force_global {
+                Scope::Global
+            } else {
+                Scope::Chat
+            };
             self.vars.delete(scope, key);
         }
         Flow::Normal(String::new())
@@ -738,14 +769,15 @@ fn contains_operand(container: &str, needle: &str) -> bool {
     if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(container) {
         return arr.iter().any(|v| value_to_string(v.clone()) == needle);
     }
-    container
-        .to_lowercase()
-        .contains(&needle.to_lowercase())
+    container.to_lowercase().contains(&needle.to_lowercase())
 }
 
 fn is_truthy(s: &str) -> bool {
     let t = s.trim().to_ascii_lowercase();
-    !matches!(t.as_str(), "" | "false" | "0" | "off" | "no" | "null" | "undefined")
+    !matches!(
+        t.as_str(),
+        "" | "false" | "0" | "off" | "no" | "null" | "undefined"
+    )
 }
 
 fn value_to_string(v: Value) -> String {
@@ -793,7 +825,10 @@ mod tests {
 
     #[test]
     fn pipe_and_pipe_break_and_comments_work() {
-        assert_eq!(run_script("/pass hello | /echo {{pipe}} world"), "hello world");
+        assert_eq!(
+            run_script("/pass hello | /echo {{pipe}} world"),
+            "hello world"
+        );
         assert_eq!(run_script("/pass hello | /echo"), "hello");
         // || 断管清空管道
         assert_eq!(run_script("/pass hello || /echo [{{pipe}}]"), "[]");

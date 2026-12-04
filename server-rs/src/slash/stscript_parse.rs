@@ -250,19 +250,21 @@ fn parse_command_args(rest: &str) -> (Vec<(String, ArgValue)>, Vec<ArgValue>) {
         // 检查是否为 `key=value` 命名参数(key 由字母/数字/下划线/短横线组成)
         if let Some((key, val_start)) = try_read_named_key(&chars, i) {
             i = val_start;
-            let val = if i < chars.len() && chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == ':' {
-                let (body, next_i) = read_closure(&chars, i);
-                i = next_i;
-                ArgValue::Closure(body)
-            } else if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
-                let (s, next_i) = read_quoted(&chars, i);
-                i = next_i;
-                ArgValue::Text(s)
-            } else {
-                let (s, next_i) = read_bare_token(&chars, i);
-                i = next_i;
-                ArgValue::Text(s)
-            };
+            let val =
+                if i < chars.len() && chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == ':'
+                {
+                    let (body, next_i) = read_closure(&chars, i);
+                    i = next_i;
+                    ArgValue::Closure(body)
+                } else if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
+                    let (s, next_i) = read_quoted(&chars, i);
+                    i = next_i;
+                    ArgValue::Text(s)
+                } else {
+                    let (s, next_i) = read_bare_token(&chars, i);
+                    i = next_i;
+                    ArgValue::Text(s)
+                };
             named.push((key, val));
             continue;
         }

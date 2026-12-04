@@ -8,8 +8,10 @@
 // 详见 docs/契约-架构与数据.md §2.2(判据程序)与 §3(允许出边表)。
 // 注: assistant/ejs/(自研 JS 解释器)已**冻结**——只接受安全修复,新模板能力走 scripts/runtime.rs。
 pub mod assistant;
+pub mod card_containers;
 pub mod character_card;
 pub mod character_derived;
+pub mod chat_jsonl;
 pub mod macros;
 pub mod preset;
 pub mod regex_script;

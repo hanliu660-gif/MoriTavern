@@ -106,11 +106,27 @@ impl SlashRegistry {
         };
         let builtins: &[(&str, &str, &str)] = &[
             ("help", "列出全部 Slash 命令与用法", ""),
-            ("if", "条件分支(支持 12 种 rule 与 else 闭包)", "left=<左> right=<右> rule=<规则> {: ... :}"),
+            (
+                "if",
+                "条件分支(支持 12 种 rule 与 else 闭包)",
+                "left=<左> right=<右> rule=<规则> {: ... :}",
+            ),
             ("else", "衔接上一条 /if 的假分支", "{: ... :}"),
-            ("while", "条件循环(每轮重算,默认 100 轮护栏)", "left=<左> right=<右> rule=<规则> {: ... :}"),
-            ("times", "固定次数循环(注入 0-based {{timesIndex}})", "<次数> {: ... :}"),
-            ("run", "执行闭包或词法变量中保存的闭包", "<闭包|变量名> [k=v ...]"),
+            (
+                "while",
+                "条件循环(每轮重算,默认 100 轮护栏)",
+                "left=<左> right=<右> rule=<规则> {: ... :}",
+            ),
+            (
+                "times",
+                "固定次数循环(注入 0-based {{timesIndex}})",
+                "<次数> {: ... :}",
+            ),
+            (
+                "run",
+                "执行闭包或词法变量中保存的闭包",
+                "<闭包|变量名> [k=v ...]",
+            ),
             ("pass", "静默把参数送入管道 {{pipe}}", "<value>"),
             ("break", "跳出最内层循环或闭包(可携带返回值)", "[value]"),
             ("abort", "中止整条 STscript 执行栈", "[reason]"),
@@ -118,7 +134,11 @@ impl SlashRegistry {
             ("incvar", "对当前作用域/本地变量加 1", "<key>"),
             ("decvar", "对当前作用域/本地变量减 1", "<key>"),
             ("flushvar", "删除本地变量", "<key>"),
-            ("setglobalvar", "写入 global 作用域变量", "key=<key> <value>"),
+            (
+                "setglobalvar",
+                "写入 global 作用域变量",
+                "key=<key> <value>",
+            ),
             ("getglobalvar", "读取 global 作用域变量", "<key>"),
             ("addglobalvar", "对 global 数值变量累加", "key=<key> <数值>"),
             ("incglobalvar", "对 global 数值变量加 1", "<key>"),
@@ -456,8 +476,13 @@ mod tests {
     #[test]
     fn list_includes_builtin_and_stscript_commands() {
         let names: Vec<String> = reg().list().into_iter().map(|m| m.name).collect();
-        assert!(names.len() >= 25, "应含基础命令与 STscript 控制流/变量命令: {names:?}");
-        for expected in ["help", "echo", "if", "while", "times", "run", "pass", "break", "abort", "let"] {
+        assert!(
+            names.len() >= 25,
+            "应含基础命令与 STscript 控制流/变量命令: {names:?}"
+        );
+        for expected in [
+            "help", "echo", "if", "while", "times", "run", "pass", "break", "abort", "let",
+        ] {
             assert!(names.contains(&expected.to_string()), "缺少 {expected}");
         }
     }

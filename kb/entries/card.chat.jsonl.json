@@ -29,13 +29,13 @@
     "pseudocode": "读(文本):\n  行 = 文本.按换行切分.过滤(每行 trim 后非空)\n  对象 = 行.逐个解析             # 任一行失败 → 整份判损坏并报错\n  头 = 对象.弹出首项 或 空对象\n  元数据 = 头.聊天元数据 或 空对象\n  消息 = 其余对象\n\n写(消息, 元数据):\n  输出 = [ { 聊天元数据: 元数据, 用户名占位, 角色名占位 }, ...消息 ]\n  逐行序列化,用换行连接\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/api/import_export.rs:24-85",
-      "server-rs/src/services/session_service.rs:650-713",
-      "server-rs/src/models/types.rs:178-186"
+      "server-rs/src/parsing/chat_jsonl.rs:1-215",
+      "server-rs/src/api/import_export.rs:90-175",
+      "server-rs/tests/st_compat_matrix.rs:175-245"
     ],
-    "note": "Kedai 聊天消息逐条落 SQLite，导入导出走 JSON 接口（/api/export/chat、/api/import/chat 传输 StMessage 数组 {id,role,content,extra}），没有 ST 的单文件 JSONL 解析器、首行 header/chat_metadata 载体与空行过滤逻辑。但 import_chat 具备全量预校验 + 单事务原子替换语义，任一条非法即整批拒收，与 ST 任一行坏整份拒收目标一致。"
+    "note": "0.4.5+st.1 Phase 5 已完整实装 ST 标准 `.jsonl` 聊天双向互导（`GET /api/export/chat/jsonl`、`POST /api/import/chat/jsonl`）：严格过滤空行、首行弹出为 header（`user_name`/`character_name`/`create_date`/`chat_metadata`）、任一行非法整份拒收 + 单事务原子替换，并无损往返 `swipes`/`swipe_id`/`send_date`/`extra`。"
   },
   "sources": [
     {

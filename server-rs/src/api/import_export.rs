@@ -1,8 +1,10 @@
 // 导入导出路由:/api/export/chat、/api/import/chat(SillyTavern 兼容)
 // + /api/export/bundle(IMPHUB 综合导出,bundle v1,2026-10-09)
 use crate::api::app_state::AppState;
+use crate::api::json_body::JsonBody;
 use crate::api::{db_err, internal, not_found, validation};
 use crate::models::types::StMessage;
+use crate::parsing::chat_jsonl::{format_st_jsonl, parse_st_jsonl};
 use crate::parsing::regex_script::RegexScript;
 use crate::plugins::ToolPluginLoader;
 use crate::services::agent_flow_service::FlowBundle;
@@ -80,6 +82,103 @@ pub async fn import_chat(
         Err(e) => db_err(&e),
         Ok(None) => not_found("会话不存在"),
         Ok(Some(Ok(n))) => Json(json!({ "ok": true, "imported": n })).into_response(),
+        Ok(Some(Err(e))) => validation(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ImportJsonlBody {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub jsonl: String,
+}
+
+/// GET /api/export/chat/jsonl?session_id=... — 导出 SillyTavern 标准 `.jsonl` 聊天记录
+pub async fn export_chat_jsonl(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<SessionQuery>,
+) -> Response {
+    let Some(sid) = q.session_id.filter(|s| !s.trim().is_empty()) else {
+        return validation("缺少 session_id 查询参数");
+    };
+    let sessions = state.sessions.clone();
+    let chars = state.characters.clone();
+    let user_name = state
+        .user_persona
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .user_name()
+        .unwrap_or("用户")
+        .to_string();
+    let sid_q = sid.clone();
+    let res = state
+        .db_call(move || {
+            let sess = sessions.get(&sid_q)?;
+            let char_name = chars
+                .get(&sess.character_id)
+                .map(|c| c.chara_name)
+                .unwrap_or_else(|| "Character".to_string());
+            let msgs = sessions.export_chat(&sid_q);
+            Some((sess.created_at, char_name, msgs))
+        })
+        .await;
+    match res {
+        Err(e) => db_err(&e),
+        Ok(None) => not_found("会话不存在"),
+        Ok(Some((created_at, char_name, msgs))) => {
+            let body = format_st_jsonl(&msgs, &user_name, &char_name, &created_at, None);
+            (
+                axum::http::StatusCode::OK,
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "application/x-ndjson; charset=utf-8".to_string(),
+                    ),
+                    (
+                        axum::http::header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"chat-{sid}.jsonl\""),
+                    ),
+                ],
+                body,
+            )
+                .into_response()
+        }
+    }
+}
+
+/// POST /api/import/chat/jsonl — 导入 SillyTavern `.jsonl` 聊天记录(任一行损坏整份拒收,原子替换)
+pub async fn import_chat_jsonl(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<ImportJsonlBody>,
+) -> Response {
+    let Some(sid) = body.session_id.filter(|s| !s.trim().is_empty()) else {
+        return validation("缺少 session_id");
+    };
+    let parsed = match parse_st_jsonl(&body.jsonl) {
+        Ok(p) => p,
+        Err(e) => return validation(e),
+    };
+    let svc = state.sessions.clone();
+    let sid_q = sid.clone();
+    let msgs = parsed.messages;
+    let imported = state
+        .db_call(move || {
+            svc.get(&sid_q)?;
+            Some(svc.import_chat(&sid_q, msgs))
+        })
+        .await;
+    match imported {
+        Err(e) => db_err(&e),
+        Ok(None) => not_found("会话不存在"),
+        Ok(Some(Ok(n))) => Json(json!({
+            "ok": true,
+            "imported": n,
+            "user_name": parsed.user_name,
+            "character_name": parsed.character_name,
+            "chat_metadata": parsed.chat_metadata,
+        }))
+        .into_response(),
         Ok(Some(Err(e))) => validation(e),
     }
 }

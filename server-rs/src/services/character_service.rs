@@ -173,6 +173,36 @@ impl CharacterService {
             .flatten()
     }
 
+    /// 导出角色卡为双写 PNG(在 IEND 前同时写入 `chara` V2 与 `ccv3` V3 两个 tEXt 块)。
+    /// 返回 `None` 表示角色不存在;若无 PNG 头像则自动用 1×1 透明 PNG 兜底。
+    pub fn export_png(&self, id: &str) -> Option<Result<(String, Vec<u8>), String>> {
+        let record = self.get(id)?;
+        let raw = record.data_raw.unwrap_or_else(|| {
+            serde_json::json!({
+                "name": record.chara_name,
+                "description": record.description,
+            })
+        });
+        let avatar_bytes = record
+            .avatar_path
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok());
+        let file_stem = safe_file_name(if record.chara_name.is_empty() {
+            &record.name
+        } else {
+            &record.chara_name
+        });
+        let file_name = if file_stem.is_empty() {
+            format!("{id}.png")
+        } else {
+            format!("{file_stem}.png")
+        };
+        Some(
+            crate::parsing::card_containers::embed_card_in_png(avatar_bytes.as_deref(), &raw)
+                .map(|bytes| (file_name, bytes)),
+        )
+    }
+
     /// 启动时注入默认「系统助手」角色:无提示词(description/first_mes 为空),作为通用助手。
     /// 幂等:内置 id 已存在则跳过;删除后下次启动会重新补回(属默认角色)。
     pub fn seed_default_character(&self) {

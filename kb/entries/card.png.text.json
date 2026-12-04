@@ -31,12 +31,13 @@
     "pseudocode": "读(图片):\n  chunks = 解析全部块\n  texts = chunks 中类型 == tEXt 者\n  for 块 in texts: (键, 值) = 值按首个 NUL 切分; 键 = 小写(键)\n  若 存在 键 == 'ccv3': 返回 解码(该值)\n  若 存在 键 == 'chara': 返回 解码(该值)\n  报错(无角色数据)\n\n写(图片, 数据):\n  chunks = 解析全部块\n  剔除 键 in {chara, ccv3}(小写比较) 的块\n  v2 串 = 编码(数据)\n  在 IEND 前 插入 块(tEXt, 'chara', v2串)\n  尝试: v3 = 数据; v3.spec = 固定v3标识; v3.spec_version = 固定版本串\n         在 IEND 前 插入 块(tEXt, 'ccv3', 编码(v3))\n  捕获失败: 忽略（只留 chara）\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/character_card.rs:178-236",
-      "server-rs/src/parsing/character_card.rs:239-276"
+      "server-rs/src/parsing/character_card.rs:180-240",
+      "server-rs/src/parsing/card_containers.rs:265-365",
+      "server-rs/src/api/characters.rs:280-310"
     ],
-    "note": "0.4.5+st.1 读取侧已对齐核心契约：支持关键字大小写不敏感匹配（eq_ignore_ascii_case）、ccv3 优先于 chara（ccv3 损坏时回退 chara）、首个 NUL 切分，并额外兼容未压缩与 zlib 压缩 iTXt（16 MiB 解压上限，比上游只读 tEXt 更宽容）。但无 PNG 导出/写回能力（无剔除旧块与 IEND 前双写 chara/ccv3），仅原样保存上传字节并改 SQLite data_raw。"
+    "note": "0.4.5+st.1 Phase 5 已对齐 PNG 读写全契约：读取侧大小写不敏感匹配、`ccv3` 优先于 `chara`（损坏回退）并兼容 iTXt；导出侧 `GET /api/characters/{id}/export` 经 `embed_card_in_png` 剔除旧块并在 IEND 前同时双写 `chara`（V2）与 `ccv3`（V3）两个 base64 tEXt 块。"
   },
   "sources": [
     {

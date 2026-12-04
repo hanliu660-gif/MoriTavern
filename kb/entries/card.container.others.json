@@ -38,15 +38,13 @@
     "pseudocode": "解析非PNG容器(字节流):\n  若 魔数 == 'PK\\x03\\x04' (CHARX ZIP):\n    打开归档(校验 Zip Slip 与解压体积上限)\n    卡对象 = 解析JSON(读取 'card.json')\n    for 资产 in 卡对象.data.assets:\n      若 uri 匹配前缀 ('embeded://' | 'embedded://' | '__asset:'):\n        包内路径 = 去掉前缀(uri)    # 拒绝含 '..' 或绝对路径\n        提取包内文件(包内路径)\n      否则若 uri == 'ccdefault:': 使用宿主默认资产\n    主头像 = 查找(type=='icon' ∧ name=='main') 或 首个(type=='icon')\n    返回 (卡对象, 主头像, 资产表)\n  否则若 魔数 == 'FF D8 FF' (JPEG):\n    逐段扫描至 SOS(DA)/EOI(D9): 在段负载中查找 chara\\0 分隔或内嵌 JSON\n  否则若 魔数 == 'RIFF....WEBP' (WebP):\n    跳过 12B 头, 按 FourCC(4B)+小端长(4B)+数据+偶对齐 遍历, 匹配 'char' 块\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/character_card.rs:30-56",
-      "server-rs/src/parsing/character_card.rs:59-109",
-      "server-rs/src/parsing/character_card.rs:114-147",
-      "server-rs/src/parsing/character_card.rs:153-169",
-      "server-rs/Cargo.toml:18-75"
+      "server-rs/src/parsing/card_containers.rs:1-265",
+      "server-rs/src/parsing/character_card.rs:30-60",
+      "server-rs/src/parsing/character_card.rs:60-150"
     ],
-    "note": "Kedai 已按魔数实现 JPEG（遍历段查找 chara\\0 或内嵌 JSON）与 WebP（遍历 RIFF chunk 匹配 FourCC \"char\" 且 2 字节偶对齐）提取，不受伪装 .png 扩展名影响，这部分比 ST 原生更宽容。但完全未实现 CHARX ZIP 容器（Cargo.toml 无 zip 依赖，无 PK 魔数分流、无 card.json 读出、无 data.assets 与 embeded:///embedded:///__asset: 解析），JPEG/WebP 亦未兼容 ccv3 或 XMP 块。"
+    "note": "0.4.5+st.1 Phase 5 已按魔数全面覆盖 CHARX ZIP（`PK\\x03\\x04`，零新增 crate 复用 `flate2` 支持 Stored/Deflate，内置 Zip Slip 与 16MB/64MB Zip Bomb 护栏，读根目录 `card.json` 并按 `embeded://`/`embedded://`/`__asset:` 三前缀提取主头像 `icon`/`main`）、JPEG 段与 WebP RIFF `char` 偶对齐块。"
   },
   "sources": [
     {

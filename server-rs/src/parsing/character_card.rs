@@ -35,7 +35,9 @@ const RIFF_SIG: [u8; 4] = *b"RIFF";
 const WEBP_SIG: [u8; 4] = *b"WEBP";
 
 pub fn parse_character_card(buffer: &[u8], original_name: &str) -> Result<ParsedCard, String> {
-    if buffer.len() >= 8 && buffer[..8] == PNG_SIG {
+    if buffer.len() >= 4 && buffer[..4] == super::card_containers::ZIP_LOCAL_SIG {
+        super::card_containers::parse_charx_card(buffer, original_name)
+    } else if buffer.len() >= 8 && buffer[..8] == PNG_SIG {
         parse_png_card(buffer, original_name)
     } else if buffer.len() >= 3 && buffer[..3] == JPEG_SIG {
         parse_jpeg_card(buffer, original_name)
@@ -45,7 +47,7 @@ pub fn parse_character_card(buffer: &[u8], original_name: &str) -> Result<Parsed
         // 非图像:按 UTF-8 字符串直接解析(忽略扩展名,更宽容)
         let text = String::from_utf8_lossy(buffer);
         let data = parse_chara_payload(&text)
-            .ok_or_else(|| format!("无法解析角色卡 \"{original_name}\":不是有效的角色卡图片(PNG/JPEG/WebP)或 V2 规范 JSON,且图片中未检测到内嵌角色数据"))?;
+            .ok_or_else(|| format!("无法解析角色卡 \"{original_name}\":不是有效的角色卡图片(PNG/JPEG/WebP)、CHARX 或 V2/V3 规范 JSON,且图片中未检测到内嵌角色数据"))?;
         let name = fallback_name(&data, original_name);
         Ok(ParsedCard {
             data,
@@ -308,10 +310,13 @@ fn ensure_spec(mut v: Value) -> Value {
     v
 }
 
-/// 角色卡解析收尾:补 spec + V3 data 归一化(幂等)。
-fn finalize_card(v: Value) -> Value {
-    let v = ensure_spec(v);
-    flatten_v3_data(v)
+/// 角色卡解析收尾:补 spec + V1 字段迁移(creatorcomment→creator_notes) + V3 data 归一化(幂等)。
+pub(crate) fn finalize_card(v: Value) -> Value {
+    let mut v = ensure_spec(v);
+    super::card_containers::migrate_v1_fields(&mut v);
+    let mut flat = flatten_v3_data(v);
+    super::card_containers::migrate_v1_fields(&mut flat);
+    flat
 }
 
 /// V2/V3 规范兼容:chara_card_v2 / chara_card_v3 及任意顶层带 `data` 对象的卡将正文存放在
@@ -348,7 +353,7 @@ pub fn flatten_v3_data(mut v: Value) -> Value {
 }
 
 /// data.name 缺失或非字符串时:文件名去扩展名 || "未命名角色"
-fn fallback_name(data: &Value, original_name: &str) -> String {
+pub(crate) fn fallback_name(data: &Value, original_name: &str) -> String {
     match data.get("name") {
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
         _ => {
@@ -364,10 +369,12 @@ fn fallback_name(data: &Value, original_name: &str) -> String {
 
 fn strip_image_ext(name: &str) -> String {
     let lower = name.to_lowercase();
-    if lower.ends_with(".png") {
+    if lower.ends_with(".png") || lower.ends_with(".zip") {
         name[..name.len() - 4].to_string()
     } else if lower.ends_with(".json") {
         name[..name.len() - 5].to_string()
+    } else if lower.ends_with(".charx") {
+        name[..name.len() - 6].to_string()
     } else {
         name.to_string()
     }

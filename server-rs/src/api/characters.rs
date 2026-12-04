@@ -279,6 +279,38 @@ pub async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
     }
 }
 
+/// GET /api/characters/{id}/export — 导出 SillyTavern 兼容 V2/V3 双写 PNG(`chara` + `ccv3` tEXt 块)
+pub async fn export_png(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let svc = state.characters.clone();
+    match state.db_call(move || svc.export_png(&id)).await {
+        Err(e) => db_err(&e),
+        Ok(None) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
+        Ok(Some(Err(e))) => err_status(e, StatusCode::INTERNAL_SERVER_ERROR),
+        Ok(Some(Ok((file_name, bytes)))) => {
+            let ascii_fallback: String = file_name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let disp = format!("attachment; filename=\"{ascii_fallback}\"");
+            (
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, "image/png".to_string()),
+                    (axum::http::header::CONTENT_DISPOSITION, disp),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_boundary, parse_multipart};

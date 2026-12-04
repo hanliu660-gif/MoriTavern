@@ -489,18 +489,15 @@ pub async fn preview_assembled_messages(
         }
     };
 
-    let history: Vec<(String, String)> = q
+    let msg_records = q
         .session_id
         .as_deref()
-        .map(|sid| {
-            state
-                .sessions
-                .get_messages(sid)
-                .into_iter()
-                .map(|m| (m.role, m.content))
-                .collect()
-        })
+        .map(|sid| state.sessions.get_messages(sid))
         .unwrap_or_default();
+    let history: Vec<(String, String)> = msg_records
+        .iter()
+        .map(|m| (m.role.clone(), m.content.clone()))
+        .collect();
     let mut vars: HashMap<String, String> = q
         .session_id
         .as_deref()
@@ -513,6 +510,22 @@ pub async fn preview_assembled_messages(
             .unwrap_or_else(|e| e.into_inner())
             .get_author_note(sid)
     });
+    // 收集角色内嵌 + 绑定/全局世界书,注入全部 ST 八档位置桶与 {{outlet::name}}
+    let mut wb_entries = Vec::new();
+    if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
+        wb_entries.extend(crate::parsing::world_book::character_book_entries(raw));
+    }
+    if let Some(cid) = q.character_id.as_deref() {
+        wb_entries.extend(state.world_books.collect_entries_for_character(cid));
+    }
+    let mut avars = crate::parsing::assistant::collect_init_vars(&wb_entries);
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut avars);
+    let world_buckets = crate::agents::engine::worldbook::collect_world_text_grouped_with(
+        &wb_entries,
+        &msg_records,
+        &mut rctx,
+    )
+    .st_buckets;
     let banned = state
         .prompt_inject
         .lock()
@@ -555,14 +568,18 @@ pub async fn preview_assembled_messages(
             user_description: &user_desc,
             block: None,
         },
-        world_before: &[],
-        world_after: &[],
-        world_em_top: &[],
-        world_em_bottom: &[],
-        world_an_top: &[],
-        world_an_bottom: &[],
-        world_at_depth: &[],
-        world_outlets: None,
+        world_before: &world_buckets.before_char,
+        world_after: &world_buckets.after_char,
+        world_em_top: &world_buckets.em_top,
+        world_em_bottom: &world_buckets.em_bottom,
+        world_an_top: &world_buckets.an_top,
+        world_an_bottom: &world_buckets.an_bottom,
+        world_at_depth: &world_buckets.at_depth,
+        world_outlets: if world_buckets.outlets.is_empty() {
+            None
+        } else {
+            Some(&world_buckets.outlets)
+        },
         author_note: author_note.as_ref(),
         history: &history,
         history_images: &[],

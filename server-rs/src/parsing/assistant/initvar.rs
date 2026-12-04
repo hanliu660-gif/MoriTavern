@@ -91,7 +91,9 @@ pub fn clean_mvu_metadata(v: &mut Value) {
 /// 剥离世界书 [InitVar] 条目外层可选的 `<initvar>\n...\n</initvar>` 与 Markdown 代码围栏。
 fn preprocess_init_var_content(raw: &str) -> String {
     let mut text = raw.trim().to_string();
-    if let Ok(re) = regex::Regex::new(r"(?is)^\s*<\s*initvar\b[^>]*>\r?\n([\s\S]*?)\r?\n</\s*initvar\s*>\s*$") {
+    if let Ok(re) =
+        regex::Regex::new(r"(?is)^\s*<\s*initvar\b[^>]*>\r?\n([\s\S]*?)\r?\n</\s*initvar\s*>\s*$")
+    {
         if let Some(cap) = re.captures(&text) {
             if let Some(inner) = cap.get(1) {
                 text = inner.as_str().trim().to_string();
@@ -129,7 +131,11 @@ fn parse_init_var_content(raw: &str) -> Option<Value> {
             }
         }
         let y = parse_indented_yaml(&content);
-        return y.as_object().map(|m| !m.is_empty()).unwrap_or(false).then_some(y);
+        return y
+            .as_object()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false)
+            .then_some(y);
     }
     // 不像 JSON:YAML 优先,失败回落 JSON / JSON5 修复
     let y = parse_indented_yaml(&content);

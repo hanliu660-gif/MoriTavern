@@ -49,13 +49,13 @@
     "pseudocode": "读取(整份卡 对象):\n  规格 = 对象.spec\n  若 规格 == 'chara_card_v3':\n    正文 = 对象.data                    # 必须在 data 内\n    资产 = 数据.assets 或 []\n    扁平化: 把 data 内字段提升到顶层(顶层非空者不覆盖),保留 data 原样\n  否则若 规格 == 'chara_card_v2':\n    正文 = 对象.data\n  否则(无 spec):\n    正文 = 对象                          # V1:全部平铺\n    映射: creatorcomment → creator_notes\n    补: spec = 'chara_card_v2', spec_version = '2.0'（导入归一）\n  # 注意:不读 nickname, 不读 group_only_greetings（上游未实现）\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/character_card.rs:279-299",
-      "server-rs/src/parsing/character_card.rs:302-315",
-      "server-rs/src/parsing/character_card.rs:321-348"
+      "server-rs/src/parsing/character_card.rs:280-355",
+      "server-rs/src/parsing/card_containers.rs:40-78",
+      "server-rs/src/parsing/card_containers.rs:220-340"
     ],
-    "note": "0.4.5+st.1 中 flatten_v3_data 已泛化覆盖所有带 data 子对象的 V2/V3/无 spec 卡（顶层缺失或为空时从 data 提升，顶层非空不覆盖，data 原样保留且幂等），并配合 PNG ccv3 优先读取；ensure_spec 在缺 spec 时补 chara_card_v1。但仍缺 V1 的 creatorcomment→creator_notes 映射、V3 data.assets 资产解析与 CHARX zip 容器支持（全仓无 assets/embeded 与 zip 依赖）。"
+    "note": "0.4.5+st.1 Phase 5 已完整对齐 V1/V2/V3 规格：V1 `creatorcomment`→`creator_notes` 自动迁移、V2/V3 `data` 子对象幂等扁平化（保留原 `data` 与未知字段）、V3 `data.assets` 与 CHARX 三前缀解析、以及导出侧固定产出 V2/V3 双写规范，不自造上游未实现的 `nickname`/`group_only_greetings`。"
   },
   "sources": [
     {
