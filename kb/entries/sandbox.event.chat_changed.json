@@ -21,13 +21,15 @@
     "修复记录": "Kedai 2026-10-31 修正：`tavern_events.CHAT_CHANGED` 由 `chat_changed` 改为 `chat_id_changed`（与上游一致）。"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
       "web/src/sandbox/boot/mvu-tavern.ts:131-140",
-      "web/src/sandbox/tavern-compat-shim.ts:76",
-      "web/src/utils/sandboxBroadcast.ts:59-80"
+      "web/src/sandbox/tavern-compat-shim.ts:102-112",
+      "web/src/stores/chat.ts:163-164",
+      "web/src/stores/chat.ts:199-200",
+      "server-rs/src/api/resource_frame_template.html:560"
     ],
-    "note": "常量值已对齐为 `chat_id_changed`（`mvu-tavern.ts:139`）并经 `SillyTavern.getContext().event_types` 暴露；但宿主切会话时**尚未**经 `broadcastCardEvent` 派发 `chat_id_changed`（当前仅派发 `message_swiped` 与 `script_button_*`），且整页卡模板无 `tavern_events` 常量表。"
+    "note": "常量值对齐 `chat_id_changed`（卡沙箱与整页卡模板均暴露），宿主在 newSession 与 switchSession 历史就绪后经 broadcastCardEvent 广播 `chat_id_changed` 及 sessionId 载荷，沙箱收到后同步失效 st-context 缓存。"
   },
   "sources": [
     {

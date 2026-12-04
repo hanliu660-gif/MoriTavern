@@ -97,6 +97,8 @@ describe('swipeMessage 广播(卡级脚本事件流)', () => {
     mocked.swipeMessage.mockResolvedValue({ content: '开场v1', swipe_id: 1 });
     const store = useChatStore();
     await store.switchSession('s1');
+    expect(mockedBroadcast).toHaveBeenCalledWith('chat_id_changed', 's1');
+    mockedBroadcast.mockClear();
     expect(store.messages).toHaveLength(2);
 
     await store.swipeMessage(5, 1);
@@ -113,6 +115,7 @@ describe('swipeMessage 广播(卡级脚本事件流)', () => {
     mocked.swipeMessage.mockResolvedValue({ content: 'vX', swipe_id: 2 });
     const store = useChatStore();
     await store.switchSession('s1');
+    mockedBroadcast.mockClear();
 
     await store.swipeMessage(6, 2);
     expect(mockedBroadcast).toHaveBeenCalledWith('message_swiped', 1);
@@ -122,6 +125,7 @@ describe('swipeMessage 广播(卡级脚本事件流)', () => {
     mocked.swipeMessage.mockRejectedValue(new Error('网络错误'));
     const store = useChatStore();
     await store.switchSession('s1');
+    mockedBroadcast.mockClear();
 
     await store.swipeMessage(5, 1);
     expect(mockedBroadcast).not.toHaveBeenCalled();

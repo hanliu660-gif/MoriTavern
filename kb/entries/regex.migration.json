@@ -36,14 +36,13 @@
     "pseudocode": "迁移单条脚本(脚本):\n  if 脚本.placement 包含 0:\n    脚本.placement = 脚本.placement 剔除 0\n    if 脚本.placement 为空:\n      脚本.placement = 全部有效链路值(不含 0: [1, 2, 3, 5, 6])\n    脚本.markdownOnly = true\n    脚本.promptOnly = true\n  if 脚本.placement 包含 4:\n    if 脚本.placement 仅含 [4]:\n      脚本.placement = [3]\n    else:\n      脚本.placement = 脚本.placement 剔除 4\n  补全缺省: trimStrings=[], substituteRegex=数字(值)或0\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:96-168",
-      "server-rs/src/parsing/regex_script.rs:401-403",
-      "server-rs/src/services/regex_service.rs:54-76",
-      "web/src/render.ts:558-562"
+      "server-rs/src/parsing/regex_script.rs:90-151",
+      "server-rs/src/parsing/regex_script.rs:190-210",
+      "server-rs/src/services/regex_service.rs:54-76"
     ],
-    "note": "0.4.5+st.1 的 normalize_script 与全局库 RegexScriptStore::from_value 仅用 get_u8_vec 原样读入 placement，完全没有 0(MD_DISPLAY) 与 4(sendAs) 的迁移逻辑。后果：老卡若写 placement:[0] 或 [4]，因数组非空且不含 1/2，在后端 apply_prompt_regex_scripts 与前端 scriptAppliesAtPlacement 都会被直接跳过而静默失效；另 get_u32 也不兼容字符串形式的 substituteRegex。仅字段缺省兜底（trim_strings/only/enabled）已做。"
+    "note": "normalize_script（同时服务卡级脚本与全局 RegexScriptStore::from_value）现已幂等执行 ST 老数据迁移：placement 含 0(MD_DISPLAY) 时剔除 0、变空则铺满 [1,2,3,5,6] 并同时置 markdown_only=true & prompt_only=true；含 4(sendAs) 时单独 [4]→[3] 否则剔除 4；并兼容字符串数字 substituteRegex/minDepth/maxDepth 与缺省兜底。"
   },
   "sources": [
     {

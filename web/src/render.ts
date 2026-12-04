@@ -554,10 +554,11 @@ function isPromptOnlyDisplaySkip(script: RegexScript): boolean {
   return script.prompt_only === true && !script.markdown_only;
 }
 
-/** ST placement 过滤:placement 未传或脚本未声明 placement 数组时默认放行 */
+/** ST placement 过滤:placement 未传或脚本缺省 placement 字段时放行;显式空数组 [] 按 ST 契约永不自动触发 */
 export function scriptAppliesAtPlacement(script: RegexScript, placement: number | undefined): boolean {
   if (placement === undefined) return true;
-  if (!Array.isArray(script.placement) || script.placement.length === 0) return true;
+  if (!Array.isArray(script.placement)) return true;
+  if (script.placement.length === 0) return false;
   return script.placement.includes(placement);
 }
 

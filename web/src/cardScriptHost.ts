@@ -32,6 +32,10 @@ export interface CardChatMessage {
 
 export interface CardScriptHostOptions {
   characterId: string;
+  /** 当前角色名(供 SillyTavern.getContext().name2 / characters) */
+  characterName?: string;
+  /** 当前用户称呼(供 SillyTavern.getContext().name1) */
+  readUserName?: () => string;
   /** 授权哈希(含卡级脚本正文):沙箱键的一部分,内容变化→旧沙箱销毁重建 */
   scriptHash: string;
   /** 已启用的卡级脚本(enabledCardScriptsOf 输出;空数组调用方应直接清理) */
@@ -204,7 +208,10 @@ export async function setFloorEnabled(
  * 防脚本读写其他角色的世界书——kedai 一角色一内嵌世界书)。
  */
 export function makeCardScriptRpcExtensions(
-  opts: Pick<CardScriptHostOptions, 'characterId' | 'lorebookName' | 'readMessages'>,
+  opts: Pick<
+    CardScriptHostOptions,
+    'characterId' | 'characterName' | 'readUserName' | 'lorebookName' | 'readMessages'
+  >,
 ): NonNullable<SandboxExecutionContext['rpcExtensions']> {
   return async (op, args) => {
     switch (op) {
@@ -246,21 +253,27 @@ export function makeCardScriptRpcExtensions(
         // 不含宿主私有状态或密钥。chat 取最近 8 条摘要(正文截断 200 字),
         // 与 getChatMessages 同源,保证两条通道数据一致。
         const msgs = opts.readMessages();
+        const name1 = opts.readUserName?.().trim() || '用户';
+        const name2 = (opts.characterName ?? '').trim();
         const recent = msgs.slice(-8).map((m) => {
           const role = String((m as { role?: string }).role ?? '');
+          const text = String((m as { content?: string }).content ?? '').slice(0, 200);
           return {
-            name: role,
+            name: role === 'user' ? name1 : (name2 || role),
             role,
             is_user: role === 'user',
             is_system: role === 'system',
-            message: String((m as { content?: string }).content ?? '').slice(0, 200),
+            mes: text,
+            message: text,
           };
         });
         return {
           handled: true as const,
           value: {
-            name1: 'user',
-            characters: [],
+            characterId: opts.characterId,
+            name1,
+            name2,
+            characters: name2 ? [{ id: opts.characterId, name: name2 }] : [],
             chat: recent,
             extensionSettings: {},
             chatMetadata: {},

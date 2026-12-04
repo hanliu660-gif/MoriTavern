@@ -548,6 +548,28 @@ function installStGlobals(bootMsg) {
       return tavernCall('triggerSlash', typeof command === 'string' ? command : '');
     };
   }
+  if (!Object.getOwnPropertyDescriptor(window, 'SillyTavern')) {
+    var stCharName = (bootMsg && bootMsg.charData && typeof bootMsg.charData.name === 'string') ? bootMsg.charData.name : '';
+    var stCtx = {
+      get name1() { return '用户'; },
+      get name2() { return stCharName; },
+      get characters() { return stCharName ? [{ name: stCharName }] : []; },
+      get chat() { return []; },
+      get chatMetadata() { return {}; },
+      get extensionSettings() { return {}; },
+      event_types: (window.TavernHelper && window.TavernHelper.tavern_events) || { CHAT_CHANGED: 'chat_id_changed' },
+      eventSource: {
+        on: function (ev, cb) { return typeof window.eventOn === 'function' ? window.eventOn(ev, cb) : function () {}; },
+        off: function (ev, cb) { if (typeof window.eventOff === 'function') window.eventOff(ev, cb); },
+        emit: function (ev, payload) { return typeof window.eventEmit === 'function' ? window.eventEmit(ev, payload) : Promise.resolve(true); },
+      },
+      getContext: function () { return stCtx; },
+    };
+    var stApi = { getContext: function () { return stCtx; } };
+    try {
+      Object.defineProperty(window, 'SillyTavern', { configurable: true, enumerable: true, get: function () { return stApi; } });
+    } catch (e) { window.SillyTavern = stApi; }
+  }
 }
 
 // ---- jQuery 精简实现(作者脚本的 $ 依赖) ----

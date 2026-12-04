@@ -32,8 +32,8 @@ pub struct RegexScript {
     /// 酒馆楼层深度上限:仅对深度 <= max_depth 的消息生效
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_depth: Option<u32>,
-    /// ST 作用位点:1=用户输入, 2=AI输出, 3=斜杠命令, 5=世界书, 6=思考;空数组表示不限
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// ST 作用位点:1=用户输入, 2=AI输出, 3=斜杠命令, 5=世界书, 6=推理内容;空数组表示永不自动触发
+    #[serde(default = "default_legacy_placement")]
     pub placement: Vec<u8>,
     /// ST 正则宏替换模式:0=不替换, 1=原文展开, 2=展开后正则转义
     #[serde(default, skip_serializing_if = "is_zero_u8")]
@@ -87,22 +87,67 @@ fn get_bool(v: &Value, keys: &[&str]) -> Option<bool> {
         .find_map(|k| v.get(*k).and_then(|x| x.as_bool()))
 }
 
-fn get_u32(v: &Value, keys: &[&str]) -> Option<u32> {
-    keys.iter()
-        .find_map(|k| v.get(*k).and_then(|x| x.as_u64()))
-        .and_then(|n| u32::try_from(n).ok())
-}
-
-fn get_u8_vec(v: &Value, keys: &[&str]) -> Vec<u8> {
-    for k in keys {
-        if let Some(arr) = v.get(*k).and_then(|x| x.as_array()) {
-            return arr
-                .iter()
-                .filter_map(|x| x.as_u64().and_then(|n| u8::try_from(n).ok()))
-                .collect();
+fn parse_u32_val(val: &Value) -> Option<u32> {
+    if let Some(n) = val.as_u64() {
+        return u32::try_from(n).ok();
+    }
+    if let Some(s) = val.as_str() {
+        let t = s.trim();
+        if !t.is_empty() {
+            return t.parse::<u32>().ok();
         }
     }
-    Vec::new()
+    None
+}
+
+fn get_u32(v: &Value, keys: &[&str]) -> Option<u32> {
+    keys.iter().find_map(|k| v.get(*k).and_then(parse_u32_val))
+}
+
+fn default_legacy_placement() -> Vec<u8> {
+    vec![PLACEMENT_USER_INPUT, PLACEMENT_AI_OUTPUT]
+}
+
+/// 解析并执行 ST 历史老数据迁移(`regex.migration` + `regex.placement.constants`):
+/// - 缺失 `placement` 键或 `null`(旧版 Kedai 无 placement 格式):回退默认 `[1, 2]`
+/// - 显式空数组 `[]`:原样保留 `vec![]`(ST 契约:空数组 = 永不自动触发)
+/// - 含历史 `0`(`MD_DISPLAY`):剔除 `0`,若变空则铺满全部有效值 `[1, 2, 3, 5, 6]`,并同时将 `markdown_only` 与 `prompt_only` 置 `true`
+/// - 含历史空号 `4`(原 `sendAs`):若仅剩 `4` 则替换为 `[3]`(`SLASH_COMMAND`),否则剔除 `4`
+fn parse_and_migrate_placement(
+    v: &Value,
+    markdown_only: &mut bool,
+    prompt_only: &mut bool,
+) -> Vec<u8> {
+    let Some(arr) = v.get("placement").and_then(|x| x.as_array()) else {
+        return default_legacy_placement();
+    };
+    let mut placement: Vec<u8> = arr
+        .iter()
+        .filter_map(|x| {
+            x.as_u64()
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                .and_then(|n| u8::try_from(n).ok())
+        })
+        .collect();
+
+    if placement.contains(&PLACEMENT_MD_DISPLAY_LEGACY) {
+        placement.retain(|&p| p != PLACEMENT_MD_DISPLAY_LEGACY);
+        if placement.is_empty() {
+            placement = ALL_VALID_PLACEMENTS.to_vec();
+        }
+        *markdown_only = true;
+        *prompt_only = true;
+    }
+
+    if placement.contains(&PLACEMENT_SEND_AS_LEGACY) {
+        if placement.iter().all(|&p| p == PLACEMENT_SEND_AS_LEGACY) {
+            placement = vec![PLACEMENT_SLASH_COMMAND];
+        } else {
+            placement.retain(|&p| p != PLACEMENT_SEND_AS_LEGACY);
+        }
+    }
+
+    placement
 }
 
 fn get_string_vec(v: &Value, keys: &[&str]) -> Vec<String> {
@@ -145,6 +190,9 @@ pub(crate) fn normalize_script(v: &Value) -> Option<RegexScript> {
     let enabled = get_bool(v, &["enabled"])
         .or_else(|| get_bool(v, &["disabled"]).map(|d| !d))
         .unwrap_or(true);
+    let mut markdown_only = get_bool(v, &["markdownOnly", "markdown_only"]).unwrap_or(false);
+    let mut prompt_only = get_bool(v, &["promptOnly", "prompt_only"]).unwrap_or(false);
+    let placement = parse_and_migrate_placement(v, &mut markdown_only, &mut prompt_only);
     Some(RegexScript {
         id: get_str(v, &["id"]).unwrap_or("").to_string(),
         script_name: get_str(v, &["scriptName", "script_name"])
@@ -154,12 +202,12 @@ pub(crate) fn normalize_script(v: &Value) -> Option<RegexScript> {
         replace_string: get_str(v, &["replaceString", "replace_string"])
             .unwrap_or("")
             .to_string(),
-        markdown_only: get_bool(v, &["markdownOnly", "markdown_only"]).unwrap_or(false),
-        prompt_only: get_bool(v, &["promptOnly", "prompt_only"]).unwrap_or(false),
+        markdown_only,
+        prompt_only,
         enabled,
         min_depth: get_u32(v, &["minDepth", "min_depth"]),
         max_depth: get_u32(v, &["maxDepth", "max_depth"]),
-        placement: get_u8_vec(v, &["placement"]),
+        placement,
         substitute_regex: get_u32(v, &["substituteRegex", "substitute_regex"])
             .map(|n| n.min(2) as u8)
             .unwrap_or(0),
@@ -266,9 +314,24 @@ pub struct RegexMacroCtx<'a> {
     pub char_name: &'a str,
 }
 
-/// ST `placement` 常量:1=用户输入, 2=AI 输出, 5=世界书
+/// ST 已弃用 `placement` 旧值:0=MD_DISPLAY(仅显示,迁移时剔除并置双 only 为真)
+pub const PLACEMENT_MD_DISPLAY_LEGACY: u8 = 0;
+/// ST `placement` 五个有效常量:1=用户输入, 2=AI 输出, 3=斜杠命令, 5=世界书, 6=推理内容
+/// (注:4 为历史 sendAs 空号,枚举无定义,迁移时单独 [4] 转为 [3]、其余剔除)
 pub const PLACEMENT_USER_INPUT: u8 = 1;
 pub const PLACEMENT_AI_OUTPUT: u8 = 2;
+pub const PLACEMENT_SLASH_COMMAND: u8 = 3;
+pub const PLACEMENT_SEND_AS_LEGACY: u8 = 4;
+pub const PLACEMENT_WORLD_INFO: u8 = 5;
+pub const PLACEMENT_REASONING: u8 = 6;
+/// ST 现行全部非 0 有效 `placement` 取值集合(供 `[0]` 迁移铺满全链路)
+pub const ALL_VALID_PLACEMENTS: [u8; 5] = [
+    PLACEMENT_USER_INPUT,
+    PLACEMENT_AI_OUTPUT,
+    PLACEMENT_SLASH_COMMAND,
+    PLACEMENT_WORLD_INFO,
+    PLACEMENT_REASONING,
+];
 
 enum PromptRegex {
     Standard(regex::Regex),
@@ -384,8 +447,8 @@ fn substitute_find_macros(pattern: &str, mode: u8, macros: Option<RegexMacroCtx<
 
 /// 后端提示词侧完整 ST 正则管线(C8):
 /// - 仅运行 `enabled && (prompt_only || !markdown_only)` 的规则
-/// - 按 `placement`（1=user, 2=assistant）与 `min_depth`/`max_depth`（0=最新消息）精准过滤
-/// - 支持空替换删除、无限次匹配、捕获组（`$1`/`$0`/`$<name>`/`{{match}}`）、`trim_strings`、`substitute_regex` 与 `fancy-regex` 前瞻回退
+/// - 按 `placement`(1=user, 2=assistant, 3=slash, 5=world_info, 6=reasoning;空数组永不自动触发)与 `min_depth`/`max_depth`(0=最新消息)精准过滤
+/// - 支持空替换删除、无限次匹配、捕获组(`$1`/`$0`/`$<name>`/`{{match}}`)、`trim_strings`、`substitute_regex` 与 `fancy-regex` 前瞻回退
 pub fn apply_prompt_regex_scripts(
     text: &str,
     scripts: &[RegexScript],
@@ -398,7 +461,7 @@ pub fn apply_prompt_regex_scripts(
         if !s.enabled || (!s.prompt_only && s.markdown_only) {
             continue;
         }
-        if !s.placement.is_empty() && !s.placement.contains(&placement) {
+        if !s.placement.contains(&placement) {
             continue;
         }
         if let Some(min) = s.min_depth {
@@ -495,7 +558,7 @@ mod tests {
             enabled,
             min_depth: None,
             max_depth: None,
-            placement: Vec::new(),
+            placement: default_legacy_placement(),
             substitute_regex: 0,
             trim_strings: Vec::new(),
         }
@@ -693,5 +756,245 @@ mod tests {
         // depth=10, user: placement=[2] 不作用于用户输入
         let u10 = apply_prompt_regex_scripts(msg, &scripts, PLACEMENT_USER_INPUT, 10, None);
         assert_eq!(u10, msg);
+    }
+
+    /// ST 老数据迁移规则一(`regex.migration`):`MD_DISPLAY = 0` 剔除、单独 `[0]` 铺满 `[1,2,3,5,6]`、双 only 置真且幂等
+    #[test]
+    fn migrates_legacy_md_display_zero_solo_and_combined() {
+        let solo = json!({
+            "findRegex": "/<Status\\/>/g",
+            "replaceString": "<b>状态</b>",
+            "placement": [0],
+            "markdownOnly": false,
+            "promptOnly": false
+        });
+        let s_solo = normalize_script(&solo).expect("单独 [0] 应成功迁移");
+        assert_eq!(s_solo.placement, vec![1, 2, 3, 5, 6]);
+        assert!(s_solo.markdown_only, "[0] 迁移必须置 markdown_only=true");
+        assert!(s_solo.prompt_only, "[0] 迁移必须置 prompt_only=true");
+        // 往返幂等校验
+        let roundtrip = normalize_script(&serde_json::to_value(&s_solo).unwrap()).unwrap();
+        assert_eq!(roundtrip, s_solo);
+
+        let combined = json!({
+            "findRegex": "/A/g",
+            "replaceString": "B",
+            "placement": [0, 2],
+            "markdownOnly": false,
+            "promptOnly": false
+        });
+        let s_comb = normalize_script(&combined).expect("[0, 2] 应保留剩余有效项");
+        assert_eq!(s_comb.placement, vec![PLACEMENT_AI_OUTPUT]);
+        assert!(s_comb.markdown_only);
+        assert!(s_comb.prompt_only);
+    }
+
+    /// ST 老数据迁移规则二(`regex.migration`):历史空号 `4`(原 `sendAs`)单独转 `[3]`(`SLASH_COMMAND`),混合则剔除 `4`
+    #[test]
+    fn migrates_legacy_send_as_four_solo_and_combined() {
+        let solo_four = json!({
+            "findRegex": "/foo/g",
+            "replaceString": "bar",
+            "promptOnly": true,
+            "placement": [4]
+        });
+        let s_solo = normalize_script(&solo_four).expect("单独 [4] 应迁移为 [3]");
+        assert_eq!(s_solo.placement, vec![PLACEMENT_SLASH_COMMAND]);
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "foo",
+                std::slice::from_ref(&s_solo),
+                PLACEMENT_SLASH_COMMAND,
+                0,
+                None
+            ),
+            "bar"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "foo",
+                std::slice::from_ref(&s_solo),
+                PLACEMENT_AI_OUTPUT,
+                0,
+                None
+            ),
+            "foo"
+        );
+
+        let mixed_four = json!({
+            "findRegex": "/foo/g",
+            "replaceString": "bar",
+            "promptOnly": true,
+            "placement": [2, 4]
+        });
+        let s_mixed = normalize_script(&mixed_four).expect("[2, 4] 应剔除空号 4");
+        assert_eq!(s_mixed.placement, vec![PLACEMENT_AI_OUTPUT]);
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "foo",
+                std::slice::from_ref(&s_mixed),
+                PLACEMENT_AI_OUTPUT,
+                0,
+                None
+            ),
+            "bar"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "foo",
+                std::slice::from_ref(&s_mixed),
+                PLACEMENT_SLASH_COMMAND,
+                0,
+                None
+            ),
+            "foo"
+        );
+
+        // [0, 4] 级联迁移:先剔 0 剩 [4] 并置双 only,再将单独 [4] 迁为 [3]
+        let zero_and_four = json!({
+            "findRegex": "/foo/g",
+            "replaceString": "bar",
+            "placement": [0, 4]
+        });
+        let s_both = normalize_script(&zero_and_four).unwrap();
+        assert_eq!(s_both.placement, vec![PLACEMENT_SLASH_COMMAND]);
+        assert!(s_both.markdown_only && s_both.prompt_only);
+    }
+
+    /// `placement` 缺失/null(旧版 Kedai 兜底 `[1, 2]`)与显式空数组 `[]`(ST 契约:永不自动触发)严格区分且往返保真
+    #[test]
+    fn distinguishes_missing_placement_from_explicit_empty_placement() {
+        let legacy_missing = json!({
+            "findRegex": "/hello/g",
+            "replaceString": "world",
+            "promptOnly": true
+        });
+        let s_missing = normalize_script(&legacy_missing).unwrap();
+        assert_eq!(
+            s_missing.placement,
+            vec![PLACEMENT_USER_INPUT, PLACEMENT_AI_OUTPUT]
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "hello",
+                std::slice::from_ref(&s_missing),
+                PLACEMENT_USER_INPUT,
+                0,
+                None
+            ),
+            "world"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "hello",
+                std::slice::from_ref(&s_missing),
+                PLACEMENT_AI_OUTPUT,
+                0,
+                None
+            ),
+            "world"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts(
+                "hello",
+                std::slice::from_ref(&s_missing),
+                PLACEMENT_WORLD_INFO,
+                0,
+                None
+            ),
+            "hello"
+        );
+        // 直接 serde 反序列化旧 derived_json(无 placement 键)同样回退 [1, 2]
+        let serde_legacy: RegexScript = serde_json::from_value(json!({
+            "id": "old",
+            "script_name": "旧派生列",
+            "find_regex": "/hello/g",
+            "replace_string": "world",
+            "markdown_only": false,
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_legacy.placement,
+            vec![PLACEMENT_USER_INPUT, PLACEMENT_AI_OUTPUT]
+        );
+
+        // 显式空数组 placement: [] → 永不自动触发,且经序列化落盘往返后仍为 []
+        let explicit_empty = json!({
+            "findRegex": "/hello/g",
+            "replaceString": "world",
+            "promptOnly": true,
+            "placement": []
+        });
+        let s_empty = normalize_script(&explicit_empty).unwrap();
+        assert!(s_empty.placement.is_empty());
+        for p in ALL_VALID_PLACEMENTS {
+            assert_eq!(
+                apply_prompt_regex_scripts("hello", std::slice::from_ref(&s_empty), p, 0, None),
+                "hello",
+                "空 placement 数组在位点 {p} 下不得自动触发"
+            );
+        }
+        let wire = serde_json::to_value(&s_empty).unwrap();
+        assert_eq!(
+            wire["placement"],
+            json!([]),
+            "序列化必须显式保留空数组以防重读变回默认 [1,2]"
+        );
+        let rt_norm = normalize_script(&wire).unwrap();
+        assert!(rt_norm.placement.is_empty());
+        let rt_serde: RegexScript = serde_json::from_value(wire).unwrap();
+        assert!(rt_serde.placement.is_empty());
+    }
+
+    /// 五个有效 `placement` 常量(1/2/3/5/6)与字符串数字旧字段(`substituteRegex: "2"`, `minDepth: "2"`/`-1`/`""`)兼容
+    #[test]
+    fn placement_constants_and_stringified_legacy_fields() {
+        assert_eq!(ALL_VALID_PLACEMENTS, [1, 2, 3, 5, 6]);
+        assert_eq!(PLACEMENT_MD_DISPLAY_LEGACY, 0);
+        assert_eq!(PLACEMENT_USER_INPUT, 1);
+        assert_eq!(PLACEMENT_AI_OUTPUT, 2);
+        assert_eq!(PLACEMENT_SLASH_COMMAND, 3);
+        assert_eq!(PLACEMENT_SEND_AS_LEGACY, 4);
+        assert_eq!(PLACEMENT_WORLD_INFO, 5);
+        assert_eq!(PLACEMENT_REASONING, 6);
+
+        let raw = json!({
+            "extensions": {
+                "regex_scripts": [
+                    { "findRegex": "/{{char}}/g", "replaceString": "角色", "promptOnly": true, "placement": [5, 6], "substituteRegex": "2", "minDepth": "1" },
+                    { "findRegex": "/slash/g", "replaceString": "cmd", "promptOnly": true, "placement": [3], "minDepth": -1, "maxDepth": "" }
+                ]
+            }
+        });
+        let scripts = extract_regex_scripts(&raw);
+        assert_eq!(scripts.len(), 2);
+        assert_eq!(scripts[0].substitute_regex, 2);
+        assert_eq!(scripts[0].min_depth, Some(1));
+        assert_eq!(scripts[1].min_depth, None);
+        assert_eq!(scripts[1].max_depth, None);
+
+        let ctx = Some(RegexMacroCtx {
+            user_name: "旅行者",
+            char_name: "A.B+",
+        });
+        // substituteRegex="2"(ESCAPED):字面匹配 "A.B+",不把 '.' 当通配符匹配 "AXB+"
+        assert_eq!(
+            apply_prompt_regex_scripts("A.B+ AXB+", &scripts, PLACEMENT_WORLD_INFO, 1, ctx),
+            "角色 AXB+"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts("A.B+", &scripts, PLACEMENT_REASONING, 1, ctx),
+            "角色"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts("A.B+", &scripts, PLACEMENT_REASONING, 0, ctx),
+            "A.B+",
+            "depth=0 < minDepth=1 应跳过"
+        );
+        assert_eq!(
+            apply_prompt_regex_scripts("slash", &scripts, PLACEMENT_SLASH_COMMAND, 0, ctx),
+            "cmd"
+        );
     }
 }

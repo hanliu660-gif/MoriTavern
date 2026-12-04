@@ -27,13 +27,14 @@
     "pseudocode": "定义访问器(window, 'SillyTavern'):\n  取 = 函数():\n    上下文 = 宿主.取上下文()      # 每次访问都重新取\n    副本 = 浅拷贝(上下文)\n    副本.写扩展字段 = 宿主.写扩展字段\n    副本.取上下文 = 取              # 自引用,支持二次调用\n    返回 副本\n  只有 getter，不设 setter（避免卡把本体覆盖掉）\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "web/src/sandbox/tavern-compat-shim.ts:70-82",
-      "web/src/sandbox/boot/mvu-tavern.ts:158",
-      "web/src/cardScriptHost.ts:244-269"
+      "web/src/sandbox/tavern-compat-shim.ts:70-115",
+      "web/src/cardScriptHost.ts:248-281",
+      "web/src/components/ChatWindow.vue:160-167",
+      "server-rs/src/api/resource_frame_template.html:551-571"
     ],
-    "note": "0.4.5+st.1 C9 在 tavern-compat-shim 暴露了冻结对象 SillyTavern.getContext()，含实时 extensionSettings(__kdGlobals)、event_types、eventSource(on/off/emit/once)、saveSettingsDebounced 与 getTokenCountAsync；但①非 defineProperty getter 且返回体缺自引用 getContext；②未接通宿主 cardScriptHost 的 st-context RPC，chat/characters 恒返 []、name1/name2 固定；③整页卡模板无 SillyTavern。"
+    "note": "卡沙箱与整页资源帧双端均以 Object.defineProperty 只读 getter 暴露 SillyTavern，getContext() 返回带自引用 getContext 的实时视图并惰性对接宿主 st-context RPC（提供真实 name1/name2/characterId/characters/chat/extensionSettings/event_types/eventSource），且响应 chat_id_changed 自动失效重拉。"
   },
   "sources": [
     {

@@ -240,4 +240,98 @@ describe('C9/C10: FontAwesome 离线兜底、placement 过滤与 fenced-YAML 场
       unregisterSandboxSink('nonce-bar');
     }
   });
+
+  it('SillyTavern 为实时 getter 且 getContext() 惰性对接 st-context RPC 并响应 chat_id_changed 刷新', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const listeners: Array<(ev: { data: unknown }) => void> = [];
+    const code = sandboxScript(
+      `
+      const desc = Object.getOwnPropertyDescriptor(globalThis, 'SillyTavern');
+      const ctx0 = SillyTavern.getContext();
+      const selfRef = ctx0.getContext() === ctx0;
+      const ctx1 = await SillyTavern.getContextAsync();
+      send('st-probe', {
+        hasGetter: typeof desc?.get === 'function',
+        selfRef,
+        name1: ctx1.name1,
+        name2: ctx1.name2,
+        chatLen: ctx1.chat.length,
+        charsLen: ctx1.characters.length,
+      });
+      `,
+      'nonce-st',
+      { stat_data: {}, display_data: {} },
+    );
+    const sandboxWin: Record<string, unknown> = {
+      parent: {
+        postMessage(msg: Record<string, unknown>) {
+          sent.push(msg);
+          if (msg.type === 'rpc' && msg.op === 'st-context') {
+            queueMicrotask(() => {
+              const reply = {
+                channel: msg.channel,
+                nonce: 'nonce-st',
+                type: 'rpc-result',
+                id: msg.id,
+                ok: true,
+                value: {
+                  characterId: 'c1',
+                  name1: '千夏',
+                  name2: '铃',
+                  characters: [{ id: 'c1', name: '铃' }],
+                  chat: [{ name: '千夏', role: 'user', is_user: true, is_system: false, mes: '你好', message: '你好' }],
+                  chatMetadata: {},
+                },
+              };
+              for (const fn of listeners) fn({ data: reply });
+            });
+          }
+        },
+      },
+      addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+        if (type === 'message') listeners.push(fn);
+      },
+      removeEventListener() {},
+      document: { body: {}, documentElement: {}, execCommand: () => false },
+      navigator: {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      console,
+      Promise,
+      Object,
+      Array,
+      Map,
+      Set,
+      Proxy,
+      Error,
+      JSON,
+      RegExp,
+      Number,
+      String,
+      Boolean,
+      Math,
+      structuredClone,
+      parseInt,
+      parseFloat,
+      isNaN,
+      isFinite,
+      decodeURIComponent,
+      encodeURIComponent,
+      URL,
+    };
+    sandboxWin.window = sandboxWin;
+    sandboxWin.globalThis = sandboxWin;
+    vm.runInContext(code, vm.createContext(sandboxWin));
+    await new Promise((r) => setTimeout(r, 30));
+
+    const probe = sent.find((m) => m.type === 'st-probe');
+    expect(probe).toMatchObject({
+      hasGetter: true,
+      selfRef: true,
+      name1: '千夏',
+      name2: '铃',
+      chatLen: 1,
+      charsLen: 1,
+    });
+  });
 });

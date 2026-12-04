@@ -160,6 +160,7 @@ export const useChatStore = defineStore('app.chat', () => {
     // 新会话恢复自动展开语义
     useUiPrefsStore().resetAgentPanelAutoSuppress();
     await loadHistory(session.id);
+    broadcastCardEvent('chat_id_changed', session.id);
     // C9:新建会话选备用开场时同步派发 MESSAGE_SWIPED(楼层 0),使舰娘卡世界书开关联动生效
     if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
   }
@@ -195,6 +196,7 @@ export const useChatStore = defineStore('app.chat', () => {
     const cid = currentCharacterIdValue();
     if (cid) writeLastSessionId(cid, id);
     await loadHistory(id);
+    broadcastCardEvent('chat_id_changed', id);
   }
 
   async function loadHistory(sessionId: string): Promise<void> {

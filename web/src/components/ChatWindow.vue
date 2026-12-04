@@ -158,9 +158,8 @@ function messageRpcExtensions(): SandboxRpcExtensions | undefined {
   const lorebookName =
     typeof book?.name === 'string' && book.name.trim() ? book.name : null;
   return makeCardScriptRpcExtensions({
-    characterId: id,
-    lorebookName,
-    readMessages: () => messages.value,
+    characterId: id, characterName: currentCharacter.value?.name ?? '', readUserName: () => userName.value,
+    lorebookName, readMessages: () => messages.value,
   });
 }
 
@@ -341,7 +340,7 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     | { name?: unknown }
     | undefined;
   await ensureCardScriptSandbox({
-    characterId: id,
+    characterId: id, characterName: detail?.name ?? currentCharacter.value?.name ?? '', readUserName: () => userName.value,
     scriptHash: hash,
     scripts,
     container: scrollArea.value,

@@ -152,10 +152,10 @@
   "stats": {
     "total_entries": 73,
     "by_status": {
-      "match": 1,
-      "partial": 39,
-      "missing": 9,
-      "differs": 24
+      "match": 4,
+      "partial": 38,
+      "missing": 8,
+      "differs": 23
     },
     "by_priority": {
       "P0": 61,

@@ -9,7 +9,7 @@
 > **入口**：`kb/index.json`（总索引）→ `kb/entries/*.json`（条目）→ `kb/schema.json`（字段规范）
 >
 > **现状（2026-12-04 实测，以 `node tools/check-kb.mjs` 现取为准）**：**73 条 / 9 个域**
-> （九个域全覆盖，含 4 条 `authority: community` 社区实践条目）；按 `kedai.status`：`match` 1 / `partial` 39 / `missing` 9 / `differs` 24；
+> （九个域全覆盖，含 4 条 `authority: community` 社区实践条目）；按 `kedai.status`：`match` 4 / `partial` 38 / `missing` 8 / `differs` 23；
 > 按 `priority`：`P0` 61 / `P1` 12 / `P2` 0。缺口清单现查现出用 `node tools/kb.mjs gaps`。
 
 ---

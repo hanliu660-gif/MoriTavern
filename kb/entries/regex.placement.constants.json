@@ -30,18 +30,18 @@
     ]
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
       "server-rs/src/parsing/regex_script.rs:35-37",
-      "server-rs/src/parsing/regex_script.rs:162",
-      "server-rs/src/parsing/regex_script.rs:269-271",
-      "server-rs/src/parsing/regex_script.rs:401-403",
+      "server-rs/src/parsing/regex_script.rs:107-151",
+      "server-rs/src/parsing/regex_script.rs:315-324",
+      "server-rs/src/parsing/regex_script.rs:444-460",
       "server-rs/src/agents/engine/messages/context.rs:496-507",
       "web/src/api/types/character.ts:60-61",
-      "web/src/render.ts:558-562",
+      "web/src/render.ts:557-563",
       "web/src/components/ChatMessageItem.vue:339-351"
     ],
-    "note": "0.4.5+st.1 已在 RegexScript 中解析 placement: Vec<u8>，并在后端提示词历史（context.rs 传 1=user / 2=assistant）与前端助手渲染（render.ts scriptAppliesAtPlacement）按数组包含过滤。关键差异：① 空数组 placement=[] 在前后端均视为「不限（全部放行）」，与 ST「永不自动触发」正好相反；② 仅 1/2 有实际调用点，3(SLASH_COMMAND)/5(WORLD_INFO 仅见注释)/6(REASONING) 均未接入；③ 缺 0(MD_DISPLAY) 与 4(sendAs) 老数据迁移。"
+    "note": "前后端均已对齐显式空数组 placement=[] 永不自动触发（缺失 placement 字段的旧格式兜底 [1,2]），并补齐 0(MD_DISPLAY) 与 4(sendAs) 老数据迁移及 1/2/3/5/6 五个常量定义。剩余缺口：运行时调用点目前接入 1(USER_INPUT) 与 2(AI_OUTPUT)，3(SLASH_COMMAND)/5(WORLD_INFO)/6(REASONING) 尚未在各自引擎调用点接通。"
   },
   "sources": [
     {

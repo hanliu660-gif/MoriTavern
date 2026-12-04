@@ -67,19 +67,46 @@ const generateRaw=function(){
   warn('[kedai] 当前隔离沙箱未开放 generateRaw（无外网/直连 LLM 权限），该功能已降级');
   return Promise.reject(new Error('当前沙箱环境暂不支持 generateRaw'));
 };
+let __kdStCtxCache={chat:[],characters:[],characterId:'',name1:'用户',name2:'',chatMetadata:{}};
+let __kdStCtxFetched=false;
+const __kdRefreshStContext=function(){
+  return rpc('st-context').then(function(res){
+    if(res&&typeof res==='object'){
+      if(Array.isArray(res.chat))__kdStCtxCache.chat=res.chat;
+      if(Array.isArray(res.characters))__kdStCtxCache.characters=res.characters;
+      if(typeof res.characterId==='string')__kdStCtxCache.characterId=res.characterId;
+      if(typeof res.name1==='string'&&res.name1)__kdStCtxCache.name1=res.name1;
+      if(typeof res.name2==='string')__kdStCtxCache.name2=res.name2;
+      if(res.chatMetadata&&typeof res.chatMetadata==='object')__kdStCtxCache.chatMetadata=res.chatMetadata;
+    }
+    return __kdSillyTavernCtx;
+  }).catch(function(){return __kdSillyTavernCtx;});
+};
+const __kdGetStContext=function(){
+  if(!__kdStCtxFetched){__kdStCtxFetched=true;__kdRefreshStContext();}
+  return __kdSillyTavernCtx;
+};
 const __kdSillyTavernCtx={
-  get chat(){return [];},
-  get characters(){return [];},
-  get name1(){return '用户';},
-  get name2(){return '';},
+  get chat(){return __kdStCtxCache.chat;},
+  get characters(){return __kdStCtxCache.characters;},
+  get characterId(){return __kdStCtxCache.characterId;},
+  get name1(){return __kdStCtxCache.name1;},
+  get name2(){return __kdStCtxCache.name2;},
+  get chatMetadata(){return __kdStCtxCache.chatMetadata;},
   get extensionSettings(){return __kdGlobals;},
+  getContext:__kdGetStContext,
   event_types:tavern_events,
   eventSource:Object.freeze({on:eventOn,off:eventOff,emit:eventEmit,once:function(ev,fn){const w=function(p){eventOff(ev,w);return fn(p);};return eventOn(ev,w);}}),
   saveSettingsDebounced:function(){rpc('global-save',__kdGlobals).catch(function(){});},
   getTokenCountAsync:getTokenCountAsync,
 };
-const SillyTavern=Object.freeze({getContext:function(){return __kdSillyTavernCtx;}});
-globalThis.SillyTavern=SillyTavern;
+const __kdSillyTavernApi=Object.freeze({
+  getContext:__kdGetStContext,
+  getContextAsync:function(){__kdStCtxFetched=true;return __kdRefreshStContext();},
+});
+eventOn('chat_id_changed',function(){__kdStCtxFetched=false;});
+Object.defineProperty(globalThis,'SillyTavern',{configurable:true,enumerable:true,get:function(){return __kdSillyTavernApi;}});
+const SillyTavern=__kdSillyTavernApi;
 globalThis.getButtonEvent=getButtonEvent;
 globalThis.getScriptButtons=getScriptButtons;
 globalThis.appendInexistentScriptButtons=appendInexistentScriptButtons;
