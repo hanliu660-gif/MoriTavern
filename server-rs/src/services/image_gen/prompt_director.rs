@@ -65,41 +65,75 @@ fn default_sfw() -> String {
     "sfw".to_string()
 }
 
+/// 按模型名与引擎类型智能判断是否偏好 Danbooru Tag（覆盖中转站承载的二次元 SDXL/Illustrious/Anima 系模型）。
+fn model_prefers_danbooru(provider_kind: &ImageProviderKind, model_name: &str) -> bool {
+    if provider_kind.prefers_danbooru_tags() {
+        return true;
+    }
+    let m = model_name.trim().to_ascii_lowercase();
+    if m.is_empty() {
+        return false;
+    }
+    [
+        "anime",
+        "anima",
+        "moss",
+        "mengyi",
+        "illustrious",
+        "noob",
+        "pony",
+        "animagine",
+        "sdxl",
+        "nai",
+        "kohaku",
+        "waifu",
+    ]
+    .iter()
+    .any(|kw| m.contains(kw))
+}
+
 /// 调用副 API 执行「剧情析图 → 提示词生成」。
+#[allow(clippy::too_many_arguments)]
 pub async fn direct_scene(
     connector: &Connector,
     director_cfg: &PromptDirectorConfig,
     provider_kind: &ImageProviderKind,
+    model_name: &str,
     recent_context: &str,
     target_text: &str,
     dna_summary: &str,
+    character_sheet: &str,
     cancel: watch::Receiver<bool>,
 ) -> Result<DirectedScene, String> {
     let want_tags = match director_cfg.target_dialect.as_str() {
         "danbooru" => true,
         "natural" => false,
-        _ => provider_kind.prefers_danbooru_tags(),
+        _ => model_prefers_danbooru(provider_kind, model_name),
     };
     let dialect_instruction = if want_tags {
-        "Output `prompt` as clean comma-separated English Danbooru/Booru tags (subject, hair/eyes, outfit, pose, expression, lighting, camera angle, background)."
+        "Output `prompt` as clean comma-separated English Danbooru/Booru tags ONLY (no prose sentences). Order: subject count (e.g. `1girl, solo`), camera framing (`medium shot` / `upper body` / `full body`), character hair/eyes/face from character sheet & DNA, exact outfit & accessories from text, pose & expression (strictly match closed/open eyes), lighting & background."
     } else {
-        "Output `prompt` as vivid, cinematic English natural-language visual description (subject, lighting, composition, mood, environment)."
+        "Output `prompt` as vivid, focused English visual description: lead with camera framing and the primary character(s), then exact face/hair/eyes from character sheet, exact clothing/accessories/pose/expression from text, and ambient lighting & background."
     };
 
     let sys = if !director_cfg.system_prompt_override.trim().is_empty() {
         director_cfg.system_prompt_override.clone()
     } else {
         format!(
-            "You are an expert illustration art director for interactive fiction.\n\
-             Read the story excerpt and produce ONE cohesive illustration prompt as strict JSON.\n\
+            "You are an expert illustration art director for anime/interactive fiction.\n\
+             Read the character sheet, known DNA, and story excerpt, then produce ONE high-fidelity illustration prompt as strict JSON.\n\
              {dialect_instruction}\n\
-             If known characters appear, you may reference them with `@角色名` or `@角色名#服装名`.\n\
+             CRITICAL ART DIRECTION RULES:\n\
+             1. Focus on the visual/emotional CLIMAX and main character(s) of the excerpt (typically the key encounter or closest view). NEVER let earlier transition props (such as TVs, door frames, window bars, or walls) obstruct or dominate the foreground.\n\
+             2. Faithfully combine the character sheet's core appearance (age/build, hair color/style/ornaments, eye color, art style) with EVERY concrete visual detail in the excerpt (exact pose, closed vs. open eyes, facial expression, outfit colors/layers, accessories like hairpins/tassels/ribbons/bells, barefoot vs. shoes, and lighting).\n\
+             3. Framing & aspect ratio: prefer vertical portrait (`\"2:3\"` or `\"3:4\"`) with clear unobstructed framing of the character(s) for 1–2 character scenes; ONLY use `\"16:9\"` or `\"3:2\"` for sweeping landscapes or wide panoramic multi-character scenes.\n\
+             4. If known DNA entries exist, you may reference them with `@角色名` or `@角色名#服装名`.\n\
              Return ONLY a JSON object with keys:\n\
              - should_illustrate (boolean)\n\
              - caption (short poetic Chinese title, <= 18 chars)\n\
              - prompt (string)\n\
-             - negative_prompt (string, optional extra negatives)\n\
-             - aspect (one of: \"2:3\", \"3:2\", \"1:1\", \"16:9\", \"9:16\", \"4:3\", \"3:4\")\n\
+             - negative_prompt (string, optional extra negatives such as obstructing foreground objects)\n\
+             - aspect (one of: \"2:3\", \"3:4\", \"1:1\", \"3:2\", \"16:9\", \"9:16\", \"4:3\")\n\
              - rating (\"sfw\" or \"nsfw\")"
         )
     };
@@ -108,6 +142,7 @@ pub async fn direct_scene(
         // 社区 ToolCall 语义包装模式：以结构化 JSON 工具参数包裹故事节选
         json!({
             "tool": "illustration_director_context",
+            "character_sheet": character_sheet,
             "known_characters": dna_summary,
             "recent_story_summary": recent_context,
             "focus_scene": target_text,
@@ -116,6 +151,11 @@ pub async fn direct_scene(
         .to_string()
     } else {
         let mut s = String::new();
+        if !character_sheet.trim().is_empty() {
+            s.push_str("## 当前角色卡原设（务必保持脸型、年龄感、发色、瞳色与标志装饰一致）\n");
+            s.push_str(character_sheet.trim());
+            s.push_str("\n\n");
+        }
         if !dna_summary.trim().is_empty() {
             s.push_str("## 已知角色外貌锚点（可用 @角色名 引用）\n");
             s.push_str(dna_summary.trim());

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 生图工作台 · 高级与极客分页（展示布局、存储压缩 + Milestone C：NAI Vibe/V5 参考图 + ComfyUI 拖拽智能节点绑定）
 import { ref } from 'vue';
+import { useAppStore } from '../../store';
 import {
   analyzeComfyWorkflow,
   parseNaiVibeFile,
@@ -10,9 +11,12 @@ import {
 } from '../../api/imageGen';
 import { showToast } from '../../composables/useFeedback';
 
+const appStore = useAppStore();
 const draft = defineModel<ImageGenConfig>('draft', { required: true });
 
 const emit = defineEmits<{ (e: 'dirty'): void }>();
+
+const importingAvatar = ref(false);
 
 const comfyName = ref('我的 ComfyUI 工作流');
 const comfyJsonText = ref('');
@@ -68,6 +72,45 @@ async function onRefImageChange(e: Event): Promise<void> {
     }
   };
   reader.readAsDataURL(file);
+}
+
+async function importCurrentCharacterAvatar(): Promise<void> {
+  const ch = appStore.currentCharacter;
+  if (!ch?.avatar_path || importingAvatar.value) {
+    showToast('当前角色卡未设置立绘头像', 'info');
+    return;
+  }
+  const fileName = ch.avatar_path.split(/[\\/]/).pop() ?? '';
+  if (!fileName) return;
+  importingAvatar.value = true;
+  try {
+    const resp = await fetch(`/api/avatars/${encodeURIComponent(fileName)}`);
+    if (!resp.ok) throw new Error(`读取立绘失败（HTTP ${resp.status}）`);
+    const blob = await resp.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('读取立绘数据失败'));
+      reader.readAsDataURL(blob);
+    });
+    const label = `${ch.chara_name || ch.name || '角色'}立绘`;
+    const uploaded = await uploadNaiReferenceImage(label, dataUrl);
+    draft.value.nai_references.push({
+      id: `ref-${Date.now()}`,
+      name: label,
+      enabled: true,
+      image_id: uploaded.id,
+      ref_type: 'character',
+      strength: 0.85,
+      prefer_same_outfit: true,
+    });
+    emit('dirty');
+    showToast(`已导入「${label}」为参考图，保存后开启参考图锁脸即可贴脸出图`, 'success');
+  } catch (err: unknown) {
+    showToast(`导入立绘失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+  } finally {
+    importingAvatar.value = false;
+  }
 }
 
 async function onComfyDropFile(e: Event): Promise<void> {
@@ -177,6 +220,12 @@ function saveComfyProposal(): void {
             导入 .naiv4vibe
             <input type="file" accept=".naiv4vibe,.json" hidden @change="onVibeFileChange" />
           </label>
+          <button
+            type="button"
+            class="kd-ig-btn-sm"
+            :disabled="importingAvatar || !appStore.currentCharacter?.avatar_path"
+            @click="importCurrentCharacterAvatar"
+          >{{ importingAvatar ? '导入中…' : '✦ 导入当前角色卡立绘' }}</button>
           <label class="kd-ig-file-btn">
             上传 V5 参考图
             <input type="file" accept="image/png,image/jpeg,image/webp" hidden @change="onRefImageChange" />

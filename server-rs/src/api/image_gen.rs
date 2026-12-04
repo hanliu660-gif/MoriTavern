@@ -160,13 +160,55 @@ pub async fn generate_direct(
     }
 }
 
+/// 从会话关联的角色卡与绑定世界书提取简洁外观设定，自动喂给副 API 导演防止人物跑偏。
+fn build_character_context(state: &AppState, session_id: &str) -> Option<String> {
+    let session = state.sessions.get(session_id)?;
+    let ch = state.characters.get(&session.character_id)?;
+    let mut parts = Vec::new();
+    let name = if ch.chara_name.trim().is_empty() {
+        ch.name.trim()
+    } else {
+        ch.chara_name.trim()
+    };
+    if !name.is_empty() {
+        parts.push(format!("角色名：{name}"));
+    }
+    let desc: String = ch.description.trim().chars().take(1200).collect();
+    if !desc.is_empty() {
+        parts.push(format!("角色设定：{desc}"));
+    }
+    let wb_entries = state
+        .world_books
+        .collect_entries_for_character(&ch.id);
+    if !wb_entries.is_empty() {
+        let wb: String = wb_entries
+            .iter()
+            .take(6)
+            .map(|e| format!("{}: {}", e.comment, e.content))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .chars()
+            .take(800)
+            .collect();
+        if !wb.trim().is_empty() {
+            parts.push(format!("世界书补充：\n{wb}"));
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
 /// POST /api/image-gen/generate — 为消息生成插画（楼层按钮 / 划词 / 自动析图 / 改词重绘）。
 pub async fn generate_for_message(
     State(state): State<Arc<AppState>>,
-    JsonBody(input): JsonBody<GenerateMessageInput>,
+    JsonBody(mut input): JsonBody<GenerateMessageInput>,
 ) -> ApiResult {
     let cfg = state.image_gen.get_config();
     let director_conn = if cfg.director.enabled && input.prompt_override.is_none() {
+        input.character_context = build_character_context(&state, &input.session_id);
         match resolve_director_connector(
             &state,
             &cfg.director.connection_id,
@@ -307,6 +349,7 @@ pub async fn rewrite_and_regenerate(
         position: None,
         confirmed_spend: body.confirmed_spend,
         job_id: None,
+        character_context: None,
     };
 
     match state.image_gen.generate_for_message(gen_input, None).await {

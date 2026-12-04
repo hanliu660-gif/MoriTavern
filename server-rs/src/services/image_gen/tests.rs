@@ -475,6 +475,7 @@ async fn mock_http_tests_cover_all_five_providers_and_gallery() {
                 position: Some("inline".into()),
                 confirmed_spend: true,
                 job_id: None,
+                character_context: None,
             },
             None,
         )

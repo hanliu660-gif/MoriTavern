@@ -69,6 +69,8 @@ pub struct GenerateMessageInput {
     #[serde(default)] pub position: Option<String>,
     #[serde(default)] pub confirmed_spend: bool,
     #[serde(default)] pub job_id: Option<String>,
+    /// 由路由层注入的当前角色卡与绑定世界书外观摘录（内部字段，不从外部反序列化）
+    #[serde(default, skip_deserializing)] pub character_context: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -398,10 +400,15 @@ impl ImageGenService {
             .unwrap_or(msg.content.as_str());
 
         // 1. 决定提示词来源：手动覆盖 > 内联标签 > 副 API 析图 > 原文摘录
-        let base_profile_kind = cfg
+        let base_profile = cfg
             .profile_by_id(input.profile_id_override.as_deref().unwrap_or(""))
+            .or_else(|| cfg.active_profile());
+        let base_profile_kind = base_profile
             .map(|p| p.provider.clone())
             .unwrap_or_default();
+        let base_model_name = base_profile
+            .map(|p| p.model.as_str())
+            .unwrap_or("");
 
         let (raw_prompt, raw_neg, directed_aspect, directed_caption, directed_rating) =
             if let Some(p_ov) = input.prompt_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -432,13 +439,16 @@ impl ImageGenService {
                     if let Some(conn) = director_connector {
                         let recent = self.collect_recent_context(&input.session_id, input.message_id);
                         let dna_summary = summarize_dna_for_director(&cfg.character_dna, char_id);
+                        let char_sheet = input.character_context.as_deref().unwrap_or("");
                         let directed: DirectedScene = prompt_director::direct_scene(
                             &conn,
                             &cfg.director,
                             &base_profile_kind,
+                            base_model_name,
                             &recent,
                             target_text,
                             &dna_summary,
+                            char_sheet,
                             cancel_rx.clone(),
                         )
                         .await?;
