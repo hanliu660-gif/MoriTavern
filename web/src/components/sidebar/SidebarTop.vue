@@ -1,9 +1,42 @@
 <script setup lang="ts">
 // 侧栏顶部:品牌 / 连接状态 / Token 统计 / 顶层模式切换（C-2A，2026-10-25）。
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { useTaskToolAuth } from '../../composables/useTaskToolAuth';
+
+/** 将大额累计 token 转为易读的中文单位（万 / 亿 / 万亿），避免窄卡片截断。 */
+function formatCompactTokens(raw: number): string {
+  if (!Number.isFinite(raw) || raw <= 0) return '0';
+  const n = Math.floor(raw);
+  if (n < 10_000) return n.toLocaleString();
+  const wan = n / 10_000;
+  const wanDecimals = wan < 100 ? 2 : 1;
+  const wanRounded = Number(wan.toFixed(wanDecimals));
+  if (wanRounded < 10_000) return `${wanRounded}万`;
+  const yi = n / 100_000_000;
+  const yiDecimals = yi < 100 ? 2 : 1;
+  const yiRounded = Number(yi.toFixed(yiDecimals));
+  if (yiRounded < 10_000) return `${yiRounded}亿`;
+  const wanyi = n / 1_000_000_000_000;
+  return `${Number(wanyi.toFixed(2))}万亿`;
+}
+
+/** 点击卡片时在「缩写单位」与「完整精确值」之间切换（移动端同样可用）。 */
+const showExact = ref<Record<string, boolean>>({});
+function toggleExact(key: string, value: number): void {
+  if (value < 10_000) return;
+  showExact.value[key] = !showExact.value[key];
+}
+function displayTokens(key: string, value: number): string {
+  return showExact.value[key] ? Math.floor(Math.max(0, value)).toLocaleString() : formatCompactTokens(value);
+}
+function tokenTitle(label: string, value: number): string {
+  const exact = Math.floor(Math.max(0, value)).toLocaleString();
+  return value >= 10_000
+    ? `${label}：${exact} tokens（点击切换精确值）`
+    : `${label}：${exact} tokens`;
+}
 
 const store = useAppStore();
 const {
@@ -82,33 +115,53 @@ const globalTaskTotalTokens = computed(() => {
     <!-- 侧栏只放累计用量；上下文、本轮和命中率统一由聊天顶栏展示。 -->
     <div class="sv-tokens two">
       <template v-if="appMode === 'task'">
-        <div class="sv-token-cell">
+        <div
+          class="sv-token-cell"
+          :class="{ 'is-toggleable': currentTaskTotalTokens >= 10_000, 'is-exact': showExact.taskCur }"
+          :title="tokenTitle('当前任务累计', currentTaskTotalTokens)"
+          @click="toggleExact('taskCur', currentTaskTotalTokens)"
+        >
           <span class="sv-supreme pink" />
           <div>
-            <b class="sv-tnum">{{ currentTaskTotalTokens.toLocaleString() }}</b>
+            <b class="sv-tnum">{{ displayTokens('taskCur', currentTaskTotalTokens) }}</b>
             <span>当前任务累计</span>
           </div>
         </div>
-        <div class="sv-token-cell">
+        <div
+          class="sv-token-cell"
+          :class="{ 'is-toggleable': globalTaskTotalTokens >= 10_000, 'is-exact': showExact.taskAll }"
+          :title="tokenTitle('全部任务累计', globalTaskTotalTokens)"
+          @click="toggleExact('taskAll', globalTaskTotalTokens)"
+        >
           <span class="sv-supreme pink-deep" />
           <div>
-            <b class="sv-tnum">{{ globalTaskTotalTokens.toLocaleString() }}</b>
+            <b class="sv-tnum">{{ displayTokens('taskAll', globalTaskTotalTokens) }}</b>
             <span>全部任务累计</span>
           </div>
         </div>
       </template>
       <template v-else>
-        <div class="sv-token-cell">
+        <div
+          class="sv-token-cell"
+          :class="{ 'is-toggleable': sessionTotalTokens >= 10_000, 'is-exact': showExact.rpCur }"
+          :title="tokenTitle('本会话累计', sessionTotalTokens)"
+          @click="toggleExact('rpCur', sessionTotalTokens)"
+        >
           <span class="sv-supreme pink" />
           <div>
-            <b class="sv-tnum">{{ sessionTotalTokens.toLocaleString() }}</b>
+            <b class="sv-tnum">{{ displayTokens('rpCur', sessionTotalTokens) }}</b>
             <span>本会话累计</span>
           </div>
         </div>
-        <div class="sv-token-cell">
+        <div
+          class="sv-token-cell"
+          :class="{ 'is-toggleable': globalTotalTokens >= 10_000, 'is-exact': showExact.rpAll }"
+          :title="tokenTitle('全局累计', globalTotalTokens)"
+          @click="toggleExact('rpAll', globalTotalTokens)"
+        >
           <span class="sv-supreme pink-deep" />
           <div>
-            <b class="sv-tnum">{{ globalTotalTokens.toLocaleString() }}</b>
+            <b class="sv-tnum">{{ displayTokens('rpAll', globalTotalTokens) }}</b>
             <span>全局累计</span>
           </div>
         </div>
@@ -166,5 +219,16 @@ const globalTaskTotalTokens = computed(() => {
   font-size: var(--text-2xs);
   font-weight: 800;
   line-height: 1;
+}
+.sv-token-cell.is-toggleable {
+  cursor: pointer;
+  user-select: none;
+}
+.sv-token-cell.is-exact b {
+  font-size: var(--text-xs);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-all;
 }
 </style>

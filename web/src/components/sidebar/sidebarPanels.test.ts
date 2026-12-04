@@ -438,4 +438,27 @@ describe('C-2A 侧栏面板拆分', () => {
     expect(store.testConnection).toHaveBeenCalledTimes(1);
     expect(store.openSettingsAt).toHaveBeenCalledWith('api');
   });
+
+  it('SidebarTop:大额累计 token 使用中文单位（万/亿）展示，且支持点击切换精确值', async () => {
+    const store = freshStore();
+    store.appMode = 'roleplay';
+    store.sessionTotalTokens = 92_045_430;
+    store.globalTotalTokens = 3_235_800_247;
+    const wrapper = mount(SidebarTop);
+
+    const cells = wrapper.findAll('.sv-token-cell');
+    expect(cells).toHaveLength(2);
+    expect(cells[0].find('b').text()).toBe('9204.5万');
+    expect(cells[1].find('b').text()).toBe('32.36亿');
+    expect(cells[1].attributes('title')).toContain('3,235,800,247');
+
+    // 点击全局累计卡片切换精确值，再点一次恢复缩写单位
+    await cells[1].trigger('click');
+    expect(cells[1].classes()).toContain('is-exact');
+    expect(cells[1].find('b').text()).toBe('3,235,800,247');
+
+    await cells[1].trigger('click');
+    expect(cells[1].classes()).not.toContain('is-exact');
+    expect(cells[1].find('b').text()).toBe('32.36亿');
+  });
 });
