@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // UIVIS-3/UI-C2 主区加载骨架的结构契约(2026-10-31)。
 // jsdom 只断言结构与 aria 语义;视觉表现(呼吸动画、间距)是样式层的事,由
 // uivisVisual.test.ts 的源码契约兜住。

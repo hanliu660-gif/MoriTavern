@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ChatInput 组件测试(阶段 A 补测):390 行,此前无测试。输入栏是用户主输入路径,
 // 并承载 Agent 模式切换(M5 已把直改 state 改为 setAgentMode action,此处锁死防回退)。
 import { beforeEach, describe, expect, it, vi } from 'vitest';

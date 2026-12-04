@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 步骤编辑器的 **props 响应式**测试(遗留.md IFW-7① 的回归)。
 //
 // 背景:草稿会被整体替换(`useAgentFlow.loadFlowConfig` 用深拷贝重建草稿,保存 / 切换流程 /

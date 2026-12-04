@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 步骤编辑器的**调用预算**测试(A 批 A1/A2:单次调用超时 + 空产出重试)。
 //
 // 背景:两个字段都是后端新增的节点级配置,保存期有区间校验(超时 30..=3600 秒、

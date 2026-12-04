@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // TMSHOW-2 三档渲染测试:档 1 精修 / 档 2 扁平时间线 / 档 3 分组折叠 + 降级与窗口化。
 //
 // 为什么单独成文件而不塞进 taskPanels.test.ts:那个文件覆盖 7 个面板的装配,

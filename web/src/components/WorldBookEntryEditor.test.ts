@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // C-2A：WorldBookEntryEditor 从 WorldBooksModal 两段重复模板中抽出后的契约测试。
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';

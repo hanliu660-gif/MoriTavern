@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // AudioPlayer 组件测试(阶段 A 补测):513 行,双通道音频面板,此前无测试。
 // 覆盖:折叠态、通道 tab 渲染与切换、通道标签文案。
 // 组件用原生 <audio> 单实例,jsdom 不下真实媒体栈(play() 未实现),故只断言结构与状态。

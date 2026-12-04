@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 全局错误兜底(计划批次 5.1 / 遗留「项 10」):三条路径各自上报、去重与截断、卸载后不再上报。
 // jsdom 环境:需要一个真实 window 来验证 addEventListener/removeEventListener 的成对行为。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

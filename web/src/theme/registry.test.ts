@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 主题注册表 / 插件 API 的最小契约测试:
 //   - 内置主题与插件主题同一注册表,id 唯一、非法定义拒绝;
 //   - apply 同步写 data-theme / 令牌 / class 并持久化,切换时清理旧令牌;

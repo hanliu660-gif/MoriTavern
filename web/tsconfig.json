@@ -11,6 +11,8 @@
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client"],
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/vue-tsc.tsbuildinfo",
     "noEmit": true
   },
   "include": ["src/**/*.ts", "src/**/*.vue", "vite.config.ts"]

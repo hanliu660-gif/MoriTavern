@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 步骤编辑器的**数值区间**测试(自定义流程收口批 2026-09-24)。
 //
 // 背景:后端 `validate_flow` 只收 `max_tokens` ∈ 1..=32768

@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // C9 & C10 回归测试:
 //   - TavernHelper 脚本按钮注册/去重/组件渲染/事件触发 + 扩展沙箱桥(updateVariablesWith / getLastMessageId / SillyTavern.getContext / getCharLorebooks)
 //   - FontAwesome 离线图标字形兜底 + 爱托邦 fenced-YAML 场景卡渲染 + placement 过滤

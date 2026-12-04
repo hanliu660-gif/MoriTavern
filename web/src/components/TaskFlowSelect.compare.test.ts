@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 二维批次 7b:对比模式(流程用法 + 可调用名单)的**交互**测试。
 //
 // 为什么与同目录的 TaskFlowSelect.test.ts 分开:那份走 SSR 冒烟(renderToString),

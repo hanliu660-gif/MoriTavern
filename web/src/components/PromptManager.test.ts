@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // PromptManager 组件测试(M5 补测):705 行组件,此前无任何测试。
 // 覆盖最高风险面:提示词顺序管理弹窗的装载渲染与「关闭」动作走 store action
 // (M5 把 promptsOpen 的赋值改走 action,此处锁定不回退为直改 state)。

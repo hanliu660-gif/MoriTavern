@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // AgentSettingsSection 的「最终提示词预览告警」渲染用例(WB-E,遗留 L31):
 // 后端只回结构化码,组件须经单一出处模块翻成中文提示并展示;无告警时不渲染提示块。
 import { describe, expect, it, vi } from 'vitest';

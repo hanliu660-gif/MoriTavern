@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ContractsModal 组件测试(阶段 A 补测):448 行,契约(Kaleido)编辑器,此前无测试。
 // 覆盖:无角色时的引导提示、有角色时的编辑器渲染、tab 切换、关闭动作。
 import { beforeEach, describe, expect, it, vi } from 'vitest';

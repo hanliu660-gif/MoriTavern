@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // McpSection 组件测试(PLGM 3.2):状态徽章/失败原因/工具数/重连启停链路;保存文案。
 // 直接 import '../../api/mcp' 是 ratchet「有测试」判据(barrel 不传递)。
 import { beforeEach, describe, expect, it, vi } from 'vitest';

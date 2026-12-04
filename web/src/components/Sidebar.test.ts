@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // Sidebar 组件测试(阶段 A 补测):585 行,此前无测试。侧栏承载角色列表 / 任务列表 /
 // 会话入口三类主路径,验证空态、列表渲染与「收起」动作不回退为直改 state。
 import { beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // F-P0-1 ~ F-P0-4 角色卡沙箱与渲染安全加固回归单测
 import { describe, expect, it, vi } from 'vitest';
 import { applyJq } from './dom-rpc';

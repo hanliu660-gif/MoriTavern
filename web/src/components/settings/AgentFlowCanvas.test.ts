@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 画布组件测试(二维批次 3 前端)。
 //
 // 这里是**真实挂载** @vue-flow/core(不 mock 画布库):jsdom 缺 ResizeObserver/DOMMatrix,

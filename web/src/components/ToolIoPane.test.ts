@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // C-2A：ToolIoPane 从 AgentPanel 6 段重复模板中抽出后的契约测试。
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';

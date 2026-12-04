@@ -234,7 +234,7 @@ function schedulePaint(): void {
   if (typeof requestAnimationFrame === 'function') {
     paintHandle = requestAnimationFrame(paint);
   } else {
-    paintHandle = setTimeout(paint, 16);
+    paintHandle = window.setTimeout(paint, 16);
   }
 }
 

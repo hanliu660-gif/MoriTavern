@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 夜间模式契约测试(NIGHT-1,2026-10-26)。
 // 覆盖三件事:① 三档偏好的解析与落盘;② <html data-theme> 的挂/摘(含跟随系统);
 // ③ theme-boot.js 与 theme.ts 的「存储键 + 默认值」不许漂移(两条独立真相源,只能靠测试钉住)。

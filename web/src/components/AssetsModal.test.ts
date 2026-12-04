@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 附件管理弹窗测试(IMPHUB 步骤 D):四页签渲染、文件夹过滤、移动/删除/启停接线、
 // 预设正则页签无文件夹树。虚拟文件夹纯函数在 utils/assetFolders.test.ts 全量覆盖,
 // 本文件只管组件行为(页签切换、数据源切换、API 调用与参数)。

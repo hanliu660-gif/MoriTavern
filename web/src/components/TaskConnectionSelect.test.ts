@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 任务**逐任务选用连接**选择器的挂载测试(B 批 B1)。
 //
 // 为什么用 jsdom 挂载而不是 TaskFlowSelect 那套 SSR 冒烟:本组件的关键口径——

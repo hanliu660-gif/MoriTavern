@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // CodingBundleSection 组件测试(任务模式编码能力包开关,默认关)。
 // 覆盖:默认关闭态与语义文案、「只影响默认值 / 不影响角色扮演」的说明、
 // show 显隐、切换走既有 queueSettingsSave 串行通道、保存失败回滚本地值。

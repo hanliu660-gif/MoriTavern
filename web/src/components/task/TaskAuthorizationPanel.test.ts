@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 任务「工具调用待确认」卡片(2026-11-06 三档授权)的渲染与交互测试。
 //
 // 覆盖:空态不渲染 / 风险与原因展示 / 参数折叠 / 两条按钮的决议 / 失败态保留卡片 /

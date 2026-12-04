@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // FE-7 / FE-8(2026-10-06 前端修复线收口批):CSS 作用域越界守卫与 image-set URL 白名单。
 // 本文件此前不存在(cssSanitize.ts 属零测试文件)——先补测试再收紧,收紧不得误伤
 // 既有卡(仓库有「只有文字没有界面」历史事故)。

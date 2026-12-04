@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // VisionScreenshotSection 组件测试(移动端视觉能力包 A4):安卓无障碍截图块。
 // 覆盖:非 Android 不渲染/不探测、Android 渲染状态与按钮、刷新强制重探、
 // 跳系统设置调用、总开关保存走 queueSettingsSave。

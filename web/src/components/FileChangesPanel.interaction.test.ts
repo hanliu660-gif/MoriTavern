@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // FileChangesPanel 交互测试(批次 4c):SSR 冒烟只能钉四态文案,点不动按钮——
 // 本文件用 jsdom + @vue/test-utils 覆盖「点开 diff / 点回滚」这条真实交互链
 // (仓库自 2026-09 起即具备 jsdom 与 @vue/test-utils,ContractModal/AudioPlayer 等已有先例)。

@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 任务**改绑流程**(B 批 B3)的交互测试。
 //
 // 为什么单独成文件:`vi.mock` 的作用域是整文件——本文件要给 api.bindTask 装可控桩

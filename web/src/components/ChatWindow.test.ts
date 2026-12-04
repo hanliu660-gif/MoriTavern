@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ChatWindow 组件测试(阶段 A 补测):424 行,消息画布宿主,此前无测试。
 // 覆盖:空态渲染、有消息时的渲染、以及 store 状态驱动的结构变化。
 // 组件 onMounted 会 installMvuGlobals + 挂 message 监听,故需 jsdom 环境;

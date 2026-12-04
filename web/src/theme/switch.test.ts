@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 明暗档 × 配色 的切换回归(2026-11-03)。
 //
 // 背景:加了「纯黑」这种 darkOnly 配色后,设置页要保证三条不变量——

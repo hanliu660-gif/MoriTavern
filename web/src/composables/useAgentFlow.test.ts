@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // useAgentFlow 的二维依赖编辑接线测试(二维批次 1/2 前端)。
 // 覆盖:新增步骤带二维字段缺省、删除步骤同步清理悬空上游引用、上游勾选/成果标注的
 // 就地写入、并行上限归一化。纯图算法在 utils/agentFlowGraph.test.ts 覆盖,此处只验证

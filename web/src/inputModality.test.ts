@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // UIP-12 输入模态标记契约(2026-10-02)。jsdom 派发真实 DOM 事件验证「标记写入」;
 // CSS 消费点(pointer 模态下收窄 select 焦点)的源码断言在 styles/motion.test.ts
 // ——jsdom 环境下 vitest 会把相对 URL 解析成 http://localhost,读不了本地 .css。

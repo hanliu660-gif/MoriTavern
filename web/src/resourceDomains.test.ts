@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // FE-5 A(2026-10-06 前端修复线收口批;R1 裁决 = A+C):资源卡域名确认记忆。
 // 背景见 resourceDomains.ts 头部注释(P1-3:一条消息文本即可绕过两道授权闸门)。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

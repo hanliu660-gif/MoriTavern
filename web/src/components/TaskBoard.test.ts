@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // TaskBoard 组件测试(M5 补测):749 行「万能组件」,此前无任何测试。
 // 用 jsdom + @vue/test-utils 真实挂载,验证三条最高风险路径:
 //   ① 无当前任务时的空态渲染;

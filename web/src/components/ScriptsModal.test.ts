@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ScriptsModal 组件测试(阶段 A 补测):524 行,脚本库管理,此前无测试。
 // 覆盖:弹窗装载、空态、脚本列表渲染、关闭动作。
 import { beforeEach, describe, expect, it, vi } from 'vitest';

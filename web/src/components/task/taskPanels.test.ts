@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // C-2A（2026-10-25）TaskBoard 拆分后的面板级测试。
 //
 // 为什么一个文件覆盖 7 个组件：拆分后的面板共享同一套 store 播种与详情夹具，

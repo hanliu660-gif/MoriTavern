@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 新手教程组件交互测试(jsdom + @vue/test-utils 真实挂载;沿用
 // AgentFlowSection.canvasLoadError.test.ts 2026-09-21 起的挂载测试模式)。
 //

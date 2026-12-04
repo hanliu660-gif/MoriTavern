@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // WorldBooksModal 组件测试(M5 补测):654 行组件,此前无任何测试。
 // 覆盖:弹窗装载渲染、空列表时的「暂无独立世界书」空态、加载失败时的错误提示、
 // 以及关闭动作置 worldBooksOpen=false(该字段为纯 UI 开关,无配套 action,

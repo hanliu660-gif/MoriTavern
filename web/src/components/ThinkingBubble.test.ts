@@ -2,7 +2,7 @@
 // - 流式纯思考阶段默认展开且显示「思考中…」;
 // - 正文开始流出或生成结束后自动折叠为「思考过程」;
 // - 用户手动点击切换后尊重手动偏好。
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import ThinkingBubble from './ThinkingBubble.vue';

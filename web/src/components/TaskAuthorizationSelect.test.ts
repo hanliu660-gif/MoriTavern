@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 三档授权选择器(2026-11-06)的行为测试。
 //
 // 覆盖四件事:默认档 = workspace(旧行为)、三档可选、选择持久化、脏数据不放大权限。

@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // TMR-6 交付校验卡片：四态渲染纪律（未绑定 / 摘要缺失 / 未声明 / 有声明含缺失）。
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';

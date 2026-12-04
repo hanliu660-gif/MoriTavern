@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ChatMessageItem 渲染缓存跨实例复用测试(2026-09-17 P-9)。
 //
 // 断言的核心语义:**组件卸载后重新挂载,同一消息内容不得重算渲染**。

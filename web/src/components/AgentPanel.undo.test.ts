@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 批 D-1/D-2:「回退到此处」真实组件点击链路——
 //   ① 点击必须恢复**该调用绑定的** snapshot_id(即使列表里有更新的同名快照,也不许猜);
 //   ② 绑定的快照已失效(不在列表)→ 不调用恢复 API,标记失效并解释;

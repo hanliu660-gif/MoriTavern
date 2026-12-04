@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // AndroidExecSection 组件测试(阶段 E):命令执行授权面板。
 // 覆盖:总开关渲染、Android 档位按平台条件显示、保存走 store action、
 // 审计列表渲染与被拒绝态样式、等级展示与强制重探、Shizuku 授权结果回流。

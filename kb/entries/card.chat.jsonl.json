@@ -33,7 +33,7 @@
     "evidence": [
       "server-rs/src/parsing/chat_jsonl.rs:1-215",
       "server-rs/src/api/import_export.rs:90-175",
-      "server-rs/tests/st_compat_matrix.rs:175-245"
+      "server-rs/tests/integration/st_compat_matrix.rs:175-245"
     ],
     "note": "0.4.5+st.1 Phase 5 已完整实装 ST 标准 `.jsonl` 聊天双向互导（`GET /api/export/chat/jsonl`、`POST /api/import/chat/jsonl`）：严格过滤空行、首行弹出为 header（`user_name`/`character_name`/`create_date`/`chat_metadata`）、任一行非法整份拒收 + 单事务原子替换，并无损往返 `swipes`/`swipe_id`/`send_date`/`extra`。"
   },

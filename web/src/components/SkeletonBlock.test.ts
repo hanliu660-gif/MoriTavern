@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // UIP-13 加载骨架组件(2026-10-02)。jsdom 只做结构与 aria 断言;样式表现为源码契约
 // (见 ../styles/motion.test.ts 的 sv-skeleton-pulse 条目)与探针量测。
 import { describe, expect, it } from 'vitest';

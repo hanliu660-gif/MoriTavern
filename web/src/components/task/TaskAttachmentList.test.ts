@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 任务附件清单面板(ATTACH-1)。jsdom 环境(要 DOM 与 confirm)。
 //
 // 关注三件事:清单从哪来(缓存 vs 详情顶层回落)、无附件时不渲染整块、

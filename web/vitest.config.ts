@@ -10,11 +10,13 @@ export default defineConfig({
   plugins: [vue({ template: { transformAssetUrls: false } })],
   test: {
     environment: 'node',
+    pool: 'threads',
+    setupFiles: ['./vitest.setup.ts'],
     include: ['src/**/*.test.ts'],
     environmentOptions: {
-      // 组件里出现公共资源(src="/logo.png" 等)时,jsdom 需要一个 http 基址才能解析;
-      // 给一个不实际发起请求的基址(与上面 transformAssetUrls 双保险)。
+      // 组件里出现公共资源(src="/logo.png" 等)时,DOM 环境需要一个 http 基址才能解析
       jsdom: { url: 'http://localhost/' },
+      happyDOM: { url: 'http://localhost/' },
     },
   },
 });

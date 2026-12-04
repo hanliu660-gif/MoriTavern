@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 画布异步组件「加载失败」的可见性(2026-09-21 画布交互补完)。
 //
 // 批次 3 的失败路径只 `console.error`:用户面对的是一块空白画布,分不清「加载慢」还是「坏了」。

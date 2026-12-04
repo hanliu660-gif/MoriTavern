@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 任务工具待确认队列(2026-11-06 三档授权)的状态机测试。
 //
 // api 层整体打桩——本文件只验证队列语义(入队/去重/收束/决议/归属)，不验证 HTTP。

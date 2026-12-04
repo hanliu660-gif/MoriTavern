@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // LiteraryBundleSection 组件测试(文学能力包双开关,默认关;LIT-1)。
 // 覆盖:默认关闭态与语义文案、「只影响默认值 / 两模式各自生效 / 编码优先」的说明、
 // show 显隐、两个开关各自走既有 queueSettingsSave 串行通道(补丁字段名逐字正确)、

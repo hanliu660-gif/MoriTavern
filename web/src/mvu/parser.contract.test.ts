@@ -16,9 +16,7 @@ import { parseUpdateVariable } from './parser';
 // src/test-node-shim.d.ts 的最小声明(2026-10-02 UIP-10 起,node:fs 不再压错),
 // node:url / node:path 沿既有逐行压制约定。
 import { readFileSync } from 'node:fs';
-// @ts-expect-error -- node:url 缺少类型声明
 import { fileURLToPath } from 'node:url';
-// @ts-expect-error -- node:path 缺少类型声明
 import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

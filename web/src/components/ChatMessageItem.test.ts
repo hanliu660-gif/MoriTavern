@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ChatMessageItem 组件测试(批次 G.4 补测)。
 //
 // 背景:本组件是消息渲染的核心(282 行——markdown / 状态栏 / swipe / 资源卡全在此),

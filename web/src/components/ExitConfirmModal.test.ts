@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // ExitConfirmModal 组件测试(2026-09-16 批次 5):退出确认从 Tauri 原生对话框
 // 改为前端自绘弹窗,弹窗行为与「取消要复位壳兜底标记」的契约在此锁定。
 //

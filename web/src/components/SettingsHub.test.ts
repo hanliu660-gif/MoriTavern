@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // SettingsHub 组件测试(阶段 A 补测):332 行,设置中心两层导航,此前无测试。
 // 覆盖:导航区渲染、一级域切换、二级项点击切分区、以及 task 模式下的分区过滤
 // (角色扮演专属项被隐藏;「执行流程」必须可见——IFW-3 入口错位回归)。

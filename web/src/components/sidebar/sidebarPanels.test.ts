@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // C-2A（2026-10-25）Sidebar 拆分后的面板级测试。
 // 直接 import 6 个新组件，满足零测试 ratchet；深度交互（建任务全链路、工作区探测）
 // 仍由既有 Sidebar.test.ts 覆盖，这里只锁「拆出去后各自仍能独立渲染/触发动作」。

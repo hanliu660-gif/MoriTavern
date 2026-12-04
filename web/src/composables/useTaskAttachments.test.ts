@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 任务附件前端状态(ATTACH-1,2026-11-03)。jsdom 环境(要 File/FormData/DOM)。
 //
 // 这里测的是**判定与状态机**,不是网络细节:每个用例都 mock 三个 api 函数,

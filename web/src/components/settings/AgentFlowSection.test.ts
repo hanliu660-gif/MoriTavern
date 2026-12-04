@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // 执行流程编辑区的视图切换测试(二维批次 3 前端)。
 //
 // 覆盖三件事:
