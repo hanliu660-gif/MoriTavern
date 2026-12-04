@@ -24,8 +24,8 @@ describe('sandboxScript', () => {
   it('正则字面量的反斜杠必须保留到生成物中', () => {
     // 数字索引判定:模板转义丢失会退化成 /^d+$/
     expect(script).toContain(String.raw`/^\d+$/`);
-    // UpdateVariable 剥离:`\/` 丢失会提前闭合正则
-    expect(script).toContain(String.raw`[\s\S]*?<\/UpdateVariable>`);
+    // UpdateVariable / VariableUpdate 剥离:`\/` 丢失会提前闭合正则
+    expect(script).toContain(String.raw`[\s\S]*?<\/(?:UpdateVariable|VariableUpdate)>`);
     expect(script).not.toContain('[sS]*?');
   });
 
@@ -629,7 +629,7 @@ describe('sandboxScript(卡级脚本兼容面:tavern_events/TavernHelper 世界�
     for (const marker of [
       'errorCatched:errorCatched', 'eventOn:eventOn', 'eventOff:eventOff', 'eventEmit:eventEmit',
       'getCurrentCharPrimaryLorebook:function()', 'getLorebookEntries:function(name)',
-      'setLorebookEntries:function(name,list)', 'getChatMessages:function(id,opts)',
+      'setLorebookEntries:function(name,list)', 'getChatMessages:function(range,opts)',
     ]) {
       expect(out).toContain(marker);
     }
@@ -689,8 +689,10 @@ describe('sandboxScript(卡级脚本兼容面:tavern_events/TavernHelper 世界�
     const script = sandboxScript(user, nonce, { stat_data: {}, display_data: {} }, {}, {}, undefined, {}, '主书');
     const { messages, dispatch } = makeCardSandbox(nonce, script);
     await new Promise((r) => setTimeout(r, 10));
-    // 只有名称相符的那一路发出 RPC(过滤启动时的 audio-snapshot 预拉取)
-    const rpcs = messages.filter((m) => m.type === 'rpc' && m.op !== 'audio-snapshot');
+    // 只有名称相符的那一路发出 RPC(过滤启动时的 audio-snapshot / chat-last-id 预拉取)
+    const rpcs = messages.filter(
+      (m) => m.type === 'rpc' && m.op !== 'audio-snapshot' && m.op !== 'chat-last-id',
+    );
     expect(rpcs.length).toBe(1);
     expect(rpcs[0].op).toBe('lorebook-entries');
     // 应答该 RPC
