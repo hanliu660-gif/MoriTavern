@@ -243,21 +243,6 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
   }
 }
 
-function applyBailanPreset(): void {
-  const p = selectedProfile.value;
-  if (!p) return;
-  p.name = '摆烂公益云显卡';
-  p.provider = 'openai_compat';
-  p.base_url = 'https://gysp.bailan.store/v1';
-  if (!p.model.trim() || p.model === 'gpt-image-1') {
-    p.model = 'anima';
-  }
-  p.timeout_secs = 660;
-  p.openai_fallback_chat = false;
-  markDirty();
-  showToast('已填入摆烂公益云参数，只需粘贴你的 gk_... 密钥并保存即可试画', 'success');
-}
-
 function openGalleryNow(): void {
   appStore.openPanelFromSettings('imageGalleryOpen', 'dialog', 'imageGen', true);
 }
@@ -396,7 +381,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               </label>
 
               <label class="kd-ig-field">
-                <span>单次超时上限（秒，公益排队建议 660）</span>
+                <span>单次超时上限（秒，排队型中转建议 660）</span>
                 <input v-model.number="selectedProfile.timeout_secs" type="number" min="30" max="900" @input="markDirty" />
               </label>
 
@@ -453,12 +438,9 @@ const providerLabels: Record<ImageProviderKind, string> = {
 
             <div class="kd-ig-checks">
               <template v-if="selectedProfile.provider === 'openai_compat'">
-                <div class="kd-ig-inline">
-                  <button type="button" class="kd-ig-ghost-sm" @click="applyBailanPreset">✦ 一键填入摆烂公益云显卡 (gysp.bailan.store)</button>
-                </div>
                 <label>
                   <input v-model="selectedProfile.openai_use_edits_with_refs" type="checkbox" @change="markDirty" />
-                  启用参考图锁脸（携带已启用参考图走 /images/edits，适配 qwen-image-2.1 / h3-image-edit）
+                  启用参考图锁脸（携带已启用参考图走 /images/edits，自动注入 &lt;image1&gt;）
                 </label>
                 <label>
                   <input v-model="selectedProfile.openai_fallback_chat" type="checkbox" @change="markDirty" />

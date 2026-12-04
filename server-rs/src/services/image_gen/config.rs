@@ -77,10 +77,10 @@ pub struct ImageGenProfile {
     /// OpenAI 兼容端点失败时自动熔断回退到 /chat/completions 提取图像
     #[serde(default = "default_true")]
     pub openai_fallback_chat: bool,
-    /// OpenAI 兼容端点启用参考图时自动走 /images/edits（适配摆烂公益云 qwen-image-2.1 / h3-image-edit 等）
+    /// OpenAI 兼容端点启用参考图时自动走 /images/edits（携带 images[] 与 <image1> 标记）
     #[serde(default)]
     pub openai_use_edits_with_refs: bool,
-    /// 单次生图请求超时秒数（30..=900；公益排队推荐 660 秒防高峰期误掐断）
+    /// 单次生图请求超时秒数（30..=900；排队型中转站推荐 660 秒防高峰期误掐断）
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
     /// Gemini 原生生图尺寸档位（1K / 2K / 4K）

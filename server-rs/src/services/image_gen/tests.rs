@@ -552,7 +552,7 @@ async fn openai_edits_with_refs_and_429_does_not_fallback() {
         prefer_same_outfit: true,
     });
     cfg.profiles[0].base_url = format!("{base}/v1");
-    cfg.profiles[0].model = "qwen-image-2.1".into();
+    cfg.profiles[0].model = "image-edit-v1".into();
     cfg.profiles[0].openai_use_edits_with_refs = true;
     cfg.profiles[0].timeout_secs = 660;
     cfg.profiles.push(ImageGenProfile {
