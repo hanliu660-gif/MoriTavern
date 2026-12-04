@@ -17,16 +17,16 @@
 // 为什么自建 AppState:共享 OnceLock 的 build_test_app 不回传 state,拿不到会话锁与 db;
 // 装配形态与 tests/task_file_changes.rs 一致(独立数据目录,进程级隔离)。
 // 两个用例共用一个 app/库,文件内以 tokio Mutex 串行,互不干扰。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_lock};
 use http_body_util::BodyExt;
 use kedai_server::api::app_state::AppState;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_lock};
 
 fn test_state() -> (&'static Arc<AppState>, &'static axum::Router) {
     static STATE: OnceLock<Arc<AppState>> = OnceLock::new();

@@ -52,9 +52,15 @@ param(
     # 自 [PROFILE-SPLIT] 起 release 档即 lto=false,本开关不再改变任何编译参数,
     # 仅为不破坏既有脚本/肌肉记忆而保留。真正的"更快"来自 profile 不再翻转指纹。
     [switch]$Fast,
-    # 发布档:--profile dist(thin LTO + codegen-units=1),产物落 target\dist\。
+    # 发布档:--profile dist(thin LTO),产物落 target\dist\。
     # 发版/归档/交付前使用;日常不需要。
-    [switch]$Dist
+    [switch]$Dist,
+    # 独立 Web 服务端(dist\kedai-server.exe):默认不再编译(Windows 便携版自带内嵌后端),按需开启
+    [switch]$Server,
+    # 构建 Android Release APK(产物落 dist\android\)
+    [switch]$Android,
+    # 同时构建 Windows 便携版 + Android APK 双端发布包
+    [switch]$All
 )
 
 $ErrorActionPreference = "Stop"
@@ -127,11 +133,15 @@ if ($TestOnly -and $Dev) {
     throw "-TestOnly 与 -Dev 语义重叠:-Dev 本就只构建测试版,请去掉 -TestOnly"
 }
 
-# 双端同步是默认行为;-TestOnly / -Dev 是明确的单端快速通道
-$BuildPortable = -not $TestOnly -and -not $Dev
+# 2026-12-04 架构重构:默认只打 Windows 便携版(Kedai.exe),不再重复编独立 kedai-server.exe;
+# 需要独立 Web 服务端加 -Server/-TestOnly;需要 Android APK 加 -Android;双端同打加 -All。
+$BuildServer = $Dev -or $TestOnly -or $Server
+$BuildAndroid = $Android -or $All
+$BuildPortable = (-not $Dev) -and (-not $TestOnly) -and ((-not $Android) -or $All)
 
-if ($Parallel -and (-not $BuildPortable -or $Dev -or $TestOnly)) {
-    throw "-Parallel 仅在完整构建(前端 + 后端 + 便携版)时可用;-Dev / -TestOnly 本来就不并行"
+if ($Parallel -and (-not $BuildPortable -or -not $BuildServer)) {
+    Write-Host "[提示] 仅单目标构建,-Parallel 已自动跳过" -ForegroundColor DarkGray
+    $Parallel = $false
 }
 
 # 后端产物目录(仅 server-rs):优先级 -RustTargetDir 参数 > CARGO_TARGET_DIR 环境变量
@@ -152,11 +162,11 @@ $CargoTargetDir = if ($RustTargetDir) {
     if ([System.IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR }
     else { Join-Path $Root $env:CARGO_TARGET_DIR }
 } else {
-    "$Root\server-rs\target"
+    "$Root\target"
 }
 $null = New-Item -ItemType Directory -Force -Path $CargoTargetDir -ErrorAction SilentlyContinue
-if ($CargoTargetDir -ne "$Root\server-rs\target") {
-    Write-Host "[信息] 后端产物目录外置: $CargoTargetDir(仅 server-rs;src-tauri 仍用自身 target)" -ForegroundColor DarkGray
+if ($CargoTargetDir -ne "$Root\target") {
+    Write-Host "[信息] Workspace 产物目录外置: $CargoTargetDir" -ForegroundColor DarkGray
 }
 
 # 产物占用让位:若开发时用 cargo run / start.ps1 起过 kedai-server,运行中的 exe 会让
@@ -173,7 +183,7 @@ if (-not $SkipChecks) {
     # 使用同一 target 根(否则外置产物时门禁会走默认 server-rs\target 而失败)。
     $checkArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass',
         '-File', (Join-Path $Root 'tools\check-all.ps1'), '-Quick')
-    if ($CargoTargetDir -ne "$Root\server-rs\target") {
+    if ($CargoTargetDir -ne "$Root\target") {
         $checkArgs += @('-RustTargetDir', $CargoTargetDir)
     }
     & powershell @checkArgs
@@ -329,33 +339,33 @@ if ($Parallel) {
     Write-Host "[并行] 便携版日志:$parallelLog" -ForegroundColor DarkGray
 }
 
-Write-Host "[2/3] 编译 Rust 后端 ..." -ForegroundColor Green
-Push-Location "$Root\server-rs"
+$exe = "$ProfileDir\kedai-server.exe"
+if ($BuildServer) {
+Write-Host "[2/3] 编译独立服务端 (kedai-server-bin) ..." -ForegroundColor Green
+Push-Location $Root
 try {
-    # cargo 的编译进度写 stderr;PowerShell 5.1 会把 native stderr 包成 NativeCommandError
-    # 显示红字(即使编译成功)。经 cmd 内联合并 stdout/stderr,PS 只看到普通字符串,
-    # 不再产生 ErrorRecord;成败以退出码判断(不附加 exit 语句,见前端构建处说明)。
     $ErrorActionPreference = "Continue"
     if ($Dev) {
-        & $env:ComSpec /d /c "cargo build --target-dir `"$CargoTargetDir`" --bin kedai-server 2>&1"
+        & $env:ComSpec /d /c "cargo build --target-dir `"$CargoTargetDir`" -p kedai-server-bin --bin kedai-server 2>&1"
     } else {
-        & $env:ComSpec /d /c "cargo build --profile $CargoProfile --target-dir `"$CargoTargetDir`" --bin kedai-server 2>&1"
+        & $env:ComSpec /d /c "cargo build --profile $CargoProfile --target-dir `"$CargoTargetDir`" -p kedai-server-bin --bin kedai-server 2>&1"
     }
     $code = $LASTEXITCODE
     if ($code -ne 0) {
         throw "cargo 编译失败(exit=$code)"
     }
 } finally {
-    # 无条件恢复脚本默认值(脚本开头即为 "Stop")
     $ErrorActionPreference = "Stop"
     Pop-Location
 }
 
-$exe = "$ProfileDir\kedai-server.exe"
 if (-not (Test-Path $exe)) {
     throw "Rust 编译失败:未生成 $exe"
 }
 Write-Host "[OK] 后端编译完成: $exe" -ForegroundColor Green
+} else {
+    Write-Host "[2/3] 跳过独立 kedai-server.exe(默认只编 Windows 便携版;需要时加 -Server)" -ForegroundColor DarkGray
+}
 
 # 附加) Tauri NSIS 安装包(可选;-Tauri 时)
 if ($Tauri) {
@@ -392,7 +402,7 @@ if ($Tauri) {
 #   本次要构建便携版时保留,交由 build-portable.ps1 复用缓存并统一清理。
 # - -Dev(开发调试):保留,便于 cargo run 增量编译。
 # 文件被占用时删除可能失败,仅警告不中止。
-if (-not $Dev) {
+if (-not $Dev -and $BuildServer) {
     if (Test-Path $exe) {
         $distDir = Join-Path $Root "dist"
         New-Item -ItemType Directory -Force -Path $distDir | Out-Null
@@ -421,7 +431,7 @@ if (-not $Dev) {
     if (-not $Clean) {
         Write-Host "[保留] 编译缓存留在 $CargoTargetDir(默认;要回收磁盘请加 -Clean)" -ForegroundColor DarkGray
     }
-    if ($Clean -and $CargoTargetDir -eq "$Root\server-rs\target") {
+    if ($Clean -and $CargoTargetDir -eq "$Root\target") {
         if (Test-Path $CargoTargetDir) {
             try {
                 Remove-Item -Recurse -Force $CargoTargetDir -ErrorAction Stop
@@ -539,25 +549,61 @@ if (-not $Dev) {
     }
 }
 
+# 4B) Android APK 构建(-Android 或 -All)
+if ($BuildAndroid) {
+    Write-Host "[Android] 构建 Android APK ..." -ForegroundColor Green
+    if (-not $env:ANDROID_HOME) {
+        $siblingSdk = Join-Path (Split-Path -Parent $Root) "android-sdk"
+        if (Test-Path $siblingSdk) { $env:ANDROID_HOME = $siblingSdk }
+    }
+    if (-not $env:NDK_HOME -and $env:ANDROID_HOME) {
+        $ndkRoot = Join-Path $env:ANDROID_HOME "ndk"
+        if (Test-Path $ndkRoot) {
+            $latestNdk = Get-ChildItem $ndkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if ($latestNdk) { $env:NDK_HOME = $latestNdk.FullName }
+        }
+    }
+    Push-Location $Root
+    try {
+        $ErrorActionPreference = "Continue"
+        & $env:ComSpec /d /c "npx --no-install @tauri-apps/cli android build --apk 2>&1"
+        $code = $LASTEXITCODE
+        if ($code -ne 0) { throw "Android APK 构建失败(exit=$code)" }
+    } finally {
+        $ErrorActionPreference = "Stop"
+        Pop-Location
+    }
+    $apkOutDir = Join-Path $Root "dist\android"
+    New-Item -ItemType Directory -Force -Path $apkOutDir | Out-Null
+    $apks = Get-ChildItem (Join-Path $Root "src-tauri\gen\android\app\build\outputs\apk") -Recurse -Filter "*.apk" -ErrorAction SilentlyContinue
+    foreach ($apk in $apks) {
+        Copy-Item $apk.FullName $apkOutDir -Force
+        Write-Host "[OK] Android APK: $(Join-Path $apkOutDir $apk.Name)" -ForegroundColor Green
+    }
+}
+
 Write-Host "==================================" -ForegroundColor Cyan
 if ($Dev) {
     Write-Host "启动方式: $exe"
-} else {
-    Write-Host "测试版: $Root\dist\kedai-server.exe"
+} elseif ($BuildServer) {
+    Write-Host "独立服务: $Root\dist\kedai-server.exe"
 }
 if ($Tauri) { Write-Host "桌面安装包: $Root\dist\" -ForegroundColor Green }
+if ($BuildAndroid) { Write-Host "Android APK: $Root\dist\android\" -ForegroundColor Green }
 
 if ($BuildPortable) {
     Write-Host "便携版: $Root\dist\Kedai-portable\Kedai.exe" -ForegroundColor Green
-    # 同步结论:两个 sidecar 的 dist_hash 必须一致;不一致说明构建链路出了裂缝,直接红字报警
-    $hTest = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\kedai-server.exe")
     $hPort = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\Kedai-portable\Kedai.exe")
-    if ($hTest -and $hPort -and ($hTest -eq $hPort)) {
-        Write-Host "[同步] 测试版与便携版指纹一致(dist_hash=$($hTest.Substring(0,12))…)" -ForegroundColor Green
-    } else {
-        Write-Host "[严重] 两端指纹不一致或缺失(test=$hTest portable=$hPort),请立即重跑 .\build.ps1" -ForegroundColor Red
+    if ($BuildServer) {
+        $hTest = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\kedai-server.exe")
+        if ($hTest -and $hPort -and ($hTest -eq $hPort)) {
+            Write-Host "[同步] 独立服务与便携版指纹一致(dist_hash=$($hTest.Substring(0,12))…)" -ForegroundColor Green
+        } else {
+            Write-Host "[严重] 两端指纹不一致或缺失(server=$hTest portable=$hPort),请立即重跑 .\build.ps1 -Server" -ForegroundColor Red
+        }
+    } elseif ($hPort) {
+        Write-Host "[指纹] 便携版 dist_hash=$($hPort.Substring(0,12))…" -ForegroundColor Green
     }
 } elseif ($TestOnly) {
     Write-Host "[警告] 本次为 -TestOnly 单端构建:便携版 dist\Kedai-portable\Kedai.exe 未更新。" -ForegroundColor Yellow
-    Write-Host "       交付或日常使用 exe 版之前,请执行一次 .\build.ps1(默认双端同步)。" -ForegroundColor Yellow
 }

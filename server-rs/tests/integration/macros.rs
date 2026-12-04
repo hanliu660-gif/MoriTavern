@@ -1,10 +1,10 @@
 // 宏调试端点端到端测试(阶段六 6b):POST /api/macros/expand
 // 覆盖:{{char}}/{{getvar}}/{{random}} 展开、未知宏保留原样、ctx 传参、
 // 空 text、history 对 {{lastMessage}}/{{firstMessage}} 生效。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app};
+use serde_json::{json, Value};
 
 async fn expand(app: &axum::Router, text: &str, ctx: Value) -> (StatusCode, Value) {
     send_json(

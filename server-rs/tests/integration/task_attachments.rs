@@ -6,15 +6,15 @@
 //
 // 复用 `tests/common` 的进程级 app(mock 连接器 + 临时数据目录 + 免鉴权)。
 // 上传用真 multipart 字节:解析器是仓库唯一实现,绕过它测不出真实行为。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, test_lock};
 use http_body_util::BodyExt;
 use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::path::Path;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, test_lock};
 
 /// 组一个多文件 multipart body(每个文件一个 `file` part)。
 fn multipart_body(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {

@@ -6,10 +6,10 @@
 //
 // mock 钩子 `[[tool_loop_fail:name|N args]]` 构造「先跑 N 轮工具、再上游失败」的形态；
 // 既有 `[[fail:]]` 首轮即失败，构造不出「有已累计 usage」的失败循环。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app};
+use serde_json::{json, Value};
 
 /// 任务终态轮询:沿用本文件历史的 120 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

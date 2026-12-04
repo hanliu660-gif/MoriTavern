@@ -220,24 +220,22 @@ if (-not $SkipRust -and -not $AuditOnly -and -not $StaticOnly) {
         $cargoTargetArgs = if ($env:CARGO_TARGET_DIR) { @('--target-dir', $env:CARGO_TARGET_DIR) } else { @() }
         if ($env:CARGO_TARGET_DIR) { Write-Host "[信息] 后端产物目录外置: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray }
         # 编译前让位:运行中的 kedai-server 会锁住产物,导致 cargo 链接失败(os error 5)
-        $serverTargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "server-rs\target" }
+        $serverTargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
         Clear-KedaiLockedServerArtifacts -TargetDir $serverTargetDir
         $rustReady = $true
     }
 }
 
-# ===== 第 3 段:后端静态编译检查(fmt + clippy;缓存命中时合计约 4s)=====
-# 编译错误应在测试之前暴露:clippy 冷启动可能要 60s+,仍远低于全量测试的分钟级。
+# ===== 第 3 段:后端静态编译检查(fmt + clippy;统一根 Workspace)=====
 if ($rustReady) {
-    Push-Location "$root\server-rs"
+    Push-Location $root
     try {
         Invoke-Stage 'cargo fmt --check'        {
-            cargo fmt --check
-            if ($LASTEXITCODE -eq 0) { cargo fmt --check --manifest-path "$root\src-tauri\Cargo.toml" }
+            cargo fmt --all --check
             if ($LASTEXITCODE -eq 0) { cargo fmt --check --manifest-path "$root\launcher\Cargo.toml" }
         }
         Invoke-Stage 'cargo clippy'             {
-            cargo clippy --all-targets @cargoTargetArgs -- -D warnings
+            cargo clippy --workspace --exclude kedai-desktop --all-targets @cargoTargetArgs -- -D warnings
             if ($LASTEXITCODE -eq 0) { cargo clippy --manifest-path "$root\launcher\Cargo.toml" --all-targets -- -D warnings }
         }
     } finally { Pop-Location }
@@ -282,14 +280,13 @@ function Invoke-CargoAuditLock {
     return 'fail'
 }
 
-Write-Host "`n===== cargo audit(硬门禁,双 Cargo.lock)=====" -ForegroundColor Cyan
+Write-Host "`n===== cargo audit(硬门禁,统一根 Cargo.lock)=====" -ForegroundColor Cyan
 # cargo-audit 可能未加入 PATH(-AuditOnly 时不会走上面的 Import-VcVars 分支),按需补 ~\.cargo\bin
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $cargoBin 'cargo.exe'))) { $env:PATH = "$cargoBin;$env:PATH" }
 if (Get-Command cargo-audit -ErrorAction SilentlyContinue) {
     $auditFail = $false
     $auditLocks = @(
-        @{ Label = 'server-rs'; Lock = 'server-rs/Cargo.lock' },
-        @{ Label = 'src-tauri'; Lock = 'src-tauri/Cargo.lock' }
+        @{ Label = 'workspace'; Lock = 'Cargo.lock' }
     )
     # 从仓库根运行:cargo-audit 由当前目录向上查找 .cargo/audit.toml,确保两把锁共用同一 ignore 配置。
     Push-Location $root
@@ -331,23 +328,58 @@ if ($LASTEXITCODE -eq 0) {
     exit 1
 }
 
-# ===== 第 4 段:后端全量测试(全门禁最慢一步,放在所有秒级检查之后)=====
-# 2026-10-30 提效批:本段此前排在最前(紧跟 clippy),导致任何便宜检查失败都要先
-# 白跑一遍 21 分钟的测试。现移到审计之后、前端构建之前;前面的 fmt/clippy 已保证
-# 「能编译」,本段只负责「行为对」。
+# ===== 第 4 & 5 段并发编排:Rust 全量测试与前端验证泳道并行(墙钟直接省掉整段前端时间)=====
+$runWebLane = (-not $SkipWeb -and -not $AuditOnly -and -not $StaticOnly)
+$webDoBuild = (-not $Quick -or $Bundle)
+$webJob = $null
+$webJobLog = $null
+$webJobResultFile = $null
+
+if ($rustReady -and $runWebLane) {
+    $webJobId = [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $webJobLog = Join-Path $env:TEMP "kedai-web-lane-$webJobId.log"
+    $webJobResultFile = Join-Path $env:TEMP "kedai-web-lane-$webJobId.json"
+    Write-Host "`n[并发] 启动前端验证泳道与后端测试并行执行 ..." -ForegroundColor Cyan
+    $webScript = @"
+`$ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+`$OutputEncoding = [System.Text.Encoding]::UTF8
+Set-Location '$root'
+`$res = @{}
+function Run-Step([string]`$name, [scriptblock]`$cmd) {
+    `$t0 = Get-Date
+    `$out = (& `$cmd 2>&1 | Out-String)
+    `$code = `$LASTEXITCODE
+    `$sec = [math]::Round(((Get-Date) - `$t0).TotalSeconds, 2)
+    `$res[`$name] = @{ code = `$code; sec = `$sec; out = `$out }
+    return (`$code -eq 0)
+}
+if (Run-Step 'eslint' { npm run lint -w web }) {
+    if (Run-Step 'typecheck' { npm run typecheck -w web }) {
+        if (Run-Step 'vitest' { npm test -w web }) {
+            if ('$webDoBuild' -eq 'True') {
+                if (Run-Step 'vite' { npm run build -w web }) {
+                    [void](Run-Step 'bundle' { node tools/check-bundle.mjs })
+                }
+            }
+        }
+    }
+}
+`$res | ConvertTo-Json -Depth 4 | Set-Content -Path '$webJobResultFile' -Encoding UTF8
+"@
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($webScript))
+    $webJob = Start-Process -FilePath (Get-Command powershell).Source -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded) -PassThru -WindowStyle Hidden -RedirectStandardOutput $webJobLog
+}
+
 if ($rustReady) {
-    Push-Location "$root\server-rs"
+    Push-Location $root
     try {
-        # -j 8:2026-09-17 P-13 实测后由 -j 2 放宽。历史故障(全并行链接撞 os error 1455
-        # 页面文件不足 / rustc 自身 STATUS_STACK_BUFFER_OVERRUN)本次**未能复现**:
-        # 冷 target 全并行(16 jobs)与 -j 4/6/8 五轮均 1157 passed / 0 failed。
-        # 取 8 而非不限制,是为与 build.ps1 等重活并发时留内存余量(详见 docs/经验.md 条目 29)。
         Invoke-Stage 'cargo test --workspace'   {
             try {
                 if ($hasNextest) {
-                    & cargo nextest run --workspace --no-fail-fast @cargoTargetArgs
+                    & cargo nextest run --workspace --exclude kedai-desktop --no-fail-fast @cargoTargetArgs
                 } else {
-                    cargo test --workspace -j 8 @cargoTargetArgs
+                    cargo test --workspace --exclude kedai-desktop -j 8 @cargoTargetArgs
                 }
             } finally {
                 $testExit = $LASTEXITCODE
@@ -358,47 +390,62 @@ if ($rustReady) {
             }
         }
     } finally { Pop-Location }
-    # launcher 是**独立 crate**(刻意零依赖,不在 server-rs workspace 内),此前其单测
-    # 从不在门禁里跑——2026-10-31 PC-4 批给端口接管解析补了 5 例才发现这个缺口。
-    # 实测热态 1.1s(零依赖,只编自身),成本可忽略,故接入。
-    # src-tauri **仍未接**:它以 path 内嵌 server-rs,`cargo test` 会连带重编整棵
-    # Tauri 依赖树(冷态数分钟),与本段「秒级护栏」的定位不符;其 lib 单测目前
-    # **只能手动跑**(`cargo test --manifest-path src-tauri/Cargo.toml --lib`)。
-    # 该缺口登记在 `docs/遗留.md` §三 TESTCOV-1,勿当成已覆盖。
-    # **不要再用 `2>&1 | Out-Null` 吞输出**(2026-11-01 起)。此前吞掉后,CI 上
-    # 该段判红只留下一行 `throw 'launcher 单测失败'`,完全看不出是哪条用例、什么
-    # 断言——run 41309317403 排查时只能靠本地按 4 线程复跑才能定位。launcher 是零
-    # 依赖 crate,正常输出至多几十行,留着成本可忽略,排障价值远大于噪声。
     Invoke-Stage 'cargo test (launcher)' {
         cargo test --manifest-path "$root\launcher\Cargo.toml" -j 8
     }
 }
 
-# ===== 第 5 段:前端测试与构建 =====
-# 前端代码质量(ESLint flat config + eslint-plugin-vue):**0 error + 0 warning** 硬门禁。
-# 与 type-ratchet(第 1 段)目的不同:ratchet 管类型逃逸、此管代码质量,两者并存。
-# 2026-10-29 FT-2 批已把 2026-09-13 接入时的 50 条存量 warning 全部清偿:
-# 真问题直接修(no-useless-assignment/prefer-const/no-case-declarations 等),
-# 有意实现按**文件范围**在 web/eslint.config.js 里关闭并写明理由(v-html 走消毒管线、
-# render.ts 的 NUL 占位符正则、两处刻意 case 贯穿、DevToolsModal 的展示态重置)。
-# 故 --max-warnings=0:新增任何 warning 即红,不再有「先降级再清偿」的缓冲带。
-# prettier --check 未接入——现有代码为手写紧凑风格,全量格式化差异面 ~80%,
-# 待独立「全量格式化」专项落地后再接(见 docs/功能-变更史.md)。
-if (-not $SkipWeb -and -not $AuditOnly -and -not $StaticOnly) {
+# ===== 第 5 段:前端测试与构建(并发泳道已完成则直接回放结果,否则同步执行)=====
+if ($runWebLane) {
+    $webData = $null
+    if ($webJob) {
+        if (-not $webJob.HasExited) {
+            Write-Host "`n[并发] 等待前端验证泳道收尾 ..." -ForegroundColor Cyan
+            $webJob.WaitForExit()
+        }
+        if (Test-Path $webJobResultFile) {
+            $webData = Get-Content -Path $webJobResultFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            Remove-Item -Force $webJobResultFile -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $webJobLog) { Remove-Item -Force $webJobLog -ErrorAction SilentlyContinue }
+    }
     Push-Location $root
     try {
-        Invoke-Stage 'web: eslint'              { npm run lint -w web }
-        # 2026-09-08 附录 D 168 个存量错误已清偿归零,typecheck 恢复硬门禁;
-        # -StrictTypecheck 参数保留兼容(已无分支差异)
-        Invoke-Stage 'web: vue-tsc --noEmit'    { npm run typecheck -w web }
-        Invoke-Stage 'web: vitest run'          { npm test -w web }
-        if (-not $Quick -or $Bundle) {
-            Invoke-Stage 'web: vite build'      { npm run build -w web }
-            # 体积预算门禁(2026-09-17 P-12 新增):断言首屏 gzip 总量、各 chunk gzip 体积、
-            # 以及「首屏不得预载 modal-* 弹窗 chunk」(P-8 的固化护栏)。构建成功 ≠ 体积没退化,
-            # 故必须紧跟 build 后跑;fail-closed(web/dist 缺失即 FAIL)。基线与 ratchet 纪律见脚本头。
-            # FE-10:本段此前只在完整档跑,pre-push(-Quick)看不到;现由 -Bundle 纳入推送前路径。
-            Invoke-Stage 'web: bundle budget'   { node tools/check-bundle.mjs }
+        Invoke-Stage 'web: eslint'              {
+            if ($webData -and $webData.eslint) {
+                if ($webData.eslint.out) { Write-Host $webData.eslint.out.Trim() }
+                $global:LASTEXITCODE = [int]$webData.eslint.code
+            } else { npm run lint -w web }
+        }
+        Invoke-Stage 'web: vue-tsc --noEmit'    {
+            if ($webData -and $webData.typecheck) {
+                if ($webData.typecheck.out) { Write-Host $webData.typecheck.out.Trim() }
+                $global:LASTEXITCODE = [int]$webData.typecheck.code
+            } else { npm run typecheck -w web }
+        }
+        Invoke-Stage 'web: vitest run'          {
+            if ($webData -and $webData.vitest) {
+                $lines = ($webData.vitest.out.Trim() -split "`n")
+                if ($webData.vitest.code -ne 0) { Write-Host $webData.vitest.out.Trim() }
+                else { Write-Host (($lines | Select-Object -Last 6) -join "`n") }
+                $global:LASTEXITCODE = [int]$webData.vitest.code
+            } else { npm test -w web }
+        }
+        if ($webDoBuild) {
+            Invoke-Stage 'web: vite build'      {
+                if ($webData -and $webData.vite) {
+                    $lines = ($webData.vite.out.Trim() -split "`n")
+                    if ($webData.vite.code -ne 0) { Write-Host $webData.vite.out.Trim() }
+                    else { Write-Host (($lines | Select-Object -Last 6) -join "`n") }
+                    $global:LASTEXITCODE = [int]$webData.vite.code
+                } else { npm run build -w web }
+            }
+            Invoke-Stage 'web: bundle budget'   {
+                if ($webData -and $webData.bundle) {
+                    Write-Host $webData.bundle.out.Trim()
+                    $global:LASTEXITCODE = [int]$webData.bundle.code
+                } else { node tools/check-bundle.mjs }
+            }
         }
     } finally { Pop-Location }
 }

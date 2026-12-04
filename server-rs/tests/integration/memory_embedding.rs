@@ -7,15 +7,15 @@
 // N 条 input;此前实现是「逐条 get + 逐条 embed」,会发 N 次请求、每次 1 条
 // (同时还每次新建 HTTP 客户端)。这里用一个本地 mock embedding 服务器数请求次数与
 // 每批条数,做端到端断言——这是 P-5 的核心收益,单测覆盖不到。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app};
 
 async fn upload_character(app: &axum::Router, name: &str) -> (StatusCode, Value) {
     let body = format!(

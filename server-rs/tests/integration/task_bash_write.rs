@@ -7,11 +7,11 @@
 //
 // 与 tasks_modes_team.rs 分开成独立进程:本用例要关闭语义熔断(重复写同一文件
 // 会被输出指纹判空转),并打开命令执行总开关;设置是进程级共享的。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use crate::common;
-use common::{send_json, test_app};
 
 /// 任务终态轮询:沿用本文件历史的 200 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

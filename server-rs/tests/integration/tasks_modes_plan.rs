@@ -12,11 +12,11 @@
 // 共用前提：`build_test_app()`（mock 连接器 + 临时数据目录 + 免鉴权）；mock 钩子 `[[reply:内容]]`
 // 让规划器返回 JSON 计划、子智能体返回指定结果，实现确定性端到端。
 
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app, wait_terminal};
 use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
-use crate::common;
-use common::{send_json, test_app, wait_terminal};
 
 /// 创建任务并返回 id
 async fn create_task(app: &axum::Router, title: &str) -> String {

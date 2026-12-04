@@ -8,11 +8,11 @@
 //      不再消耗一次终审调用。
 //
 // 独立成文件的原因同其它 task_*.rs:设置/数据目录按进程隔离。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use crate::common;
-use common::{send_json, test_app};
 
 /// 任务终态轮询:沿用本文件历史的 300 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

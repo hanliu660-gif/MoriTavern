@@ -1,13 +1,13 @@
 // 阶段三 3b-3 端到端:角色卡后端脚本在「消息生成完成后」执行,
 // 脚本经 TavernHelper 兼容桥写回 global 作用域 → 收尾落库 scope_variables 表 → API 可读。
 // 链路:PUT /api/scripts/tree(character)→ POST /api/chat/send → GET /api/variables?scope=global
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_mock as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_mock as test_app, test_lock};
 
 /// 上传角色卡(空卡,mock 连接器不依赖角色内容)
 async fn upload_character(app: &axum::Router) -> String {

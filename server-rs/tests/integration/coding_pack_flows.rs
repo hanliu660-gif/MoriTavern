@@ -7,10 +7,10 @@
 // 顶部的拆分说明),故不必与 `agent_flows.rs` 抢 `test_lock`,也不可能把「开过包」的状态
 // 漏给别的用例——这正是拆分的用意。辅助函数已收敛到 `tests/common`(2026-10-25 C-2E)。
 
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app_with_prompt_isolation as test_app};
+use serde_json::{json, Value};
 
 /// 流程库当前的全部流程 id(按库内顺序)
 async fn flow_ids(app: &axum::Router) -> Vec<String> {

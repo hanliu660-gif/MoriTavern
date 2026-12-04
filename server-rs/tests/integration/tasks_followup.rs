@@ -12,12 +12,12 @@
 // 共用前提：`build_test_app()`（mock 连接器 + 临时数据目录 + 免鉴权）；mock 钩子 `[[reply:内容]]`
 // 让规划器返回 JSON 计划、子智能体返回指定结果，实现确定性端到端。
 
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, wait_terminal};
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, wait_terminal};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()

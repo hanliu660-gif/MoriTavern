@@ -7,13 +7,13 @@
 //
 // 手法沿用 `tasks_prompt.rs` 的 `[[floors]]` 钩子:mock 连接器会把**实际收到的
 // 完整消息序列**回显成文字,于是「目标里有没有附件段」可以直接断言。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, test_lock, wait_terminal};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, test_lock, wait_terminal};
 
 async fn upload_attachment(app: &axum::Router, task_id: &str, name: &str, content: &[u8]) -> Value {
     let boundary = "KEDAIBOUND";

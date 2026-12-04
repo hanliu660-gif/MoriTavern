@@ -3,13 +3,13 @@
 // 断言消息行不新增、id 不变、extra.swipes 追加;POST /api/chat/messages/{id}/swipe
 // 断言切换/越界/单版本拒绝。mock 输出确定性:先编辑原消息制造差异,保证 swipes 追加。
 // 注意:新会话含 first_mes 开场白(assistant),首轮生成后为 开场+user+assistant 共 3 条。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_mock as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_mock as test_app, test_lock};
 
 /// 上传空角色卡(mock 连接器不依赖角色内容)
 async fn upload_character(app: &axum::Router) -> String {

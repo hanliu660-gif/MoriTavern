@@ -7,10 +7,10 @@
 //   ① 事件里有「团队依赖调度:第1波…第2波…」;
 //   ② 总装主的 prompt 里出现上游主产出摘要(证明它等到了分片主);
 //   ③ 两个步骤都 done。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app};
+use serde_json::{json, Value};
 
 /// 任务终态轮询:沿用本文件历史的 150 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

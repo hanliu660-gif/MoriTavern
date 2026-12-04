@@ -1,12 +1,12 @@
 // 连接器切换测试(独立进程/独立 app 实例,不影响 api_integration.rs 的共享 mock app):
 // mock 连接器下保存 API 设置(Base URL / Key)→ 自动切换到 openai-compatible,用户配置立即生效。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app, test_lock};
 use kedai_server::services::settings_service::{
     default_literary_reflect_prompt, default_reflect_prompt,
 };
 use serde_json::{json, Value};
-use crate::common;
-use common::{send_json, test_app, test_lock};
 
 #[tokio::test]
 async fn mock_auto_switches_to_openai_on_save() {

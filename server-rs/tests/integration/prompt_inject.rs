@@ -1,12 +1,12 @@
 // 提示词注入集成测试:PUT/GET /api/prompt-inject 往返 + mock [[floors]] 钩子回显断言。
 // 提示词注入配置为全局共享(所有会话生效),测试间用 test_lock 串行化(仿 world_books.rs)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 
 async fn upload_character(app: &axum::Router, name: &str) -> (StatusCode, Value) {
     let body = format!(

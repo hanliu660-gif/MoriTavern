@@ -8,10 +8,10 @@
 // 这是「常量合法」(单元侧 `validate_flow` 断言)之外的**可执行**证据:结构合法但执行不了的
 // 流程(成果节点选错、严格档末步卡住、reflect 步骤判定异常)只有真跑一遍才会暴露。
 
-use axum::http::StatusCode;
-use serde_json::json;
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app_with_prompt_isolation as test_app, wait_terminal};
+use serde_json::json;
 
 /// 开包 → 绑定 `builtin-code-impl` 建 custom 任务 → 跑到底。
 /// 断言:五步按线性拓扑序执行且全 done、结果取末个生成步骤的产出、

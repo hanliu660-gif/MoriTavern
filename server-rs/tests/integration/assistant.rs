@@ -10,13 +10,13 @@
 //   2. 模型回复带 <UpdateVariable><JSONPatch> → 补丁应用、树持久化、
 //      SSE vars 事件推送、存储/显示内容剥离该块、消息 extra.mvu 快照
 //   3. 好感度 150 → 下一轮注入阶段切换为「悄然萌芽」
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock_read};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock_read};
 
 /// 上传带酒馆助手插件的角色卡(JSON,V2 格式),first_mes 可自定义
 async fn upload_assistant_character_with(

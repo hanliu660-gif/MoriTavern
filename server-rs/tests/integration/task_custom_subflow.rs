@@ -9,11 +9,11 @@
 // mock 钩子 [[reply_if:needle|内容]]:needle 命中任一 **system** 消息(钩子语法自身的
 // 出现不算命中)时返回指定内容;故把钩子写进任务目标(它同时进 user 与 system 的
 // 「任务目标」段),再让各步骤的 system 提示词含各自 needle,即可为每个节点指定确定性产出。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app, test_lock, wait_terminal};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use crate::common;
-use common::{send_json, test_app, test_lock, wait_terminal};
 
 /// 保存流程并返回分配到的 id(按名字在库里回查;PUT 响应即携带 library)
 async fn save_flow(app: &axum::Router, name: &str, steps: Value) -> String {

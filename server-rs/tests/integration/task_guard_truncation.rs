@@ -7,13 +7,13 @@
 //   ④ 守卫事件照常透出(保持既有可解释性)。
 //
 // 独立成文件的原因同其它 task_*.rs:设置是进程级共享的,单文件即单进程/单数据目录。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
-use crate::common;
-use common::{send_json, test_app};
 
 /// 任务终态轮询:沿用本文件历史的 300 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

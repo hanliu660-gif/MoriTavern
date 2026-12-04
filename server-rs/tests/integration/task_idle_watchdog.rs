@@ -9,14 +9,14 @@
 //   * **库回退**:直接插入一行 running 任务(没有心跳,模拟重启前遗留行)→ 必须被收尾;
 //   * **心跳优先**:API 建的任务(创建即有心跳)但库里时间戳很旧 → **不得**被收尾——
 //     这正是「长工具循环期间 task_llm_calls 无新行」的真实形态,只看库会误杀活跃任务。
+use crate::common;
 use axum::http::StatusCode;
+use common::test_lock;
 use kedai_server::api::app_state::AppState;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::broadcast::Receiver;
-use crate::common;
-use common::test_lock;
 
 /// 本进程隔离数据目录 + 应用状态(env 只在首次构造前设一次)
 fn test_state() -> (&'static Arc<AppState>, &'static axum::Router) {

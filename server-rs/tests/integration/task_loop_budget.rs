@@ -12,15 +12,15 @@
 //
 // 独立成文件的原因同其它 task_*.rs:设置是**进程级共享**的,本文件要改设置再复位,
 // 单文件即单进程/单数据目录,文件内再统一 test_lock() 串行。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, test_lock};
 
 /// 创建任务(题面就是 title:任务目标口径,见 tools/bench/task-probe.mjs 文件头)
 async fn create_task(app: &axum::Router, title: &str) -> String {

@@ -4,14 +4,14 @@
 // GET /api/chat/sessions/{id}/undo 列表 → restore 断言状态复原。
 // mock 连接器不依赖角色内容;文件类断言直读 data_dir 下角色文件区。
 // 全文件共享 app(临时目录按进程隔离)+ 全局锁串行(快照/settings 为进程级共享态)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_mock as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_mock as test_app, test_lock};
 
 /// 测试数据目录(与 lib.rs build_test_app 同规则:temp/kedai-test-{pid})。
 /// build_test_app 的数据目录是**进程级共享**单例,生命周期等于测试进程,

@@ -5,13 +5,13 @@
 //   ④ 入口校验:显式 max_tokens=0 返回 400(VALIDATION)。
 // mock 钩子 [[trunc_text:]]/[[trunc_fail:]] 按预算区分首轮与自愈重发轮
 //(预算门限 12000 落在结构化下限 8192 与翻倍值 16384 之间,见 connectors/mock.rs)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::test_app;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::test_app;
 
 async fn post_json(app: &axum::Router, path: &str, body: Value) -> (StatusCode, Value) {
     let req = Request::builder()

@@ -1,11 +1,11 @@
 // 用户脚本(ScriptTree)API 集成测试:GET/PUT /api/scripts/tree(global / character)
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, test_lock};
 
 /// 上传角色卡(multipart,与 world_books 测试同款)
 async fn upload_character(app: &axum::Router, card: &Value) -> String {

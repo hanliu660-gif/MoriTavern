@@ -31,10 +31,7 @@ fn regex_cache() -> &'static RegexCache {
 /// 按 (pattern, 大小写敏感) 取编译后的正则;编译失败返回 None 并缓存该结果
 /// (与既有「编译失败跳过该 pattern、不拖垮整条目」容错语义一致;失败也缓存,
 /// 避免每轮对同一坏模式重复尝试编译)。
-pub fn compile_regex_cached(
-    pattern: &str,
-    case_sensitive: bool,
-) -> Option<Arc<regex::Regex>> {
+pub fn compile_regex_cached(pattern: &str, case_sensitive: bool) -> Option<Arc<regex::Regex>> {
     let key = (pattern.to_string(), case_sensitive);
     let cache = regex_cache();
     if let Ok(guard) = cache.lock() {

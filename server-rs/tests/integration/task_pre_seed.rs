@@ -3,13 +3,13 @@
 // 判别力(修复前必红):总装主两个子目标都只返回文本(不写任何文件),修复前
 // index.html 缺失 → 任务 partial;修复后引擎用上游两个经典脚本预置 index.html,
 // 中间模板步骤以最终入口为准记 done,交付必需项只剩 index.html。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app};
 use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
-use crate::common;
-use common::{send_json, test_app};
 
 /// 任务终态轮询:沿用本文件历史的 400 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

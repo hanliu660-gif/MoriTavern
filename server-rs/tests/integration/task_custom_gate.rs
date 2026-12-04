@@ -9,10 +9,10 @@
 //
 // mock 钩子:`[[tool_echo:<name> {args}]]` 首轮返回 2 个 ToolCall、有工具结果后回显完整
 // 消息序列——于是**工具结果文本**(闸门拒绝文案 / 工具真执行的结果)可直接在任务 result 上断言。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
+use serde_json::{json, Value};
 
 /// 保存流程并返回 id(取自 PUT 响应的 `config.id`,不按名字回查——理由见 `task_custom_compare.rs`)
 async fn save_flow(app: &axum::Router, name: &str, steps: Value) -> String {

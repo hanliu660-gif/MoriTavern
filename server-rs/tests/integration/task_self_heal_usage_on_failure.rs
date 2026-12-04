@@ -6,10 +6,10 @@
 //
 // mock 钩子 `[[tool_raw_fail:name {...}]]`:首轮返回半截 tool_call arguments +
 // Finish(length)(触发截断自愈),翻倍重发轮直接返回上游错误 → 构造「自愈后仍失败」。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app};
+use serde_json::{json, Value};
 
 /// 任务终态轮询:沿用本文件历史的 150 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

@@ -9,10 +9,10 @@
 //
 // 独立成文件的原因:本文件会改**进程级设置**(连接列表),共享进程会让其它文件的
 // 缺省假设失效(同 settings_connector 的 TEST-ISO-1 教训)。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
+use serde_json::{json, Value};
 
 /// 写入连接列表并返回第一个连接的 id(路径不带 mode:connections 是扁平真源)
 async fn put_connection(app: &axum::Router, name: &str, enabled: bool) -> String {

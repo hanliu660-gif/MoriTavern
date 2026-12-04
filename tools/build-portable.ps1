@@ -20,11 +20,12 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $Root $OutputDir
 }
 
-# [PROFILE-SPLIT 2026-11-03] 与 build.ps1 / 两个 Cargo.toml 同步的档位解析:
-# 日常 release(lto=false) → src-tauri\target\release\
-# 发布 dist(thin LTO)    → src-tauri\target\dist\
+# [PROFILE-SPLIT + ROOT-WORKSPACE] 统一根 Cargo Workspace 产物目录:
+# 日常 release(lto=false) → target\release\
+# 发布 dist(thin LTO)    → target\dist\
 $ProfileName = if ($Dist) { "dist" } else { "release" }
-$ProfileDir = Join-Path $Root "src-tauri\target\$ProfileName"
+$WorkspaceTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "target" }
+$ProfileDir = Join-Path $WorkspaceTarget $ProfileName
 
 Write-Host "========== Kedai Portable Build ==========" -ForegroundColor Cyan
 Push-Location $Root
@@ -65,7 +66,7 @@ try {
     # 导致 cargo 报「failed to remove file ... os error 5」;编译前改名让位,无需杀进程。
     [void](Clear-KedaiLockedBuildArtifact -ExePath $DesktopExe)
     [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $ProfileDir "kedai-desktop.exe"))
-    & $env:ComSpec /d /c "cargo build --profile $ProfileName --manifest-path `"$(Join-Path $Root 'src-tauri\Cargo.toml')`" --bin kedai-portable 2>&1"
+    & $env:ComSpec /d /c "cargo build --profile $ProfileName --bin kedai-portable 2>&1"
     $code = $LASTEXITCODE
     $ErrorActionPreference = "Stop"
     if ($code -ne 0) { throw "Tauri 编译失败(exit=$code)" }
@@ -125,23 +126,20 @@ Write-Host "入口:$OutputDir\Kedai.exe"
 # server-rs 产物目录:构建可能把后端产物外置(CARGO_TARGET_DIR)——2026-09-13 批次 1 起跟随;
 # **但外置目录可能与他人共用**(本机 D:\kedai-build 下挂着 Android 构建的 junction 目标
 # android-app-build),整删会连带删掉 → APK 构建报「无法创建目录」。故外置时只清 cargo 子目录。
-$ServerRustTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR }
-                    else { Join-Path $Root "server-rs\target" }
-$DefaultServerTarget = Join-Path $Root "server-rs\target"
-if ($ServerRustTarget -eq $DefaultServerTarget) {
-    $CleanDirs = @($ServerRustTarget, (Join-Path $Root "src-tauri\target"))
+$DefaultWorkspaceTarget = Join-Path $Root "target"
+if ($WorkspaceTarget -eq $DefaultWorkspaceTarget) {
+    $CleanDirs = @($WorkspaceTarget)
 } else {
     $CleanDirs = @(
-        (Join-Path $ServerRustTarget "debug"), (Join-Path $ServerRustTarget "release"),
-        (Join-Path $ServerRustTarget "dist"),
-        (Join-Path $ServerRustTarget "tmp"), (Join-Path $ServerRustTarget "CACHEDIR.TAG"),
-        (Join-Path $ServerRustTarget ".rustc_info.json"),
-        (Join-Path $Root "src-tauri\target")
+        (Join-Path $WorkspaceTarget "debug"), (Join-Path $WorkspaceTarget "release"),
+        (Join-Path $WorkspaceTarget "dist"),
+        (Join-Path $WorkspaceTarget "tmp"), (Join-Path $WorkspaceTarget "CACHEDIR.TAG"),
+        (Join-Path $WorkspaceTarget ".rustc_info.json")
     )
-    Write-Host "[提示] 外置产物目录只清 cargo 子目录,保留同目录下其它数据: $ServerRustTarget" -ForegroundColor DarkGray
+    Write-Host "[提示] 外置产物目录只清 cargo 子目录,保留同目录下其它数据: $WorkspaceTarget" -ForegroundColor DarkGray
 }
 if ($KeepTarget) {
-    Write-Host "[保留] 编译缓存:$(Join-Path $Root 'server-rs\target') 与 src-tauri\target(默认;要回收磁盘请加 -Clean)" -ForegroundColor DarkGray
+    Write-Host "[保留] 编译缓存:$WorkspaceTarget(默认;要回收磁盘请加 -Clean)" -ForegroundColor DarkGray
 } else {
 foreach ($dir in $CleanDirs) {
     if (Test-Path $dir) {

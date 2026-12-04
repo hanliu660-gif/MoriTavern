@@ -6,14 +6,14 @@
 // 张数上限)、重发路径拒绝附件。请求体三方言映射与引擎历史携带分别由连接器单测
 // (openai_compatible/tests_dialects)与引擎单测(compaction::project_history_carries_aligned_image_refs、
 // build_tests::history_images_attach_by_index)锁定;本文件锁「从 HTTP 入口到磁盘与历史」的线。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine as _;
+use common::{send_json_with_text as send_json, test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json_with_text as send_json, test_app, test_lock};
 
 /// 1x1 PNG(真实魔数;与 services/image_service 单测同一份字节)
 const PNG_1PX: &[u8] = &[

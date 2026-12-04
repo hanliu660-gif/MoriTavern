@@ -6,13 +6,13 @@
 //
 // 用例内每个都先 PUT 一份「基线连接」再断言:文件内共享同一个 app,
 // 不依赖上一个用例的残留状态(测试执行顺序不保证)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json_with_text as send_json, test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json_with_text as send_json, test_app, test_lock};
 
 /// PUT 的响应是 `{ok, settings}`,GET 直接返回设置体 → 统一取出设置体再断言
 fn settings_body(body: &Value) -> &Value {

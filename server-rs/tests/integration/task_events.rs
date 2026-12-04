@@ -4,14 +4,14 @@
 // 订阅方式:直接打开 SSE 端点并逐帧读 body(handler 返回响应头前已完成 subscribe,
 // 故拿到响应后再创建任务不会漏事件)。同进程多测试并发共享一个 app,
 // 事件一律按 task_id 过滤,其他任务的事件不算失败。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, test_lock, test_lock_read};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, test_lock, test_lock_read};
 
 async fn send_empty(app: &axum::Router, method: &str, path: &str) -> StatusCode {
     let req = Request::builder()

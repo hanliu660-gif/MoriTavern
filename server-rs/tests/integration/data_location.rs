@@ -3,10 +3,10 @@
 // 集成测试环境由 `build_test_app` 显式设置 DATA_DIR,故 pending=false(不弹引导)、
 // managed=false;不在这里选真实盘符(会写用户磁盘),迁移成功路径由
 // `services::data_location_service` 的单测覆盖(临时根 + 注入指针)。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app};
+use serde_json::{json, Value};
 
 #[tokio::test]
 async fn data_location_status_reports_explicit_data_dir() {

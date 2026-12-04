@@ -1,12 +1,12 @@
 // DB 并发改造集成测试:r2d2 只读连接池 + 单写连接 + spawn_blocking 阻塞隔离
 // 验证:① 高并发读全部成功;② 写进行中并发读不报错;③ 写后读连接立即可见(WAL)
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app};
 
 async fn upload_character(app: &axum::Router, name: &str) -> Value {
     let body = format!(

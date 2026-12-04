@@ -6,13 +6,13 @@
 //      (source=agent、path、old/new);kaleido_state 有行且 meta.lastTurnId > 0。
 //   2. 正文 <UpdateVariable> 文本协议:契约卡同样产生 changelog 记录。
 //   3. 无契约角色(存量卡):kaleido_state 无行(回归,零行为变化)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock_read};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock_read};
 
 /// 上传角色卡:酒馆助手插件变量树 + 可选契约(extensions.nlkaleido)。
 /// 契约 updateRules 只声明「心之所向.好感度」,「世界.年分」未声明(供门控拒绝断言)。

@@ -11,10 +11,10 @@
 //
 // 12s 团队预算低于设置页下限(600s),经 `test_app_with_settings` 在进程内注入;
 // PUT 只保留设置页允许的字段。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::send_json;
+use serde_json::{json, Value};
 
 /// 任务终态轮询:沿用本文件历史的 45s 墙钟 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

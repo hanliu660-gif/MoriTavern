@@ -6,10 +6,10 @@
 // mock 钩子 [[reply_if:needle|内容]]:needle 命中任一 **system** 消息(钩子语法自身的
 // 出现不算命中)时返回指定内容;故把钩子写进任务目标,再让各步骤的 system 提示词
 // 含各自 needle,即可为每个节点指定确定性产出。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, wait_terminal};
+use serde_json::{json, Value};
 
 async fn create_task_with_mode(app: &axum::Router, title: &str, mode: &str) -> String {
     let (status, json) = send_json(

@@ -2,13 +2,13 @@
 // GET /api/chat/sessions/{id}/agent/trace 返回该会话 agent_sessions + tool_calls。
 // 数据播种走真实 HTTP(上传角色 + 建会话)后直连测试库写 agent_sessions/tool_calls
 // (本次新增的只是只读路由,写路径由引擎既有逻辑负责,这里直接造行验证读取契约)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app};
 
 /// 测试库路径:与 build_test_app 同款(%TEMP%/kedai-test-{pid}/kedai.db)。
 /// build_test_app 的数据目录是**进程级共享**单例(OnceLock + static INIT),

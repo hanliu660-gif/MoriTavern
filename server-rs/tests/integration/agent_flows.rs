@@ -4,13 +4,13 @@
 //    system 含「[本步指令]」、步骤顺序与跨步骤 vars 持久化、Step 事件 index/total
 //  - custom 未启用 → 400
 // 流程配置为全局共享,测试间用 test_lock 串行化(仿 prompt_inject.rs)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 
 async fn upload_character(app: &axum::Router, name: &str) -> (StatusCode, Value) {
     let body = format!(

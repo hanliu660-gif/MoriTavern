@@ -4,10 +4,10 @@
 // 测试辅助函数已收敛到 `tests/common`(2026-10-25 C-2E):`test_app` / `send_json` /
 // `test_lock` / `wait_terminal` 只保留一份实现;每个测试文件 `mod common;` 仍编译为
 // 独立测试二进制,进程级 app 与串行锁语义不变。`test_lock()` 仍只在本二进制内串行。
-use axum::http::StatusCode;
-use serde_json::json;
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
+use serde_json::json;
 
 /// 管理面顺序用例(单条,自洽不依赖执行顺序;共享 DATA_DIR/运行时台账):
 /// ① 空态重置 → servers 空 + mcp_enabled=false;② 配置一台(禁用、命令不存在)→ 形状与派生;

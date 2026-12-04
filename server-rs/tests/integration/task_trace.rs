@@ -8,10 +8,10 @@
 // 播种方式与 `agent_trace.rs` 一致:先用真实 HTTP 建任务(让任务进内存缓存 + DB),
 // 再直连测试库写 `task_trace` 行(写路径已由 `sink.rs` 与 `trace.rs` 单测覆盖,
 // 这里只验证读取契约)。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
+use serde_json::{json, Value};
 
 /// 测试库路径:与 `build_test_app` 同款(%TEMP%/kedai-test-{pid}/kedai.db)。
 /// 该数据目录是**进程级共享**单例,生命周期等于测试进程。

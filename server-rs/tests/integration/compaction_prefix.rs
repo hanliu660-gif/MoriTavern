@@ -24,13 +24,13 @@
 //!
 //! 库直读沿用 `tests/agent_trace.rs` 的做法(测试数据目录是 `build_test_app` 的
 //! 进程级共享单例,路径可由 pid 推出),不新造接口。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_mock as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_mock as test_app, test_lock};
 
 /// 测试库路径:与 `build_test_app` 同款(%TEMP%/kedai-test-{pid}/kedai.db)。
 fn test_db_path() -> std::path::PathBuf {

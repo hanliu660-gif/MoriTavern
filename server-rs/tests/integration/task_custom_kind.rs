@@ -10,10 +10,10 @@
 // 独立成文件的原因与 task_custom_graph.rs 相同:流程库是**全局单例**
 // (data/agent_flows.json + current_flow_id),同文件内多用例共享一个 app 实例会互相覆盖;
 // 单开文件即单开进程 → 单开数据目录,可与其它 custom 用例并行运行。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, wait_terminal};
+use serde_json::{json, Value};
 
 async fn create_task_with_mode(app: &axum::Router, title: &str, mode: &str) -> String {
     let (status, json) = send_json(

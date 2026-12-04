@@ -4,11 +4,11 @@
 // (`loop_guard_semantic_min_calls=0`),否则 mock 重复写同一临时文件会先被
 // 「输出实质无变化」熔断在第 4 轮,测不到「无进展守卫」的 16 轮阈值。
 // 设置是进程级共享的,独立文件避免污染其它 team 用例。
+use crate::common;
 use axum::http::StatusCode;
+use common::{send_json, test_app};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use crate::common;
-use common::{send_json, test_app};
 
 /// 任务终态轮询:沿用本文件历史的 120 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

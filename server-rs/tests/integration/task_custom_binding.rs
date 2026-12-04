@@ -8,10 +8,10 @@
 // needle 命中任一 **system** 消息时返回指定内容。把钩子写进任务目标、让各流程节点的
 // system 提示词含各自 needle,就能为「每个流程/每个节点」指定确定性产出——
 // 本批正是靠它区分「到底跑了哪一份编排」。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
+use serde_json::{json, Value};
 
 /// 保存流程(PUT 同时把它设为当前选中),返回其 id。
 /// 传入 `"id": ""` 为新建;传既有 id 为**覆盖更新**(本批用它验证「改了流程不影响已绑定任务」)。

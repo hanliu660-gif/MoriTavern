@@ -7,10 +7,10 @@
 // mock 钩子 `[[fail_times:N 消息@分类]]`(TMR3-1 新增,进程内按 marker 计数):
 // 前 N 次请求失败,之后落回 `[[reply:...]]`。既有 `[[fail:]]` 恒失败,构造不出
 // 「先失败、重试后成功」的形态。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app};
+use serde_json::{json, Value};
 
 /// 任务终态轮询:沿用本文件历史的 150 次 × 100ms 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

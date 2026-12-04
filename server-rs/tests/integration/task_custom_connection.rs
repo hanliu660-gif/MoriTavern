@@ -14,10 +14,10 @@
 // 区分不开。故用 **openai-compatible + 本机不可达端口** 造第二条连接——连接器构造不联网,
 // 调用必然失败(连接拒绝,两次退避重试约 1.5-2s),但失败行**照样落 model 列**,
 // 「哪个节点走哪条连接」因此完全可断言,且不依赖任何外部网络。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
+use serde_json::{json, Value};
 
 /// PUT 设置的响应是 `{ok, settings}`,GET 直接返回设置体
 fn settings_body(body: &Value) -> &Value {

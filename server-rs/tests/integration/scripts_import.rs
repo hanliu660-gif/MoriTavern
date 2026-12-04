@@ -5,13 +5,13 @@
 // **授权门(2026-09-14,known-limitations L12)**:角色卡脚本默认 fail-closed,不授权则
 // 后端根本不执行——importRaw* 正是被授权门保护的「写数据」能力。故此处每例都先走
 // 「GET 取 current_hash → PUT 授权」的真实流程(见 grant_card_scripts)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_mock as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_mock as test_app, test_lock};
 
 /// 上传空角色卡(脚本载体)
 async fn upload_character(app: &axum::Router) -> String {

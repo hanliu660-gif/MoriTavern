@@ -9,14 +9,14 @@
 // 本文件内的用例共享同一个 app 与数据目录,故**改目录/改库的用例必须 `test_lock()` 串行**
 // (与 api_misc_assets.rs 同款文件内串行锁)。
 
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app, test_lock_ref as test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tokio::sync::RwLockWriteGuard;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app, test_lock_ref as test_lock};
 
 async fn lock() -> RwLockWriteGuard<'static, ()> {
     test_lock().write().await

@@ -6,15 +6,15 @@
 //
 // 为什么单独一个文件:本用例要翻转连接能力位,而连接与设置是进程内共享全局
 // (仓库既有裁定:共享全局状态的用例拆文件 + 独立 DATA_DIR,见 coding_pack_patch_tool.rs 头注)。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app};
 use http_body_util::BodyExt;
 use kedai_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app};
 
 /// 打开任务事件流(体例照 `task_events.rs`)
 async fn open_event_stream(app: &axum::Router) -> Body {

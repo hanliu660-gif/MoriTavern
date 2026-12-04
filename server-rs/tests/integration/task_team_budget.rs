@@ -8,10 +8,10 @@
 // `test_app_with_settings` 在进程内注入),主 1 用 sleep 工具拖过截止期,
 // 主 2 声明 after:[1] —— 应看到:主 1 带产出收尾、主 2 标「团队总预算用尽(未执行)」、
 // 任务以 partial 收尾而不是 error。
-use axum::http::StatusCode;
-use serde_json::{json, Value};
 use crate::common;
+use axum::http::StatusCode;
 use common::send_json;
+use serde_json::{json, Value};
 
 /// 任务终态轮询:沿用本文件历史的 60s 墙钟 超时,实现见 `common`.
 async fn wait_terminal(app: &axum::Router, id: &str) -> (String, Value) {

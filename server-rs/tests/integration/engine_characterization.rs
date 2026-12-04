@@ -41,13 +41,13 @@
 //      已改为**事件驱动**:逐帧读到首个 `token` 才 stop,零时间假设。
 //
 // 另:新会话自带开场白(`first_mes`,role=assistant),断言 assistant 条数须**前后对比**。
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_mock as test_app, test_lock_read};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_mock as test_app, test_lock_read};
 
 async fn upload_character(app: &axum::Router, name: &str) -> String {
     let body = format!(

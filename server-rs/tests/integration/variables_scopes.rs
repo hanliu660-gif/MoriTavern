@@ -3,13 +3,13 @@
 //   - scope=chat 与旧 PUT /api/chat/sessions/{id}/assistant-vars 结果等价
 //   - PATCH 应用 JSON Patch 子集(chat 作用域增量写)
 //   - message 作用域 GET 缺镜像时返回空对象(不报错)
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::common;
-use common::{send_json, test_app_with_prompt_isolation as test_app, test_lock};
 
 /// 上传最小角色卡并创建会话,返回 (sid, cid)
 async fn new_session(app: &axum::Router) -> (String, String) {
