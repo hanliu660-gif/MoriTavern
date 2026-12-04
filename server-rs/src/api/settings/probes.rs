@@ -29,18 +29,33 @@ async fn resolve_probe_connector(
     let Some(body) = body else {
         return state.engine.connector.read().await.clone();
     };
-    let saved = body
+    let explicit_has_base_url = body
+        .connection
+        .as_ref()
+        .is_some_and(|c| c.base_url.is_some());
+    let saved = match body
         .connection_id
         .as_deref()
         .map(str::trim)
         .filter(|id| !id.is_empty())
-        .and_then(|id| {
-            state
-                .settings_snapshot()
-                .connections
-                .into_iter()
-                .find(|p| p.id == id)
-        });
+    {
+        Some(id) => state
+            .settings_snapshot()
+            .connections
+            .into_iter()
+            .find(|p| p.id == id),
+        None if !explicit_has_base_url && body.connection.is_some() => {
+            let snap = state.settings_snapshot();
+            let active_id = snap.active_connection_id.as_deref().unwrap_or("");
+            snap.connections
+                .iter()
+                .find(|p| p.id == active_id)
+                .or_else(|| snap.connections.iter().find(|p| p.enabled))
+                .or_else(|| snap.connections.first())
+                .cloned()
+        }
+        None => None,
+    };
     if body.connection.is_none() && saved.is_none() {
         return state.engine.connector.read().await.clone();
     }

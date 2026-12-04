@@ -29,6 +29,7 @@ const activeTab = ref<WorkbenchTab>('engine');
 const draft = ref<ImageGenConfig | null>(null);
 const dirty = ref(false);
 const selectedProfileId = ref('');
+const activeConnectionId = ref('');
 const connectionOptions = ref<Array<{ id: string; name: string; model: string }>>([]);
 
 // 探测与一键试画态
@@ -63,6 +64,7 @@ const selectedProfile = computed<ImageGenProfile | null>(() => {
 async function refreshConnections(): Promise<void> {
   try {
     const s = await getSettings();
+    activeConnectionId.value = s.active_connection_id || '';
     const conns = Array.isArray(s.connections) ? s.connections : [];
     connectionOptions.value = conns.map((c) => ({
       id: c.id,
@@ -117,7 +119,8 @@ watch(
 function buildDirectorProbe(): ConnectionProbeParams {
   const dir = draft.value?.director;
   const probe: ConnectionProbeParams = {};
-  if (dir?.connection_id.trim()) probe.connection_id = dir.connection_id.trim();
+  const cid = dir?.connection_id.trim() || activeConnectionId.value;
+  if (cid) probe.connection_id = cid;
   if (dir?.model_override.trim()) probe.connection = { model: dir.model_override.trim() };
   return probe;
 }
