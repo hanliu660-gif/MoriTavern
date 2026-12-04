@@ -39,11 +39,16 @@ function countMatches(file, re) {
 const rsFilter = (p) => p.endsWith('.rs');
 const srcFiles = walk(path.join(ROOT, 'server-rs', 'src'), rsFilter);
 const TESTS_ROOT = path.join(ROOT, 'server-rs', 'tests');
-// 共享夹具目录不是测试文件(2026-10-25 C-2E):`tests/common/mod.rs` 只放
-// test_app/send_json/test_lock/wait_terminal,不含 #[test];若计入文件数,
-// 集成测试文件会凭空 +1,台账口径失真。
-const COMMON_FIXTURE_PREFIX = path.join(TESTS_ROOT, 'common') + path.sep;
-const testFiles = walk(TESTS_ROOT, rsFilter).filter((p) => !p.startsWith(COMMON_FIXTURE_PREFIX));
+// 共享夹具目录与合并入口不是测试文件(2026-10-25 C-2E / 2026-12-04 Wave 1A):
+// `tests/integration/common/` 仅放共享夹具、`tests/integration/main.rs` 仅声明 mod,不含 #[test]。
+const COMMON_PREFIXES = [
+  path.join(TESTS_ROOT, 'common') + path.sep,
+  path.join(TESTS_ROOT, 'integration', 'common') + path.sep,
+];
+const INTEGRATION_MAIN = path.join(TESTS_ROOT, 'integration', 'main.rs');
+const testFiles = walk(TESTS_ROOT, rsFilter).filter(
+  (p) => p !== INTEGRATION_MAIN && !COMMON_PREFIXES.some((prefix) => p.startsWith(prefix)),
+);
 const RUST_TEST_RE = /#\[(?:tokio::)?test(?:\]|\()/g;
 
 const backendUnit = srcFiles.reduce((n, f) => n + countMatches(f, RUST_TEST_RE), 0);
