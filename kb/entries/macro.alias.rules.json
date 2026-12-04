@@ -53,11 +53,11 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:98-100",
-      "server-rs/src/parsing/macros.rs:97-131",
-      "server-rs/src/parsing/macros.rs:101-102"
+      "server-rs/src/parsing/macros.rs:206-260",
+      "server-rs/src/parsing/macros.rs:261-375",
+      "server-rs/src/parsing/macros.rs:424-431"
     ],
-    "note": "Kedai 的 `expand_one` 第一件事就是 `name.to_lowercase()` ⇒ **宏名大小写不敏感这条是符合的**（`{{User}}` 能命中 `user`）。别名靠 match 分支的 `|` 并列实现（`\"char\" | \"character_name\"`、`\"user\" | \"user_name\"`、`\"newline\" | \"lf\"`、`\"datetime\" | \"date\"`、`\"lastmessage\" | \"mes\"`），**等价于「别名 = 同一 handler」**，所以「别名继承全部行为」这条实质满足；但没有别名表、没有可见性概念、没有重复注册覆盖逻辑（硬编码树里不可能重复）。变量简写（`{{.名}}` / `{{$名}}`）完全未实现。"
+    "note": "Kedai 零参宏在 `expand_one` 统一 `name.to_lowercase()`，`random::`/`random:`/`roll:` 用 `strip_prefix_ci` 大小写不敏感；但 `getvar::`/`setvar::`/`addvar::`/`var::` 及作用域宏族用大小写敏感 `strip_prefix`（`{{GetVar::x}}` 不命中）。别名靠 match `|` 并列复用同一分支，无别名表/可见性/覆盖注册；变量简写（`{{.名}}`/`{{$名}}`）未实现。"
   },
   "sources": [
     {
@@ -87,5 +87,5 @@
     }
   ],
   "related": ["macro.builtin.catalog", "variable.name.rules", "macro.registry.args"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

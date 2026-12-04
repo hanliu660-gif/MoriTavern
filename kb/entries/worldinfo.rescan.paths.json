@@ -53,13 +53,14 @@
     "pseudocode": "状态 = 初始轮; 计数 = 0; 已激活 = 空; 溢出 = 假\n延迟等级 = 升序去重(所有条目的延迟值, true→1); 当前等级 = 延迟等级.弹出最小() 或 0\n\nwhile 状态 != 停止:\n  if 步数上限 > 0 且 计数 >= 步数上限: 跳出\n  计数 += 1\n  ...本轮逐条目判定 + 组竞争 + 概率 + 预算...\n  本轮成功 = 成功激活 且 未进概率失败集合\n  递归种子 = 本轮成功 中 未标「不计入递归」者\n\n  下一状态 = 停止\n  if 全局递归 且 非溢出 且 递归种子非空: 下一状态 = 递归轮\n  else if 全局递归 且 非溢出 且 当前是补扫轮 且 递归缓冲非空: 下一状态 = 递归轮\n  else if 最小激活>0 且 已激活数<最小激活 且 非溢出\n           且 未超深度上限 且 未用满历史: 下一状态 = 补扫轮; 扫描偏移 += 1\n  if 下一状态 == 停止 且 延迟等级非空: 下一状态 = 递归轮; 当前等级 = 延迟等级.弹出下一个()\n\n  if 下一状态 != 停止:\n    文本 = 递归种子.正文.用换行连接\n    若 文本非空: 递归缓冲.追加(文本); 已激活累计文本 = 文本 + 换行 + 已激活累计文本   # 前插\n  发出扫描结束事件(可被回写)\n  状态 = 下一状态\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:59-118",
-      "server-rs/src/agents/engine/worldbook.rs:107-156",
-      "server-rs/src/services/prompt_kit.rs:108-139"
+      "server-rs/src/parsing/world_book_match.rs:26-35",
+      "server-rs/src/parsing/world_book_match.rs:72-74",
+      "server-rs/src/agents/engine/worldbook.rs:174-300",
+      "server-rs/src/agents/engine/messages/context.rs:328-337"
     ],
-    "note": "Kedai 的世界书注入是**严格单遍**：`collect_world_text_grouped_with` 一次 for 循环遍历全部条目，命中即入常态/激发桶，函数返回即结束，**没有轮次循环、没有递归缓冲、没有已激活累计文本、没有最小激活补扫、没有延迟到递归等级**。WorldEntry 结构里也没有 excludeRecursion / preventRecursion / delay / delayUntilRecursion 四个字段。⇒ 依赖「条目正文互相触发」的多层揭示结构（先用一条命中再靠它带出下一条）在 Kedai 里完全不成立。"
+    "note": "0.4.5+st.1 已实现路径一（有界递归，默认深度 3）及 exclude_recursion / prevent_recursion / 布尔 delay_until_recursion（第 0 轮非 sticky 跳过，递归轮可触发）。仍缺：① 路径二（min_activations 向前补扫）完全缺失；② 路径三缺多级数值延迟等级，且无递归种子时不会强造递归轮；③ 预算裁剪在递归结束后执行，不会以粘性溢出阻断递归；④ 缺扫描结束事件回写；generate-raw 仍单遍。"
   },
   "sources": [
     {
@@ -89,5 +90,5 @@
     }
   ],
   "related": ["worldinfo.activation.flow", "worldinfo.buffer.score", "worldinfo.budget.sticky"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

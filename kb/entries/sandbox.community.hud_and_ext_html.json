@@ -1,0 +1,55 @@
+{
+  "id": "sandbox.community.hud_and_ext_html",
+  "domain": "sandbox",
+  "title": "社区实践：交互式 HUD 状态管线与外部 HTML 小部件",
+  "priority": "P1",
+  "authority": "community",
+  "spec": {
+    "summary": "社区交互式 HUD / 状态引擎与外部 HTML 小部件已演化出四阶段闭环管线、多端宿主适配与楼层生命周期媒体绑定约定，同时在酒馆助手脚本+双正则交付之外衍生出 ST >= 1.14.0 原生扩展与跨插件公共 API 生态。",
+    "hud_four_stage_pipeline": [
+      "1. 生成前注入：按启用的模块开关与 Token 预算向提示词注入当前状态 Schema 与输出约束。",
+      "2. 尾部结构化块输出：要求模型在回复末尾输出 `[HUD]` 或隐藏 JSON 状态块，与叙事正文分离。",
+      "3. 前端解析与可折叠交互面板：经正则/前端脚本抽取结构化块并渲染为可折叠、可切页的交互式 HTML 面板。",
+      "4. 压缩历史接力：在后续回合仅携带压缩后的状态摘要或启用模块，控制上下文膨胀并支持模块级开关。"
+    ],
+    "external_html_widget_conventions": {
+      "target_hosts": "显式兼容 SillyTavern 主线与 TT 分支，同时兼顾桌面端与移动端视口布局及与其他重前端卡/美化脚本共存。",
+      "floor_media_lifecycle": "内联媒体与画廊资源（角色立绘、生图结果、音频片段）绑定到聊天与楼层生命周期，删除聊天或楼层时自动清理，避免残留孤儿缓存。",
+      "delivery_modes": [
+        "传统模式：TavernHelper 脚本 + 渲染/隐藏双正则脚本交付。",
+        "原生扩展模式：面向 ST >= 1.14.0 的独立原生扩展，对外暴露跨插件公共 API，并可调用次级 LLM 或生图 API 完成摘要、状态补全与配图。"
+      ]
+    }
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "web/src/inlineCardRegistry.ts:92-125",
+      "web/src/sandbox/tavern-compat-shim.ts:10-92",
+      "server-rs/src/api/resource_frame_template.html:236-353",
+      "server-rs/src/api/resource_frame_template.html:381-551",
+      "web/src/render.ts:650-777",
+      "web/src/render.ts:886-955"
+    ],
+    "note": "Kedai 已支持整页脚本卡（inlineCardRegistry + /resource-frame.html）、远程 HTTPS 资源页、Scoped CSS/脚本渲染、TavernHelper/Mvu/脚本按钮垫片与资源页内 generate RPC；但缺少 HUD 四阶段模块开关与历史压缩引擎、楼层绑定媒体随删清理钩子、ST 1.14+ 原生扩展与跨插件公共 API，且普通沙箱禁用 generateRaw、无次级生图 API 桥。"
+  },
+  "sources": [
+    {
+      "kind": "community",
+      "name": "Prism//棱镜（插件区 / 写卡器）社区实践汇总",
+      "ref": "https://discord.com/channels/1461731450058575986"
+    },
+    {
+      "kind": "community",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（酒馆插件及脚本区 / 制卡工具区）社区实践汇总",
+      "ref": "https://discord.com/channels/1134557553011998840"
+    }
+  ],
+  "related": [
+    "sandbox.render.flow",
+    "sandbox.sillytavern.getcontext",
+    "sandbox.chat.messages",
+    "sandbox.event.table"
+  ],
+  "updated": "2026-12-04"
+}

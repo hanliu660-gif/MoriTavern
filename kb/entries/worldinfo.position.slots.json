@@ -39,15 +39,18 @@
     "pseudocode": "for 条目 in 已激活集合(按 order 降序):\n  正文 = 正则扩展替换(正文)   # 空串则丢弃\n  switch 位置:\n    0..1,2..3,5..6 → 该桶前插\n    4 → 桶键=(depth, role);同键前插,异键新建桶后插入\n    7 → 该名字桶后插\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:81",
-      "server-rs/src/parsing/world_book.rs:305-311",
-      "server-rs/src/parsing/world_book.rs:451-468",
-      "server-rs/src/agents/engine/messages/build.rs:38",
-      "web/src/components/WorldBooksModal.vue:359-364"
+      "server-rs/src/parsing/world_book.rs:83-84",
+      "server-rs/src/parsing/world_book.rs:311-318",
+      "server-rs/src/parsing/world_book_convert.rs:250-277",
+      "server-rs/src/agents/engine/worldbook.rs:192-201",
+      "server-rs/src/agents/engine/worldbook.rs:342-350",
+      "server-rs/src/agents/engine/messages/context.rs:340-361",
+      "server-rs/src/agents/engine/messages/context.rs:824-857",
+      "web/src/components/WorldBookEntryEditor.vue:29-35"
     ],
-    "note": "Kedai 的 position 只是 0..4 的排序键（collect_entries 按 position 升序 → order 升序 → id 升序排），注入时统一分成「常态（system 段）」与「激发（用户消息尾部）」两组，没有八档落点；读取兼容 before_char/top/normal/bottom/after_char 五个字符串（其中 top/normal/bottom 是 ST 运行期枚举里不存在的名字），未知字符串回退 0。"
+    "note": "0.4.5+st.1 已支持读取 extensions.position(0..4) 且对 position=4(@D) 实现真实深度插入（world_at_depth → InjectInsertion::Depth，默认 role=system）。仍缺失/差异：① 0..3 未拆出 before/after/ANTop/ANBottom 四档，仍归为常态(system)与激发(用户消息尾)两桶，仅作排序键；② 缺 5(EMTop)/6(EMBottom)/7(outlet)；③ 同 (depth,role) @D 未合并且不固定 system→user→assistant；④ 组装期不跑 placement=5 正则；⑤ 编辑器下拉文案仍把 4 标成 after_char。"
   },
   "sources": [
     {
@@ -77,5 +80,5 @@
     }
   ],
   "related": ["worldinfo.field.schema", "worldinfo.depth.atdepth"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

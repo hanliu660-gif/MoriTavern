@@ -33,11 +33,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/api/resource_frame_template.html:553-562",
-      "server-rs/src/api/resource_frame_template.html:1150-1156",
-      "web/src/sandbox/boot/mvu-tavern.ts:102"
+      "web/src/sandbox/lodash-zod-shim.ts:133-206",
+      "web/src/sandbox/boot/mvu-tavern.ts:103",
+      "server-rs/src/api/resource_frame_template.html:842-965",
+      "server-rs/src/api/resource_frame_template.html:1158-1159"
     ],
-    "note": "Kedai 沙箱 boot 里 `globalThis._=_`（`_` 是垫片内自建的一份），整页卡的隔离文档侧同样自带 lodash 垫片，**都不是父窗实例**（Kedai 的 iframe 是不透明源、没有 allow-same-origin，物理上也拿不到父窗引用）。⇒ 这是**被迫的妥协**：共享实例这条在本架构下不可实现，只能靠「把卡用到的 lodash 方法逐个补齐」来逼近。风险点：卡若依赖 `_.memoize` 的跨调用缓存或改 `_.templateSettings`，行为会与酒馆不同。"
+    "note": "Kedai 两类 iframe 均为无 allow-same-origin 的不透明源，物理上无法共享父窗 lodash 实例：镜像沙箱由 lodash-zod-shim.ts 提供冻结子集并经 mvu-tavern.ts 挂 globalThis._（且 _.get 内置 stat_data 叶子解包）；整页隔离文档由 resource_frame_template.html 的 installLodashLite() 自建精简版且在 boot 中晚于 TavernHelper/Mvu/jQuery 安装。不共享记忆化缓存与 templateSettings，且缺冷门方法。"
   },
   "sources": [
     {
@@ -47,5 +48,5 @@
     }
   ],
   "related": ["sandbox.predefine.injection", "sandbox.jquery.two_hosts"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

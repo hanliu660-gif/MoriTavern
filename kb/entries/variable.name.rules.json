@@ -39,11 +39,11 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/assistant/vars.rs:53-68",
-      "server-rs/src/parsing/macros.rs:140-151",
-      "server-rs/src/services/session_service.rs:641-645"
+      "server-rs/src/parsing/assistant/vars.rs:144-171",
+      "server-rs/src/parsing/macros.rs:261-295",
+      "server-rs/src/services/session_service.rs:742-760"
     ],
-    "note": "Kedai 的会话变量是 SQLite 的 `(session_id, key)` 文本键，**没有字符集限制**（与上游「非空即可」方向一致，这条算 match 的部分）；变量树侧用**点路径**（`split_path` 按点/方括号切分），于是**名字里含点号或方括号的键会被当成嵌套路径** ⇒ 与上游「点号只是普通字符」实质不同。另 Kedai 没有变量简写语法（`{{.名}}` / `{{$名}}`）实现（grep 0 命中），所以简写规则那一层不存在。"
+    "note": "Kedai 扁平会话变量 `session_vars` 仅判 `!k.is_empty()`、无字符集/长度正则（支持中文等任意非空键，方向与上游一致）。但变量树与作用域路径经 `split_path` 按 `/` 或 `.` 切段并过滤 `__proto__`/`constructor`/`prototype`（点号与斜杠被解释为嵌套路径，非字面键）；变量简写语法（`{{.名}}`/`{{$名}}`）未实现。"
   },
   "sources": [
     {
@@ -68,5 +68,5 @@
     }
   ],
   "related": ["variable.store.scope", "macro.variable.family", "variable.resolve.order"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

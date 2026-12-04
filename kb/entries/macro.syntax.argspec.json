@@ -29,12 +29,12 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:33-81",
-      "server-rs/src/parsing/macros.rs:84-94",
-      "server-rs/src/parsing/macros.rs:97-243",
-      "server-rs/src/parsing/macros.rs:140-168"
+      "server-rs/src/parsing/macros.rs:54-117",
+      "server-rs/src/parsing/macros.rs:193-203",
+      "server-rs/src/parsing/macros.rs:206-380",
+      "server-rs/src/parsing/macros.rs:424-451"
     ],
-    "note": "Kedai 是单遍字符扫描 + 前缀匹配：只用 `strip_prefix` 认 `getvar::` / `setvar::` / `addvar::` / `random:` / `roll:` / `var::` 等形式，**不支持空格分隔的单参数形式**（`{{getvar 我的变量}}` 会落进未知宏保留），也不支持单冒号 legacy 形式；名字转小写比对（大小写不敏感这条是符合的）；未知宏原样保留（符合），但**参数里的嵌套宏不会递归展开**（setvar 的注释明写「值部分不再递归展开」），与文档「内层先解」不符；`{{trim}}` 被实现成「修剪紧随其后那一个宏的输出」的修饰标志，与 ST 的后处理语义不同。"
+    "note": "单遍扫描 + 前缀匹配：0.4.5 新增 `random::` 列表选择（支持 `::` 与 `,`）与 `strip_prefix_ci`（仅 `random::`/`random:`/`roll:`），`{{//注释}}` 仅整行空白时剥换行。但仍缺空格分隔单参（`{{getvar x}}` 落未知宏）、通用单冒号 legacy、反斜杠转义与嵌套参数递归展开（`find_macro_end` 遇首个 `}}` 即止），且变量宏前缀大小写敏感，`{{trim}}` 语义亦不同。"
   },
   "sources": [
     {
@@ -59,5 +59,5 @@
     }
   ],
   "related": ["macro.eval.order", "macro.registry.args"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

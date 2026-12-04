@@ -49,11 +49,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:13-30",
-      "server-rs/src/parsing/macros.rs:33-81",
-      "server-rs/src/parsing/macros.rs:97-131"
+      "server-rs/src/parsing/macros.rs:17-39",
+      "server-rs/src/parsing/macros.rs:54-117",
+      "server-rs/src/parsing/macros.rs:206-250",
+      "server-rs/src/api/macros.rs:17-41"
     ],
-    "note": "Kedai 没有独立的「环境层」：`MacroCtx` 就是 10 个字段（character_name / character_description / user_name / personality / scenario / user_input / history / vars / assistant_vars / scopes），没有 contentHash、dynamicMacros、provider 扩展点、postProcess、model 与群聊名字三兄弟。⇒ 三条后果：① pick 的确定性种子无从构建；② 无「一次性函数」语义（original 未实现）；③ 无 provider 机制，第三方无法注入环境数据。而 user_input / scopes / assistant_vars 是 Kedai 额外字段，上游环境里没有。"
+    "note": "Kedai 没有独立环境层与 provider 扩展点：`MacroCtx` 现为 12 个字段（0.4.5 新增 `user_description` 与 `mes_example`，`/api/macros/expand` 的 `MacroExpandCtx` 镜像同批字段），缺 `contentHash`、`dynamicMacros`、`postProcess`、`model`、一次性 `original` 及群聊名字三兄弟；`user_input`/`scopes`/`assistant_vars` 为 Kedai 额外字段。"
   },
   "sources": [
     {
@@ -78,5 +79,5 @@
     }
   ],
   "related": ["macro.eval.order", "macro.builtin.catalog", "macro.alias.rules"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

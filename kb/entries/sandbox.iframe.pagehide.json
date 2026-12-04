@@ -29,13 +29,14 @@
     "pseudocode": "注册(事件类型, 监听器):\n  包装 = 缓存[本iframe][事件类型][监听器] 或 新建(闭包住本 iframe 身份)\n  总线.on(事件类型, 包装)\n  返回 { 取消: ... }        # 注意:上游此句柄实际无效(见上)\n\n卸载时:\n  for 事件类型 in 本iframe表中的全部类型:\n    for (监听器, 包装) in 该类型表:\n      总线.移除(事件类型, 包装)\n  清空 本iframe 的表\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:59-64",
-      "web/src/sandbox/boot/mvu-tavern.ts:63",
-      "web/src/sandbox/boot/jquery-window.ts:203"
+      "web/src/sandbox/boot/mvu-tavern.ts:62-66",
+      "web/src/sandbox/iframe-lifecycle.ts:188-218",
+      "web/src/sandbox/draggable.ts:224-245",
+      "server-rs/src/api/resource_frame_template.html:393-409"
     ],
-    "note": "Kedai 的事件总线是 iframe 内一个纯内存 Map（`__kdEventBus`），`eventOn` 返回一个删除闭包、`eventOff` 按事件类型 + 回调删除，**没有**「iframe 卸载自动清空」机制，也没有跨 iframe 的身份隔离（每个 iframe 自有一份 Map，卸载时随 iframe 一起消失，效果上「碰巧」等价于清理，但宿主侧无任何显式清理点与日志）。另 jQuery-lite 层有 `pagehide`/`unload` 的绑定记录（`jquery-window.ts`），那是 jQuery 事件而非 TavernHelper 事件总线。"
+    "note": "Kedai 事件总线为各 iframe 私有的内存 Map（__kdEventBus / bus），宿主销毁沙箱时 cleanup() 会显式 unregisterSandboxSink、摘除宿主 eventListeners 并移除 iframe，避免僵尸广播；且 $(window).on('pagehide'|'unload', ...) 可经 draggable.ts 绑定宿主窗口。但 iframe 内无 pagehide→eventClearAll() 钩子，亦未暴露 eventClearAll / eventClearEvent API 或按 iframe 身份隔离的全局表。"
   },
   "sources": [
     {
@@ -54,6 +55,6 @@
       "ref": "https://github.com/N0VI028/JS-Slash-Runner/blob/main/@types/iframe/event.d.ts#L10-L20"
     }
   ],
-  "related": ["sandbox.event.chat_changed", "sandbox.predefine.injection"],
-  "updated": "2026-10-31"
+  "related": ["sandbox.event.chat_changed", "sandbox.predefine.injection", "sandbox.event.table"],
+  "updated": "2026-12-04"
 }

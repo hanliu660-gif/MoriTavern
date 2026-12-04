@@ -68,14 +68,15 @@
     "pseudocode": "若 入参 非字符串 → 告警, 输出空串\n若 扩展被全局禁用 或 入参为空 或 placement 未传 → 输出入参\nfor 脚本 in 全部脚本(全局→预设→角色卡):\n  若 非 ( (仅显示 ∧ 显示面) ∨ (仅提示词 ∧ 提示词面) ∨ (两都不勾 ∧ 非显示 ∧ 非提示词) ): 跳过\n  若 编辑态 ∧ 未勾编辑时运行: 跳过\n  若 传入了深度数值:\n    若 下限有效 ∧ 下限 >= -1 ∧ 深度 < 下限: 跳过\n    若 上限有效 ∧ 上限 >= 0 ∧ 深度 > 上限: 跳过\n  若 脚本.placement 不包含 placement: 跳过\n  输出 = 执行替换(脚本, 输出)\n输出 输出\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:169-186",
-      "web/src/render.ts:381-386",
-      "web/src/render.ts:391-413",
-      "web/src/render.ts:597-611"
+      "server-rs/src/parsing/regex_script.rs:389-413",
+      "server-rs/src/agents/engine/messages/context.rs:465-511",
+      "web/src/utils/regexMerge.ts:20-29",
+      "web/src/render.ts:545-562",
+      "web/src/render.ts:665-700"
     ],
-    "note": "Kedai 没有五道门这套链路：只有两处按 markdown_only 分流的渲染期替换（渲染脚本路径 + 隐藏类脚本路径），加一个楼层深度过滤函数；没有「适用面三支 OR」「编辑态」「placement」三道门，也没有固定级联顺序（脚本按数组顺序、且在渲染前对脚本做了重排）。深度过滤的判定与 ST 门 3 形状相近（未传深度即不过滤），但 Kedai 的深度类型是可空数字而 ST 是「非数值即跳过整段检查」，边界略有不同。"
+    "note": "0.4.5+st.1 已在前后端统一「全局→角色卡」合并级联顺序，并补齐 prompt_only/markdown_only、placement、min_depth/max_depth 过滤（后端 apply_prompt_regex_scripts + 前端 render.ts）。仍缺/差异：① 显示面与提示词面分处 TS/Rust，无统一五道门与全局停用开关；② 门 1 缺「两不勾仅源改写」约束；③ 缺门 2（isEdit/runOnEdit）；④ min_depth 用 Option<u32> 不认 -1；⑤ 空 placement 放行；⑥ 前端会对状态栏渲染脚本重排提前，且无独立预设桶授权。"
   },
   "sources": [
     {
@@ -99,6 +100,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/script.js#L4501-L4508"
     }
   ],
-  "related": ["regex.placement.constants", "regex.only.matrix", "regex.substitute.modes"],
-  "updated": "2026-10-31"
+  "related": ["regex.placement.constants", "regex.only.matrix", "regex.substitute.modes", "regex.call.sites"],
+  "updated": "2026-12-04"
 }

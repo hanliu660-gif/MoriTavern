@@ -53,13 +53,16 @@
     "pseudocode": "# 每轮开始\nfor 类型 in [sticky, cooldown]: 若 非dryrun: 裁剪(类型)\n裁剪(类型):\n  for 每条 元数据 按优先级:\n    if 聊天条数 <= start 且 未保护: 删; continue\n    if 条目不存在: 若 聊天条数 >= end 则删; continue\n    if 条目不再配置该效果: 删; continue\n    if 聊天条数 >= end: 删; 结束回调(条目); continue\n    本轮生效集合 += 条目\n裁剪(delay): for 条目 若 聊天条数 < delay: 本轮生效集合 += 条目\n\n结束回调(sticky, 条目): 若 条目有 cooldown: 建(受保护 cooldown); 本轮 cooldown 生效集合 += 条目\n\n# 扫描判定\nif 生效(delay): 跳过条目\nif 生效(cooldown) 且 非生效(sticky): 跳过条目\nif 生效(sticky): 直接激活,并免摇概率、组内独占、本轮排序优先\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:410-412",
-      "server-rs/src/parsing/world_book.rs:627-628",
-      "server-rs/src/agents/engine/worldbook.rs:135-143"
+      "server-rs/src/agents/engine/mod.rs:192-193",
+      "server-rs/src/agents/engine/messages/context.rs:325-338",
+      "server-rs/src/agents/engine/worldbook.rs:27-33",
+      "server-rs/src/agents/engine/worldbook.rs:155-159",
+      "server-rs/src/agents/engine/worldbook.rs:206-251",
+      "server-rs/src/parsing/world_book.rs:416-418"
     ],
-    "note": "Kedai 只把 sticky / cooldown 解析成条目上的整数字段并在编辑视图往返读写，世界书注入链路（collect_world_text_grouped → triggered_entry_hits_scoped）完全不读它们：没有 chat_metadata 级的定时状态、没有绝对下标、没有 hash 身份、没有 delay 字段。卡里配了 sticky 的条目在 Kedai 里每轮都要重新命中关键词才会注入，等价于只生效一轮。"
+    "note": "0.4.5+st.1 已实现会话级 WorldTimingState（sticky 与 cooldown）：粘性期免关键词/概率/延迟直接激活，冷却期跳过首轮与递归，支持 sticky→cooldown 无缝衔接及历史回滚自动清理（triggered_at > user_turn）。仍缺：① 仅存进程内存 world_timing，未持久化到会话元数据且分支不继承；② 按 user 回合数而非总消息数计时；③ 键为裸 entry.id，缺 (world,uid) 与内容 hash 身份校验；④ 无 delay 字段与手动读写命令。"
   },
   "sources": [
     {
@@ -89,5 +92,5 @@
     }
   ],
   "related": ["worldinfo.activation.flow", "worldinfo.field.schema"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

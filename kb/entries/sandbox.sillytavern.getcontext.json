@@ -17,23 +17,23 @@
       "上下文的浅拷贝（字段至少含：聊天消息数组、当前角色、用户/角色名、扩展设置、事件总线、工具函数表）",
       "写扩展字段的辅助方法（挂在返回对象上，不是挂在 SillyTavern 本体上）"
     ],
-    "反面样本（Kedai 现状）": "给的是一个**静态可写对象**：只有 `extensionSettings` / `chat` / `characters` / `name1` 四个键，**没有取上下文函数**。注释里写明动机是「避免 ReferenceError 连锁」——这个动机是对的，但后果是卡调 `getContext()` 直接 TypeError。",
+    "反面样本（易踩的静态空壳）": "若只给静态对象（只有 `extensionSettings` / `chat` / `characters` / `name1` 四个键而缺 `getContext()`），卡一调 `SillyTavern.getContext()` 即 TypeError；即使补了 `getContext()`，若返回固定空数组而非实时聊天/角色视图，依赖轮询上下文的卡仍无法就绪。",
     "与文档的关系": "官方文档把取上下文写成唯一的推荐入口（不要在卡里直接摸内部变量）。所以这条的 authority 虽是 src（形态由源码定），语义本身是文档级契约。",
     "其它同类陷阱（易一起做错）": [
       "把 `SillyTavern` 做成普通对象但每次重建：不是 getter，卡里缓存的引用会失效",
       "把整个宿主 window 直接摊给 iframe：会把 `document` / `location` 带进去，直接搞坏沙箱",
       "只挂 `SillyTavern.getContext` 但不去掉对 `window.parent` 的依赖：跨源访问直接抛"
     ],
-    "pseudocode": "定义访问器(window, 'SillyTavern'):\n  取 = 函数():\n    上下文 = 宿主.取上下文()      # 每次访问都重新取\n    副本 = 浅拷贝(上下文)\n    副本.写扩展字段 = 宿主.写扩展字段\n    副本.取上下文 = 取              # 自引用,支持二次调用\n    返回 副本\n  只有 getter，不设 setter（避免卡把本体覆盖掉）\n",
-    "修复记录": "Kedai 2026-10-31 修正：`SillyTavern` 由静态空壳改为带 `getContext()` / `getContextAsync()` 的对象；宿主新增 `st-context` RPC（只回只读数据面：name1 / characters / chat 最近 8 条摘要 / extensionSettings / chatMetadata）。采用惰性拉取（首次调用才发 RPC），不干扰启动期 RPC 计数。"
+    "pseudocode": "定义访问器(window, 'SillyTavern'):\n  取 = 函数():\n    上下文 = 宿主.取上下文()      # 每次访问都重新取\n    副本 = 浅拷贝(上下文)\n    副本.写扩展字段 = 宿主.写扩展字段\n    副本.取上下文 = 取              # 自引用,支持二次调用\n    返回 副本\n  只有 getter，不设 setter（避免卡把本体覆盖掉）\n"
   },
   "kedai": {
-    "status": "match",
+    "status": "partial",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:181-198",
-      "web/src/cardScriptHost.ts:231-252"
+      "web/src/sandbox/tavern-compat-shim.ts:70-82",
+      "web/src/sandbox/boot/mvu-tavern.ts:158",
+      "web/src/cardScriptHost.ts:244-269"
     ],
-    "note": "【已修 2026-10-31】`SillyTavern` 现在是「带 `getContext()` 的对象」：首次调用才惰性发一次 `st-context` RPC（启动不预拉），宿主 op 已实现（`cardScriptHost.ts` rpcExtensions）；RPC 不可用时静默回退静态形状，绝不抛错。另提供 `getContextAsync()`。"
+    "note": "0.4.5+st.1 C9 在 tavern-compat-shim 暴露了冻结对象 SillyTavern.getContext()，含实时 extensionSettings(__kdGlobals)、event_types、eventSource(on/off/emit/once)、saveSettingsDebounced 与 getTokenCountAsync；但①非 defineProperty getter 且返回体缺自引用 getContext；②未接通宿主 cardScriptHost 的 st-context RPC，chat/characters 恒返 []、name1/name2 固定；③整页卡模板无 SillyTavern。"
   },
   "sources": [
     {
@@ -56,5 +56,5 @@
     "sandbox.predefine.injection",
     "sandbox.jquery.two_hosts"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -1,7 +1,7 @@
 {
   "$comment": "Kedai 酒馆兼容知识库总索引。由 tools/check-kb.mjs 校验与 entries/ 双向一致。新增/删除条目必须同步本文件。",
   "version": 1,
-  "updated": "2026-10-31",
+  "updated": "2026-12-04",
   "authority_policy": {
     "order": [
       "doc",
@@ -37,7 +37,8 @@
         "worldinfo.book.convert",
         "worldinfo.settings.global",
         "worldinfo.buffer.score",
-        "worldinfo.rescan.paths"
+        "worldinfo.rescan.paths",
+        "worldinfo.community.script_activation"
       ]
     },
     "macro": {
@@ -64,7 +65,11 @@
         "regex.placement.constants",
         "regex.engine.chain",
         "regex.only.matrix",
-        "regex.substitute.modes"
+        "regex.substitute.modes",
+        "regex.replace.semantics",
+        "regex.call.sites",
+        "regex.migration",
+        "regex.community.protection_zones"
       ]
     },
     "prompt": {
@@ -73,7 +78,10 @@
       "entries": [
         "prompt.injection.two_modes",
         "prompt.slot.assignment",
-        "prompt.pinned.identifiers"
+        "prompt.pinned.identifiers",
+        "prompt.anchor.code",
+        "prompt.extension.inject",
+        "prompt.context.instruct"
       ]
     },
     "variable": {
@@ -95,7 +103,8 @@
         "card.chat.jsonl",
         "card.frontend.detect",
         "card.lodash.shared",
-        "card.spec.versions"
+        "card.spec.versions",
+        "card.container.others"
       ]
     },
     "sandbox": {
@@ -110,7 +119,8 @@
         "sandbox.chat.messages",
         "sandbox.event.table",
         "sandbox.render.flow",
-        "sandbox.height.vh"
+        "sandbox.height.vh",
+        "sandbox.community.hud_and_ext_html"
       ]
     },
     "mvu": {
@@ -124,21 +134,32 @@
         "mvu.data.structure",
         "mvu.parse.fallback",
         "mvu.merge.correctly",
-        "mvu.events.deprecated"
+        "mvu.events.deprecated",
+        "mvu.community.zod_and_db"
       ]
     },
     "stscript": {
       "label": "STscript / slash 命令",
       "upstream": "SillyTavern 内建",
-      "entries": []
+      "entries": [
+        "stscript.syntax",
+        "stscript.argument.types",
+        "stscript.control.flow",
+        "stscript.command.catalog"
+      ]
     }
   },
   "stats": {
-    "total_entries": 58,
-    "by_status": {"match": 3, "partial": 15, "missing": 15, "differs": 25},
+    "total_entries": 73,
+    "by_status": {
+      "match": 1,
+      "partial": 39,
+      "missing": 9,
+      "differs": 24
+    },
     "by_priority": {
-      "P0": 53,
-      "P1": 5,
+      "P0": 61,
+      "P1": 12,
       "P2": 0
     }
   }

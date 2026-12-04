@@ -12,42 +12,42 @@
     },
     "字段表": [
       { "名": "key", "类型": "array", "默认": "[]", "语义": "主关键词数组，元素可为纯文本或 /regex/flags 形式的正则", "kedai": "有（keys）" },
-      { "名": "keysecondary", "类型": "array", "默认": "[]", "语义": "副关键词数组，仅在 selective ∧ 非空时参与判定", "kedai": "有字段但语义错（见 worldinfo.logic.selective）" },
+      { "名": "keysecondary", "类型": "array", "默认": "[]", "语义": "副关键词数组，仅在 selective ∧ 非空时参与判定", "kedai": "有（selective=true 时按四档 selective_logic 判定；selective=false 保持 OR 兼容，见 worldinfo.logic.selective）" },
       { "名": "comment", "类型": "string", "默认": "空串", "语义": "编辑器标题，纯 UI，不参与扫描", "kedai": "有" },
       { "名": "content", "类型": "string", "默认": "空串", "语义": "命中后注入的正文；激活时先做宏替换再注入", "kedai": "有" },
       { "名": "constant", "类型": "boolean", "默认": "false", "语义": "无条件激活；仍需过 disable / triggers / 角色过滤 / 定时效果等关", "kedai": "有（常态桶）" },
       { "名": "vectorized", "类型": "boolean", "默认": "false", "语义": "扫描路径完全不读，仅 UI 三态与存储", "kedai": "缺" },
-      { "名": "selective", "类型": "boolean", "默认": "true", "语义": "编辑器已强制为 true；为 false 时副关键词完全不参与（静默无视）", "kedai": "缺" },
-      { "名": "selectiveLogic", "类型": "enum 0..3", "默认": "0 = AND_ANY", "语义": "主副关键词组合逻辑，四档全部建立在主键命中之上", "kedai": "缺" },
+      { "名": "selective", "类型": "boolean", "默认": "true", "语义": "编辑器已强制为 true；为 false 时副关键词完全不参与（静默无视）", "kedai": "有（WorldStFlags.selective，缺省 false）" },
+      { "名": "selectiveLogic", "类型": "enum 0..3", "默认": "0 = AND_ANY", "语义": "主副关键词组合逻辑，四档全部建立在主键命中之上", "kedai": "有（WorldStFlags.selective_logic，0..3 四档，缺省 0）" },
       { "名": "addMemo", "类型": "boolean", "默认": "false", "语义": "是否把 comment 显示为卡片标题，纯 UI", "kedai": "缺（UI 恒显示）" },
       { "名": "order", "类型": "number", "默认": "100", "语义": "优先级；全局排序键，按降序处理，最终注入顺序另算", "kedai": "有" },
-      { "名": "position", "类型": "number 0..7", "默认": "0 = before", "语义": "落点，八档见 worldinfo.position.slots", "kedai": "有但只有 0..4 且仅作排序键" },
+      { "名": "position", "类型": "number 0..7", "默认": "0 = before", "语义": "落点，八档见 worldinfo.position.slots", "kedai": "有（0..4，含 extensions.position 0..4；其中 4=@D 走精确深度插入，0..3 仍作常量/激发排序键，缺 5..7）" },
       { "名": "disable", "类型": "boolean", "默认": "false", "语义": "为 true 直接跳过该条", "kedai": "有（以 enabled 反转承载）" },
       { "名": "ignoreBudget", "类型": "boolean", "默认": "false", "语义": "不受 token 预算限制，溢出后仍放行", "kedai": "缺" },
-      { "名": "excludeRecursion", "类型": "boolean", "默认": "false", "语义": "仅在「递归轮 ∧ 全局开递归」时屏蔽", "kedai": "缺" },
-      { "名": "preventRecursion", "类型": "boolean", "默认": "false", "语义": "本条不计入递归种子", "kedai": "缺" },
+      { "名": "excludeRecursion", "类型": "boolean", "默认": "false", "语义": "仅在「递归轮 ∧ 全局开递归」时屏蔽", "kedai": "有（WorldStFlags.exclude_recursion）" },
+      { "名": "preventRecursion", "类型": "boolean", "默认": "false", "语义": "本条不计入递归种子", "kedai": "有（WorldStFlags.prevent_recursion）" },
       { "名": "matchPersonaDescription", "类型": "boolean", "默认": "false", "语义": "把 Persona 描述拼进扫描缓冲", "kedai": "缺" },
       { "名": "matchCharacterDescription", "类型": "boolean", "默认": "false", "语义": "把角色描述拼进扫描缓冲", "kedai": "缺" },
       { "名": "matchCharacterPersonality", "类型": "boolean", "默认": "false", "语义": "把角色性格拼进扫描缓冲", "kedai": "缺" },
       { "名": "matchCharacterDepthPrompt", "类型": "boolean", "默认": "false", "语义": "把角色深度提示拼进扫描缓冲", "kedai": "缺" },
       { "名": "matchScenario", "类型": "boolean", "默认": "false", "语义": "把场景拼进扫描缓冲", "kedai": "缺" },
       { "名": "matchCreatorNotes", "类型": "boolean", "默认": "false", "语义": "把作者注释拼进扫描缓冲", "kedai": "缺" },
-      { "名": "delayUntilRecursion", "类型": "number", "默认": "0", "语义": "0/false=不延迟；true 归一为等级 1；N=递归第 N 级才可激活", "kedai": "缺" },
+      { "名": "delayUntilRecursion", "类型": "number", "默认": "0", "语义": "0/false=不延迟；true 归一为等级 1；N=递归第 N 级才可激活", "kedai": "有（WorldStFlags.delay_until_recursion，仅布尔，无多级数值等级）" },
       { "名": "probability", "类型": "number", "默认": "100", "语义": "触发百分比；等于 100 时短路不摇", "kedai": "有（但比较用开区间，见 worldinfo.budget.sticky）" },
       { "名": "useProbability", "类型": "boolean", "默认": "true", "语义": "是否摇概率", "kedai": "有" },
-      { "名": "depth", "类型": "number", "默认": "4", "语义": "仅 position = atDepth 生效；深度 0 = prompt 最底部。注意它与全局扫描深度不是同一个东西", "kedai": "有字段但被当成扫描窗口兜底，语义漂移" },
+      { "名": "depth", "类型": "number", "默认": "4", "语义": "仅 position = atDepth 生效；深度 0 = prompt 最底部。注意它与全局扫描深度不是同一个东西", "kedai": "有（position=4 时作插入深度，其余位置缺 scan_depth 时仍兜底作窗口）" },
       { "名": "outletName", "类型": "string", "默认": "空串", "语义": "仅 position = outlet 生效；空名条目在组装期被丢弃", "kedai": "缺" },
       { "名": "group", "类型": "string", "默认": "空串", "语义": "包含组名，支持逗号分隔多组", "kedai": "缺" },
       { "名": "groupOverride", "类型": "boolean", "默认": "false", "语义": "组内优先：最高 order 者直接胜出，不再加权随机", "kedai": "缺" },
       { "名": "groupWeight", "类型": "number", "默认": "100", "语义": "组内加权随机权重", "kedai": "缺" },
-      { "名": "scanDepth", "类型": "number 或 null", "默认": "null", "语义": "null = 用全局扫描深度；非 null 覆盖。与 depth 是两个独立字段", "kedai": "有（含扩展布局兜底）" },
+      { "名": "scanDepth", "类型": "number 或 null", "默认": "null", "语义": "null = 用全局扫描深度；非 null 覆盖。与 depth 是两个独立字段", "kedai": "有（含 extensions.scan_depth 兜底）" },
       { "名": "caseSensitive", "类型": "boolean 或 null", "默认": "null", "语义": "null = 用全局大小写设置", "kedai": "有（缺省 false，不区分 null）" },
-      { "名": "matchWholeWords", "类型": "boolean 或 null", "默认": "null", "语义": "null = 用全局整词设置；正则关键字无视此设置", "kedai": "缺" },
+      { "名": "matchWholeWords", "类型": "boolean 或 null", "默认": "null", "语义": "null = 用全局整词设置；正则关键字无视此设置", "kedai": "有（WorldStFlags.match_whole_words，缺省 false，仅 ASCII 词边界，不区分 null）" },
       { "名": "useGroupScoring", "类型": "boolean 或 null", "默认": "null", "语义": "null = 用全局组评分开关", "kedai": "缺" },
       { "名": "automationId", "类型": "string", "默认": "空串", "语义": "扫描不读；仅用于激活后触发 QuickReply 自动化", "kedai": "缺" },
-      { "名": "role", "类型": "enum 0..2", "默认": "0 = SYSTEM", "语义": "仅 position = atDepth 生效：0 system / 1 user / 2 assistant", "kedai": "有但语义不同（作为注入角色全局生效）" },
-      { "名": "sticky", "类型": "number 或 null", "默认": "null", "语义": "粘性：激活后持续 N 条消息", "kedai": "有字段、只解析不消费" },
-      { "名": "cooldown", "类型": "number 或 null", "默认": "null", "语义": "冷却：激活后 N 条消息内不再触发", "kedai": "有字段、只解析不消费" },
+      { "名": "role", "类型": "enum 0..2", "默认": "0 = SYSTEM", "语义": "仅 position = atDepth 生效：0 system / 1 user / 2 assistant", "kedai": "有（position=4 缺省 system；其余位置可作全局注入角色，常驻默认 system/激发默认 user）" },
+      { "名": "sticky", "类型": "number 或 null", "默认": "null", "语义": "粘性：激活后持续 N 条消息", "kedai": "有（引擎侧会话内存 WorldTimingState 按 user 回合数消费，非 chat_metadata 持久化）" },
+      { "名": "cooldown", "类型": "number 或 null", "默认": "null", "语义": "冷却：激活后 N 条消息内不再触发", "kedai": "有（引擎侧会话内存 WorldTimingState 按 user 回合数消费，非 chat_metadata 持久化）" },
       { "名": "delay", "类型": "number 或 null", "默认": "null", "语义": "延迟：聊天消息不足 N 条时屏蔽", "kedai": "缺" },
       { "名": "characterFilterNames", "类型": "array", "默认": "[]", "语义": "角色名过滤；不进模板（新建条目时需单独补）", "kedai": "缺" },
       { "名": "characterFilterTags", "类型": "array", "默认": "[]", "语义": "角色标签过滤；不进模板", "kedai": "缺" },
@@ -69,12 +69,12 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:59-118",
-      "server-rs/src/parsing/world_book.rs:332-448",
-      "server-rs/src/parsing/world_book.rs:369-376",
-      "server-rs/src/parsing/world_book.rs:451-468"
+      "server-rs/src/parsing/world_book.rs:60-124",
+      "server-rs/src/parsing/world_book.rs:338-457",
+      "server-rs/src/parsing/world_book_match.rs:15-83",
+      "server-rs/src/parsing/world_book_convert.rs:250-277"
     ],
-    "note": "Kedai 的条目结构只有 20 个字段（id/comment/keys/keys_secondary/regex/use_regex/content/constant/enabled/position/depth/scan_depth/order/case_sensitive/sticky/cooldown/probability/use_probability/role/decorators），缺 selective、selectiveLogic、group 三件套、四类 match 开关、include/outlet、delayUntilRecursion 与 ignoreBudget 等；position 采用自造的 0..4 映射（含 ST 运行期枚举里不存在的 normal=2 / bottom=3），且仅作排序键。"
+    "note": "0.4.5+st.1 的 WorldEntry 已扩展至 26 字段（原 20 字段 + 扁平 WorldStFlags 6 字段：selective/selective_logic/match_whole_words/exclude_recursion/prevent_recursion/delay_until_recursion），position 0..4 支持 extensions.position 且 4=@D 走精确深度插入，sticky/cooldown 已接入会话内存状态。仍缺 ignoreBudget、group 四件套、6 个 match*、outletName、delay、characterFilter*、triggers、vectorized 及 position 5..7。"
   },
   "sources": [
     {
@@ -99,5 +99,5 @@
     }
   ],
   "related": ["worldinfo.logic.selective", "worldinfo.position.slots", "worldinfo.depth.atdepth"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

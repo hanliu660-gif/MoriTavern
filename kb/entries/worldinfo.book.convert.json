@@ -54,14 +54,14 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:317-329",
-      "server-rs/src/parsing/world_book.rs:332-448",
-      "server-rs/src/parsing/world_book.rs:451-468",
-      "server-rs/src/parsing/world_book_convert.rs:38-57",
-      "server-rs/src/parsing/world_book_convert.rs:92-102",
-      "server-rs/src/parsing/world_book_convert.rs:200-211"
+      "server-rs/src/parsing/world_book.rs:323-335",
+      "server-rs/src/parsing/world_book.rs:338-457",
+      "server-rs/src/parsing/world_book_match.rs:45-83",
+      "server-rs/src/parsing/world_book_convert.rs:38-54",
+      "server-rs/src/parsing/world_book_convert.rs:200-211",
+      "server-rs/src/parsing/world_book_convert.rs:250-277"
     ],
-    "note": "Kedai 的卡内书入口 `character_book_entries` 与上游同构（V2 顶层 / V3 在 data 内、先找到非空者），但字段归一走的是自己的启发式转换器（`convert_world_book`），方向与上游不同：会拆分关键词字符串、把 constant 的字符串/数字转布尔、**缺失 constant 时自动判定为常驻**（无关键词且无正则→常驻）、归一 enabled/disable/disabled 三变体，而**不读 extensions.* 家族**。⇒ 上游「缺失 constant 兜 false（激发）」被 Kedai 改成「自动判定常驻」，方向相反；position 只有 0..4 且仅作排序键。"
+    "note": "0.4.5+st.1 已补读 extensions.* 中的 position(0..4)/depth/scan_depth/probability/useProbability/role/selective/selectiveLogic/matchWholeWords 与三项递归标记，且匹配期支持逐 key 的 /regex/flags。仍差异：① convert_world_book 对缺失 constant 自动判常驻、缺失 enabled 兜 true（与 ST 相反）；② read_entry_position 限制 extensions.position 仅 0..4、未知字符串兜 0（ST 非 before_char 一律 after）；③ 缺 group/match*/outlet/ignoreBudget 及 Agnai/Risu/NovelAI 转换器。"
   },
   "sources": [
     {
@@ -81,5 +81,5 @@
     }
   ],
   "related": ["worldinfo.decorators", "worldinfo.field.schema", "worldinfo.position.slots"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

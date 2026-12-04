@@ -56,12 +56,12 @@
   "kedai": {
     "status": "missing",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:305-311",
-      "server-rs/src/parsing/world_book.rs:527-534",
-      "server-rs/src/services/prompt_kit.rs:69-77",
-      "web/src/components/WorldBooksModal.vue:427"
+      "server-rs/src/parsing/world_book.rs:311-318",
+      "server-rs/src/parsing/world_book.rs:521-528",
+      "server-rs/src/agents/engine/messages/context.rs:324-337",
+      "server-rs/src/services/prompt_kit.rs:89-104"
     ],
-    "note": "Kedai **没有任何全局世界书激活设置**：`grep world_info_depth|world_info_budget|min_activations|max_recursion_steps|world_info_recursive|include_names|character_strategy` 全仓 0 命中。仅有的近似物是：排序用「position → order → id」升序（不是 order 降序）、扫描窗口的兜底值由**调用方传入**（引擎侧传 entry.depth，generate-raw 侧传 0），而不是全局设置。⇒ 「预算」「最小激活」「递归」「来源书优先级」这些卡作者依赖的全局行为在 Kedai 里完全缺失。"
+    "note": "0.4.5+st.1 复核：仍无 ST 的 13 项可配置全局世界书激活设置（全局扫描深度/最小激活/补扫上限/预算百分比与封顶/含名字/全局大小写/全局整词/组评分/来源书三档策略等）。context.rs 仅硬编码 max_recursion_depth=3 与 max_triggered_chars=((max_context/4).max(4096))*3；条目排序仍为 position→order→id 升序而非 order 降序，也无四路来源书去重策略。"
   },
   "sources": [
     {
@@ -91,5 +91,5 @@
     }
   ],
   "related": ["worldinfo.budget.sticky", "worldinfo.rescan.paths", "worldinfo.depth.atdepth"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

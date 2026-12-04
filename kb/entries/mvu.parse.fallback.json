@@ -58,11 +58,12 @@
     "status": "differs",
     "evidence": [
       "server-rs/src/parsing/assistant/initvar.rs:38-63",
-      "server-rs/src/parsing/assistant/initvar.rs:65-130",
-      "server-rs/src/parsing/assistant/patch.rs:75-83",
-      "server-rs/src/parsing/assistant/patch.rs:105-124"
+      "server-rs/src/parsing/assistant/initvar.rs:66-144",
+      "server-rs/src/parsing/assistant/patch.rs:75-113",
+      "server-rs/src/parsing/assistant/patch.rs:359-368",
+      "web/src/mvu/parser.ts:271-286"
     ],
-    "note": "Kedai **没有三条链的体系**，而是按用途各写一套：① `[InitVar]` 侧是「`_.set(...)` 语句序列 → 整体 JSON → **自研的 YAML 风格缩进解析器**」三档（不是 YAML 库、不认 JSON5、不认 jsonrepair）；② 补丁侧 `<JSONPatch>` 直接 `serde_json::from_str`（**严格 JSON，失败即回落到 `_.set` 扫描**，无 JSON5、无修复器）；③ 命令参数没有独立解析链。⇒ 上游最关键的「两条链顺序相反」这个设计在 Kedai 里完全不存在，因此带注释的 JSON5、残缺 JSON、`<<` 合并键这几类输入在 Kedai 里会全部失败或被静默丢弃。"
+    "note": "Kedai 无上游「链一 YAML 优先 / 链二 JSON5 优先」反转体系：① `[InitVar]` 按 `_.set` → 严格 JSON → 自研缩进 YAML 解析（无 JSON5/jsonrepair/`<<` 合并键）；② 补丁侧 0.4.5 新增 `strip_code_fence` 剥围栏与无 `<JSONPatch>` 围栏数组容错，但仍走严格 `serde_json`（前端 `JSON.parse`），失败回落 `_.set`；③ 参数 `parse_js_value` 无受限数学表达式求值与 JSON5/YAML 回退。"
   },
   "sources": [
     {
@@ -87,5 +88,5 @@
     }
   ],
   "related": ["mvu.data.structure", "mvu.merge.correctly", "mvu.updatevariable.commands"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

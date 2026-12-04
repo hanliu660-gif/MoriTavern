@@ -71,11 +71,13 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/api/resource_frame_template.html:493-522",
-      "server-rs/src/api/resource_frame_template.html:529-544",
-      "web/src/sandbox/boot/mvu-tavern.ts:153-172"
+      "web/src/sandbox/tavern-compat-shim.ts:53-58",
+      "web/src/sandbox/boot/mvu-tavern.ts:114-126",
+      "web/src/cardScriptHost.ts:223-240",
+      "server-rs/src/api/resource_frame_template.html:508-550",
+      "web/src/composables/useResourceFrames.ts:445-541"
     ],
-    "note": "Kedai 有 getChatMessages 的 RPC 通道（整页卡侧回宿主读真实消息，含 MVU 变量树）与 createChatMessages（经 RPC 交宿主暂存），但**卡片级脚本沙箱里写操作是显式占位桩**：createChatMessages / triggerSlash 返回空数组且首次告警「不可写（仅占位，不落库）」，getCurrentMessageId / getLastMessageId 恒返回 -1。⇒ range 解析、include_swipes 两形状、refresh 三态、setChatMessages 合并与双写、新建/删除/旋转均无实现。"
+    "note": "0.4.5+st.1 C9 补了 getLastMessageId（读 __kdLastMsgIdCache 恒 0，未调用宿主已有的 chat-last-id RPC）与 setChatMessages（走 chat-messages-set RPC，宿主以只读视图拒绝写回）；沙箱 getChatMessages 只支持单整数正负下标（越界返 [] 不夹紧），无 range 字符串/宏展开/include_swipes 不对称双形态；整页卡侧支持 id/数组/latest 与暂存 createChatMessages+triggerSlash(/trigger)，仍缺 delete/rotate/refresh 三态。"
   },
   "sources": [
     {
@@ -110,5 +112,5 @@
     }
   ],
   "related": ["sandbox.event.table", "sandbox.render.flow", "card.chat.jsonl"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -51,11 +51,12 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:140-168",
-      "server-rs/src/parsing/macros.rs:169-197",
-      "server-rs/src/parsing/macros.rs:236-238"
+      "server-rs/src/parsing/macros.rs:141-188",
+      "server-rs/src/parsing/macros.rs:261-295",
+      "server-rs/src/parsing/macros.rs:296-334",
+      "server-rs/src/parsing/macros.rs:338-401"
     ],
-    "note": "Kedai 只有 getvar / setvar / addvar 三个（local 语义，写在请求期的会话变量表里），没有 incvar / decvar / hasvar / deletevar 以及整套 9 个 global 宏；`var::` 前缀是额外的简易取值。setvar/addvar 有「优先写酒馆助手变量树（stat_data 前缀或已存在路径）」的分支，其余键落扁平表。变量简写语法（`.名` / `$名`）完全未实现。"
+    "note": "Kedai 仅实现 `getvar::`/`setvar::`/`addvar::`（优先写变量树 `stat_data` 或已有路径，余者落扁平表，0.4.5 起写入时实时同步 `scopes`；只读模式保留 `setvar`/`addvar` 原文），外加 `var::` 与 10 个作用域读取/格式化宏；缺 `incvar`/`decvar`/`hasvar`/`deletevar`/`setvarkey`/`getvarkey`、全套 9 个 ST global 宏与变量简写（`.名`/`$名`）。"
   },
   "sources": [
     {
@@ -85,5 +86,5 @@
     }
   ],
   "related": ["macro.syntax.argspec", "variable.store.scope"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

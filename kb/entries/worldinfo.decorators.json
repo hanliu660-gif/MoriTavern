@@ -51,12 +51,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:130-141",
-      "server-rs/src/parsing/world_book.rs:113-117",
+      "server-rs/src/parsing/world_book.rs:116-120",
+      "server-rs/src/parsing/world_book.rs:147-177",
       "server-rs/src/parsing/assistant/ctx.rs:104-125",
-      "server-rs/src/agents/engine/worldbook.rs:113-116"
+      "server-rs/src/agents/engine/worldbook.rs:177-184"
     ],
-    "note": "Kedai 只实现了扩展侧的四个：`@@if` / `@@unless` / `@@var` / `@@set`（`apply_entry_decorators` 里 match 的四个分支），**未识别装饰器一律忽略且已剥行**（注释写「兼容层不丢信息」）。⇒ ST 内核的两个（`@@activate` / `@@dont_activate`）在 Kedai 里**没有任何效果**：只在测试里被解析成字符串存着，注入链路从不消费，于是「用 @@activate 强制激活无关键词条目」失效。另 Kedai 没有 constant 与装饰器的顺序敏感问题（因为根本没实现 @@dont_activate）。"
+    "note": "0.4.5+st.1 复核：parse_decorators 完整解析开头 @@ 行与 @@@ 转义并保留未知装饰器，但 apply_entry_decorators 仍只消费扩展侧四个（@@if / @@unless / @@var / @@set），未识别装饰器静默忽略。ST 内核的 @@activate 与 @@dont_activate 仍未消费，无法强制激活无关键词条目，也无法用 @@dont_activate 压住 constant。"
   },
   "sources": [
     {
@@ -81,5 +81,5 @@
     }
   ],
   "related": ["worldinfo.activation.flow", "worldinfo.book.convert"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

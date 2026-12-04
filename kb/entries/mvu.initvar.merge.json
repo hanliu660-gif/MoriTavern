@@ -52,11 +52,14 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/assistant/initvar.rs:16-36",
-      "server-rs/src/parsing/assistant/initvar.rs:38-63",
-      "server-rs/src/parsing/assistant/initvar.rs:116-128"
+      "server-rs/src/parsing/assistant/initvar.rs:16-63",
+      "server-rs/src/parsing/assistant/initvar.rs:120-185",
+      "server-rs/src/parsing/assistant/initvar.rs:219-230",
+      "server-rs/src/agents/engine/messages/context.rs:182-193",
+      "web/src/mvu/mvuStore.ts:41-48",
+      "web/src/mvu/mvuStore.ts:75-110"
     ],
-    "note": "Kedai 的 [InitVar] 判定语义与上游一致（只看 comment、大小写不敏感、兼容 [InitialVariables]、不要求 enabled），内容解析支持三条路径（`_.set(...)` 语句序列 / 整体 JSON / YAML 风格缩进键值对，且 YAML 侧**认块标量** `>\\-` / `|`——这是 Kedai 比补丁解析侧更完善的一处）。但合并策略是**深度合并**（`merge_deep`），**不是**上游的「同书内深合并 + 书与已有值之间顶层浅展开、已有值赢」。⇒ 差异后果：已存在的顶层键下**新子键会被补进来**（上游不会），也就是「存档里已有的角色块可能被凭空加字段」。另外看不到开场白 `<initvar>` 整块替换、已初始化标记与失败不重试这三条链路。"
+    "note": "判定谓词与上游一致（comment 大小写不敏感含 `[InitVar]`/`[InitialVariables]`、不查 enabled），且支持 `_.set`/JSON/含块标量的缩进 YAML。差异在于：① 与已有变量合并时，前端 `withInitVarSeed`/`fillMissing` 按路径递归补缺（已有顶层键下仍补新子键，非上游顶层浅展开）；② 开场白 `<initvar>` 仅前端在空树时播种而非整块替换；③ 无逐书 `initialized_lorebooks` 幂等/失败不重试及 `<initvar>` 剥壳/宏展开预处理。"
   },
   "sources": [
     {
@@ -77,7 +80,7 @@
     {
       "kind": "src",
       "name": "MVU common.ts（correctlyMerge：数组合并整体替换）",
-      "ref": "https://github.com/MagicalAstrogy/MagVarUpdate/blob/beta/util/common.ts#L7-L9"
+      "ref": "https://github.com/MagicalAstrogy/MagVarUpdate/blob/beta/src/util/common.ts#L7-L9"
     },
     {
       "kind": "doc",
@@ -86,5 +89,5 @@
     }
   ],
   "related": ["mvu.vwd.pair", "mvu.block.scalar", "worldinfo.field.schema"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

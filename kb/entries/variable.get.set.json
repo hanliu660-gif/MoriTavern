@@ -48,12 +48,13 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:140-151",
-      "server-rs/src/services/session_service.rs:633-657",
-      "server-rs/src/services/session_service.rs:659-660",
-      "server-rs/src/parsing/assistant/vars.rs:53-68"
+      "server-rs/src/parsing/macros.rs:261-295",
+      "server-rs/src/services/session_service.rs:718-760",
+      "server-rs/src/services/session_service.rs:765-801",
+      "server-rs/src/parsing/assistant/vars.rs:54-66",
+      "server-rs/src/parsing/assistant/render.rs:84-99"
     ],
-    "note": "Kedai 的会话变量是**纯字符串**：`session_vars` 表两列全是 TEXT（`SELECT key, value FROM session_vars`，写入 `HashMap<String,String>`），`getvar` 直接 `ctx.vars.get(key).cloned()` 返回字符串，**没有自动数字化**、**没有索引通道**、**没有目标类型转换**、**没有懒初始化副作用**。⇒ `{{getvar}}` 读出来永远是字符串；卡里 `{{getvar::身高}} + 1` 之类的数值运算依赖宏层自己做类型推断（`infer_value`），而不是变量层的数字化契约。另 Kedai 变量树（AssistantVars）侧有数字语义（`add` 走 `value_to_f64`，非数字返回 Err），但那是 MVU 树不是 ST local 变量。"
+    "note": "Kedai 会话扁平变量 `session_vars` 为纯 TEXT（`HashMap<String, String>`），`getvar::` 无自动数字化、无 `index` JSON 索引通道、无 `as` 目标类型转换、无懒初始化副作用；`setvar::` 仅在命中 `assistant_vars` 树时调用 `infer_value` 推断 JSON 类型，其余原样存串并同步 `scopes.chat_flat`。"
   },
   "sources": [
     {
@@ -78,5 +79,5 @@
     }
   ],
   "related": ["variable.store.scope", "variable.add.inc.dec", "macro.variable.family"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

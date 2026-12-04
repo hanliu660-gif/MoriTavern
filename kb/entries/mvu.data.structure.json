@@ -59,11 +59,13 @@
     "status": "partial",
     "evidence": [
       "web/src/mvu/unwrap.ts:1-13",
-      "web/src/mvu/unwrap.ts:55-59",
-      "server-rs/src/parsing/assistant/vars.rs:12-16",
-      "server-rs/src/parsing/assistant/initvar.rs:25-36"
+      "web/src/mvu/variables.ts:8-15",
+      "server-rs/src/parsing/assistant/vars.rs:12-17",
+      "server-rs/src/parsing/assistant/initvar.rs:25-36",
+      "web/src/sandbox/lodash-zod-shim.ts:207-210",
+      "web/src/sandbox/lodash-zod-shim.ts:292-320"
     ],
-    "note": "Kedai 实现了**双树模型**（`stat_data` 逻辑值树 + `display_data` 展示树），叶子为 `[值, 原因]` 成对数组，展示串为「老值->新值(原因)」——与上游的 display_data 语义一致（但在上游那里 display_data **已废弃**，Kedai 反而当成主力）。**缺 `delta_data`、缺 `schema`（无 zod 结构）、缺 `$meta`/`$arrayMeta` 的声明期语义、缺 `initialized_lorebooks`**。⇒ 上游那套「schema 驱动扩展性校验 / 严格写入 / 模板」整层在 Kedai 里不存在；Kedai 的 `[InitVar]` 靠 `merge_deep` 直接合并树，没有幂等哨兵（重复合并靠覆盖而非跳过）。"
+    "note": "Kedai 前端采用 `stat_data`/`display_data` 双树（后端 `AssistantVars` 仅存裸值树 `tree`）。沙箱垫片 `lodash-zod-shim.ts` 已提供轻量 `z` 链式桩与 `registerMvuSchema`（推入数组供卡脚本不报错），但 `MvuData` 仍缺 `schema` 校验驱动、`delta_data`、`$meta`/`$arrayMeta` 声明期清理与 `initialized_lorebooks` 幂等哨兵。"
   },
   "sources": [
     {
@@ -93,5 +95,5 @@
     }
   ],
   "related": ["mvu.vwd.pair", "mvu.parse.fallback", "mvu.initvar.merge"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

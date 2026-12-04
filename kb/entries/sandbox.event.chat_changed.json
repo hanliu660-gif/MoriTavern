@@ -21,11 +21,13 @@
     "修复记录": "Kedai 2026-10-31 修正：`tavern_events.CHAT_CHANGED` 由 `chat_changed` 改为 `chat_id_changed`（与上游一致）。"
   },
   "kedai": {
-    "status": "match",
+    "status": "partial",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:216"
+      "web/src/sandbox/boot/mvu-tavern.ts:131-140",
+      "web/src/sandbox/tavern-compat-shim.ts:76",
+      "web/src/utils/sandboxBroadcast.ts:59-80"
     ],
-    "note": "【已修 2026-10-31】值已改为上游正确的 `chat_id_changed`（原为 `chat_changed`）。卡用 eventOn(CHAT_CHANGED) 订阅切会话现在能收到。"
+    "note": "常量值已对齐为 `chat_id_changed`（`mvu-tavern.ts:139`）并经 `SillyTavern.getContext().event_types` 暴露；但宿主切会话时**尚未**经 `broadcastCardEvent` 派发 `chat_id_changed`（当前仅派发 `message_swiped` 与 `script_button_*`），且整页卡模板无 `tavern_events` 常量表。"
   },
   "sources": [
     {
@@ -46,7 +48,8 @@
   ],
   "related": [
     "sandbox.iframe.pagehide",
-    "sandbox.predefine.injection"
+    "sandbox.predefine.injection",
+    "sandbox.event.table"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

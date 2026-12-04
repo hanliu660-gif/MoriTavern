@@ -50,11 +50,11 @@
   "kedai": {
     "status": "missing",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:97-243",
-      "server-rs/src/parsing/macros.rs:239-241",
-      "server-rs/src/parsing/macros.rs:279-284"
+      "server-rs/src/parsing/macros.rs:206-380",
+      "server-rs/src/parsing/macros.rs:376-378",
+      "server-rs/src/parsing/macros.rs:416-421"
     ],
-    "note": "Kedai 没有注册表：宏是 `expand_one` 里的一棵硬编码 match 分支树 + 若干 `strip_prefix`，没有「注册项 / 别名 / 参数契约 / 类型校验 / 严格模式」这些概念，因此也不存在「参数个数不符就原样保留」的语义——`{{setvar::x}}` 这类单参调用会被 `split_key_value` 静默当成「键 x、值空串」写入，卡片里刻意的兼容写法行为会与 ST 不同。"
+    "note": "Kedai 没有宏注册表：`expand_one` 为硬编码 match 分支 + 前缀匹配，无注册项/参数契约/类型校验/strictArgs 概念，也不存在「参数个数不符原样保留」语义——如 `{{setvar::x}}` 单参会被 `split_key_value` 静默当作「键 x、值空串」写入。"
   },
   "sources": [
     {
@@ -84,5 +84,5 @@
     }
   ],
   "related": ["macro.eval.order", "macro.syntax.argspec", "macro.flags"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

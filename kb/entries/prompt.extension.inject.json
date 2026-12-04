@@ -1,0 +1,74 @@
+{
+  "id": "prompt.extension.inject",
+  "domain": "prompt",
+  "title": "扩展提示词注入：相对扩展挂入 main 槽、无 main 转 ABSOLUTE 副本与已知名单",
+  "priority": "P1",
+  "authority": "src",
+  "spec": {
+    "扩展注入注册模型（`extension_prompts`）": {
+      "存储": "ST 核心维护全局字典 `extension_prompts[key]`，内建与第三方扩展通过 `setExtensionPrompt(key, value, position, depth, scan, role, filter)` 写入。",
+      "位置枚举（`extension_prompt_types`）": [
+        { "值": -1, "名": "NONE", "语义": "不注入" },
+        { "值": 0, "名": "IN_PROMPT（相对）", "语义": "跟随主提示词槽位（`main` 之后/之内）" },
+        { "值": 1, "名": "IN_CHAT（绝对）", "语义": "按 `depth` 与 `role`（system=0 / user=1 / assistant=2）插进聊天消息流" },
+        { "值": 2, "名": "BEFORE_PROMPT（相对）", "语义": "紧贴主提示词（`main`）之前" }
+      ],
+      "扫描联动": "注册项带 `scan: true` 时，其文本会被纳入世界书关键词扫描缓冲（例如作者注内容触发世界书条目）。"
+    },
+    "已知内建扩展名单（相对扩展固定收集顺序）": [
+      { "key": "1_memory", "来源": "Summarize（摘要/记忆扩展）" },
+      { "key": "2_floating_prompt", "来源": "Author's Note（作者注）" },
+      { "key": "3_vectors", "来源": "Vector Storage - Chat（聊天向量记忆）" },
+      { "key": "4_vectors_data_bank", "来源": "Vector Storage - Data Bank（向量资料库）" },
+      { "key": "chromadb", "来源": "Smart Context（智能上下文，历史兼容键）" }
+    ],
+    "Chat Completion 下的两条落位路径（核心契约）": [
+      "**路径 1：`main` 槽位存在（含 `main` 被禁用但留有空替身）** —— 位置为 `IN_PROMPT(0)` 与 `BEFORE_PROMPT(2)` 的相对扩展按既定顺序**直接塞进 `main` 对应的消息集合（槽位）内部**，与 `main` 共占同一槽位，不申请新的 `prompt_order` 下标。",
+      "**路径 2：`main` 槽位不存在（用户从 `prompt_order` 彻底移除 `main`）** —— ST **不会丢弃**相对扩展，而是把它们**自动转换为 ABSOLUTE（`IN_CHAT`）副本**，按深度插入聊天消息流，避免预设移除 `main` 后作者注、摘要或向量记忆静默蒸发。",
+      "**路径 3：`IN_CHAT(1)` 绝对扩展** —— 不经过 `main` 槽，直接与 ABSOLUTE 预设提示词、`@D` 世界书共同参与聊天流深度插入。"
+    ],
+    "第三方扩展与自定义 key": "除上述 5 个已知键外，第三方扩展（如 ST-Prompt-Template 等）写入任意自定义 key 的扩展提示词也会按 `position` 分流进入对应相对/绝对通道，并遵循 `filter` 回调判断是否生效。",
+    "易错点": [
+      "移除 `main` 锚点时把挂在其上的相对扩展一并丢弃（漏掉「无 main 转 ABSOLUTE 副本」兜底）",
+      "为每个相对扩展另开独立 `prompt_order` 槽位：会改变预设槽位序号；上游是寄生在 `main` 槽内",
+      "把 `extension_prompt_types`（-1/0/1/2）与 PromptManager 的 `INJECTION_POSITION`（0/1）混用",
+      "忽略 `scan` 标志：导致作者注等扩展注入内容无法触发世界书"
+    ],
+    "pseudocode": "收集并注入扩展提示词(extension_prompts, main槽存在):\n  相对列表 = 按固定序收集 [1_memory, 2_floating_prompt, 3_vectors, 4_vectors_data_bank, chromadb] + 其余相对键\n  for 项 in 相对列表:\n    若 项.position in {IN_PROMPT, BEFORE_PROMPT} 且 正文非空:\n      若 main槽存在:\n        按 BEFORE/IN_PROMPT 塞入 main 槽消息集合内\n      否则:\n        克隆为 ABSOLUTE(IN_CHAT) 副本, 加入聊天流深度注入列表\n  for 项 in extension_prompts:\n    若 项.position == IN_CHAT 且 正文非空:\n      按 (项.depth, 项.role) 加入聊天流深度注入列表\n"
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "server-rs/src/parsing/assistant/ctx.rs:42-56",
+      "server-rs/src/parsing/assistant/ejs/exec.rs:793-824",
+      "server-rs/src/agents/engine/messages/context.rs:411-419",
+      "server-rs/src/agents/engine/messages/context.rs:721-820",
+      "server-rs/src/agents/engine/messages/inject.rs:110-132"
+    ],
+    "note": "Kedai 无 ST 的 extension_prompts 字典（1_memory/2_floating_prompt 等）、无相对扩展挂入 main 槽及「无 main 转 ABSOLUTE 副本」机制，也无扩展内容回流世界书 scan 标志。但实现了平行替代通道：内建摘要槽/记忆槽/召回槽与文学 AN 段（build.rs/context.rs）、ST-Prompt-Template 的 [GENERATE:*]/@INJECT 与 EJS injectPrompt()（当前统一按 order 拼入 system 尾，未按 position 分流也未跨轮保持 sticky）。"
+  },
+  "sources": [
+    {
+      "kind": "src",
+      "name": "ST 源码 openai.js（相对扩展收集、已知 5 项名单、挂入 main 槽与无 main 转 ABSOLUTE 副本）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/openai.js#L1120-L1215"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 script.js（extension_prompt_types 枚举与 setExtensionPrompt 注册接口）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/script.js#L240-L290"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 PromptManager.js（preparePrompt 组合主提示词与扩展提示词）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/PromptManager.js#L1500-L1570"
+    }
+  ],
+  "related": [
+    "prompt.anchor.code",
+    "prompt.slot.assignment",
+    "prompt.pinned.identifiers",
+    "prompt.injection.two_modes"
+  ],
+  "updated": "2026-12-04"
+}

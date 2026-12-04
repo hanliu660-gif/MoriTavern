@@ -43,11 +43,11 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:44-48",
+      "server-rs/src/parsing/macros.rs:54-117",
       "server-rs/src/parsing/macros.rs:64-69",
-      "server-rs/src/parsing/macros.rs:33-81"
+      "server-rs/src/parsing/macros.rs:100-105"
     ],
-    "note": "Kedai **没有 scoped 语法**（`{{宏}}内容{{/宏}}` 不被识别，`{{/名}}` 闭标签会落进「未知宏原样保留」），因此这套 trim+dedent 修剪整个不存在。Kedai 的 `{{trim}}` 被实现成一个**修饰标志**：置起 `trim_next`，让**紧随其后的那一个宏输出**被 `.trim()`（`out.push_str(expanded.trim())`）。⇒ 语义与上游完全不同：上游的 `{{trim}}` 靠后处理器删除标记本身与其两侧换行，与「修剪某一个宏的输出」不是一回事。"
+    "note": "Kedai 无 scoped 语法（`{{/名}}` 落进未知宏原样保留），因此 scoped trim+dedent 与 `#` 保留空白整套不存在。`{{trim}}` 被实现为修饰标志 `trim_next`，仅对紧随其后的单个宏输出调 `.trim()`，与上游后处理器删标记及两侧换行的语义不同。"
   },
   "sources": [
     {
@@ -72,5 +72,5 @@
     }
   ],
   "related": ["macro.flags", "macro.eval.order", "macro.conditional"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

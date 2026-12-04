@@ -31,11 +31,11 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/character_card.rs:32",
-      "server-rs/src/api/chat_raw.rs:166-169",
-      "server-rs/src/services/world_book_service.rs:104-117"
+      "server-rs/src/api/import_export.rs:24-85",
+      "server-rs/src/services/session_service.rs:650-713",
+      "server-rs/src/models/types.rs:178-186"
     ],
-    "note": "Kedai 的聊天/角色导入导出走的是**自有数据库存**（消息逐条落库、世界书以 `data_raw` 整份 JSON 存），没有 ST 的「整份 JSONL 单文件、首行 header、空行必须过滤、任一行坏整份坏」这套载体契约。⇒ 导入 ST 生态的 JSONL 聊天需要额外的转换层（当前 grep 不到 JSONL 解析器），且 Kedai 没有把「任一行坏 = 整份坏」的严格性带过来（它是逐条入库，坏行行为取决于导入实现）。"
+    "note": "Kedai 聊天消息逐条落 SQLite，导入导出走 JSON 接口（/api/export/chat、/api/import/chat 传输 StMessage 数组 {id,role,content,extra}），没有 ST 的单文件 JSONL 解析器、首行 header/chat_metadata 载体与空行过滤逻辑。但 import_chat 具备全量预校验 + 单事务原子替换语义，任一条非法即整批拒收，与 ST 任一行坏整份拒收目标一致。"
   },
   "sources": [
     {
@@ -53,5 +53,5 @@
     "card.png.text",
     "card.frontend.detect"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

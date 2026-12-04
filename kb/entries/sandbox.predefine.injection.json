@@ -54,12 +54,13 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:102-106",
-      "web/src/sandbox/boot/mvu-tavern.ts:176-178",
-      "server-rs/src/api/resource_frame_template.html:553-562",
-      "server-rs/src/api/resource_frame_template.html:1150-1156"
+      "web/src/sandbox/boot/mvu-tavern.ts:67-79",
+      "web/src/sandbox/boot/mvu-tavern.ts:102-127",
+      "web/src/sandbox/tavern-compat-shim.ts:82-92",
+      "web/src/sandbox/lodash-zod-shim.ts:133-206",
+      "server-rs/src/api/resource_frame_template.html:1148-1161"
     ],
-    "note": "Kedai 的沙箱 boot 直接把一批裸全局**平铺挂到 globalThis**（`$` / `jQuery` / `_` / `Mvu` / 各类变量函数 / `eventOn` / `toastr` / 脚本按钮 API），没有「内部容器 + 去首下划线 + bind(window)」这套机制，也没有 Mvu 的只读访问器（`Mvu` 是普通可写对象）。整页卡的隔离文档侧同样是自己重写一套垫片（jQuery-lite / Mvu / Vue / 存储 shim），不是照 predefine 的规则注入。⇒ 形似（名字大多都在），但「绑定身份」「只去首下划线」「Mvu 空 setter」三条都不成立，卡对身份的依赖会隐性失效。"
+    "note": "0.4.5+st.1 沙箱 boot 与 C9 shim 将 $/jQuery/_/z/registerMvuSchema/Mvu/SillyTavern/TavernHelper/变量/事件/脚本按钮等裸全局直接平铺挂到 globalThis；lodash/zod 为沙箱内联子集而非父窗同实例；Mvu 本体经 Object.freeze 冻结但 window.Mvu 仍可写（无只读 getter + 空 setter）；无内部容器去首下划线与 bind(window) 身份机制、无 Vue/pinia 编译标志。整页卡侧同理独立安装垫片。"
   },
   "sources": [
     {
@@ -79,5 +80,5 @@
     }
   ],
   "related": ["sandbox.sillytavern.getcontext", "sandbox.iframe.pagehide", "sandbox.event.chat_changed"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

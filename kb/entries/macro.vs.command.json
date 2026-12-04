@@ -73,11 +73,13 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:33-81",
-      "server-rs/src/parsing/macros.rs:239-241",
-      "server-rs/src/api/macros.rs"
+      "server-rs/src/parsing/macros.rs:54-117",
+      "server-rs/src/parsing/macros.rs:238-246",
+      "server-rs/src/parsing/macros.rs:373-378",
+      "server-rs/src/api/macros.rs:59-94",
+      "server-rs/src/slash/registry.rs:38-149"
     ],
-    "note": "Kedai 的边界与上游**同构但两侧都更薄**：宏侧 `expand_macros` 是「单遍字符扫描 + 硬编码 match」（未知宏原样保留），没有能力调用任何 slash 命令；命令侧有独立的 slash 命令注册与执行（`server-rs/src/api/macros.rs` 提供命令元信息，实际执行在别处）。⇒ 两者的「文本替换 vs 显式执行」分工是对的，但缺上游那条唯一的耦合（命令注入动态宏）：Kedai 沙箱里 `pipe` / `var` 是**硬编码返回空串**的占位实现（`\"pipe\" => String::new()`），不是由命令侧注入的。"
+    "note": "Kedai 的宏与命令分层独立：宏侧为 `expand_macros` 单遍扫描（`api/macros.rs` 为 `/api/macros/expand` 离线调试端点），无法调 slash；命令侧由 `slash/registry.rs` 的 `SlashRegistry` 独立注册执行（内置 `/echo`/`/var`/`/setvar`/`/getvar`/`/addvar`/`/help`）。但缺命令向宏环境注入动态宏的耦合：`{{pipe}}` 硬编码返回空串，`{{var::k}}` 直接读 `ctx.vars`。"
   },
   "sources": [
     {
@@ -102,5 +104,5 @@
     }
   ],
   "related": ["macro.eval.context", "macro.eval.order", "macro.builtin.catalog"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

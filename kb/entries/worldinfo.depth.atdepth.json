@@ -40,15 +40,18 @@
     ]
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:519-534",
-      "server-rs/src/parsing/world_book.rs:381-397",
-      "server-rs/src/agents/engine/worldbook.rs:130-143",
-      "server-rs/src/services/prompt_kit.rs:108-139",
-      "web/src/components/WorldBooksModal.vue:427"
+      "server-rs/src/parsing/world_book.rs:390-403",
+      "server-rs/src/parsing/world_book.rs:521-528",
+      "server-rs/src/agents/engine/worldbook.rs:192-197",
+      "server-rs/src/agents/engine/worldbook.rs:225-228",
+      "server-rs/src/agents/engine/messages/context.rs:340-361",
+      "server-rs/src/agents/engine/messages/context.rs:824-856",
+      "server-rs/src/agents/engine/messages/inject.rs:285-302",
+      "web/src/components/WorldBookEntryEditor.vue:218-237"
     ],
-    "note": "Kedai 把条目 depth 当作「关键词扫描窗口的缺省兜底」消费（scan_depth 未声明时用 depth 当窗口长度），而不是插入深度：世界书注入只有「常态并入 system / 激发追加最新用户消息尾部」两种落点，没有任何按深度插入聊天的实现，所以 atDepth 档整体不存在。仓库注释已明确记录过一次事故（角色卡把 extensions.depth=1 当窗口导致格式条目永不命中），但代码仍是 depth 兜底窗口的行为。"
+    "note": "0.4.5+st.1 已对 position=4(@D) 实现精确深度插入（world_at_depth → InjectInsertion::Depth，depth 缺省补 4 避免 ST 静默丢条、role 缺省 system），且 position=4 缺 scan_depth 时改用兜底 4 不再误用 e.depth。仍差异：① 非 @D 条目缺 scan_depth 时仍沿用 e.depth 作窗口兜底；② scan_depth<=0 扫全历史（ST 为空串不命中）；③ 同 (depth,role) 多条未合并为单条，同深度跨角色顺序未固定为 system→user→assistant。"
   },
   "sources": [
     {
@@ -78,5 +81,5 @@
     }
   ],
   "related": ["worldinfo.position.slots", "worldinfo.field.schema"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -38,11 +38,12 @@
   },
   "kedai": {
     "status": "missing",
-        "evidence": [
-      "server-rs/src/parsing/macros.rs:97-131",
-      "server-rs/src/parsing/macros.rs:132-241"
+    "evidence": [
+      "server-rs/src/parsing/macros.rs:193-203",
+      "server-rs/src/parsing/macros.rs:206-250",
+      "server-rs/src/parsing/macros.rs:251-379"
     ],
-    "note": "Kedai **完全没有条件宏**：`expand_one` 的 match 分支里没有 `if` / `else`，`strip_prefix` 名单里也没有；`grep '\"if\"' macros.rs` = 0 命中。⇒ `{{if 条件}}…{{else}}…{{/if}}` 这类写法在 Kedai 里会整体落进「未知宏原样保留」分支（因为 `find_macro_end` 只找第一个 `}}`，`{{if ...}}` 会被当作单个未知宏留下，后面的分支正文与 `{{/if}}` 也原样留在文本里）。副作用层面反而「安全」（不会双跑，因为一个都不跑），但条件逻辑彻底失效、且会把宏原文发给模型。"
+    "note": "Kedai 完全没有条件宏：`expand_one` 的 match 分支与前缀分支里均无 `if`/`else`。`{{if 条件}}…{{else}}…{{/if}}` 会经 `find_macro_end` 按首个 `}}` 切分后整体落进未知宏原样保留分支，分支正文与闭标签原样发给模型，条件逻辑完全不生效。"
   },
   "sources": [
     {
@@ -67,5 +68,5 @@
     }
   ],
   "related": ["macro.eval.order", "macro.trim.semantics", "macro.builtin.catalog"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

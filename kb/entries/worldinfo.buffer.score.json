@@ -59,11 +59,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:527-534",
-      "server-rs/src/parsing/world_book.rs:541-600",
-      "server-rs/src/services/prompt_kit.rs:108-139"
+      "server-rs/src/parsing/world_book_match.rs:109-271",
+      "server-rs/src/parsing/world_book.rs:521-550",
+      "server-rs/src/services/prompt_kit.rs:167-217",
+      "server-rs/src/agents/engine/worldbook.rs:258-300"
     ],
-    "note": "Kedai 的扫描缓冲模型与上游**结构不同**：没有哨兵字符、没有递归缓冲、没有注入缓冲、没有按 match 开关选择性拼接角色字段；扫描池是「按时间从旧到新、剔除 system 的消息列表」，窗口长度只按 **user 消息** 计数（跨度起点 = 倒数第 N 条 user 消息），但匹配池取该跨度内的**全部消息**（含 assistant）。⇒ 「窗口按 user 计数 + 池取全部角色」是 Kedai 自定的口径，与上游「按消息条数取最近 N 条」不同。匹配原语是「正则 or 子串」（`entry_matches_texts`：use_regex 时整条走正则、否则 keys+副键拼成同一 OR 列表做子串/小写包含），**没有整词匹配**、**没有 getScore**。"
+    "note": "0.4.5+st.1 已补齐逐 key 的 /regex/flags 字面量识别（无视大小写与整词开关）+ fancy-regex 前瞻回退、ASCII 词边界 match_whole_words（保中文子串）与递归源文本池 recursion_sources。但缓冲模型仍与 ST 结构不同：无哨兵字符、无「名字: 」前缀、无注入缓冲、无 6 个 match* 角色字段开关、窗口仍按 user 消息条数计（<=0 扫全历史而非空串），且完全没有 getScore 组评分。"
   },
   "sources": [
     {
@@ -93,5 +94,5 @@
     }
   ],
   "related": ["worldinfo.group.competition", "worldinfo.logic.selective", "worldinfo.settings.global"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -1,0 +1,75 @@
+{
+  "id": "prompt.anchor.code",
+  "domain": "prompt",
+  "title": "硬编码锚点拼接（A1~A10）：7 锚点写死序列、禁用 main 留空替身与 controlPrompts 压尾",
+  "priority": "P0",
+  "authority": "src",
+  "spec": {
+    "A1~A10 硬编码装配序列（执行顺序写死在代码中）": [
+      { "阶段": "A1 `worldInfoBefore`", "动作": "按启用顺序清单下标占槽；正文取世界书 `before_char`（position=0）聚合结果并套 `wi_format` 模板。" },
+      { "阶段": "A2 `main`", "动作": "按 `main` 下标占槽；角色卡非空 `system_prompt` 可覆盖其正文（允许用 `{{original}}` 保留预设原文）；随后相对扩展提示词挂入此槽（见 prompt.extension.inject）。" },
+      { "阶段": "A3 `worldInfoAfter`", "动作": "按 `worldInfoAfter` 下标占槽；正文取世界书 `after_char`（position=1）聚合结果。" },
+      { "阶段": "A4 `charDescription`", "动作": "按槽位写入角色描述（来自角色卡 `description`）。" },
+      { "阶段": "A5 `charPersonality`", "动作": "按槽位写入角色性格（来自 `personality`，套 `personality_format`）。" },
+      { "阶段": "A6 `scenario`", "动作": "按槽位写入场景设定（来自 `scenario`，套 `scenario_format`）。" },
+      { "阶段": "A7 `personaDescription`", "动作": "按槽位写入用户人设（仅当人设位置配置为 Prompt Manager / 主提示词路径时填充）。" },
+      { "阶段": "A8 其余启用项", "动作": "遍历顺序清单中其余启用且非 ABSOLUTE 项：含固定系统提示 `nsfw` 与 `jailbreak`（角色卡 `post_history_instructions` 可覆盖 `jailbreak`）、所有用户自建 RELATIVE 项，以及按需追加的 `enhanceDefinitions` 与 `bias`。" },
+      { "阶段": "A9 `dialogueExamples` 与 `chatHistory`", "动作": "按各自槽位填充示例对话与聊天历史；预算紧张时由 `pin_examples` 开关决定谁优先保底（开则示例先占位、历史先被裁；关则历史优先、示例先被裁）。ABSOLUTE 提示词与 `@D` 世界书在此阶段混入消息流。" },
+      { "阶段": "A10 `controlPrompts`", "动作": "群聊催促（`group_nudge`）、扮演指令（`impersonation_prompt`）、静默引导（`quiet_prompt`）、续写提示（`continue_nudge_prompt`）与预填项**不占 `prompt_order` 槽位，一律 `push` 压到消息数组最末尾**。" }
+    ],
+    "「执行顺序」与「最终位置」的分离（最关键语义）": [
+      "A1~A7 这 7 个内建 identifier 的**收集与宏展开顺序写死为 A1→A7**，用户拖拽 `prompt_order` 不能改变它们之间的调用先后。",
+      "每个锚点通过 `indexOf(identifier)` 落到稀疏数组对应下标，所以拖拽改变的是**最终消息槽位位置**，但不改变 A1→A7 的求值时序（宏 `{{setvar}}`/`{{getvar}}` 副作用按 A1→A7 发生）。"
+    ],
+    "禁用 `main` 的空替身契约": [
+      "在 `PromptManager` 收集启用提示词时，`identifier === 'main'` 享有豁免：即使用户将 `main` 设为禁用，也不会把它从集合移除，而是生成一份**`content` 为空字符串的替身对象**继续占着 `main` 槽位。",
+      "目的：保证挂在 `main` 槽内的相对扩展提示词（摘要 / 作者注 / 向量记忆等）仍有宿主可落，不会因关闭主提示词而丢失或漂移。"
+    ],
+    "角色卡覆盖规则": [
+      "角色卡 `system_prompt` 覆盖 `main`、`post_history_instructions` 覆盖 `jailbreak`（须允许角色卡覆盖且字段非空）。",
+      "覆写正文内可使用 `{{original}}` 宏引用被覆盖前的预设原文；若覆盖项本身不在启用清单，按槽位规则追加至末尾。"
+    ],
+    "易错点": [
+      "误以为拖拽 `prompt_order` 会改变 A1~A7 的宏求值顺序：槽位顺序变了，但调用序列写死",
+      "禁用 `main` 时直接删掉该项而不留空替身：导致挂在 `main` 槽的相对扩展提示词失去宿主",
+      "把 `controlPrompts`（如续写/群聊催促）当普通槽位插入中间：上游恒 `push` 到数组最末尾",
+      "忽略 `pin_examples` 预算先后：长对话时示例对话与历史裁切优先级会与 ST 相反"
+    ],
+    "pseudocode": "装配主流程(顺序清单, 槽位数组):\n  # A1~A7 写死调用序列（各自落到 顺序清单.indexOf(id) 的下标槽位）\n  for id in [worldInfoBefore, main, worldInfoAfter, charDescription, charPersonality, scenario, personaDescription]:\n    若 id == 'main' 且 已禁用: 槽位[indexOf('main')] = 空替身(content='')\n    否则若 在清单 且 启用 且 非ABSOLUTE: 槽位[indexOf(id)] = 渲染并收集(id)\n  挂入相对扩展提示词到 main 槽（无 main 则转 ABSOLUTE 副本）\n  # A8 其余启用且非ABSOLUTE项（nsfw / jailbreak / 用户自建项 / enhanceDefinitions / bias）\n  for id in 顺序清单中其余启用项: 槽位[indexOf(id)] = 渲染并收集(id)\n  # A9 示例对话与历史（pin_examples 决定预算优先级）\n  按 pin_examples 优先级填充 dialogueExamples 与 chatHistory（含 ABSOLUTE/@D 插入）\n  # A10 控制类提示词不占槽，恒 push 末尾\n  for ctrl in [group_nudge, impersonation, quiet, continue_nudge, prefill]:\n    若 适用: 消息数组.push(ctrl)\n"
+  },
+  "kedai": {
+    "status": "differs",
+    "evidence": [
+      "server-rs/src/agents/engine/messages/build.rs:260-355",
+      "server-rs/src/agents/engine/messages/build.rs:359-453",
+      "server-rs/src/agents/engine/messages/build.rs:455-597",
+      "server-rs/src/agents/engine/messages/context.rs:858-865",
+      "server-rs/src/agents/engine/messages/trim.rs:29-62"
+    ],
+    "note": "Kedai 采用自有 6 层固定流水线（build.rs + context.rs），不按 ST 的 A1~A10 硬编码锚点序列分槽：角色四字段与常驻世界书在首条 system 内经模板/宏一次性展开，无 7 锚点写死调用序列、无禁用 main 空替身、无角色卡 system_prompt/post_history_instructions 覆写预设锚点、无 pin_examples 预算切换。唯 Continue 续写指令（CONTINUE_USER_PROMPT）同样恒 push 到数组最末尾并在裁剪期保底。"
+  },
+  "sources": [
+    {
+      "kind": "src",
+      "name": "ST 源码 openai.js（populateChatCompletion 写死的 7 锚点序列、nsfw/jailbreak、pin_examples 与 controlPrompts 压尾）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/openai.js#L1212-L1335"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 PromptManager.js（getPromptCollection 对禁用 main 保留空 content 替身）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/PromptManager.js#L1516-L1541"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 openai.js（角色卡 system_prompt / post_history_instructions 覆盖与 {{original}}）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/openai.js#L1473-L1515"
+    }
+  ],
+  "related": [
+    "prompt.pinned.identifiers",
+    "prompt.slot.assignment",
+    "prompt.injection.two_modes",
+    "prompt.extension.inject"
+  ],
+  "updated": "2026-12-04"
+}

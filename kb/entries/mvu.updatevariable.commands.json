@@ -113,11 +113,14 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/assistant/patch.rs:49-72",
-      "server-rs/src/parsing/assistant/patch.rs:75-83",
-      "server-rs/src/parsing/assistant/patch.rs:105-124"
+      "server-rs/src/parsing/assistant/patch.rs:13-33",
+      "server-rs/src/parsing/assistant/patch.rs:54-113",
+      "server-rs/src/parsing/assistant/patch.rs:169-252",
+      "server-rs/src/parsing/assistant/patch.rs:269-316",
+      "server-rs/src/parsing/assistant/vars.rs:112-136",
+      "web/src/mvu/variables.ts:90-124"
     ],
-    "note": "Kedai 的 `<UpdateVariable>` 提取是**非贪婪正则**（`([\\s\\S]*?)`），不是括号配对栈；且只认标签名 `UpdateVariable`（仅放宽尖括号内空白），**不认 updatevariable / variableupdate / update 别名，也不认 json_patch 下划线变体**。块内两条通道：优先找 `<JSONPatch>` 走 serde_json 严格解析（解析失败则整块回落），否则走 `_.set(...)` 语句扫描。补丁 op 映射上，Kedai 把 `replace`/`set`/`insert` 全部归成 Replace，`delta`/`add` 归成 Delta（值非数字**整条跳过**），`remove` → Remove，**没有 move**（`from` 字段被当成 path 兜底）。"
+    "note": "0.4.5+st.1 已在前后端完整实装 `PatchOp::Move`（源缺失跳过，否则写目标并删源，有意区别于上游静默无操作），补丁 op 大小写不敏感，支持 `replace`/`set`/`insert`、`delta`（含数值串）、`add`/`addvar`（数值增量/非数值覆写）、`remove`、`move` 及围栏剥离。仍存差异：仅认 `UpdateVariable`/`JSONPatch`（无别名与栈式配对），文本命令仅认 `_.set`（无 `insert`/`delete`/`add`），无 `~1`/`~0` 转义与 schema 校验。"
   },
   "sources": [
     {
@@ -146,5 +149,5 @@
     "mvu.initvar.merge",
     "mvu.block.scalar"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

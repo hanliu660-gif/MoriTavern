@@ -1,0 +1,120 @@
+{
+  "id": "stscript.command.catalog",
+  "domain": "stscript",
+  "title": "STscript 命令清单与分类对账：Kedai 已有能力 vs 待补核心命令",
+  "priority": "P1",
+  "authority": "doc",
+  "spec": {
+    "分类对账（上游高频主干 vs Kedai 现状）": [
+      {
+        "分类": "1. 变量与作用域",
+        "上游代表命令": "/getvar /setvar /addvar /incvar /decvar /delvar /flushvar /listvar /getglobalvar /setglobalvar /addglobalvar /incglobalvar /decglobalvar /delglobalvar /let /var",
+        "Kedai 对应能力": "后端 SlashRegistry 已有 /var /setvar /getvar /addvar（仅 4 个，且 /var 与 /setvar 均写 global 而非区分 local/scope，/addvar 仅数值加无数组/字符串降级）；缺 /let、/incvar、/decvar、/delvar 及 *globalvar 全家桶。"
+      },
+      {
+        "分类": "2. 控制流与管道辅助",
+        "上游代表命令": "/if /else /while /times /run /pass /break /return /abort /delay",
+        "Kedai 对应能力": "全部未实现（见 stscript.control.flow）。"
+      },
+      {
+        "分类": "3. 输出与交互提示",
+        "上游代表命令": "/echo /help /popup /input /buttons /sys /comment",
+        "Kedai 对应能力": "后端 SlashRegistry 已有 /echo 与虚拟 /help（返回纯文本，非 UI toast 弹窗）；缺 /popup /input /buttons /sys。"
+      },
+      {
+        "分类": "4. 生成与消息操作",
+        "上游代表命令": "/trigger /gen /genraw /continue /send /sendas /impersonate /swipe /del /hide /unhide /cut /messages",
+        "Kedai 对应能力": "仅整页卡宿主 useResourceFrames 特判 triggerSlash('/trigger'|'/gen'|'/generate'|'/continue') 以提交暂存文本发起一轮生成；卡级沙箱 triggerSlash 为告警空桩；后端 SlashRegistry 不做会话/生成副作用；其余 /send /sendas /swipe /hide /del /genraw 全缺。"
+      },
+      {
+        "分类": "5. 世界书（World Info）",
+        "上游代表命令": "/world /getentryfield /setentryfield /createentry /findentry /getlore",
+        "Kedai 对应能力": "Slash 命令层全缺；前端卡级沙箱 TavernHelper JS API 已覆盖部分读条目与 enabled 开关写回，尚未映射成 slash 命令。"
+      },
+      {
+        "分类": "6. 角色、预设与 Prompt 注入",
+        "上游代表命令": "/go /char /persona /preset /inject /flushinject /listinjects /sysprompt /api /model",
+        "Kedai 对应能力": "Slash 命令层全缺；Kedai 已有角色/预设/提示词楼层底层能力（及 Kedai.getFloors / setFloorEnabled），但未暴露为 slash 命令。"
+      },
+      {
+        "分类": "7. 数学、文本与集合工具",
+        "上游代表命令": "/add /sub /mul /div /mod /max /min /rand /roll /len /trim /split /join /re /test",
+        "Kedai 对应能力": "Slash 命令层全缺（仅宏层存在少量 {{roll}} / {{random}}）。"
+      },
+      {
+        "分类": "8. 音频、正则与快捷回复（QR）",
+        "上游代表命令": "/audioplay /audiopause /audioselect /regex /qr /qr-create",
+        "Kedai 对应能力": "Slash 命令层全缺；音频已有前端 TavernHelper JS API（8 方法），QR 走独立快捷回复管理（不并入 STscript，见 OUTLINE §9.2）。"
+      }
+    ],
+    "Kedai 现有三条割裂入口（对账重点）": [
+      {
+        "入口": "后端 SlashRegistry + EvalBridge",
+        "现状": "实现 6 条命令（echo / var / setvar / getvar / addvar / 虚拟 help），供 rquickjs 脚本 triggerSlash 执行，并经 GET /api/slash/commands 输出清单。"
+      },
+      {
+        "入口": "整页卡宿主（useResourceFrames）",
+        "现状": "独立正则硬编码匹配 `/trigger`、`/gen`、`/generate`、`/continue`，把 createChatMessages 暂存文本交给 onCardSend，其余命令一律回错拒绝。"
+      },
+      {
+        "入口": "前端 ChatInput 与卡级沙箱",
+        "现状": "ChatInput 仅拉取 `/api/slash/commands` 做 `/` 输入联想，发送消息时不拦截执行；卡级沙箱 `mvu-tavern.ts` 的 `triggerSlash` 仍是告警占位桩。"
+      }
+    ],
+    "建议补齐优先级（按真实角色卡收益）": [
+      "P0：打通统一执行入口（前端沙箱 + 整页卡 + 输入框）并补管道 `|`/`||`、`/trigger`、`/send`、`/echo`、区分 local/global 的 `/getvar`/`/setvar`/`/addvar`、以及 `/if` + `{: :}` 闭包。",
+      "P1：补 `/inject`/`/flushinject`、`/hide`/`/unhide`、`/swipe`、`/while`/`/times`/`/break`/`/pass` 与世界书条目读写命令。",
+      "P2/暂不做：QR 管理命令、主题/扩展安装管理命令与冷门 UI 控制命令。"
+    ],
+    "易错点": [
+      "把 `/api/slash/commands` 返回 6 条命令当成「聊天输入框已支持 slash 执行」：ChatInput 目前只做自动补全联想，发送时仍按普通聊天文本发给模型",
+      "把整页卡的 `triggerSlash('/trigger')` 当成通用 slash 引擎：它只做 4 个触发词的正则特判，不经过后端 SlashRegistry",
+      "后端 `/var` 与 `/setvar` 直接写 global 作用域：与 ST 中 `/setvar` 写 local（本聊天）、`/var` 写 scope 的作用域语义不一致"
+    ],
+    "pseudocode": "统一命令调度目标架构:\n  输入来源 = { 聊天输入框, 整页卡 triggerSlash, 卡级沙箱 triggerSlash, 后端脚本 triggerSlash }\n  脚本解析器(管道 | / ||, 闭包 {: :}, 命名与位置参数)\n    → 注册表分发:\n      - 变量类(/getvar /setvar /addvar /let ...) → 作用域存储(区分 scope/local/global)\n      - 控制流(/if /while /times /run /pass /break /abort) → 闭包执行器\n      - 会话生成类(/trigger /send /swipe /hide ...) → 宿主聊天 store 动作\n      - 世界书/注入类(/getentryfield /inject ...) → 世界书与提示词注入服务\n"
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "server-rs/src/slash/mod.rs:1-14",
+      "server-rs/src/slash/registry.rs:45-110",
+      "server-rs/src/scripts/bridge.rs:311-360",
+      "server-rs/src/api/slash_commands.rs:8-10",
+      "web/src/sandbox/boot/mvu-tavern.ts:114-120",
+      "web/src/composables/useResourceFrames.ts:520-541",
+      "web/src/components/ChatInput.vue:270-315"
+    ],
+    "note": "Kedai 已有三处局部/割裂实现：①后端 SlashRegistry 注册了 6 个命令（/echo /var /setvar /getvar /addvar /help）供 rquickjs EvalBridge 执行与 /api/slash/commands 联想；②整页卡 useResourceFrames 硬编码支持 /trigger|/gen|/generate|/continue；③前端 ChatInput 仅补全不执行，卡级沙箱 triggerSlash 为占位桩。其余控制流/消息变更/世界书/注入/数学命令均未实现。"
+  },
+  "sources": [
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · Slash Commands 命令分类与用法",
+      "ref": "https://docs.sillytavern.app/usage/core-concepts/slashcommands/"
+    },
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · STscript 语言与内置命令参考",
+      "ref": "https://docs.sillytavern.app/usage/stscript/"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 slash-commands.js（核心内置命令注册清单）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands.js#L1-L260"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandParser.js（命令注册表与查询机制）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandParser.js#L1-L120"
+    }
+  ],
+  "related": [
+    "stscript.syntax",
+    "stscript.argument.types",
+    "stscript.control.flow",
+    "macro.vs.command",
+    "variable.store.scope",
+    "sandbox.chat.messages"
+  ],
+  "updated": "2026-12-04"
+}

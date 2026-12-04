@@ -52,11 +52,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/api/resource_frame_template.html:1150-1156",
-      "server-rs/src/api/resource_frame_template.html:555-562",
-      "web/src/render.ts:832-834"
+      "server-rs/src/api/resource_frame_template.html:1253-1285",
+      "web/src/composables/useResourceFrames.ts:416-429",
+      "web/src/inlineCardRegistry.ts:119-121",
+      "web/src/sandbox/boot/runtime-compat.ts:38-48"
     ],
-    "note": "Kedai 的整页卡宿主是 `/resource-frame.html`（真实独立文档 + 垫片），**不透明源**（沙箱无 allow-same-origin）⇒ 上游「iframe 直接改 frameElement.style.height」物理上不可用。Kedai 做法是垫片里「高度只量 body」并经消息回传宿主，由 useResourceFrames 设置容器高度。⇒ **vh 改写完全未实现**（该模板 grep vh 无命中），卡里 `min-height:100vh` 会按 opaque-origin iframe 自身视口算，与酒馆下的视觉结果不同。"
+    "note": "Kedai 整页卡宿主 /resource-frame.html 为不透明源（无 allow-same-origin），无法直接改 frameElement.style.height；改为 iframe 内 ResizeObserver + 150ms 防抖（差值>=8px）+ 2s 轮询量 body.scrollHeight/offsetHeight，经 postMessage(type:'height') 交由 useResourceFrames 夹在 48~4000px 后写高度。脚本沙箱则经 geometry 推送镜像 hostH/hostW；两处均无 --TH-viewport-height 变量与 min-height vh 改写。"
   },
   "sources": [
     {
@@ -81,5 +82,5 @@
     }
   ],
   "related": ["sandbox.render.flow", "sandbox.jquery.two_hosts"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

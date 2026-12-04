@@ -35,10 +35,11 @@
   "kedai": {
     "status": "missing",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:44-48",
-      "server-rs/src/parsing/macros.rs:64-69"
+      "server-rs/src/parsing/macros.rs:64-69",
+      "server-rs/src/parsing/macros.rs:100-105",
+      "server-rs/src/parsing/macros.rs:376-378"
     ],
-    "note": "Kedai 没有任何标志位解析：`{{trim}}` 被当成一个独立宏名做特殊处理（置起「修剪下一个宏输出」的标志），`{{!x}}` / `{{#x}}` / `{{>x}}` 这类写法会直接落进「未知宏原样保留」分支。`{{/名}}` 闭标签同样不被识别（无 scoped 机制）。"
+    "note": "Kedai 没有任何标志位解析：`{{trim}}` 被当作独立宏名置起 `trim_next`（修剪下一个宏输出），`{{!x}}`/`{{#x}}`/`{{>x}}`/`{{/名}}` 均不识别并落进未知宏原样保留分支，无 scoped 与保留空白 `#` 机制。"
   },
   "sources": [
     {
@@ -63,5 +64,5 @@
     }
   ],
   "related": ["macro.eval.order", "macro.syntax.argspec"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

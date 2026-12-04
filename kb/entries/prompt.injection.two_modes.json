@@ -53,12 +53,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/preset.rs:5",
-      "server-rs/src/parsing/preset.rs:140-177",
-      "server-rs/src/models/types.rs:477",
-      "web/src/api/types/settings.ts:390-392"
+      "server-rs/src/parsing/preset.rs:190-226",
+      "server-rs/src/models/types.rs:481-498",
+      "server-rs/src/agents/engine/messages/build.rs:371-390",
+      "web/src/api/types/settings.ts:329-369"
     ],
-    "note": "Kedai 把 ST 的 injection_position 重解释成四种楼层位置的映射：0 → 系统提示词、1 → 消息前、2 → （depth>0 则按深度，否则消息后）、其它 → 消息后；且把 system_prompt 布尔优先于 injection_position 判定。⇒ 与 ST 的两档语义**完全不同**：ST 的 0 是「按顺序数组」，Kedai 的 0 是「并入系统提示词」；ST 的 depth/order 只在 1 档生效，Kedai 只在 2 档生效。导入了带 injection_position 的 ST 预设后，条目落点会整体偏移。"
+    "note": "双重差异：①解析期 preset.rs::map_position 将 ST 的 injection_position 映射为 0→System/1→Before/2→(depth>0?Depth:After)，且 system_prompt 优先于 injection_position，与 ST「0=RELATIVE/1=ABSOLUTE」不符；②运行期 build.rs 进一步将复杂模式楼层统一归位位置 4（system 拼入首 system，user/assistant 紧随其后按 order 排），FloorPosition 的 Before/After/Depth 与 depth 已不参与注入。"
   },
   "sources": [
     {
@@ -82,6 +82,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/openai.js#L1473-L1493"
     }
   ],
-  "related": ["prompt.slot.assignment", "prompt.pinned.identifiers"],
-  "updated": "2026-10-31"
+  "related": ["prompt.slot.assignment", "prompt.pinned.identifiers", "prompt.anchor.code"],
+  "updated": "2026-12-04"
 }

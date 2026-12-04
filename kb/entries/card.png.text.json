@@ -31,13 +31,12 @@
     "pseudocode": "读(图片):\n  chunks = 解析全部块\n  texts = chunks 中类型 == tEXt 者\n  for 块 in texts: (键, 值) = 值按首个 NUL 切分; 键 = 小写(键)\n  若 存在 键 == 'ccv3': 返回 解码(该值)\n  若 存在 键 == 'chara': 返回 解码(该值)\n  报错(无角色数据)\n\n写(图片, 数据):\n  chunks = 解析全部块\n  剔除 键 in {chara, ccv3}(小写比较) 的块\n  v2 串 = 编码(数据)\n  在 IEND 前 插入 块(tEXt, 'chara', v2串)\n  尝试: v3 = 数据; v3.spec = 固定v3标识; v3.spec_version = 固定版本串\n         在 IEND 前 插入 块(tEXt, 'ccv3', 编码(v3))\n  捕获失败: 忽略（只留 chara）\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/character_card.rs:189",
-      "server-rs/src/parsing/character_card.rs:191",
-      "server-rs/src/parsing/character_card.rs:195"
+      "server-rs/src/parsing/character_card.rs:178-236",
+      "server-rs/src/parsing/character_card.rs:239-276"
     ],
-    "note": "Kedai 的 PNG 解析同时接受 tEXt 与 iTXt(比上游宽松),但两处硬差异:①**无 ccv3 优先逻辑**(全仓 grep ccv3 = 0 命中),只认 chara ⇒ ST 用 v3 工具导出、仅含 ccv3 块的卡会直接报「未检测到 chara」;②关键字是**精确匹配** keyword == \"chara\",大小写敏感 ⇒ 大写关键字读不出。另有额外能力(JPEG/WebP 提取)属上游没有的扩展。"
+    "note": "0.4.5+st.1 读取侧已对齐核心契约：支持关键字大小写不敏感匹配（eq_ignore_ascii_case）、ccv3 优先于 chara（ccv3 损坏时回退 chara）、首个 NUL 切分，并额外兼容未压缩与 zlib 压缩 iTXt（16 MiB 解压上限，比上游只读 tEXt 更宽容）。但无 PNG 导出/写回能力（无剔除旧块与 IEND 前双写 chara/ccv3），仅原样保存上传字节并改 SQLite data_raw。"
   },
   "sources": [
     {
@@ -53,7 +52,9 @@
   ],
   "related": [
     "card.chat.jsonl",
-    "card.frontend.detect"
+    "card.frontend.detect",
+    "card.spec.versions",
+    "card.container.others"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

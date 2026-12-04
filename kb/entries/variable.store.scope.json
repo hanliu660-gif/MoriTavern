@@ -77,13 +77,14 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/scopes.rs:1-14",
-      "server-rs/src/parsing/scopes.rs:227-262",
-      "server-rs/src/parsing/macros.rs:140-168",
-      "server-rs/src/agents/engine/messages/context.rs:511-523",
-      "server-rs/src/agents/engine/mod.rs:477-516"
+      "server-rs/src/parsing/scopes.rs:1-23",
+      "server-rs/src/parsing/scopes.rs:227-323",
+      "server-rs/src/parsing/macros.rs:261-334",
+      "server-rs/src/agents/engine/messages/context.rs:655-668",
+      "server-rs/src/agents/engine/mod.rs:516-553",
+      "server-rs/src/agents/engine/mod.rs:798-809"
     ],
-    "note": "Kedai 有一套更宽的作用域模型（global/chat/character/preset/message/script/extension 七档，读链低→高：global < preset < character < chat扁平 < chat树 < message），比 ST 的 local/global/scope 三档更细；但**宏层的写入语义与 ST 不同**：setvar/addvar 在变量树里命中时走「推断类型 + 数值加」的专用路径，未命中才落扁平表做字符串拼接；且没有「自动数字化」——`getvar` 读到的永远是字符串，除非经 EJS/宏的数值比较路径。变量只持久化到会话表与 scope_variables 表，没有 ST 的「chat_metadata.variables / 全局设置」两处落点。"
+    "note": "Kedai 实现了更细的 7 作用域（`session_vars`/`session_assistant_vars`/`scope_variables` 三张 SQLite 表，启动加载 character 种子与 global，构建后保存 `session_vars`，收尾 `take_others` 批量落库）。但宏层无自动数字化、无数组优先的 add 三级降级、无 `inc`/`dec`/`exists`/`delete` 与 ST `chat_metadata`/设置双落点。"
   },
   "sources": [
     {
@@ -116,5 +117,5 @@
     "macro.variable.family",
     "mvu.updatevariable.commands"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

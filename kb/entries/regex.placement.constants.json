@@ -30,13 +30,18 @@
     ]
   },
   "kedai": {
-    "status": "missing",
+    "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:12",
-      "server-rs/src/parsing/regex_script.rs:104-120",
-      "web/src/api/types/character.ts:48-60"
+      "server-rs/src/parsing/regex_script.rs:35-37",
+      "server-rs/src/parsing/regex_script.rs:162",
+      "server-rs/src/parsing/regex_script.rs:269-271",
+      "server-rs/src/parsing/regex_script.rs:401-403",
+      "server-rs/src/agents/engine/messages/context.rs:496-507",
+      "web/src/api/types/character.ts:60-61",
+      "web/src/render.ts:558-562",
+      "web/src/components/ChatMessageItem.vue:339-351"
     ],
-    "note": "Kedai 的 RegexScript 只有 8 个字段（id / script_name / find_regex / replace_string / markdown_only / enabled / min_depth / max_depth），`grep placement|promptOnly` 在 server-rs 与 web 全仓为 0 命中。⇒ 无法表达「这条正则只作用于 AI 输出」：Kedai 的正则一律在消息渲染层按 markdown_only 分流，用户输入与世界书正文都不经过任何脚本。"
+    "note": "0.4.5+st.1 已在 RegexScript 中解析 placement: Vec<u8>，并在后端提示词历史（context.rs 传 1=user / 2=assistant）与前端助手渲染（render.ts scriptAppliesAtPlacement）按数组包含过滤。关键差异：① 空数组 placement=[] 在前后端均视为「不限（全部放行）」，与 ST「永不自动触发」正好相反；② 仅 1/2 有实际调用点，3(SLASH_COMMAND)/5(WORLD_INFO 仅见注释)/6(REASONING) 均未接入；③ 缺 0(MD_DISPLAY) 与 4(sendAs) 老数据迁移。"
   },
   "sources": [
     {
@@ -60,6 +65,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/index.js#L1374-L1417"
     }
   ],
-  "related": ["regex.engine.chain", "regex.only.matrix"],
-  "updated": "2026-10-31"
+  "related": ["regex.engine.chain", "regex.only.matrix", "regex.call.sites", "regex.migration"],
+  "updated": "2026-12-04"
 }

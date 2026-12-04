@@ -36,10 +36,11 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "web/src/render.ts:460-472",
-      "web/src/render.ts:484-493"
+      "web/src/inlineCardRegistry.ts:79-99",
+      "web/src/inlineCardRegistry.ts:107-125",
+      "web/src/render.ts:731-743"
     ],
-    "note": "Kedai 的前端卡判定 `isScriptedPageDocument` **明显更严格**：要求正文里必须有 `<script\\b>`，且开头 4000 字符内要有 `<html` / `<!doctype html` / `<head` 三选一，并且先剥 markdown 围栏（`stripDocumentFence`，还处理了「围栏前带作者分隔符」这种真实情况）。⇒ 这是**性质差异**：上游的三子串判定宽松到「只含 `<body` 也算」，Kedai 要求「有脚本 + 有文档壳标记」。后果：只含 `<body>`/`</html>` 而没脚本或壳标记的卡在 Kedai 里不会被当作整页卡渲染，但上游会。"
+    "note": "0.4.5+st.1 中整页脚本卡判定与壳构建已从 render.ts 迁至 inlineCardRegistry.ts（render.ts 再导出并调用）。isScriptedPageDocument 仍明显严于上游三子串判据：经 stripDocumentFence 剥 markdown 围栏后，要求正文必含 <script\\b> 且前 4000 字符内含 <html / <!doctype html / <head 之一；仅含 <body 或 </html> 片段（或无脚本）不会走整页卡 iframe 通道。"
   },
   "sources": [
     {
@@ -56,7 +57,8 @@
   "related": [
     "card.png.text",
     "sandbox.jquery.two_hosts",
-    "sandbox.predefine.injection"
+    "sandbox.predefine.injection",
+    "sandbox.render.flow"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

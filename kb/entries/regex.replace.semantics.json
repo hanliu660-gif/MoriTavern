@@ -1,0 +1,70 @@
+{
+  "id": "regex.replace.semantics",
+  "domain": "regex",
+  "title": "替换语义：{{match}}→$0、$n/$<name>、缺组空串、trimStrings 仅作用捕获组与宏后置展开",
+  "priority": "P0",
+  "authority": "src",
+  "spec": {
+    "为什么 authority 是 src": "官方文档只举例说明 {{match}}、$1 与 Trim Out 的基本用途，未说明其它 $ 序列为何不被 JS 解释、缺组如何兜底、trimStrings 的精确作用对象与宏展开时序；这些实现级细节直接决定角色卡模板是否损坏。",
+    "前置守卫": [
+      "脚本为空、已停用（disabled=true）、findRegex 为空或入参非字符串时，原样返回入参，不做任何替换或宏展开。",
+      "findRegex 先按 substituteRegex（0/1/2）做宏替换再拆 /pattern/flags 并编译；编译失败静默返回原串。"
+    ],
+    "替换串占位符展开规则": [
+      "第一步把 replaceString 里的 `{{match}}`（**大小写不敏感**，全局替换）改写成 `$0`；因在捕获组替换前完成，匹配到的正文即使含 `$1`/`$<x>` 也不会被二次解析。",
+      "仅手工解析两类捕获引用：数字捕获组 `$数字`（`$0` = 完整匹配，`$1..$n` = 第 n 个位置捕获组）与命名捕获组 `$<name>`。",
+      "**不解释 JS 原生特殊 `$` 序列**：`$&`、`` $` ``、`$'`、`$$` 均按**字面量**保留（不会被吞掉一个 `$`，也不会展开为匹配前后文）。",
+      "**缺组兜底**：数字越界、可选捕获组未命中（undefined）或命名组不存在时，统一输出**空串**（绝不原样保留 `$1` 或 `$<name>`）。"
+    ],
+    "trimStrings 语义（filterString）": [
+      "**仅作用于捕获值本身**（`$0` 与各位置/命名捕获组在拼入替换结果之前），不作用于 replaceString 的静态字面文本，也不作用于原文本中未命中的段落。",
+      "对列表中的每一项先执行一次宏展开，再把该子串从捕获值中**全量移除**（替换为空串，不是只去首尾空白）。",
+      "列表缺省为空数组 `[]`；老脚本或第三方导出缺该字段时必须兜底为空数组，防止迭代空值抛异常中断流式输出。"
+    ],
+    "宏展开时序（核心）": [
+      "替换串里的宏（如 `{{user}}`、`{{char}}`、`{{getvar::x}}`）是在**捕获组插值与替换完成之后**才统一展开的。",
+      "若正则在原串上**零命中**，脚本整体视为无操作（no-op），**不得**顺带对整段原串做宏展开。",
+      "顺序不可颠倒：若先对 replaceString 展开宏再做捕获组替换，宏展开值里的 `$1`/`$<name>` 会被误当捕获组引用。"
+    ],
+    "空替换串语义": "replaceString 为空串 `\"\"` 是合法且高频的「删除匹配段」用法（如剥离 `<thinking>` 或 `<UpdateVariable>` 块），不得把空替换串当作无效脚本跳过。",
+    "易错点": [
+      "直接把 replaceString 传给宿主原生 replace(re, str)：会错误解释 `$$`/`$&`/`` $` ``/`$'`，破坏含 `$` 符号的角色卡模板",
+      "对整条原串或静态 replaceString 执行 trimStrings：会误删静态模板或未命中正文的文字",
+      "忽略 trimStrings 缺省兜底：外部脚本缺该键时在运行时报错",
+      "把空替换串跳过：导致所有「隐藏/删除块」正则失效",
+      "未命中也跑一遍宏展开：意外消耗副作用宏（如 setvar）",
+      "在渲染侧把不可信捕获组直接拼进作者 HTML/script 再清洗：须先隔离转义捕获组以防 XSS"
+    ],
+    "pseudocode": "执行单条替换(脚本, 原文):\n  若 脚本停用 或 查找串为空 或 原文非字符串: 返回 原文\n  正则 = 编译(按模式宏替换(脚本.查找串))\n  若 编译失败: 返回 原文\n  若 正则带 g/y 标志: 匹配游标归零\n  模板 = 把 脚本.替换串 里的 {{match}}(忽略大小写) 全改为 $0\n  输出 = 原文.按正则替换(正则, 每次命中(完整匹配, 位置组, 命名组) =>\n    展开模板里每个 $数字 / $<名>:\n      取值 = 对应捕获组(缺组取空串)\n      对 脚本.trimStrings 逐项做宏展开后从 取值 全量剥除\n    其余 $ 序列($$/$&/$`/$')原样保留\n    对本次拼出的替换结果执行宏展开\n  )\n  返回 输出\n"
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "server-rs/src/parsing/regex_script.rs:300-360",
+      "server-rs/src/parsing/regex_script.rs:425-478",
+      "web/src/render.ts:87-128",
+      "web/src/render.ts:489-532",
+      "web/src/render.ts:709-721"
+    ],
+    "note": "0.4.5+st.1 后端 apply_prompt_regex_scripts 已实现 {{match}}→$0、$0/$n/$<name>、缺组空串、保留其余 $ 字面量、空替换删除及对捕获组执行 trim_strings；前端 render.ts 也对齐 {{match}}(/gi)/$n/$<name>/保留 $ 与防 XSS 两阶段捕获隔离。残留差异：① 后端 {{match}} 大小写敏感、trim_strings 不做宏展开、替换后不跑宏展开；② 前端完全不消费 trim_strings 且仅对静态模板展开 {{user}}/{{char}}；③ 旧 apply_regex_scripts 仍跳过空替换且不展开捕获组。"
+  },
+  "sources": [
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · 正则扩展（Replace With / {{match}} / Trim Out 说明）",
+      "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/extensions/Regex.md#L1-L120"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 regex 扩展 engine.js（runRegexScript 替换串展开与宏展开时机）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L388-L465"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 regex 扩展 engine.js（filterString 对捕获值执行 trimStrings）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L467-L495"
+    }
+  ],
+  "related": ["regex.substitute.modes", "regex.engine.chain", "regex.only.matrix", "macro.eval.order"],
+  "updated": "2026-12-04"
+}

@@ -33,12 +33,11 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/preset.rs:130-138",
-      "server-rs/src/parsing/preset.rs:140-177",
-      "server-rs/src/agents/engine/messages/build.rs:110-135",
-      "server-rs/src/agents/engine/messages/context.rs:336"
+      "server-rs/src/parsing/preset.rs:106-164",
+      "server-rs/src/agents/engine/messages/build.rs:374-441",
+      "server-rs/src/agents/engine/messages/context.rs:411-419"
     ],
-    "note": "Kedai 不用「槽位下标赋值」：它把 ST 预设解析成「楼层（Floor）」列表，按四种归一位置（系统 / 消息前 / 消息后 / 深度）分组后按 order 拼接进固定位置的消息构建函数，注入提示词另有 `sort_by_key((order, position))` 的排序。⇒ 没有空洞、没有槽位漂移问题，但也因此**无法表达「某个提示词被禁用后后面整体不左移」这类 ST 特有行为**；顺序数组只被读成「id 的有序清单」，不参与槽位计算。"
+    "note": "0.4.5+st.1 预设导入已补齐 prompt_order 优选 100001 组、prompt_order[].enabled 覆盖 prompts[].enabled（STIMP-L1）及可选 strict_order 停用孤立项；但装配仍非 ST 的稀疏下标槽位赋值，而是按 6 层固定布局把启用楼层顺序拼入位置 4（空内容跳过，无空洞），且未实现禁用 main 保留空替身与缺失锚点追加末尾语义。"
   },
   "sources": [
     {
@@ -67,6 +66,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/PromptManager.js#L1006-L1035"
     }
   ],
-  "related": ["prompt.injection.two_modes", "prompt.pinned.identifiers"],
-  "updated": "2026-10-31"
+  "related": ["prompt.injection.two_modes", "prompt.pinned.identifiers", "prompt.anchor.code", "prompt.extension.inject"],
+  "updated": "2026-12-04"
 }

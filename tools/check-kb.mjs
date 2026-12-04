@@ -166,17 +166,25 @@ for (const f of files) {
     if (m) fail('K6', `${f}: 疑似含源码片段(许可红线) → ${JSON.stringify(m[0].slice(0, 60))}…`);
   }
 
-  // K7 kedai.evidence 可定位
+  // K7 kedai.evidence 可定位(校验文件存在且为常规文件,以及全部单行/区间行号不越界)
   for (const ev of e.kedai?.evidence ?? []) {
-    const m = ev.match(/^([^:]+)(?::(\d+))?/);
+    const m = ev.match(/^([^:]+)(?::(.+))?$/);
     if (!m) { fail('K7', `${f}: evidence 格式非法 ${ev}`); continue; }
     const rel = m[1].trim();
     const abs = path.join(ROOT, rel);
     if (!existsSync(abs)) { fail('K7', `${f}: evidence 文件不存在 ${rel}`); continue; }
+    if (!statSync(abs).isFile()) { fail('K7', `${f}: evidence 不是常规文件 ${rel}`); continue; }
     if (m[2]) {
       const lines = readFileSync(abs, 'utf8').split('\n').length;
-      const ln = parseInt(m[2], 10);
-      if (ln < 1 || ln > lines) fail('K7', `${f}: evidence 行号越界 ${ev}(文件仅 ${lines} 行)`);
+      for (const seg of m[2].split(',')) {
+        const rm = seg.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+        if (!rm) { fail('K7', `${f}: evidence 行号段非法 ${ev}`); continue; }
+        const start = parseInt(rm[1], 10);
+        const end = rm[2] ? parseInt(rm[2], 10) : start;
+        if (start < 1 || end < 1 || start > lines || end > lines || start > end) {
+          fail('K7', `${f}: evidence 行号越界或倒置 ${ev}(文件仅 ${lines} 行)`);
+        }
+      }
     }
   }
 }

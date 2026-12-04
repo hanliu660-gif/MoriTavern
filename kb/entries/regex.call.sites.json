@@ -1,0 +1,180 @@
+{
+  "id": "regex.call.sites",
+  "domain": "regex",
+  "title": "正则调用点真值表（12 处调用）：placement 与 isMarkdown/isPrompt/isEdit/depth 传参矩阵",
+  "priority": "P0",
+  "authority": "src",
+  "spec": {
+    "为什么 authority 是 src": "官方文档只列了 5 个作用面复选框，不交代引擎在哪些生命周期节点调用 getRegexedString、各节点分别传什么 isMarkdown/isPrompt/isEdit/depth 组合。漏接调用点或传错标志会让对应链路脚本静默失效或双重替换。",
+    "12 处核心调用点真值表": [
+      {
+        "序": 1,
+        "场景": "聊天消息显示渲染（messageFormatting）",
+        "placement": "1(USER_INPUT) / 2(AI_OUTPUT) / 3(SLASH_COMMAND，系统与叙述者消息)",
+        "isMarkdown": true,
+        "isPrompt": false,
+        "isEdit": false,
+        "depth": "消息距末尾深度（0 = 最新一条）",
+        "跑哪类脚本": "勾了 markdownOnly（含双勾）；两不勾与纯 promptOnly 跳过"
+      },
+      {
+        "序": 2,
+        "场景": "用户输入发送落盘（源改写）",
+        "placement": "1(USER_INPUT)",
+        "isMarkdown": false,
+        "isPrompt": false,
+        "isEdit": false,
+        "depth": "0（最新输入）",
+        "跑哪类脚本": "仅「两不勾」（永久改写聊天记录）"
+      },
+      {
+        "序": 3,
+        "场景": "AI 回复生成完毕落盘（源改写）",
+        "placement": "2(AI_OUTPUT)",
+        "isMarkdown": false,
+        "isPrompt": false,
+        "isEdit": false,
+        "depth": "0（最新回复）",
+        "跑哪类脚本": "仅「两不勾」（永久改写落盘正文）"
+      },
+      {
+        "序": 4,
+        "场景": "开场白 / 备用开场载入（源改写）",
+        "placement": "2(AI_OUTPUT)",
+        "isMarkdown": false,
+        "isPrompt": false,
+        "isEdit": false,
+        "depth": "未传或 0",
+        "跑哪类脚本": "仅「两不勾」"
+      },
+      {
+        "序": 5,
+        "场景": "用户手动编辑消息保存（editMessageDone）",
+        "placement": "1(USER_INPUT) / 2(AI_OUTPUT)（按消息角色）",
+        "isMarkdown": false,
+        "isPrompt": false,
+        "isEdit": true,
+        "depth": "被编辑楼层的当前深度",
+        "跑哪类脚本": "「两不勾」且勾了 runOnEdit（门 2 放行）"
+      },
+      {
+        "序": 6,
+        "场景": "Chat Completion 组装历史进提示词",
+        "placement": "1(USER_INPUT) / 2(AI_OUTPUT) / 3(SLASH_COMMAND)",
+        "isMarkdown": false,
+        "isPrompt": true,
+        "isEdit": false,
+        "depth": "消息距末尾深度（Continue 最后一条可为 -1）",
+        "跑哪类脚本": "勾了 promptOnly（含双勾）；「不发送」过滤核心调用点"
+      },
+      {
+        "序": 7,
+        "场景": "Text Completion 组装历史进提示词",
+        "placement": "1(USER_INPUT) / 2(AI_OUTPUT) / 3(SLASH_COMMAND)",
+        "isMarkdown": false,
+        "isPrompt": true,
+        "isEdit": false,
+        "depth": "消息距末尾深度",
+        "跑哪类脚本": "勾了 promptOnly（含双勾）"
+      },
+      {
+        "序": 8,
+        "场景": "世界书条目正文组装期（落桶之前）",
+        "placement": "5(WORLD_INFO)",
+        "isMarkdown": false,
+        "isPrompt": true,
+        "isEdit": false,
+        "depth": "仅 position=atDepth 时传条目 depth；其余位置不传（跳过深度门）",
+        "跑哪类脚本": "勾了 promptOnly 且 placement 含 5；替换后变空串则丢弃该条"
+      },
+      {
+        "序": 9,
+        "场景": "Slash 命令产出消息（/send /sendas /sys 等）",
+        "placement": "3(SLASH_COMMAND)",
+        "isMarkdown": false,
+        "isPrompt": false,
+        "isEdit": false,
+        "depth": "未传或 0",
+        "跑哪类脚本": "仅「两不勾」且 placement 含 3"
+      },
+      {
+        "序": 10,
+        "场景": "思考/推理块落盘或编辑（源改写）",
+        "placement": "6(REASONING)",
+        "isMarkdown": false,
+        "isPrompt": false,
+        "isEdit": "落盘 false / 编辑推理块 true",
+        "depth": "0 或当前楼层深度",
+        "跑哪类脚本": "仅「两不勾」且 placement 含 6（编辑态另需 runOnEdit）"
+      },
+      {
+        "序": 11,
+        "场景": "思考/推理块显示渲染",
+        "placement": "6(REASONING)",
+        "isMarkdown": true,
+        "isPrompt": false,
+        "isEdit": false,
+        "depth": "消息深度",
+        "跑哪类脚本": "勾了 markdownOnly 且 placement 含 6"
+      },
+      {
+        "序": 12,
+        "场景": "思考/推理块组装进提示词",
+        "placement": "6(REASONING)",
+        "isMarkdown": false,
+        "isPrompt": true,
+        "isEdit": false,
+        "depth": "消息深度",
+        "跑哪类脚本": "勾了 promptOnly 且 placement 含 6（常用于裁剪远楼层思考）"
+      }
+    ],
+    "例外：手动 /regex 命令": "通过 STscript 手动按名调用某条正则脚本时，绕过 getRegexedString 的 placement 与 only 门，直接调用 runRegexScript；这是空 placement 数组 `[]` 仍可被手动触发的原因。",
+    "depth 传参边界": [
+      "聊天消息深度以 0 表示最新一条、向更早历史递增；Continue 场景下待续写的末尾消息深度可为 -1（故门 3 视 minDepth=-1 为合法下限）。",
+      "世界书非 atDepth 条目不传 depth（undefined）⇒ 跳过整个深度门，而不是按 depth=0 过滤。",
+      "角色上下文覆盖（characterOverride）用于群聊或跨角色上下文，使角色卡内嵌桶取对说话者。"
+    ],
+    "易错点": [
+      "世界书正则放在扫描期而非组装期：会错误影响关键词匹配，且拿不到最终激活条目的 atDepth 深度",
+      "漏接用户输入显示面或源改写面：只挂 AI 输出会导致用户发言美化/改写脚本不生效",
+      "提示词面和显示面都跑「两不勾」脚本：在有源改写时会造成双重替换",
+      "思考块未单独按 placement=6 处理：导致剥离或折叠思考过程的正则落空"
+    ]
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "server-rs/src/agents/engine/messages/context.rs:465-511",
+      "server-rs/src/parsing/regex_script.rs:389-413",
+      "web/src/components/ChatMessageItem.vue:329-365",
+      "web/src/components/ChatMessageItem.vue:393-411",
+      "web/src/render.ts:650-722",
+      "web/src/render.ts:860-884"
+    ],
+    "note": "0.4.5+st.1 仅落地 12 处中的 2 处：① 后端提示词历史清洗（context.rs 对非 system 历史调 apply_prompt_regex_scripts，传 placement=1/2 与 depth）；② 前端助手消息显示渲染（ChatMessageItem.vue 对 assistant 走 renderScopedScripts/stripHiddenPlaceholders，传 placement=2 与 depth；用户气泡走 userHtml 仅做 markdown 不跑正则）。其余 10 处均缺：无源改写（落盘/开场白）、无编辑态 isEdit、无世界书(5)、无 Slash(3)、无思考块(6)及手动 /regex。"
+  },
+  "sources": [
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · 正则扩展（Placement 与 Ephemerality 调用时机）",
+      "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/extensions/Regex.md#L1-L120"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 script.js（消息显示、发送/回复落盘、编辑与 Text Completion 调用点）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/script.js#L4501-L4508"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 world-info.js（世界书组装期按 placement=5 与 atDepth 深度调用）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/world-info.js#L5189-L5220"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 regex 扩展 engine.js（getRegexedString 签名与 placement 常量）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L281-L381"
+    }
+  ],
+  "related": ["regex.engine.chain", "regex.only.matrix", "regex.placement.constants", "worldinfo.position.slots"],
+  "updated": "2026-12-04"
+}

@@ -46,11 +46,12 @@
     "status": "partial",
     "evidence": [
       "server-rs/src/parsing/assistant/patch.rs:60",
-      "server-rs/src/parsing/assistant/patch.rs:78",
-      "server-rs/src/parsing/assistant/initvar.rs:116-128",
-      "web/src/mvu/variables.ts:1-10"
+      "server-rs/src/parsing/assistant/patch.rs:89",
+      "server-rs/src/parsing/assistant/patch.rs:409-446",
+      "server-rs/src/parsing/assistant/initvar.rs:120-185",
+      "web/src/mvu/variables.ts:200-253"
     ],
-    "note": "Kedai **完全没有**「提取更新块时的块标量屏蔽」：`patch.rs` 用两处非贪婪正则直接扫 `<UpdateVariable>` / `<JSONPatch>`（`grep 块标量/block_scalar` 在 patch.rs = 0 命中）。实跑后果已在笔记里定案：正文先提及这对标签时会产生 2 个匹配（第 1 个是垃圾），可能误写变量。**但在 [InitVar] 侧 Kedai 反而有块标量识别**（`initvar.rs` 的 `block_scalar_marker` / `fold_block_scalar`，注释明确记录「露出日记-0615」的衣物/物品描述全是折叠标量，不认的话变量树整层错乱）——即两侧能力不对称：解析侧的补丁提取没有屏蔽，初始变量侧的 YAML 解析有。"
+    "note": "Kedai 补丁提取侧无块标量/思考区屏蔽：`patch.rs` 用非贪婪正则直接扫 `<UpdateVariable>` 与 `<JSONPatch>`（仅 `_.set` 命令级具备引号感知 `scan_balanced` 括号配对）。反而在 `[InitVar]` YAML 解析侧，Rust（`initvar.rs`）与前端（`variables.ts`）均支持 `|`/`>` 块标量且不限 ASCII 键名（中文键正常触发）。"
   },
   "sources": [
     {
@@ -75,5 +76,5 @@
     }
   ],
   "related": ["mvu.updatevariable.commands", "mvu.initvar.merge", "regex.substitute.modes"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

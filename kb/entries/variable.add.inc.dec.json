@@ -67,11 +67,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:169-197",
-      "server-rs/src/parsing/assistant/vars.rs:69-80",
-      "server-rs/src/services/session_service.rs:633-657"
+      "server-rs/src/parsing/macros.rs:296-334",
+      "server-rs/src/parsing/assistant/vars.rs:69-77",
+      "server-rs/src/services/session_service.rs:718-760",
+      "server-rs/src/slash/registry.rs:185-204"
     ],
-    "note": "Kedai 的 `addvar` 是**双路径**且顺序与上游不同：先判「是否在 MVU 变量树里」（键为 `stat_data` / 以 `stat_data.` 开头 / 或树里已存在该路径），在树里就做**数值加**（`av.add(k, d)` 走 `value_to_f64`，非数字返回 Err），失败再退化「当前值是字符串则拼接」，最后 `infer_value` 覆盖；不在树里则落扁平表，`entry.push_str(v)` —— **无条件字符串拼接**。⇒ 上游的三级降级（数组 push 优先）在 Kedai 里**完全不存在**：没有数组分支，且 inc/dec 系列宏（`incvar`/`decvar`）根本没实现（grep 0 命中）。"
+    "note": "Kedai 的 `addvar::` 为双路径：在变量树（`stat_data` 前缀或已存在路径）内先走 `av.add` 数值加，失败若当前为字符串则拼接、否则 `infer_value` 覆写并同步 `scopes`；不在树则落扁平表无条件字符串追加 `entry.push_str(v)`。slash `/addvar` 仅接受数值写 global。全路径无数组 push 第一级降级，且 `incvar`/`decvar` 未实现。"
   },
   "sources": [
     {
@@ -96,5 +97,5 @@
     }
   ],
   "related": ["variable.get.set", "variable.store.scope", "macro.variable.family"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

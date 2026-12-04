@@ -40,13 +40,15 @@
     "pseudocode": "if (!主键命中 && !constant) return 不激活\nswitch (logic) {\n  AND_ANY : return 任一(副)_命中\n  NOT_ALL : return !全部(副)_命中\n  NOT_ANY : return !任一(副)_命中\n  AND_ALL : return 全部(副)_命中\n}"
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:68",
-      "server-rs/src/parsing/world_book.rs:570",
-      "server-rs/src/services/prompt_kit.rs:138"
+      "server-rs/src/parsing/world_book_match.rs:16-22",
+      "server-rs/src/parsing/world_book_match.rs:62-70",
+      "server-rs/src/parsing/world_book_match.rs:279-352",
+      "server-rs/src/parsing/world_book.rs:68-71",
+      "server-rs/src/parsing/world_book.rs:544-550"
     ],
-    "note": "Kedai 的 WorldEntry 有 keys_secondary 字段，但匹配实现把主键与副键拼成同一个 OR 列表（chain 后 any 命中即算），既不看 selective 开关，也没有 selectiveLogic 字段；NULL 语义 ⇒ 设了副键做『排除条件』的条目会变成『任一命中就触发』。需补 selective + selectiveLogic 四档。"
+    "note": "0.4.5+st.1 已通过 WorldStFlags（selective / selective_logic 0..3）与 entry_matches_texts_st 实现全部四档（AND_ANY/NOT_ALL/NOT_ANY/AND_ALL）及「主键必先命中」前提，顶层与 extensions 均读取。残留差异：① selective=false 时为兼容存量仍把主副键拼成 OR（ST 应无视副键）；② selective 缺省为 false；③ use_regex 且独立 regex 字段非空时直接短路返回，不判副键。"
   },
   "sources": [
     {
@@ -66,5 +68,5 @@
     }
   ],
   "related": ["worldinfo.field.schema", "worldinfo.activation.flow"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

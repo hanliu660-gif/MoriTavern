@@ -1,0 +1,100 @@
+{
+  "id": "stscript.control.flow",
+  "domain": "stscript",
+  "title": "STscript 控制流：/if 规则全集、/while 100 轮上限与重算、/times、/run、/pass、/break",
+  "priority": "P0",
+  "authority": "doc",
+  "spec": {
+    "/if 条件分支与 rule 全集": {
+      "调用形态": "`/if left=<左值> right=<右值> rule=<规则> [else=<假分支>] <真分支>`；也支持与独立 `/else` 语句衔接。",
+      "操作数解析": "`left` / `right` 走「布尔/数值操作数五步解析链」：数字字面量 → 脚本作用域变量 → local 变量 → global 变量 → 字符串字面量（详见 variable.resolve.order）。",
+      "rule 完整枚举": [
+        { "rule": "eq / neq", "语义": "相等 / 不相等（数值与字符串按操作数解析结果比较）" },
+        { "rule": "gt / gte / lt / lte", "语义": "大于 / 大于等于 / 小于 / 小于等于" },
+        { "rule": "in / nin", "语义": "包含 / 不包含（字符串子串判定不区分大小写；集合/列表按成员判定）" },
+        { "rule": "not", "语义": "一元逻辑取反（对真值条件求反，可只判 `left`）" },
+        { "rule": "and / or / xor", "语义": "布尔逻辑与 / 逻辑或 / 逻辑异或" }
+      ],
+      "惰性分支": "仅执行命中的分支（闭包或子命令），未命中分支不触发副作用；命中分支的返回值成为 `/if` 的管道输出。"
+    },
+    "/while 条件循环": {
+      "调用形态": "`/while [guard=on|off] left=<左> right=<右> rule=<规则> <循环体>`",
+      "每轮重算条件": "**每次迭代前都重新求值** `left`、`right` 与 `rule`（按变量名重读最新作用域/聊天/全局变量）；若调用方用外层宏把变量提前写死成字面量，条件将永不变化。",
+      "100 轮防死循环护栏": "默认 `guard=on`，上限 **100** 轮，触顶自动中止循环防卡死；显式传 `guard=off` 才解除 100 轮上限。",
+      "返回值": "循环结束时返回最后一轮（或 `/break` 携带的）结果到管道。"
+    },
+    "/times 固定次数循环": {
+      "调用形态": "`/times <次数> <循环体>`",
+      "迭代序号": "每轮向当前执行环境注入 0-based 动态宏 `{{timesIndex}}`（从 0 到 次数-1）。",
+      "提前退出": "循环体内可配合 `/if` + `/break` 提前终止。"
+    },
+    "/run 调用闭包或子过程": {
+      "调用形态": "`/run <闭包字面量 | 存有闭包的变量名 | QuickReply 名> [命名实参...]`",
+      "语义": "立即执行目标闭包（或命名快捷回复），把附加命名参数绑定到新建子作用域中，并将执行结果送出到管道。"
+    },
+    "/pass 管道常量置入": {
+      "调用形态": "`/pass <值>`",
+      "语义": "无 UI 气泡、无聊天副作用，直接把入参原样作为本条命令返回值送入管道 `|`（常用于起手喂数据、在 `/if` 分支里显式返回常量）。"
+    },
+    "/break（只断一层）与 /abort（断全栈）": [
+      {
+        "命令": "`/break [返回值]`",
+        "作用范围": "**只跳出最内层的一层循环或闭包**（通过设置当前层 `isBreak` 标记停止该层剩余命令与后续迭代），可选参数成为该层提前退出的返回值。",
+        "嵌套行为": "双层 `/while` 或 `/times` 里执行 `/break` 只退内层，外层循环照常进入下一轮。"
+      },
+      {
+        "命令": "`/abort [原因]`",
+        "作用范围": "**中止整条脚本执行栈**（跨所有嵌套闭包与循环层），整段脚本立即停止。"
+      }
+    ],
+    "易错点": [
+      "把 `/break` 做成直接抛全局异常退全栈：上游 `/break` 只断一层，全栈中止是 `/abort`",
+      "`/while` 只在进循环前算一次条件：上游必须每轮重算变量，否则要么死循环要么不进循环",
+      "`/while` 不设默认 100 轮 guard：恶意或写错条件的卡脚本会把页面锁死",
+      "`/if` 的 `left`/`right` 没走「数字字面量优先」的五步解析链：导致数值比较退化成字典序或变量读错",
+      "在 `/times` 里忘了提供 0-based 的 `{{timesIndex}}`（或做成 1-based）",
+      "把 `/pass` 做成像 `/echo` 一样弹提示框：`/pass` 必须静默透传"
+    ],
+    "pseudocode": "执行_if(left, right, rule, 真分支, 假分支, 作用域):\n  条件 = 按规则比较(解析操作数(left, 作用域), 解析操作数(right, 作用域), rule)\n  若 条件 为真: 返回 执行子块(真分支, 作用域)\n  否则若 有 假分支: 返回 执行子块(假分支, 作用域)\n  否则: 返回 ''\n\n执行_while(left, right, rule, 循环体, guard=开, 作用域):\n  轮次 = 0; 结果 = ''\n  while 真:\n    若 guard 为开 且 轮次 >= 100: 跳出\n    若 非 按规则比较(解析操作数(left, 作用域), 解析操作数(right, 作用域), rule): 跳出\n    (结果, 收到break) = 执行子块并捕获单层break(循环体, 作用域)\n    轮次 += 1\n    若 收到break: 跳出                     # 只消费本层 break，不向外层传播\n  返回 结果\n\n执行_times(次数, 循环体, 作用域):\n  结果 = ''\n  for i in 0 .. 次数-1:\n    (结果, 收到break) = 执行子块(循环体, 作用域, 动态宏={timesIndex: i})\n    若 收到break: 跳出\n  返回 结果\n"
+  },
+  "kedai": {
+    "status": "missing",
+    "evidence": [
+      "server-rs/src/slash/registry.rs:45-80",
+      "server-rs/src/slash/registry.rs:114-134",
+      "server-rs/src/scripts/bridge.rs:311-360",
+      "web/src/composables/useResourceFrames.ts:520-541"
+    ],
+    "note": "Kedai 完全未实现 STscript 控制流：后端 SlashRegistry 仅注册 /echo /var /setvar /getvar /addvar 与虚拟 /help，EvalBridge 兜底也只认 /echo /var /setvar /getvar，整页卡宿主仅特判 /trigger|/gen|/generate|/continue。/if /else /while /times /run /pass /break /abort 全部缺失，也没有闭包与单层 break 语义。"
+  },
+  "sources": [
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · STscript 控制流（/if /while /times /run /pass /break /abort）",
+      "ref": "https://docs.sillytavern.app/usage/stscript/"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 slash-commands.js（/if /while /times /run /pass /break 控制流命令注册）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands.js#L1-L200"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandClosure.js（单层 isBreak 捕获与 abort 冒泡机制）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandClosure.js#L1-L200"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 variables.js（/if 与 /while 操作数解析与规则比较）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/variables.js#L441-L520"
+    }
+  ],
+  "related": [
+    "stscript.syntax",
+    "stscript.argument.types",
+    "stscript.command.catalog",
+    "variable.resolve.order",
+    "macro.conditional"
+  ],
+  "updated": "2026-12-04"
+}

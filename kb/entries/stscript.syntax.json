@@ -1,0 +1,98 @@
+{
+  "id": "stscript.syntax",
+  "domain": "stscript",
+  "title": "STscript 语法：命令名、命名/位置参数、管道 | 与 ||、闭包 {: :}、转义与注释",
+  "priority": "P0",
+  "authority": "doc",
+  "spec": {
+    "语句基本形态": {
+      "命令头": "以斜杠 `/` 开头紧跟命令名（大小写不敏感，可经别名表解析到同一命令定义）。顶层未以 `/` 开头时按普通文本/发送处理，或经隐式命令上下文路由。",
+      "命名参数": "形如 `key=value`，位于命令名之后；值含空白或保留符时用双引号 `\"...\"` 包裹（或传入 `{: ... :}` 闭包）。声明了 `acceptsMultiple` 的同名参数可重复出现并收集为列表。",
+      "位置参数": "不构成合法命名参数键值对的剩余参数段落（unnamed argument）；按命令的 `splitUnnamedArgument` 配置决定「按空白拆分为数组」还是「整体保留为单字符串」。",
+      "与宏的边界": "STscript 是显式执行语句，而非文本内联替换；命令执行前对实参做宏展开（闭包内部延迟到该闭包执行时才展开），详见 macro.vs.command。"
+    },
+    "管道与断管（| vs ||）": [
+      {
+        "符号": "`|`（单竖线 · 管道）",
+        "语义": "顺序链接相邻命令，并将前一条命令的返回值注入下一条命令的管道输入：`{{pipe}}` 动态宏读取该值；若下一条命令省略位置参数且未显式引用 `{{pipe}}`，框架自动把管道值作为位置参数注入。",
+        "陷阱": "前一条命令无意返回了提示文本或旧值，会悄悄灌入下一条无参命令的位置参数。"
+      },
+      {
+        "符号": "`||`（双竖线 · 断管 / pipe break）",
+        "语义": "分隔两条顺序执行的命令，但**切断管道传递**——清空/不向下一条命令传递前一条的返回值，让下一条命令以空管道起跑。",
+        "陷阱": "误把 `||` 当成布尔「逻辑或」运算符：STscript 中 `||` 是断管符，不是条件 OR（条件 OR 是 `/if` 的 `rule=or`）。"
+      }
+    ],
+    "闭包（{: ... :}）": {
+      "定界符": "以 `{:` 开启、`:}` 闭合，支持任意层嵌套。",
+      "延迟求值": "解析期构造为 `SlashCommandClosure` 对象而不立即执行；里面的管道 `|`、宏 `{{...}}` 与子命令均推迟到该闭包被 `/if`、`/while`、`/times`、`/run` 等真正调用时才展开与执行。",
+      "词法作用域": "每个闭包执行时建立独立 `SlashCommandScope`，通过 `/let` 声明的局部变量不泄漏到外层，且读变量时沿父链上溯（详见 variable.resolve.order）。",
+      "带形参闭包": "闭包头部可声明命名形参（如 `{: a=默认 | ... :}`），可存入作用域变量后经 `/run` 或变量调用传实参复用。",
+      "对比旧式引号子命令": "早期字符串子命令把脚本包在引号里，每嵌套一层都必须叠加反斜杠转义 `\\|`、`\\\\`；闭包 `{: :}` 原生包含 `|` 与宏，无需嵌套转义。"
+    },
+    "转义规则": [
+      "`\\|` → 字面竖线，不切分管道",
+      "`\\\\` → 字面反斜杠",
+      "`\\\"` → 引号内的字面双引号，不提前闭合字符串",
+      "`\\{:` 与 `:\\}`（或 `\\:`）→ 字面闭包定界符，不开启/闭合闭包",
+      "在旧式嵌套引号子命令中，每多一层解析就需要双倍反斜杠转义；改用 `{: :}` 闭包可消除该问题。"
+    ],
+    "注释语法": [
+      {
+        "形式": "`// ...` 或 `/# ...`（行内/单行注释）",
+        "语义": "作为无副作用注释语句被忽略，**不破坏管道值**（前序 `{{pipe}}` 透传给下一条有效命令）。"
+      },
+      {
+        "形式": "`/* ... *|`（块注释）",
+        "语义": "跨多行注释掉整段脚本（注意闭合定界是 `*|`, 而非 C 风格的 `*/`），同样不中断外层管道链。"
+      }
+    ],
+    "易错点": [
+      "把 `||` 当成布尔逻辑或：STscript 里 `||` 是断管符，用来清空前条命令输出",
+      "把块注释结尾写成 `*/`：STscript 块注释用 `/* ... *|`",
+      "只按空白分词、用 `::` 当参数分隔：STscript 命名参数是 `key=value`，`::` 属于宏分隔符而非通用命令语法",
+      "在解析期就提前展开闭包 `{: :}` 内的宏：会导致循环体内 `{{getvar::i}}` 永远读到进循环前的旧值",
+      "注释命令清空 `{{pipe}}`：上游注释必须透传管道值"
+    ],
+    "pseudocode": "解析脚本(源码):\n  词法扫描:\n    识别 '/' 命令名、命名参数(key=val)、引号串、闭包 '{: ... :}'、转义 '\\x'、注释 '//' '/#' '/* *|'\n    遇到 '|'  → 结束当前命令，标记 传递管道=真\n    遇到 '||' → 结束当前命令，标记 传递管道=假（断管）\n    遇到 '{:' → 递归解析为延迟求值的 闭包对象（不立即展开内部宏）\n\n执行链(命令序列, 作用域):\n  管道值 = ''\n  for 命令 in 命令序列:\n    若 是注释: 跳过（保持 管道值 不变）\n    实参 = 展开宏(命令.原参, 作用域, 动态宏={pipe: 管道值})\n    若 省略位置参数 且 未显式用 pipe 宏: 位置参数 = 管道值\n    输出 = 执行命令(命令.名, 实参, 作用域)\n    管道值 = 命令.传递管道 ? 输出 : ''\n  返回 管道值\n"
+  },
+  "kedai": {
+    "status": "differs",
+    "evidence": [
+      "server-rs/src/slash/registry.rs:114-134",
+      "server-rs/src/slash/registry.rs:224-283",
+      "server-rs/src/scripts/bridge.rs:311-378",
+      "web/src/components/ChatInput.vue:270-309"
+    ],
+    "note": "Kedai 后端 SlashRegistry 与 EvalBridge.trigger_slash 每次只解析单条命令：按首空白切命令名与原始参数，parse_args 只支持单/双引号与 `::` 分词，split_key_value 用 `::` 或 `=` 拆一对键值。完全没有 `|` 管道、`||` 断管、`{: :}` 闭包、`key=val` 命名参数表、`\\` 转义、`//`/`/#`/`/* *|` 注释与 `{{pipe}}` 注入；前端 ChatInput 仅做 `/` 命令联想补全，不执行脚本。"
+  },
+  "sources": [
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · STscript 语言参考（管道、|| 断管、闭包、转义与注释）",
+      "ref": "https://docs.sillytavern.app/usage/stscript/"
+    },
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · Slash Commands 概览",
+      "ref": "https://docs.sillytavern.app/usage/core-concepts/slashcommands/"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandParser.js（词法分析、命名/位置参数、管道与闭包解析）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandParser.js#L1-L200"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandClosure.js（闭包对象、作用域与管道执行循环）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandClosure.js#L1-L160"
+    }
+  ],
+  "related": [
+    "stscript.argument.types",
+    "stscript.control.flow",
+    "macro.vs.command",
+    "macro.syntax.argspec"
+  ],
+  "updated": "2026-12-04"
+}

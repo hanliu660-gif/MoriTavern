@@ -1,0 +1,67 @@
+{
+  "id": "regex.migration",
+  "domain": "regex",
+  "title": "老数据迁移：MD_DISPLAY=0 弃用与 4=sendAs 空号兼容（不迁移会丢老卡脚本）",
+  "priority": "P0",
+  "authority": "src",
+  "spec": {
+    "为什么必须迁移": "早期 SillyTavern 用 placement=0（MD_DISPLAY）表达「仅影响显示不改落盘」，并曾用 placement=4 表示 /sendas 链路。现行版本把「改显示 / 改提示词」拆成独立的 markdownOnly / promptOnly 开关，废弃 0 并把 4 合并入 SLASH_COMMAND(3)。大量历史角色卡与预设 JSON 仍携带 placement:[0]、[0,2] 或 [4]，不迁移会在现代 placement 判定中全部静默失效。",
+    "规则一：MD_DISPLAY(0) 迁移": [
+      "条件：脚本的 placement 数组包含数值 `0`。",
+      "动作 1：将 `0` 从 placement 数组中剔除。",
+      "动作 2：若剔除后 placement 变为空数组（即原本**只含** `[0]`），则将 placement 铺满全部非 0 有效值（`1, 2, 3, 5, 6` 等所有当前有效链路，排除 0 本身）；若剔除后仍有其他值（如 `[0, 2]`），保留剩余项。",
+      "动作 3：**同时将 `markdownOnly` 与 `promptOnly` 都置为 `true`**（双 only 置真），防止脚本从「不落盘显示脚本」退化成「两不勾的永久源改写脚本」。"
+    ],
+    "规则二：历史空号 4（原 sendAs）迁移": [
+      "条件：脚本的 placement 数组包含数值 `4`。",
+      "动作：若数组**仅含** `[4]`，则替换为 `[3]`（SLASH_COMMAND）；否则将 `4` 从数组中直接剔除（避免在现代枚举中留存无效空号）。",
+      "原因：`4` 在现行 regex_placement 枚举中已无定义，只作为历史注释保留，不会有任何调用点传入 4。"
+    ],
+    "关联的旧字段缺省补全": [
+      "trimStrings 缺失 → 兜底为空数组 `[]`。",
+      "markdownOnly / promptOnly / runOnEdit / disabled 缺失 → 均兜底为 `false`。",
+      "substituteRegex 缺失 → 兜底为 `0`（NONE）；若落盘值为字符串数字（如 `\"1\"`/`\"2\"`）必须先转数字再比较。",
+      "minDepth / maxDepth 缺失或空串 / NaN → 视为不限（null）；注意 `minDepth = -1` 是合法值不得当无效丢弃。"
+    ],
+    "执行时机与幂等性": [
+      "迁移应对全局脚本、预设脚本与角色卡内嵌脚本一视同仁，在读取或导入归一化入口幂等执行——因为角色卡 PNG 里的原始 JSON 往往永远不会再被上游重存。",
+      "已迁移的脚本不含 0 与 4，重复执行迁移函数应为空操作（完全幂等）。"
+    ],
+    "易错点": [
+      "只从 placement 删掉 0 却不铺满有效值：`[0]` 变成 `[]`（在 ST 契约下等于永不自动触发），老卡脚本全死",
+      "只迁 placement 忘了把 markdownOnly 与 promptOnly 同时置真：脚本变成永久破坏聊天记录的源改写脚本",
+      "把 `[4]` 简单删成 `[]` 而不是改成 `[3]`：老的 sendAs 脚本彻底失效",
+      "只在全局库迁移、忘了角色卡导入与运行时解析路径：老 PNG 卡导入后依然丢脚本"
+    ],
+    "pseudocode": "迁移单条脚本(脚本):\n  if 脚本.placement 包含 0:\n    脚本.placement = 脚本.placement 剔除 0\n    if 脚本.placement 为空:\n      脚本.placement = 全部有效链路值(不含 0: [1, 2, 3, 5, 6])\n    脚本.markdownOnly = true\n    脚本.promptOnly = true\n  if 脚本.placement 包含 4:\n    if 脚本.placement 仅含 [4]:\n      脚本.placement = [3]\n    else:\n      脚本.placement = 脚本.placement 剔除 4\n  补全缺省: trimStrings=[], substituteRegex=数字(值)或0\n"
+  },
+  "kedai": {
+    "status": "missing",
+    "evidence": [
+      "server-rs/src/parsing/regex_script.rs:96-168",
+      "server-rs/src/parsing/regex_script.rs:401-403",
+      "server-rs/src/services/regex_service.rs:54-76",
+      "web/src/render.ts:558-562"
+    ],
+    "note": "0.4.5+st.1 的 normalize_script 与全局库 RegexScriptStore::from_value 仅用 get_u8_vec 原样读入 placement，完全没有 0(MD_DISPLAY) 与 4(sendAs) 的迁移逻辑。后果：老卡若写 placement:[0] 或 [4]，因数组非空且不含 1/2，在后端 apply_prompt_regex_scripts 与前端 scriptAppliesAtPlacement 都会被直接跳过而静默失效；另 get_u32 也不兼容字符串形式的 substituteRegex。仅字段缺省兜底（trim_strings/only/enabled）已做。"
+  },
+  "sources": [
+    {
+      "kind": "src",
+      "name": "ST 源码 regex 扩展 index.js（老数据迁移：0=MD_DISPLAY 与 4=sendAs 处置）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/index.js#L1374-L1417"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 regex 扩展 engine.js（placement 常量表与 MD_DISPLAY 弃用 / 4 空号注释）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L281-L294"
+    },
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · 正则扩展（Affects 与 Ephemerality 现行选项）",
+      "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/extensions/Regex.md#L1-L120"
+    }
+  ],
+  "related": ["regex.placement.constants", "regex.only.matrix", "regex.engine.chain"],
+  "updated": "2026-12-04"
+}

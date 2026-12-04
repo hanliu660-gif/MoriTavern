@@ -35,13 +35,16 @@
     ]
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:20-21",
-      "web/src/render.ts:593-611",
-      "web/src/render.ts:377-380"
+      "server-rs/src/parsing/regex_script.rs:20-24",
+      "server-rs/src/parsing/regex_script.rs:157-158",
+      "server-rs/src/parsing/regex_script.rs:398-400",
+      "server-rs/src/agents/engine/messages/context.rs:478",
+      "web/src/render.ts:552-555",
+      "web/src/render.ts:669-671"
     ],
-    "note": "Kedai 只有单开关 markdown_only（且用法被收窄成「显示层只应用 markdown_only 的隐藏类脚本」），**没有 prompt_only**：`grep prompt_only|promptOnly` 全仓 0 命中。⇒ 「[不发送]去除变量更新」这类酒馆 MVU 卡标配正则无法表达，变量更新块只能靠引擎自己的解析剥离（render.ts 里用的是内置的更新块解析器，而不是卡的正则脚本）。"
+    "note": "0.4.5+st.1 已补齐 prompt_only 开关与后端提示词管线，四态真值表中有三态已对齐：(true,false) 仅显示、(false,true) 仅提示词（支持「不发送」过滤，显示层由 isPromptOnlyDisplaySkip 跳过）、(true,true) 双面均跑且不改落盘。残留差异：仅 (false,false) 不一致——Kedai 无落盘源改写阶段，该组合改为在提示词面与显示面（非空替换）同时运行，而显示面隐藏类空替换仍要求 markdown_only=true。"
   },
   "sources": [
     {
@@ -60,6 +63,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/index.js#L848-L868"
     }
   ],
-  "related": ["regex.engine.chain", "regex.placement.constants"],
-  "updated": "2026-10-31"
+  "related": ["regex.engine.chain", "regex.placement.constants", "regex.call.sites", "regex.migration"],
+  "updated": "2026-12-04"
 }

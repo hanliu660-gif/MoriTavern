@@ -98,18 +98,19 @@
       "变量简写（`{{.名 = }}` 等）直接改变量"
     ],
     "只读 DOM 的宏（无浏览器环境必须给替代）": "`input`（读输入框）、`firstDisplayedMessageId`（读聊天区消息节点的 id 属性）。",
-    "Kedai 覆盖对账（现状：`server-rs/src/parsing/macros.rs` 一棵硬编码 match 树）": [
+    "Kedai 覆盖对账（现状：`server-rs/src/parsing/macros.rs` 硬编码 match 树 + `expand_macros_readonly`）": [
       { "类": "名字类", "有": "char / character_name / user / user_name", "缺": "group / groupNotMuted / notChar（及其别名）" },
-      { "类": "卡字段类", "有": "personality / scenario / character_description / firstmessage", "缺": "charPrompt / charInstruction / persona / mesExamplesRaw / mesExamples / charDepthPrompt / charCreatorNotes / charVersion / model / original" },
-      { "类": "聊天类", "有": "lastMessage(mes) / lastUserMessage / lastCharMessage", "缺": "lastMessageId / firstIncludedMessageId / firstDisplayedMessageId / lastSwipeId / currentSwipeId / allChatRange" },
-      { "类": "时间类", "有": "time / datetime(date)", "缺": "weekday / isotime / isodate / datetimeformat / idleDuration / timeDiff；且 time 返回的是 24 小时制秒级字符串、与上游的本地化短格式不同" },
-      { "类": "随机类", "有": "random（0..1000）/ roll（默认 1d20，支持 `roll:公式`）", "缺": "pick（确定性种子）" },
-      { "类": "工具类", "有": "newline(lf) / trim / reverse / //注释 / id le / pipe（后两者返回空串占位）", "缺": "space / noop / banned / outlet" },
+      { "类": "卡字段类", "有": "personality / scenario / character_description / user_description / mes_example / mes_example_block / firstmessage(first)", "缺": "charPrompt / charInstruction / persona（Kedai 自命名 user_description）/ mesExamplesRaw / mesExamples（Kedai 自命名 mes_example）/ charDepthPrompt / charCreatorNotes / charVersion / model / original" },
+      { "类": "聊天类", "有": "lastMessage(mes / last) / lastUserMessage / lastCharMessage / firstMessage(first)", "缺": "lastMessageId / firstIncludedMessageId / firstDisplayedMessageId / lastSwipeId / currentSwipeId / allChatRange" },
+      { "类": "时间类", "有": "time / datetime(date)", "缺": "weekday / isotime / isodate / datetimeformat / idleDuration / timeDiff；且 time 返回 24 小时制秒级字符串，与上游本地化短格式不同" },
+      { "类": "随机类", "有": "random（0..1000）/ random:min,max / random::a::b::c 与 random::a,b,c 候选列表 / roll（默认 1d20，支持 `roll:NdM±x`）", "缺": "pick（确定性种子）" },
+      { "类": "工具类", "有": "newline(lf) / trim / //注释（整行空白才剥换行）/ idle / pipe（后两者空串占位）", "缺": "space / noop / reverse / banned / outlet" },
       { "类": "条件类", "有": "**无**", "缺": "if / else 全套" },
       { "类": "变量类", "有": "getvar / setvar / addvar / var（简易取值）", "缺": "incvar / decvar / hasvar / deletevar / setvarkey / getvarkey + **整套 9 个 global 宏**" },
       { "类": "指令模式类", "有": "**无**", "缺": "19 条全部（Kedai 无指令模式）" },
+      { "类": "状态/其它类", "有": "input（读 ctx.user_input，无 DOM 依赖）", "缺": "lastGenerationType / hasExtension / isMobile" },
       { "类": "上限类", "有": "**无**", "缺": "maxPrompt / maxContext / maxResponse" },
-      { "类": "额外有（上游没有的）", "有": "`var::` / 7 作用域宏族（get|format × chat/character/preset/global）/ get_message_variable / format_message_variable / 其它裸全局", "缺": "—", "说明": "Kedai 的服务端侧自建了一套作用域宏族（8 个前缀配对），上游宏表里没有这些名字。" }
+      { "类": "额外有（上游没有的）", "有": "`var::` / `user_description` / `mes_example` / `mes_example_block` / 8 作用域宏族（get|format × chat/character/preset/global）/ get_message_variable / format_message_variable", "缺": "—", "说明": "Kedai 服务端自建作用域宏族与卡字段宏名，且提供 `expand_macros_readonly` 用于历史消息只读展开。" }
     ],
     "易错点": [
       "用 grep 的 76 当宏条数：实际主宏 93",
@@ -124,12 +125,13 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:97-131",
-      "server-rs/src/parsing/macros.rs:132-241",
-      "server-rs/src/parsing/macros.rs:247-266",
-      "server-rs/src/parsing/macros.rs:33-81"
+      "server-rs/src/parsing/macros.rs:54-190",
+      "server-rs/src/parsing/macros.rs:206-250",
+      "server-rs/src/parsing/macros.rs:251-379",
+      "server-rs/src/parsing/macros.rs:384-401",
+      "server-rs/src/parsing/macros.rs:434-484"
     ],
-    "note": "Kedai 的宏是 `expand_one` 里一棵硬编码 match 树 + 8 个 `strip_prefix`（random: / roll: / getvar:: / setvar:: / addvar:: / var:: / format_message_variable:: / get_message_variable::）外加 8 个作用域前缀，实装约 20 个名字。**缺整类**：条件类（if/else）、指令模式类（19 条）、上限类（3 条）、global 变量族（9 条）、inc/dec/has/delete（4 条）、pick、mesExamples、group 三件套、outlet、weekday/isotime/isodate。另两处语义偏移：time 返回 24 小时制秒级（上游是本地化短格式），roll 恒默认 1d20。"
+    "note": "Kedai 为硬编码 match 树 + 前缀分支，0.4.5+st.1 新增 `user_description`、`mes_example`/`mes_example_block`、`random::` 列表选择（支持 `::` 与 `,`）及 `expand_macros_readonly` 只读展开。仍整类缺：if/else、指令模式 19 条、上限 3 条、global 变量 9 条、inc/dec/has/delete/key、pick、reverse、group 三件套、outlet、weekday/isotime/isodate。"
   },
   "sources": [
     {
@@ -164,5 +166,5 @@
     }
   ],
   "related": ["macro.variable.family", "macro.conditional", "macro.alias.rules"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

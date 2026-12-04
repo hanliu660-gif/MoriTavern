@@ -119,16 +119,17 @@
       "用旧的「取单个变量」API 期望拿到原始值：它会替值-描述对自动取首位的"
     ],
     "pseudocode": "# 生命周期顺序(单轮更新)\n丢 更新开始事件(变量, 本轮是否有更新)\n  解析命令 → 丢 COMMAND_PARSED(变量, 命令数组, 正文)   # ← 可改写命令的唯一钩子\n  逐条执行命令(成功则丢 单变量更新事件, 已废弃)\n丢 更新结束事件(变量, 更新前快照)                   # ← 早于 schema 重算\n重算并对齐 schema\n若 要改消息正文:\n  丢 即将更新消息事件(上下文)                        # ← 可改最终正文\n  写回消息(若正文有变化)\n重渲染消息\n\n# 初始化\n新聊天 → 每个页: 丢 初始化事件(变量, 页号)\n\n# 对外通道(非事件表)\nINVOKE_MVU_PROCESS  → 回调式处理(旧数据 + 新数据)\nUPDATE_VARIABLE     → 单变量更新(已废弃语义)\n",
-    "★ Kedai 现状：VARIABLE_UPDATE_ENDED 绑错了值（= 上游废弃事件的值）": "上游有两个**不同**的事件常量，差值一个 `ed`：\n  · `VARIABLE_UPDATE_ENDED` = `mag_variable_update_ended`（**整轮更新结束**，正确订阅目标）\n  · `SINGLE_VARIABLE_UPDATED` = `mag_variable_updated`（**已废弃**的单变量事件，每条命令都发）\n**Kedai 两处都把 `VARIABLE_UPDATE_ENDED` 绑到了废弃值 `mag_variable_updated`**：\n  · `web/src/sandbox/boot/mvu-tavern.ts:74`（沙箱垫片）\n  · `server-rs/src/api/resource_frame_template.html:433`（整页卡帧模板）\n**后果分两种，都不好**：\n  ① 卡里用 `Mvu.events.VARIABLE_UPDATE_ENDED` 订阅 ⇒ **能收到**（因为两边指向同一个错值），但触发时机是「每条命令都发」的废弃语义，**不是**「整轮结束」⇒ 状态栏可能被重算多次、或在不该刷新时刷新。\n  ② 卡里**硬编码**字符串 `\"mag_variable_update_ended\"`（部分卡确实这么写）⇒ 在 Kedai 里**永远收不到**，状态栏永久不刷新。\n`VARIABLE_UPDATE_STARTED` 的值 (`mag_variable_update_started`) **两侧一致**，没有这个问题。\n**修复方向（一行改两处）**：把 Kedai 的 `VARIABLE_UPDATE_ENDED` 改回 `mag_variable_update_ended`；若还想保留废弃事件兼容，另加一个 `SINGLE_VARIABLE_UPDATED: mag_variable_updated` 键。",
-    "修复记录": "Kedai 2026-10-31 修正：`VARIABLE_UPDATE_ENDED` 常量与所有 emit 点统一为 `mag_variable_update_ended`（上游正确值）。此前绑的是废弃的单变量事件值 `mag_variable_updated`，导致硬编码正确字符串的卡收不到事件。"
+    "修复记录": "Kedai 2026-10-31 已修正 `VARIABLE_UPDATE_ENDED` 常量与 emit 点统一为 `mag_variable_update_ended`（此前曾误绑至废弃事件值 `mag_variable_updated`，导致硬编码正确事件名的卡片收不到更新）；`tavern-compat-shim.ts` 的 `updateVariablesWith` 同时派发 `mag_variable_updated` 与 `mag_variable_update_ended` 兼顾旧卡。"
   },
   "kedai": {
-    "status": "match",
+    "status": "partial",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:74",
-      "server-rs/src/api/resource_frame_template.html:433"
+      "web/src/sandbox/boot/mvu-tavern.ts:67-79",
+      "web/src/sandbox/tavern-compat-shim.ts:38-52",
+      "server-rs/src/api/resource_frame_template.html:410-440",
+      "web/src/mvu/host.ts:107-142"
     ],
-    "note": "【已修 2026-10-31】`VARIABLE_UPDATE_ENDED` 已从上游废弃值 `mag_variable_updated` 改为正确的 `mag_variable_update_ended`，并同步全部 emit 点（chat.ts / host.ts / sandboxBroadcast.ts / 帧模板），常量与发射值不再分裂。"
+    "note": "已对齐 2 个核心事件常量（`VARIABLE_UPDATE_ENDED='mag_variable_update_ended'`、`VARIABLE_UPDATE_STARTED='mag_variable_update_started'`），`updateVariablesWith` 亦双发 `mag_variable_updated` 兼容旧卡。但仅覆盖 6 个公共事件中的 2 个，缺 `VARIABLE_INITIALIZED`/`COMMAND_PARSED`/`BEFORE_MESSAGE_UPDATE`/`SINGLE_VARIABLE_UPDATED` 常量及 2 个对外通道，`host.ts` 的 `Mvu` 亦无 `.events`。"
   },
   "sources": [
     {
@@ -162,5 +163,5 @@
     "mvu.updatevariable.commands",
     "sandbox.event.table"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -1,0 +1,73 @@
+{
+  "id": "prompt.context.instruct",
+  "domain": "prompt",
+  "title": "Context Template 与 Instruct Mode：仅适用 Text Completion、story_string 漏写即丢失",
+  "priority": "P1",
+  "authority": "doc",
+  "spec": {
+    "适用范围（首要边界）": [
+      "**仅适用于 Text Completion API**（KoboldCpp、llama.cpp、TabbyAPI、Text Generation WebUI、AI Horde 等单文本补全后端）。",
+      "**不适用于 Chat Completion API**（OpenAI `/chat/completions`、Anthropic `/v1/messages` 等结构化消息数组后端）：后者由 Prompt Manager（`prompt_order` + 槽位装配）全权负责，`story_string` 与 Instruct 序列在 Chat Completion 下不生效。"
+    ],
+    "Context Template（`story_string` 上下文模板）": {
+      "机制": "使用 Handlebars 模板将系统提示词、角色卡各字段、世界书与用户人设渲染成一段前导文本（Story String），放在上下文顶部（或按 `story_string_position` 移至聊天流内指定深度）。",
+      "常用占位字段": "`{{system}}`、`{{wiBefore}}`、`{{description}}`、`{{personality}}`、`{{scenario}}`、`{{wiAfter}}`、`{{persona}}`、`{{anchorBefore}}`、`{{anchorAfter}}`，支持 `{{#if ...}}...{{/if}}` 条件块。",
+      "白名单漏写即丢失（核心坑）": "**`story_string` 是全权渲染模板，模板里没写到的字段整段不会进入最终 prompt**，ST **不会**自动兜底补回。例如模板删掉 `{{scenario}}` 或 `{{wiAfter}}`，即使角色卡填了场景或世界书命中 `after_char` 条目，也会静默缺失。",
+      "配套分隔与开关": "`example_separator`（示例对话分隔符）、`chat_start`（正文开始分隔符）、`use_stop_strings`、`allow_jailbreak`、`names_as_stop_strings`。"
+    },
+    "Instruct Mode（指令模式包裹）": {
+      "作用": "将 Story String 与各轮对话消息按特定微调模型格式（ChatML、Llama-3、Alpaca、Mistral 等）包上角色前后缀序列，拼成最终纯文本 prompt。",
+      "核心序列字段": [
+        "系统段：`system_sequence` / `system_suffix`（控制 Story String 与 system 消息的起止标记）",
+        "用户段：`input_sequence` / `input_suffix`（含首条/末条特化 `first_input_sequence` / `last_input_sequence`）",
+        "助手段：`output_sequence` / `output_suffix`（含首条/末条特化 `first_output_sequence` / `last_output_sequence`）",
+        "辅助控制：`stop_sequence`（停止串）、`wrap`（自动补换行）、`macro`（序列内展开宏）、`names_behavior`（消息内 `Name:` 前缀策略：none / default / always / force）"
+      ],
+      "自动激活": "支持按 `activation_regex` 匹配当前模型名，自动切换对应的 Instruct 预设；关闭 Instruct Mode 时退化为纯文本小说续写格式。"
+    },
+    "易错点": [
+      "在 Chat Completion 连接器下排查或修改 `story_string` / Instruct Mode：根本不走该管线，改了零效果",
+      "编辑 `story_string` 时漏写某个占位字段却指望系统自动追加：漏写即整段不进 prompt",
+      "把 ST 社区分发的 Context / Instruct 预设 JSON 当成 Chat Completion 的 Prompt Manager 预设导入：两者结构与用途完全不同",
+      "忽略 `story_string_position`：Story String 并非永远固定在文首，可配置为插进聊天流指定深度"
+    ],
+    "pseudocode": "构建TextCompletion提示词(上下文模板, 指令模板, 角色数据, 历史):\n  # 1. Context Template 渲染（仅模板中显式出现的字段才进入输出）\n  前导文本 = Handlebars渲染(上下文模板.story_string, {system, wiBefore, description, personality, scenario, wiAfter, persona, ...})\n  # 2. Instruct Mode 包裹（开启时按角色加前后缀序列）\n  if 指令模板.enabled:\n    系统段 = system_sequence + 前导文本 + system_suffix\n    for 消息 in 历史:\n      按消息角色与首末位包裹 (input_sequence/output_sequence + [Name:] + content + suffix)\n    末尾补 output_sequence 引导模型续写\n  else:\n    直接拼接 前导文本 + 示例分隔符 + 聊天开始符 + 纯文本历史\n"
+  },
+  "kedai": {
+    "status": "missing",
+    "evidence": [
+      "server-rs/src/connectors/openai_compatible/mod.rs:30-62",
+      "server-rs/src/connectors/openai_compatible/mod.rs:201-218",
+      "server-rs/src/agents/engine/messages/build.rs:260-288"
+    ],
+    "note": "Kedai 仅支持对话式三方言（chat-completions / responses / anthropic），无 Text Completion（/completions）后端，全仓无 story_string、Context Template 或 Instruct Mode（序列包裹、activation_regex）实现。顺注：Kedai 的自定义系统提示词（custom_prompt）漏写 {{world_info}} 同样不注入常驻世界书（仅兜底补变量状态块），但属 Chat Completion 侧机制。"
+  },
+  "sources": [
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 context-template.md（Context Template 与 story_string Handlebars 字段说明）",
+      "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/Usage/Prompts/context-template.md"
+    },
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 instructmode.md（Instruct Mode 适用边界、前后缀序列与 activation_regex）",
+      "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/Usage/Prompts/instructmode.md"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 power-user.js（renderStoryString 模板渲染与 story_string_position）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/power-user.js"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 instruct-mode.js（Instruct 序列包裹与模型名自动激活）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/instruct-mode.js"
+    }
+  ],
+  "related": [
+    "prompt.slot.assignment",
+    "prompt.anchor.code",
+    "prompt.pinned.identifiers"
+  ],
+  "updated": "2026-12-04"
+}

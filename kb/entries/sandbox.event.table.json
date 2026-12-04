@@ -62,11 +62,13 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:59-64",
-      "web/src/sandbox/boot/mvu-tavern.ts:184-193",
-      "web/src/sandbox/boot/mvu-tavern.ts:63"
+      "web/src/sandbox/boot/mvu-tavern.ts:62-66",
+      "web/src/sandbox/boot/mvu-tavern.ts:131-140",
+      "web/src/sandbox/tavern-compat-shim.ts:12",
+      "web/src/sandbox/tavern-compat-shim.ts:76-77",
+      "web/src/utils/sandboxBroadcast.ts:59-80"
     ],
-    "note": "Kedai 的事件层是 iframe 内一个纯内存 Map（`__kdEventBus`）加三个裸函数：`eventOn` 返回删除闭包、`eventOff` 按「事件类型+回调」删、`eventEmit` 同步派发。三条与上游不同：① 常量表只列 8 个且 `CHAT_CHANGED` 值写错；② **返回值是真能删的闭包**（比上游 stop 无效更正确，但与上游不一致）；③ 无 iframe 身份、无跨 iframe 隔离、无清理点、无参数归一化、无 eventEmitAndWait。"
+    "note": "0.4.5+st.1 沙箱事件总线（Map<ev, Set<cb>>）与 C9 新增了 getButtonEvent(name) 和 SillyTavern.getContext().eventSource(on/off/emit/once)，CHAT_CHANGED 值已对齐 chat_id_changed；但仍四处不同：①仅列 8 个 tavern_events（非 82）且无 9 个 iframe_events；②Set 存储自动去重且 eventOn 返回可直接调用的取消函数（非 {stop}）；③eventEmit 异步微任务触发且缺 eventEmitAndWait；④无七类消息事件首参 parseInt 归一化。"
   },
   "sources": [
     {
@@ -101,5 +103,5 @@
     }
   ],
   "related": ["sandbox.iframe.pagehide", "sandbox.event.chat_changed", "sandbox.chat.messages"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

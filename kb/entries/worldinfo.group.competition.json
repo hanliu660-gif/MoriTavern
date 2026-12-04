@@ -50,11 +50,11 @@
   "kedai": {
     "status": "missing",
     "evidence": [
-      "server-rs/src/parsing/world_book.rs:59-118",
-      "server-rs/src/parsing/world_book.rs:305-311",
-      "server-rs/src/agents/engine/worldbook.rs:107-156"
+      "server-rs/src/parsing/world_book.rs:60-124",
+      "server-rs/src/parsing/world_book_match.rs:15-35",
+      "server-rs/src/agents/engine/worldbook.rs:131-357"
     ],
-    "note": "Kedai 的 WorldEntry 结构里没有 group / groupOverride / groupWeight / useGroupScoring 任何一个字段（`grep groupWeight|useGroupScoring|group_override` 全仓 0 命中），注入链路是「逐条目独立判定 → 命中即入桶」，**完全没有组竞争概念**。⇒ 卡里靠包含组做的「同组只出一条」随机事件（常见于地点/事件/装备池）在 Kedai 里会**全部同时激活**，输出成堆叠的多条设定。"
+    "note": "0.4.5+st.1 复核：WorldEntry 与 WorldStFlags 仍不含 group / groupOverride / groupWeight / useGroupScoring 字段，collect_world_text_grouped_with_opts 虽已新增递归与字符预算裁剪，但仍逐条独立激活，完全没有包含组竞争与加权抽签。⇒ 卡里靠包含组做的「同组只出一条」随机池在 Kedai 里仍会全部同时激活。"
   },
   "sources": [
     {
@@ -84,5 +84,5 @@
     }
   ],
   "related": ["worldinfo.buffer.score", "worldinfo.timed.state", "worldinfo.activation.flow"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

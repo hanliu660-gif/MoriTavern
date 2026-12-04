@@ -40,12 +40,13 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/scopes.rs:1-14",
-      "server-rs/src/parsing/scopes.rs:199-262",
-      "server-rs/src/parsing/macros.rs:140-151",
-      "server-rs/src/parsing/macros.rs:247-266"
+      "server-rs/src/parsing/scopes.rs:1-23",
+      "server-rs/src/parsing/scopes.rs:165-259",
+      "server-rs/src/parsing/macros.rs:261-272",
+      "server-rs/src/parsing/macros.rs:384-401",
+      "server-rs/src/slash/registry.rs:170-182"
     ],
-    "note": "Kedai 有一套**七档作用域**（global / preset / character / chat扁平 / chat树 / message / script / extension），读链「低→高：global < preset < character < chat扁平 < chat树 < message」，比上游的三档（scope / local / global）**更细**。但两条关键差异：① 兜底不是「返回名字本身」——`getvar` 取不到返回**空串**（`ctx.vars.get(key).cloned().unwrap_or_default()`），所以「拼错名字输出名字」这类调试/判空语义会变；② 没有「数字字面量优先」那一档，也不存在两套顺序之分（只有 `getvar` 一条路径 + `read_scope` 一条路径）。"
+    "note": "Kedai 采用 7 作用域模型，合并视图 `view` 读链为 `message → chat树 → chat扁平 → character → preset → global`（`script`/`extension` 不进读链），`getvar_display` 跳过扁平镜像由宏层以实时 `ctx.vars` 兜底。两条关键差异：① 未命中均返回空串（不返回变量名本身）；② 无「数字字面量优先」的第二套操作数解析链。"
   },
   "sources": [
     {
@@ -70,5 +71,5 @@
     }
   ],
   "related": ["variable.store.scope", "variable.get.set", "variable.name.rules"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -26,14 +26,15 @@
     "pseudocode": "budget = max(1, round(pct * ctx / 100));  if cap > 0: budget = min(budget, cap)\noverflowed = false\nfor 轮次:\n  已激活token = tokens(累计已激活正文)\n  豁免余数 = count(本轮候选中 免疫预算)\n  本轮文本 = \"\"\n  for 条目 in 本轮候选(粘性优先→原始序):\n    豁免余数 -= (条目能耗免疫 ? 1 : 0)\n    if overflowed 且 条目非免疫:\n      if 豁免余数 > 0: continue   # 先放行后面的豁免条目\n      else: break                 # 整轮提前结束\n    if 未过概率: continue\n    本轮文本 += 条目正文\n    if 条目非免疫 且 已激活token + tokens(本轮文本) >= budget:\n      overflowed = true; continue\n    计入已激活\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "differs",
     "evidence": [
-      "server-rs/src/agents/engine/worldbook.rs:135-143",
-      "server-rs/src/services/prompt_kit.rs:294-300",
-      "server-rs/src/parsing/world_book.rs:602-608"
+      "server-rs/src/agents/engine/messages/context.rs:324-337",
+      "server-rs/src/agents/engine/worldbook.rs:302-330",
+      "server-rs/src/parsing/world_book.rs:564-569",
+      "server-rs/src/api/chat_raw.rs:51-75"
     ],
-    "note": "Kedai 的世界书注入链路没有 token 预算：触发判定只有「窗口 → 匹配 → 概率」三步，命中即全部注入，不存在累计正文 token 与上限的比较，也没有 ignoreBudget 这种豁免概念。仓内唯一叫 budget 的是任务节点的段预算（另一条链路），不是世界书预算。另：概率判定用的是「roll < probability」开区间且要求 probability > 0，与 ST 的「roll <= probability 且 0 也可能通过」不同。"
-    },
+    "note": "0.4.5+st.1 已为主引擎激发条目新增 max_triggered_chars 预算（约 max_context/4 × 3 字符），但与 ST 粘性溢出契约明显不同：① 按字符而非 token 计量且只裁激发条目（不含常驻）；② 在递归全部结束后才裁剪，溢出不会阻断递归轮；③ 采用按 (order,id) 升序的逐条软跳过（仍继续挑后面更短的条目，且首条恒保留），不是粘性溢出标志；④ 缺 ignoreBudget 豁免与可配百分比/封顶；⑤ 概率仍用开区间 roll < probability 且 0 永不过。"
+  },
   "sources": [
     {
       "kind": "doc",
@@ -57,5 +58,5 @@
     }
   ],
   "related": ["worldinfo.activation.flow", "worldinfo.timed.state"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

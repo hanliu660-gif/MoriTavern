@@ -49,11 +49,12 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:33-81",
-      "server-rs/src/parsing/macros.rs:97-243",
-      "server-rs/src/parsing/macros.rs:152-168"
+      "server-rs/src/parsing/macros.rs:50-117",
+      "server-rs/src/parsing/macros.rs:193-203",
+      "server-rs/src/parsing/macros.rs:206-380",
+      "server-rs/src/parsing/macros.rs:273-295"
     ],
-    "note": "Kedai 的求值同样是「单遍从左到右」，所以 setvar → getvar 的时序这一条是符合的（且有测试锁定）。但缺三件事：①参数内的嵌套宏不递归解析（setvar 的值原样存、getvar 不做二次展开），所以 `{{getvar::{{char}}_心情}}` 这类写法不成立；②没有 scoped 语法（`{{宏}}内容{{/宏}}` 原样保留）；③`{{trim}}` 被实现成「修剪紧随其后的单个宏输出」的修饰标志，而不是后处理器删除标记。"
+    "note": "Kedai 单遍从左到右扫描（另增 `expand_macros_readonly` 跳过副作用宏），`setvar`→`getvar` 时序符合且实时同步 `scopes`。但仍缺三件事：① `find_macro_end` 只找首个 `}}`，参数内嵌套宏不递归展开；② 无 scoped 语法（`{{宏}}…{{/宏}}` 原样保留）；③ `{{trim}}` 仍是修饰下一个宏输出的 `trim_next` 标志，而非后处理器删标记及两侧换行。"
   },
   "sources": [
     {
@@ -83,5 +84,5 @@
     }
   ],
   "related": ["macro.syntax.argspec", "macro.registry.args", "macro.flags"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

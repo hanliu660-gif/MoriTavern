@@ -40,12 +40,15 @@
     "pseudocode": "合并(左, 右):\n  若 右 是数组: 返回 右                        # ← 本函数的全部特殊性\n  若 右 是对象 且 左 是对象:\n    for 键 in 右:\n      左[键] = 合并(左[键], 右[键])             # 递归,数组仍整体替换\n    返回 左\n  否则: 返回 右                                # 标量覆盖\n\n# 注意:与「已有变量」的那一步不同 —— 那是顶层浅展开(已有值赢),不是本函数\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
       "server-rs/src/parsing/assistant/initvar.rs:25-36",
-      "server-rs/src/parsing/assistant/initvar.rs:38-63"
+      "server-rs/src/parsing/assistant/initvar.rs:219-230",
+      "web/src/mvu/variables.ts:132-151",
+      "web/src/mvu/mvuStore.ts:14-30",
+      "web/src/sandbox/lodash-zod-shim.ts:103-117"
     ],
-    "note": "Kedai 的 `[InitVar]` 合并用的是 `merge_deep`（`collect_init_vars` 里 `merge_deep(&mut tree, &p)`），注释与上游意图相近（「按条目顺序深度合并」），但**没有针对数组的特殊处理**——`merge_deep` 的实现未声明数组优先替换，需按实际代码确认；更关键的是 Kedai **只有这一种合并**，没有上游那条「同书内深合并 + 与已有值顶层浅展开·已有值赢」的两段式差别（见 mvu.initvar.merge），所以「数组整体替换」这条契约在 Kedai 里没有独立的存在位置。"
+    "note": "Kedai 前后端与沙箱的深度合并实现（`initvar.rs` 的 `merge_deep`、`variables.ts` 的 `deepMerge`、`mvuStore.ts` 的 `deepMergeVars`、`lodash-zod-shim.ts` 的 `__kdMergeOne`）均严格满足三态契约：对象递归深合并，数组与标量整体替换（不做下标逐位混合）。与已有变量的顶层浅展开策略差异单列于 `mvu.initvar.merge`。"
   },
   "sources": [
     {
@@ -65,5 +68,5 @@
     }
   ],
   "related": ["mvu.initvar.merge", "mvu.parse.fallback", "mvu.data.structure"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

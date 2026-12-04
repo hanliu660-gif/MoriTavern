@@ -51,11 +51,11 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/character_card.rs:221-229",
-      "server-rs/src/parsing/character_card.rs:244-258",
-      "server-rs/src/parsing/character_card.rs:260-282"
+      "server-rs/src/parsing/character_card.rs:279-299",
+      "server-rs/src/parsing/character_card.rs:302-315",
+      "server-rs/src/parsing/character_card.rs:321-348"
     ],
-    "note": "Kedai 有 `ensure_spec`（缺失 spec 时补 `chara_card_v1`）与 `flatten_v3_data`（V3 时把 data 内字段提升到顶层、顶层非空不覆盖、data 原样保留、spec 保持 v3、幂等），比上游更主动。但**没有 V1→V2 的字段改名映射**（`creatorcomment` 不会变成 `creator_notes`）、**没有 V3 assets 处理**（grep assets/embeded 0 命中）、也没有 CHARX zip 容器支持（Cargo.toml 无 zip 依赖）。⇒ 兼容采纳了 V3 的正文位置，但丢掉了 V1 的老字段与 V3 的资产清单。"
+    "note": "0.4.5+st.1 中 flatten_v3_data 已泛化覆盖所有带 data 子对象的 V2/V3/无 spec 卡（顶层缺失或为空时从 data 提升，顶层非空不覆盖，data 原样保留且幂等），并配合 PNG ccv3 优先读取；ensure_spec 在缺 spec 时补 chara_card_v1。但仍缺 V1 的 creatorcomment→creator_notes 映射、V3 data.assets 资产解析与 CHARX zip 容器支持（全仓无 assets/embeded 与 zip 依赖）。"
   },
   "sources": [
     {
@@ -84,6 +84,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/src/endpoints/characters.js#L596-L597"
     }
   ],
-  "related": ["card.png.text", "worldinfo.book.convert"],
-  "updated": "2026-10-31"
+  "related": ["card.png.text", "card.container.others", "worldinfo.book.convert"],
+  "updated": "2026-12-04"
 }

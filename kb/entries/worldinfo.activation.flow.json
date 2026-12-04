@@ -67,14 +67,14 @@
     "pseudocode": "状态 = 初始轮; 计数 = 0; 已激活 = 空; 概率失败 = 集合; 累计文本 = \"\"\nwhile 状态 != 停止:\n  if 步数上限 > 0 且 计数 >= 步数上限: 跳出\n  计数 += 1\n  本轮 = 空集合\n  for 条目 in 已排序条目:\n    按 18 道关顺序判定 → 跳过 / 激活\n  本轮 = 排序(本轮, 键 = 粘性优先, 次 = 原始下标)\n  本轮 = 组内竞争(本轮)\n  for 条目 in 本轮:\n    if 未过概率: 记入概率失败; continue\n    if 已激活token + 本轮token >= 预算: 溢出 = 真; continue\n    已激活 += 条目\n  成功 = 本轮 减去 概率失败\n  递归种子 = 成功 中未标「不计入递归」者\n  下一状态 = 依优先级: 递归 → 递归(补扫后) → 最小激活 → 延迟等级 → 停止\n  if 下一状态 非 停止: 递归缓冲前插 递归种子正文; 累计文本 = 种子 + 换行 + 累计文本\n  发出扫描结束事件(可被回写)\n  状态 = 下一状态\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/agents/engine/worldbook.rs:107-156",
-      "server-rs/src/parsing/world_book.rs:541-600",
-      "server-rs/src/parsing/world_book.rs:602-608",
-      "server-rs/src/services/prompt_kit.rs:108-139"
+      "server-rs/src/agents/engine/worldbook.rs:131-357",
+      "server-rs/src/agents/engine/messages/context.rs:323-338",
+      "server-rs/src/parsing/world_book_match.rs:279-352",
+      "server-rs/src/services/prompt_kit.rs:198-216"
     ],
-    "note": "Kedai 的世界书是**单遍**判定：逐条目做「装饰器 → constant → 窗口/匹配/概率」，没有扫描轮次循环、没有递归缓冲、没有最小激活补扫、没有延迟到递归等级、没有概率失败集合、没有全局 world+uid 去重，也没有扫描结束事件。已激活与常驻两组条目一次性拼进 prompt，因此递归类与「多层揭示」类卡片结构（依赖条目正文互相触发）在 Kedai 里不会生效。"
+    "note": "0.4.5+st.1 已把主引擎升级为多轮有界递归（max_recursion_depth=3）：第 0 轮按 enabled → 扩展装饰器 → constant → 会话级 sticky/cooldown → delay_until_recursion → 扫描命中/四档副键/概率判定，随后用非 prevent_recursion 正文作种子跑递归轮并跳过 exclude_recursion，最后按字符预算裁剪。仍缺：triggers/角色过滤/delay、@@activate/@@dont_activate、组竞争、min_activations 补扫、多级延迟等级、粘性预算溢出、概率失败集、(world,uid) 去重与扫描结束事件；generate-raw 仍单遍。"
   },
   "sources": [
     {
@@ -104,5 +104,5 @@
     }
   ],
   "related": ["worldinfo.logic.selective", "worldinfo.budget.sticky", "worldinfo.timed.state"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

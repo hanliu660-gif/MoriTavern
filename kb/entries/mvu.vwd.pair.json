@@ -33,11 +33,14 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "web/src/mvu/unwrap.ts:22-41",
-      "web/src/mvu/unwrap.ts:55-59",
-      "server-rs/src/parsing/assistant/vars.rs:1-16"
+      "web/src/mvu/unwrap.ts:28-41",
+      "web/src/mvu/unwrap.ts:55-66",
+      "web/src/mvu/unwrap.ts:79-96",
+      "web/src/mvu/variables.ts:90-124",
+      "web/src/sandbox/lodash-zod-shim.ts:134",
+      "server-rs/src/parsing/assistant/vars.rs:12-17"
     ],
-    "note": "Kedai 已有双树模型与成对叶子（`stat_data` 叶子为 `[新值, 原因]`，`display_data` 为「老值->新值(原因)」串），并区分了**两套判定**：点路径场景用宽松判定（任意长度 ≥1 的数组即视作叶子对，取首位），整树遍历用严格判定（长度 2 且第二位是字符串）。⇒ 「严格判定」这条与 ST 生态一致，但 Kedai 的**宽松判定**（长度 ≥1）是 ST 生态里不存在的额外语义：长度 3 的真实数组在点路径上会被错误解包成首位。另 Kedai 的写入语义（`value_with_desc` 保留描述）未在 vars.rs 体现，VWD 保留逻辑只在前端 unwrap 的读取侧可见。"
+    "note": "前端 `unwrapStatTree` 严格判定（长 2 且 `[1]` 为字符串）与上游一致，`wrapStatTree` 在裸值写回时沿用旧树严格 VWD 的描述位（否则记「界面写入」）。但仍存三处偏差：① 点路径 `unwrapStatLeaf` 与沙箱 `_.get` 用宽松判定（长 ≥1 即取 `[0]`），会误拆真实数组；② `applyUpdate` 总是用 `cmd.reason` 重建叶子对而非按 `!strictSet && !isArray(old[0])` 原地保描述；③ 后端 `AssistantVars` 仅存裸值无 VWD 结构。"
   },
   "sources": [
     {
@@ -62,5 +65,5 @@
     }
   ],
   "related": ["mvu.updatevariable.commands", "mvu.initvar.merge"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

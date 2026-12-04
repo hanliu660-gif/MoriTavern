@@ -34,14 +34,15 @@
     "pseudocode": "宿主判定:\n  if 消息楼层宿主:\n    $ = 本帧自带的 CDN jQuery（操作本帧 document）\n    附带 jQuery-UI / 触摸补丁 / tailwind / 图标库\n  else if 脚本宿主:\n    $ = 父窗 jQuery（操作父窗 document，经注入脚本提供）\n    无 jQuery-UI / 无 tailwind / 无图标库\n# 不透明源沙箱下第二支必须改成 RPC 转发，无法直接同源操作\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/api/resource_frame_template.html:553-562",
-      "server-rs/src/api/resource_frame_template.html:833-834",
-      "web/src/render.ts:520",
-      "web/src/render.ts:787"
+      "server-rs/src/api/resource_frame_template.html:561-564",
+      "server-rs/src/api/resource_frame_template.html:833-835",
+      "web/src/sandbox/boot/jquery-core.ts:4-36",
+      "web/src/sandbox/boot/jquery-window.ts:3-58",
+      "web/src/sandbox/dom-rpc.ts:122-136"
     ],
-    "note": "Kedai 只有**一个 jQuery 精简实现**（`installJQueryLite`，注释明写「只实现整页前端卡真正用到的子集：查询/事件/属性/样式/插入/ready，不做 ajax/animate」），且若作者页自带真 jQuery 则不覆盖。⇒ 两套宿主的差异在 Kedai 里被抹平成「单一 lite 实现 + 卡自带 jQuery 兜底」：脚本宿主「用 $ 操作酒馆主页面」这条完全做不到（iframe sandbox 无 allow-same-origin，opaque origin 拿不到父 document），且 jQuery-UI / tailwind / 图标库都缺。"
+    "note": "0.4.5+st.1 实际存在两套不同作用域的 jQuery 子集：①整页卡宿主（resource_frame_template.html）装 installJQueryLite 操作本 iframe 真实 document（卡自带真 jQuery 时不覆盖）；②脚本沙箱（jquery-core/window/methods + dom-rpc）在不透明源下经批量 RPC 转发到宿主容器与覆层根（$('body') 映到 [data-kd-overlay-root]）并支持 draggable 与宿主 window 事件。但均缺完整 jQuery/jQuery-UI/tailwind/FontAwesome CDN，且脚本宿主不能越界操作容器外宿主 DOM。"
   },
   "sources": [
     {
@@ -61,5 +62,5 @@
     }
   ],
   "related": ["sandbox.predefine.injection", "sandbox.iframe.pagehide", "card.frontend.detect"],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

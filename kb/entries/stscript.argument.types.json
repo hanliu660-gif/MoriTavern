@@ -1,0 +1,89 @@
+{
+  "id": "stscript.argument.types",
+  "domain": "stscript",
+  "title": "STscript 9 种参数类型与框架最大坑：isRequired/forceEnum/defaultValue 运行时不校验",
+  "priority": "P0",
+  "authority": "src",
+  "spec": {
+    "为什么 authority 是 src": "官方文档介绍注册命令时可填写 `typeList`、`isRequired`、`forceEnum`、`defaultValue`，容易让实现者误以为框架会在运行期强制拦错或自动补默认值；实际执行器的真实契约必须以源码为准。",
+    "9 种参数类型（ARGUMENT_TYPE 全集）": [
+      { "类型": "STRING", "含义": "普通文本字符串（最宽泛默认类型）" },
+      { "类型": "NUMBER", "含义": "整数或浮点数值（传进回调仍多为字符串，由回调自行转数）" },
+      { "类型": "RANGE", "含义": "数值区间（如 `1-5` 或消息楼层范围）" },
+      { "类型": "BOOLEAN", "含义": "布尔开关（通常由回调按 `true`/`on`/`1` 与 `false`/`off`/`0` 判定）" },
+      { "类型": "VARIABLE_NAME", "含义": "变量名标识符（用于自动补全列出当前作用域/local/global 变量）" },
+      { "类型": "CLOSURE", "含义": "`{: ... :}` 闭包（解析期构造为 `SlashCommandClosure` 实例）" },
+      { "类型": "SUBCOMMAND", "含义": "旧式字符串形态的子命令或内联脚本" },
+      { "类型": "LIST", "含义": "列表/数组（通常以 JSON 数组文本传递）" },
+      { "类型": "DICTIONARY", "含义": "字典/键值对象（通常以 JSON 对象文本传递）" }
+    ],
+    "参数声明元数据字段": {
+      "命名参数（SlashCommandNamedArgument）": "支持 `name`、`aliasList`、`description`、`typeList`、`isRequired`、`acceptsMultiple`、`defaultValue`、`enumList`、`enumProvider`、`forceEnum`。",
+      "位置参数（SlashCommandArgument）": "支持 `description`、`typeList`、`isRequired`、`acceptsMultiple`、`defaultValue`、`enumList`、`enumProvider`、`forceEnum`；命令本身另有 `splitUnnamedArgument` 控制位置参数拆数组还是合并字符串。"
+    },
+    "★ 框架最大坑：声明元数据在运行时不强制校验、不自动填充": [
+      "**`isRequired: true` 运行时不拦错**：省略必填参数时执行器仍会进入 `callback`，是否报错/告警/回退由命令自身决定。",
+      "**`forceEnum: true` 运行时不拒值**：传入不在 `enumList` 中的值时执行器不会自动拒绝，命令回调可能静默走默认分支或按原值处理。",
+      "**`defaultValue` 运行时不自动注入**：未传该参数时 `namedArgs[k]` 仍为 `undefined`（或缺失），不会由框架自动填进 `defaultValue`（与 macro.registry.args 的 `defaultValue` 陷阱同源）。",
+      "**`typeList` 运行时不强转型**：除 `{: :}` 解析为闭包实例外，框架不按 `NUMBER`/`BOOLEAN`/`LIST`/`DICTIONARY` 自动把字符串转型，原样交由回调自行 `Number()` / `isTrueBoolean()` / `JSON.parse()`。",
+      "**元数据真实用途**：主要用于输入框自动补全（autocomplete）、枚举候选下拉、`/help` 文档渲染与编辑期静态提示。"
+    ],
+    "对复刻的硬影响": [
+      "若复刻引擎把 `isRequired` / `forceEnum` 实现成框架层强校验抛错，大量借 `{{pipe}}` 隐式补位或传非标值的旧卡脚本会直接中断。",
+      "若复刻引擎自动把 `defaultValue` 填进 `namedArgs`，依赖「未显式传参 vs 显式传默认值」区分行为的命令会产生语义漂移。",
+      "正确做法：解析器只负责词法拆分、闭包构造、别名归一与 `splitUnnamedArgument` 分发；校验与默认值兜底留给各命令处理器，元数据留给补全与帮助。"
+    ],
+    "易错点": [
+      "看到 `isRequired: true` 就在解析器里统一 throw：破坏依赖管道补位或宽松参数的卡",
+      "看到 `forceEnum: true` 就硬拒枚举外字符串：上游实际只限制补全提示/静态提示",
+      "把 `defaultValue` 自动写入 `namedArgs`：改变回调里对 `undefined` 的判断",
+      "把 `NUMBER`/`BOOLEAN` 在框架层自动转 JS 原生类型：上游回调普遍按字符串处理再自转",
+      "忽略 `aliasList`：命名参数别名必须映射到主参数名或同步写入"
+    ],
+    "pseudocode": "声明命令参数(元数据):\n  # 9 种类型仅用于补全、文档与静态提示\n  类型集合 = {STRING, NUMBER, RANGE, BOOLEAN, VARIABLE_NAME, CLOSURE, SUBCOMMAND, LIST, DICTIONARY}\n  保存(name, aliasList, typeList, isRequired, forceEnum, defaultValue, enumList, enumProvider)\n\n执行命令(命令定义, 实参表, 位置串, 作用域):\n  # 框架层不按 isRequired / forceEnum 抛错，不自动填 defaultValue，不按 typeList 强转型\n  命名实参 = 归一名与别名(实参表)          # 闭包保留闭包对象，其余保持字符串或字符串数组\n  位置实参 = 命令定义.拆位置参数 ? 拆分列表(位置串) : 合并字符串(位置串)\n  返回 命令定义.回调(命名实参, 位置实参)\n"
+  },
+  "kedai": {
+    "status": "missing",
+    "evidence": [
+      "server-rs/src/slash/registry.rs:18-35",
+      "server-rs/src/slash/registry.rs:153-204",
+      "server-rs/src/slash/registry.rs:224-283",
+      "server-rs/src/api/slash_commands.rs:8-10"
+    ],
+    "note": "Kedai 的 SlashCommand 仅有 name / description / params（纯展示用字符串）与统一接收原始 `&str` 的 Rust 闭包 handler，没有 ARGUMENT_TYPE 9 种类型枚举，也没有 SlashCommandArgument / SlashCommandNamedArgument 结构、aliasList、enumList/enumProvider 或 splitUnnamedArgument 配置；每个内置命令在 handler 内手工调用 parse_args / split_key_value 解析文本。"
+  },
+  "sources": [
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandArgument.js（ARGUMENT_TYPE 9 种类型枚举与位置参数定义）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandArgument.js#L1-L180"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandNamedArgument.js（命名参数 aliasList / isRequired / forceEnum / defaultValue）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandNamedArgument.js#L1-L120"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommand.js（命令对象结构与 splitUnnamedArgument 行为）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommand.js#L1-L160"
+    },
+    {
+      "kind": "src",
+      "name": "ST 源码 SlashCommandExecutor.js（运行期调用回调不强制校验声明元数据）",
+      "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands/SlashCommandExecutor.js#L1-L160"
+    },
+    {
+      "kind": "doc",
+      "name": "ST 官方文档 · STscript 参数与命令参考",
+      "ref": "https://docs.sillytavern.app/usage/stscript/"
+    }
+  ],
+  "related": [
+    "stscript.syntax",
+    "stscript.control.flow",
+    "macro.registry.args",
+    "variable.resolve.order"
+  ],
+  "updated": "2026-12-04"
+}

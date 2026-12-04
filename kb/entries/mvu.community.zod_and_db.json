@@ -1,0 +1,54 @@
+{
+  "id": "mvu.community.zod_and_db",
+  "domain": "mvu",
+  "title": "社区实践：MVU Zod 校验、双轨状态与容错回滚",
+  "priority": "P1",
+  "authority": "community",
+  "spec": {
+    "summary": "中文制卡与插件社区已形成以本地 Zod Schema 校验为前置门禁、MVU 与结构化表格/数据库并行的双轨状态实践，并要求运行时具备畸形 JSON 自动修复与严重解析失败自动快照回滚能力。",
+    "authoring_workflow": {
+      "pre_pack_validation": "写卡器与打包工具在导出 JSON/PNG 角色卡前，对变量树执行本地 MVU Zod Schema 校验，并与 EJS 模板、STscript 及变量更新正则脚本协同打包。",
+      "dual_state_tracks": [
+        "原生 MVU 轨：以 stat_data / [InitVar] / <UpdateVariable> 维护嵌套变量树，依赖 Zod schema 约束字段类型、默认值与取值边界。",
+        "结构化数据库/表格轨：以多表行记录承载高频关系数据（角色、背包、事件日志、时间线），常与专用提示词预设强耦合。"
+      ]
+    },
+    "runtime_resilience": {
+      "malformed_json_repair": "生产级变量/表格插件对 LLM 输出的缺失引号、尾逗号、未闭合括号等畸形 JSON/JSONPatch 先走自动修复链再解析，而非直接丢弃整轮更新。",
+      "snapshot_rollback": "当更新块发生严重解析失败或结构破坏（如整树被覆盖为非对象/关键键丢失）时，自动回滚到上一有效楼层快照并给出可见提示，防止脏状态向后续回合雪崩传播。"
+    },
+    "compatibility_warnings": [
+      "数据库/表格类插件采用正文标签或专用更新指令写表时，社区明确警告不要同时开启原生 API tool-calling，以免模型把状态更新误发到工具通道导致正文协议缺失。",
+      "启用反向代理防截断（anti-truncation）续写时，容易把更新块拆断或重复拼接，常与表格/变量插件产生冲突，需关闭或显式隔离。"
+    ]
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "web/src/sandbox/lodash-zod-shim.ts:207-320",
+      "server-rs/src/parsing/assistant/patch.rs:54-113",
+      "server-rs/src/parsing/assistant/patch.rs:131-265",
+      "server-rs/src/parsing/assistant/initvar.rs:16-63"
+    ],
+    "note": "Kedai 已提供沙箱 registerMvuSchema 与链式 z 轻桩（lodash-zod-shim.ts），后端支持 [InitVar] 三格式与 <UpdateVariable> 的 JSONPatch/_.set 双格式及围栏剥离；但 z 轻桩不做严格 min/max/regex 拦截，patch.rs 仅用 serde_json 严格解析无自动畸形 JSON 修复与严重失败快照回滚，也无原生数据库表格状态轨及 tool-calling/反截断冲突防护。"
+  },
+  "sources": [
+    {
+      "kind": "community",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（制卡工具区 / 酒馆插件及脚本区）社区实践汇总",
+      "ref": "https://discord.com/channels/1134557553011998840"
+    },
+    {
+      "kind": "community",
+      "name": "Prism//棱镜（写卡器 / 插件区）社区实践汇总",
+      "ref": "https://discord.com/channels/1461731450058575986"
+    }
+  ],
+  "related": [
+    "mvu.data.structure",
+    "mvu.parse.fallback",
+    "mvu.initvar.merge",
+    "mvu.updatevariable.commands"
+  ],
+  "updated": "2026-12-04"
+}

@@ -85,14 +85,14 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "web/src/render.ts:455-472",
-      "web/src/render.ts:494-524",
-      "web/src/render.ts:832-834",
-      "web/src/composables/useResourceFrames.ts:240-243",
-      "server-rs/src/api/resource_frame_template.html:1150-1156",
-      "server-rs/src/api/resource_frame_template.html:1118"
+      "web/src/inlineCardRegistry.ts:79-125",
+      "web/src/render.ts:731-743",
+      "web/src/composables/useResourceFrames.ts:185-261",
+      "web/src/composables/useResourceFrames.ts:628-695",
+      "server-rs/src/api/resource_frame_template.html:1113-1123",
+      "server-rs/src/api/resource_frame_template.html:1148-1201"
     ],
-    "note": "Kedai 走三步收敛而非上游五步：① isScriptedPageDocument 判定（比上游严格，要求脚本+文档壳标记）；② buildInlineCardHtml 生成固定壳（标题栏 + iframe src=/resource-frame.html#nonce，**用 src+稳定 nonce，不是 srcdoc/Blob**）；③ useResourceFrames 投递文档。⇒ 无 TH-render 占位类、无 teleport、无深度筛选、无渲染开始/结束事件、无 srcdoc/Blob 双模式。 【另】Kedai 额外补发 DOMContentLoaded（上游不补发）—— 属扩展，见 spec。"
+    "note": "0.4.5+st.1 整页卡判定与建壳已抽至 inlineCardRegistry.ts：① isScriptedPageDocument 判定（要求 <script> + html/doctype/head）；② registerInlineCard 缓存 + buildInlineCardHtml 生成独立文档壳（src=/resource-frame.html#nonce，非 srcdoc/Blob）；③ useResourceFrames.hydrate 经 postMessage boot 投递。无 TH-render 包裹/teleport/深度筛选/渲染起止事件；模板内另主动补发 DOMContentLoaded（:1118）与 load（:1121）。"
   },
   "sources": [
     {
@@ -122,5 +122,5 @@
     "sandbox.height.vh",
     "sandbox.predefine.injection"
   ],
-  "updated": "2026-10-31"
+  "updated": "2026-12-04"
 }

@@ -1,0 +1,49 @@
+{
+  "id": "worldinfo.community.script_activation",
+  "domain": "worldinfo",
+  "title": "社区实践：蓝绿分层、脚本动态激活与超长设定旁路",
+  "priority": "P1",
+  "authority": "community",
+  "spec": {
+    "summary": "社区世界书工程化实践以蓝灯/绿灯分层控 Token 为基础，并在重度状态卡与超长同人卡中演化出脚本按状态快照动态激活、数据库双向回写世界书、目录树+别名检索旁路以及跨插件排除名单机制。",
+    "blue_green_tiering": {
+      "blue_constant": "蓝灯（constant=true）仅承载全局时间、地点、主角核心信息与主线任务等每轮必读骨架，严格压缩体积以稳定前缀缓存与 Token 上限。",
+      "green_keyword": "绿灯（constant=false）承载 NPC 档案、道具、阵营、支线与世界观百科，按需激发，避免无条件塞满上下文。"
+    },
+    "advanced_activation_patterns": [
+      "脚本动态激活：现代状态引擎不再仅依赖正文子串匹配，而是由脚本读取结构化状态快照（当前场景/在场角色/持有物品）程序化激活对应绿灯条目。",
+      "数据库回写世界书：表格/数据库插件把结构化变更同步回世界书条目，使标准 ST 世界书管线能直接消费最新剧情记忆与实体状态。",
+      "超长同人卡旁路引擎：条目规模极大、传统关键词全扫易误触或超预算时，采用目录树索引 + 别名 grep 检索旁路，按需拉取精确片段注入。",
+      "跨插件共享排除名单：记忆、总结、生图等插件维护按角色/世界书/条目粒度的排除名单，避免把系统指令条目、[InitVar] 或装饰器条目误送入摘要与提示词重写。"
+    ]
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "server-rs/src/parsing/world_book.rs:62-124",
+      "server-rs/src/agents/engine/worldbook.rs:131-357",
+      "server-rs/src/services/world_book_service.rs:265-321",
+      "server-rs/src/api/resource_frame_template.html:316-334"
+    ],
+    "note": "Kedai 已支持蓝绿分层（constant/triggered 分组）、@@ 装饰器条件、有界递归/sticky/cooldown、激发字符预算裁剪与按角色绑定/开关世界书；但资源帧内 updateWorldbookWith 仅改内存快照不落库、create/delete 为空桩，缺少脚本按状态快照主动激活绿灯、数据库回写世界书、目录树+别名检索旁路及跨插件条目排除名单。"
+  },
+  "sources": [
+    {
+      "kind": "community",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（制卡工具区 / 酒馆插件及脚本区）社区实践汇总",
+      "ref": "https://discord.com/channels/1134557553011998840"
+    },
+    {
+      "kind": "community",
+      "name": "Prism//棱镜（写卡器 / 插件区）社区实践汇总",
+      "ref": "https://discord.com/channels/1461731450058575986"
+    }
+  ],
+  "related": [
+    "worldinfo.activation.flow",
+    "worldinfo.settings.global",
+    "worldinfo.rescan.paths",
+    "worldinfo.decorators"
+  ],
+  "updated": "2026-12-04"
+}

@@ -41,13 +41,18 @@
     "pseudocode": "档 = 数字(脚本.替换模式)\n若 档 == 0: 模式串 = 脚本.查找正则\n若 档 == 1: 模式串 = 展开宏(脚本.查找正则)\n若 档 == 2: 模式串 = 展开宏(脚本.查找正则, 值转义器 = 正则元字符转义)\n其它: 告警; 模式串 = 脚本.查找正则\n正则对象 = 缓存.取(模式串); 若 编译失败 → 输出原串\n取出后 若 带全局/粘滞标志 → 匹配位置清零\n输出 = replace(正则对象, 替换串中的引用逐项求值 且 求值后展开宏)\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:12-32",
-      "server-rs/src/parsing/regex_script.rs:150-167",
-      "web/src/render.ts:399-406"
+      "server-rs/src/parsing/regex_script.rs:38-40",
+      "server-rs/src/parsing/regex_script.rs:163-165",
+      "server-rs/src/parsing/regex_script.rs:278-298",
+      "server-rs/src/parsing/regex_script.rs:362-383",
+      "server-rs/src/parsing/regex_script.rs:416-424",
+      "web/src/render.ts:587-594",
+      "web/src/render.ts:701-708",
+      "web/src/api/types/character.ts:62-63"
     ],
-    "note": "Kedai 没有 substituteRegex 字段：findRegex 一律原样拆分 `/pattern/flags` 后直接编译（相当于恒为 0 档），不做宏替换、也没有转义档。⇒ 卡片里「用宏拼出查找正则」的写法在 Kedai 里会编译失败并被静默跳过。另 Kedai 的 flags 只认 i / m / s（Rust 正则不支持 g/y/u 家族），渲染侧 TS 实现则强制补 g 标志。"
+    "note": "0.4.5+st.1 已在后端 apply_prompt_regex_scripts 实现 substitute_regex 三档（0=无 / 1=原文 / 2=regex::escape）并补齐 fancy-regex 前瞻回退与 g 标志区分。仍缺/差异：① 仅展开 {{user}}/{{USER}}/{{char}}/{{CHAR}} 四个宏，未接完整宏引擎；② get_u32 不兼容字符串数字 \"1\"/\"2\"；③ 前端 render.ts 完全不消费 substitute_regex（恒按 0 档且强制加 g）；④ 提示词正则未做 LRU 编译缓存。"
   },
   "sources": [
     {
@@ -71,6 +76,6 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L419-L465"
     }
   ],
-  "related": ["regex.engine.chain", "regex.only.matrix"],
-  "updated": "2026-10-31"
+  "related": ["regex.engine.chain", "regex.only.matrix", "regex.replace.semantics"],
+  "updated": "2026-12-04"
 }
