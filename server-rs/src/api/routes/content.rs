@@ -118,6 +118,11 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             post(image_gen::rewrite_and_regenerate),
         )
         .route("/api/image-gen/extract-dna", post(image_gen::extract_dna))
+        .route(
+            "/api/image-gen/default-styles",
+            get(image_gen::default_styles),
+        )
+        .route("/api/image-gen/absorb-style", post(image_gen::absorb_style))
         .route("/api/image-gen/gallery", get(image_gen::gallery))
         .route(
             "/api/image-gen/export/{session_id}",

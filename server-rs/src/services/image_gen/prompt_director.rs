@@ -8,10 +8,11 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::connectors::Connector;
-use crate::models::types::{GenerationParams, LlmMessage, LlmStreamChunk};
+use crate::models::types::{GenerationParams, ImageRef, LlmMessage, LlmStreamChunk};
 
 use super::config::{
     CharacterDnaEntry, CharacterOutfit, ComfyNodeBindings, ImageProviderKind, PromptDirectorConfig,
+    StylePreset,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -558,10 +559,113 @@ fn build_binding_diff(
     out
 }
 
+/// 吸收画风：从别人的提示词/画师串、PNG 内嵌元数据或任意参考作品图（多模态视觉）提纯出可复用的纯净画风预设。
+pub async fn absorb_style(
+    connector: &Connector,
+    raw_prompt_or_meta: &str,
+    image_ref: Option<ImageRef>,
+    name_hint: &str,
+    cancel: watch::Receiver<bool>,
+) -> Result<StylePreset, String> {
+    let sys = "You are a master anime & illustration style curator.\n\
+        Given a reference artwork image and/or someone's raw prompt / PNG generation metadata, extract ONLY the reusable ART STYLE into a clean preset.\n\
+        CRITICAL RULES:\n\
+        1. Extract ONLY rendering medium, artist tags (preserve exact `@artist` or `by artist` / `artist:name` syntax if present in the metadata/prompt), lineart weight, coloring/shading technique, lighting mood, color palette tendencies, and modern quality tags (`masterpiece, best quality, very aesthetic, absurdres, newest`).\n\
+        2. STRICTLY EXCLUDE any character-specific traits (hair color, eye color, gender, age, character name), clothing, accessories, facial expressions (NEVER include `expressive eyes`, `smile`, `closed eyes`, `blush`), poses, or specific scenery/props.\n\
+        3. Keep `prefix` concise (8-18 comma-separated English tags) and `suffix` short (2-6 quality/texture tags) so it works cleanly across any future story scene without conflicting with the scene.\n\
+        4. Return ONLY strict JSON:\n\
+           {\"name\": \"简短中文画风名(<=12字)\", \"description\": \"一句话中文风格说明\", \"prefix\": \"...\", \"suffix\": \"...\", \"negative\": \"...\"}";
+
+    let mut user_text = String::new();
+    if !name_hint.trim().is_empty() {
+        user_text.push_str(&format!("参考来源名称：{}\n", name_hint.trim()));
+    }
+    if !raw_prompt_or_meta.trim().is_empty() {
+        user_text.push_str("以下是原图的提示词 / PNG 元数据，请剥离人物/服装/剧情词，只提纯画师串与画风渲染词：\n");
+        user_text.push_str(raw_prompt_or_meta.trim());
+    } else {
+        user_text.push_str("请仔细观察附带参考图的线条、上色方式、笔触、光影质感与色彩倾向，反推出不含人物与剧情的纯净二次元/插画风格标签。");
+    }
+
+    let images = image_ref.into_iter().collect::<Vec<_>>();
+    let raw = call_connector_with_images(connector, sys, &user_text, images, 0.3, 900, cancel).await?;
+    let parsed: Value = parse_json_object(&raw)?;
+    let prefix = parsed
+        .get("prefix")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if prefix.is_empty() {
+        return Err("未能提炼出有效画风标签（若上传无元数据图片，请确认副 API 模型支持视觉识图）".to_string());
+    }
+    let fallback_name = if name_hint.trim().is_empty() {
+        "吸收的画风".to_string()
+    } else {
+        name_hint.trim().chars().take(14).collect()
+    };
+    let name = parsed
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(fallback_name);
+    let description = parsed
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("由参考图/提示词自动提纯")
+        .trim()
+        .to_string();
+    let suffix = parsed
+        .get("suffix")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let negative = parsed
+        .get("negative")
+        .and_then(|v| v.as_str())
+        .unwrap_or("lowres, bad anatomy, bad hands, text, error, worst quality, low quality, jpeg artifacts, watermark, signature")
+        .trim()
+        .to_string();
+
+    Ok(StylePreset {
+        id: format!("style-{}", uuid::Uuid::new_v4().simple()),
+        name,
+        description,
+        prefix,
+        suffix,
+        negative,
+        aspect_override: String::new(),
+    })
+}
+
 async fn call_connector_text(
     connector: &Connector,
     system_prompt: &str,
     user_prompt: &str,
+    temperature: f64,
+    max_tokens: u32,
+    cancel: watch::Receiver<bool>,
+) -> Result<String, String> {
+    call_connector_with_images(
+        connector,
+        system_prompt,
+        user_prompt,
+        Vec::new(),
+        temperature,
+        max_tokens,
+        cancel,
+    )
+    .await
+}
+
+async fn call_connector_with_images(
+    connector: &Connector,
+    system_prompt: &str,
+    user_prompt: &str,
+    images: Vec<ImageRef>,
     temperature: f64,
     max_tokens: u32,
     cancel: watch::Receiver<bool>,
@@ -581,7 +685,7 @@ async fn call_connector_text(
             reasoning_content: None,
             tool_calls: None,
             tool_call_id: None,
-            images: Vec::new(),
+            images,
         },
     ];
     let params = GenerationParams {

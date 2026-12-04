@@ -352,6 +352,20 @@ const activeLabel = computed(() => {
   if (!domain) return '';
   return item ? `${domain.label} · ${item.label}` : domain.label;
 });
+
+/** 右侧长内容区一键回到顶部（放在弹窗右上角，不遮挡内容且所有设置分区通用） */
+const contentEl = ref<HTMLElement | null>(null);
+const showScrollTop = ref(false);
+function onContentScroll(): void {
+  showScrollTop.value = (contentEl.value?.scrollTop ?? 0) > 120;
+}
+function scrollContentToTop(): void {
+  contentEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
+}
+watch(activeSection, () => {
+  if (contentEl.value) contentEl.value.scrollTop = 0;
+  showScrollTop.value = false;
+});
 </script>
 
 <template>
@@ -361,7 +375,17 @@ const activeLabel = computed(() => {
         <h2 id="sv-settings-title" class="flex items-center gap-2">
           <span class="sv-supreme pink" /> 综合设置
         </h2>
-        <button class="sv-btn ghost sv-btn-square" aria-label="关闭综合设置" @click="close">✕</button>
+        <div class="sv-hub-head-actions">
+          <button
+            v-show="showScrollTop"
+            type="button"
+            class="sv-btn ghost sv-btn-sm"
+            aria-label="回到顶部"
+            title="回到当前设置页顶部"
+            @click="scrollContentToTop"
+          >↑ 回到顶部</button>
+          <button class="sv-btn ghost sv-btn-square" aria-label="关闭综合设置" @click="close">✕</button>
+        </div>
       </div>
 
       <!-- 模式上下文条(P1-2):放在头部之后，既保证首个可聚焦元素仍是关闭键，又让当前编辑模式一目了然 -->
@@ -433,7 +457,7 @@ const activeLabel = computed(() => {
         </div>
 
         <!-- 右侧内容区:嵌入 SettingsModal(完整设置功能) -->
-        <div class="sv-hub-content">
+        <div ref="contentEl" class="sv-hub-content" @scroll="onContentScroll">
           <div v-if="switchingMode" class="sv-feedback info sv-hub-status" role="status">
             正在切换为{{ targetModeLabel }}…当前显示的可能仍是上一模式的设置。
           </div>
@@ -553,6 +577,11 @@ const activeLabel = computed(() => {
   border: var(--bw-thin) solid var(--sv-line-strong);
   font-size: var(--text-2xs);
   color: var(--sv-ink-faint);
+}
+.sv-hub-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .sv-hub-context-bar {
   display: flex;

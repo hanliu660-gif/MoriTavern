@@ -199,6 +199,55 @@ pub fn extract_comfy_prompt_from_png(bytes: &[u8]) -> Option<String> {
     workflow_fallback
 }
 
+/// 从 PNG 原图中提取 SD WebUI (`parameters`)、NovelAI (`Description` / `Comment`) 或 ComfyUI (`prompt`) 内嵌生图元数据，供「吸收画风」提纯。
+pub fn extract_png_prompt_metadata(bytes: &[u8]) -> Option<String> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 16 || &bytes[..8] != PNG_SIG {
+        return None;
+    }
+    let mut off = 8usize;
+    let mut parts: Vec<String> = Vec::new();
+    while off + 12 <= bytes.len() {
+        let len = read_u32_be(bytes, off)? as usize;
+        let chunk_type = &bytes[off + 4..off + 8];
+        let data_start = off + 8;
+        let data_end = data_start.checked_add(len)?;
+        if data_end + 4 > bytes.len() {
+            break;
+        }
+        let data = &bytes[data_start..data_end];
+        let kv = if chunk_type == b"tEXt" {
+            data.iter().position(|&b| b == 0).map(|nul| {
+                (
+                    String::from_utf8_lossy(&data[..nul]).to_string(),
+                    String::from_utf8_lossy(&data[nul + 1..]).to_string(),
+                )
+            })
+        } else if chunk_type == b"iTXt" {
+            parse_itxt_chunk(data)
+        } else {
+            if chunk_type == b"IEND" {
+                break;
+            }
+            None
+        };
+        if let Some((key, val)) = kv {
+            if matches!(key.as_str(), "parameters" | "Description" | "Comment" | "prompt") {
+                let snippet: String = val.trim().chars().take(2400).collect();
+                if !snippet.is_empty() {
+                    parts.push(format!("[{key}]\n{snippet}"));
+                }
+            }
+        }
+        off = data_end + 4;
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
+    }
+}
+
 fn parse_itxt_chunk(data: &[u8]) -> Option<(String, String)> {
     let nul1 = data.iter().position(|&b| b == 0)?;
     let key = std::str::from_utf8(&data[..nul1]).ok()?.to_string();

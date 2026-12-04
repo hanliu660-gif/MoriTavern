@@ -53,16 +53,28 @@ fn image_gen_error(detail: String) -> Response {
         StatusCode::BAD_GATEWAY,
     )
 }
-use crate::services::image_gen::config::{ImageGenConfig, ImageProviderKind};
+use crate::services::image_gen::config::{
+    default_style_presets, ImageGenConfig, ImageProviderKind,
+};
 use crate::services::image_gen::nai_advanced::parse_naiv4vibe_json;
 use crate::services::image_gen::prompt_director;
+use crate::services::image_gen::zip_extract::extract_png_prompt_metadata;
 use crate::services::image_gen::{DirectGenerateInput, GenerateMessageInput, InpaintInput};
 
-/// 按生图导演配置从现有连接池解析副 API 连接器；支持按 `model_override` 覆盖模型而不改动主聊天连接。
+/// 按生图导演配置从现有连接池解析副 API 连接器；支持按 `model_override` 覆盖模型及按需开启视觉识图。
 async fn resolve_director_connector(
     state: &AppState,
     connection_id: &str,
     model_override: &str,
+) -> Result<Connector, String> {
+    resolve_director_connector_ex(state, connection_id, model_override, false).await
+}
+
+async fn resolve_director_connector_ex(
+    state: &AppState,
+    connection_id: &str,
+    model_override: &str,
+    force_vision: bool,
 ) -> Result<Connector, String> {
     let cid = connection_id.trim();
     let m_ov = model_override.trim();
@@ -70,7 +82,7 @@ async fn resolve_director_connector(
         let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         if !cid.is_empty() {
             s.connections.iter().find(|c| c.id == cid).cloned()
-        } else if !m_ov.is_empty() {
+        } else if !m_ov.is_empty() || force_vision {
             let active_id = s.active_connection_id.as_deref().unwrap_or("");
             s.connections
                 .iter()
@@ -84,9 +96,15 @@ async fn resolve_director_connector(
     };
 
     let conn = if let Some(mut p) = resolved_profile {
-        if !m_ov.is_empty() {
-            p.id = format!("{}::imgdir::{}", p.id, m_ov);
-            p.model = m_ov.to_string();
+        if !m_ov.is_empty() || force_vision {
+            let suffix = if force_vision { "vision" } else { "dir" };
+            p.id = format!("{}::img{}::{}", p.id, suffix, m_ov);
+            if !m_ov.is_empty() {
+                p.model = m_ov.to_string();
+            }
+            if force_vision {
+                p.supports_vision = true;
+            }
         }
         state.engine.connector_pool.connector_for(&p)
     } else {
@@ -538,6 +556,86 @@ pub async fn upload_nai_reference(
     match state.images.save(&body.name, &mime, &bytes) {
         Ok(r) => ok_json(json!({ "ok": true, "image_ref": r })),
         Err(e) => validation(e),
+    }
+}
+
+/// GET /api/image-gen/default-styles — 返回内置推荐的无冲突画风预设列表。
+pub async fn default_styles() -> Json<Value> {
+    Json(json!({ "styles": default_style_presets() }))
+}
+
+#[derive(Deserialize)]
+pub struct AbsorbStyleBody {
+    #[serde(default)]
+    pub prompt_text: String,
+    #[serde(default)]
+    pub image_data_url: Option<String>,
+    #[serde(default)]
+    pub name_hint: String,
+}
+
+/// POST /api/image-gen/absorb-style — 从别人分享的提示词、PNG 内嵌元数据或任意参考作品图提纯画风预设。
+pub async fn absorb_style(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<AbsorbStyleBody>,
+) -> ApiResult {
+    let mut raw_text = body.prompt_text.trim().to_string();
+    let mut extracted_meta = false;
+    let mut vision_ref: Option<crate::models::types::ImageRef> = None;
+
+    if let Some(data_url) = body
+        .image_data_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match crate::services::image_service::ImageService::decode_data_url("style-ref", data_url) {
+            Ok((mime, bytes)) => {
+                if let Some(meta) = extract_png_prompt_metadata(&bytes) {
+                    extracted_meta = true;
+                    if !raw_text.is_empty() {
+                        raw_text.push_str("\n\n");
+                    }
+                    raw_text.push_str(&meta);
+                }
+                vision_ref = Some(crate::models::types::ImageRef {
+                    id: "style-absorb-temp".to_string(),
+                    mime,
+                    name: body.name_hint.clone(),
+                    data_url: data_url.to_string(),
+                    label: None,
+                });
+            }
+            Err(e) => return validation(format!("读取参考图失败: {e}")),
+        }
+    }
+
+    if raw_text.is_empty() && vision_ref.is_none() {
+        return validation("请先粘贴提示词/画师串，或上传一张参考作品图");
+    }
+
+    let cfg = state.image_gen.get_config();
+    let need_vision = vision_ref.is_some();
+    let conn = match resolve_director_connector_ex(
+        &state,
+        &cfg.director.connection_id,
+        &cfg.director.model_override,
+        need_vision,
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => return image_gen_error(e),
+    };
+    let (_tx, cancel) = watch::channel(false);
+    match prompt_director::absorb_style(&conn, &raw_text, vision_ref, &body.name_hint, cancel).await
+    {
+        Ok(style) => ok_json(json!({
+            "ok": true,
+            "style": style,
+            "extracted_meta": extracted_meta
+        })),
+        Err(e) => image_gen_error(e),
     }
 }
 

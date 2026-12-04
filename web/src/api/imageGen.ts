@@ -377,6 +377,24 @@ export async function extractCharacterDna(characterId: string): Promise<Characte
   return data.dna;
 }
 
+export async function fetchDefaultImageStyles(): Promise<StylePreset[]> {
+  const res = await authorizedFetch(`${BASE}/image-gen/default-styles`, { method: 'GET' }, false);
+  const data = await parseJsonOrThrow<{ styles: StylePreset[] }>(res);
+  return data.styles ?? [];
+}
+
+export async function absorbImageStyle(payload: {
+  prompt_text?: string;
+  image_data_url?: string;
+  name_hint?: string;
+}): Promise<{ style: StylePreset; extracted_meta: boolean }> {
+  const res = await authorizedFetch(`${BASE}/image-gen/absorb-style`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<{ style: StylePreset; extracted_meta: boolean }>(res);
+}
+
 export async function fetchImageGallery(params?: {
   session_id?: string;
   character_id?: string;

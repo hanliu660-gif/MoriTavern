@@ -8,7 +8,6 @@ import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { useImageGenStore } from '../../stores/imageGen';
 import {
-  extractCharacterDna,
   generateImageDirect,
   probeImageGenProfile,
   type ImageGenConfig,
@@ -17,6 +16,7 @@ import {
 } from '../../api/imageGen';
 import { getSettings, refreshModels, testConnect, type ConnectionProbeParams } from '../../api/settings';
 import { showToast } from '../../composables/useFeedback';
+const ImageGenStyleTab = defineAsyncComponent(() => import('./ImageGenStyleTab.vue'));
 const ImageGenGeekTab = defineAsyncComponent(() => import('./ImageGenGeekTab.vue'));
 
 const props = defineProps<{ show: boolean }>();
@@ -43,7 +43,6 @@ const testPrompt = ref('moonlit library by the rain-streaked window, warm lamp g
 const testingDraw = ref(false);
 const testPreviewUrl = ref('');
 const testPreviewMeta = ref('');
-const extractingDna = ref(false);
 
 // 副 API 导演探测与专用模型选择
 const directorModels = ref<string[]>([]);
@@ -296,54 +295,6 @@ async function runTestDraw(): Promise<void> {
     showToast(`试画失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   } finally {
     testingDraw.value = false;
-  }
-}
-
-function addStylePreset(): void {
-  if (!draft.value) return;
-  const id = `style-${Date.now()}`;
-  draft.value.style_presets.push({
-    id,
-    name: '新画风预设',
-    description: '',
-    prefix: '',
-    suffix: '',
-    negative: '',
-    aspect_override: '',
-  });
-  draft.value.active_style_id = id;
-  markDirty();
-}
-
-function addCharacterDna(): void {
-  if (!draft.value) return;
-  draft.value.character_dna.push({
-    id: `dna-${Date.now()}`,
-    name: appStore.currentCharacterName || '新角色',
-    aliases: [],
-    character_id: appStore.currentCharacterId || '',
-    permanent_tags: '',
-    outfits: [{ name: '日常', tags: '' }],
-    active_outfit: '日常',
-  });
-  markDirty();
-}
-
-async function runExtractCurrentCharacterDna(): Promise<void> {
-  if (!draft.value || !appStore.currentCharacterId) {
-    showToast('请先在侧栏选中一个角色卡', 'info');
-    return;
-  }
-  extractingDna.value = true;
-  try {
-    const dna = await extractCharacterDna(appStore.currentCharacterId);
-    draft.value.character_dna.unshift(dna);
-    markDirty();
-    showToast(`已从「${dna.name}」自动提炼外貌 DNA 与服装！`, 'success');
-  } catch (e: unknown) {
-    showToast(`提炼失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-  } finally {
-    extractingDna.value = false;
   }
 }
 
@@ -745,99 +696,8 @@ const providerLabels: Record<ImageProviderKind, string> = {
         </section>
       </div>
 
-      <!-- 分页 3：画风预设 & 角色外貌 DNA 档案库 -->
-      <div v-else-if="activeTab === 'style'" class="kd-ig-stack">
-        <section class="kd-ig-card">
-          <div class="kd-ig-card-head">
-            <h4 class="kd-ig-card-title">画师串与画风预设</h4>
-            <button type="button" class="kd-ig-ghost-sm" @click="addStylePreset">+ 新建画风</button>
-          </div>
-          <div class="kd-ig-style-list">
-            <div
-              v-for="(st, idx) in draft.style_presets"
-              :key="st.id"
-              class="kd-ig-style-item"
-              :class="{ active: draft.active_style_id === st.id }"
-            >
-              <div class="kd-ig-card-head">
-                <label class="kd-ig-check-inline">
-                  <input
-                    type="radio"
-                    name="active-style"
-                    :checked="draft.active_style_id === st.id"
-                    @change="draft.active_style_id = st.id; markDirty()"
-                  />
-                  <input v-model="st.name" type="text" class="kd-ig-mini-in" @input="markDirty" />
-                </label>
-                <button
-                  v-if="draft.style_presets.length > 1"
-                  type="button"
-                  class="kd-ig-del"
-                  @click="draft.style_presets.splice(idx, 1); markDirty()"
-                >删</button>
-              </div>
-              <div class="kd-ig-grid-2">
-                <label class="kd-ig-field">
-                  <span>前置画风 / 画师串</span>
-                  <input v-model="st.prefix" type="text" @input="markDirty" />
-                </label>
-                <label class="kd-ig-field">
-                  <span>后置质量词</span>
-                  <input v-model="st.suffix" type="text" @input="markDirty" />
-                </label>
-                <label class="kd-ig-field kd-span-2">
-                  <span>通用负向词</span>
-                  <input v-model="st.negative" type="text" @input="markDirty" />
-                </label>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="kd-ig-card">
-          <div class="kd-ig-card-head">
-            <h4 class="kd-ig-card-title">角色外貌 DNA 档案（支持 <code>@角色名</code> 与 <code>@角色名#服装</code>）</h4>
-            <div class="kd-ig-inline">
-              <button
-                type="button"
-                class="kd-ig-primary-sm"
-                :disabled="extractingDna || !appStore.currentCharacterId"
-                @click="runExtractCurrentCharacterDna"
-              >{{ extractingDna ? '正在提炼…' : '✦ 从当前角色卡一键提炼 DNA' }}</button>
-              <button type="button" class="kd-ig-ghost-sm" @click="addCharacterDna">+ 手动新增</button>
-            </div>
-          </div>
-
-          <div v-if="draft.character_dna.length === 0" class="kd-ig-empty">
-            暂无角色外貌锚点。点击右上角「一键提炼 DNA」，副 API 会自动把当前角色卡和世界书里的发色、瞳色、体型与多套服装抽成固定词条。
-          </div>
-          <div v-for="(d, dIdx) in draft.character_dna" :key="d.id" class="kd-ig-style-item">
-            <div class="kd-ig-card-head">
-              <div class="kd-ig-inline">
-                <span class="kd-ig-at">@</span>
-                <input v-model="d.name" type="text" class="kd-ig-mini-in" placeholder="角色名" @input="markDirty" />
-                <select v-model="d.active_outfit" class="kd-ig-mini-sel" @change="markDirty">
-                  <option value="">无默认服装</option>
-                  <option v-for="o in d.outfits" :key="o.name" :value="o.name">默认服装：{{ o.name }}</option>
-                </select>
-              </div>
-              <button type="button" class="kd-ig-del" @click="draft.character_dna.splice(dIdx, 1); markDirty()">删</button>
-            </div>
-            <label class="kd-ig-field">
-              <span>永久体征（发色 / 瞳色 / 脸型 / 标志配饰）</span>
-              <input v-model="d.permanent_tags" type="text" placeholder="silver long hair, amber eyes, slender..." @input="markDirty" />
-            </label>
-            <div class="kd-ig-outfits">
-              <div v-for="(o, oIdx) in d.outfits" :key="oIdx" class="kd-ig-outfit-row">
-                <input v-model="o.name" type="text" class="kd-ig-outfit-name" placeholder="#服装名" @input="markDirty" />
-                <input v-model="o.tags" type="text" class="kd-ig-outfit-tags" placeholder="服装标签…" @input="markDirty" />
-                <button type="button" class="kd-ig-del" @click="d.outfits.splice(oIdx, 1); markDirty()">×</button>
-              </div>
-              <button type="button" class="kd-ig-ghost-sm" @click="d.outfits.push({ name: `服装${d.outfits.length + 1}`, tags: '' }); markDirty()">+ 加一套服装</button>
-            </div>
-          </div>
-        </section>
-      </div>
+      <!-- 分页 3：画风预设（含吸收他人画风）& 角色外貌 DNA 档案库 -->
+      <ImageGenStyleTab v-else-if="activeTab === 'style'" v-model:draft="draft" @dirty="markDirty" />
 
       <!-- 分页 4：展示、存储、NAI Vibe/V5 参考图 & ComfyUI 智能绑定 -->
       <ImageGenGeekTab v-else v-model:draft="draft" @dirty="markDirty" />

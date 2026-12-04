@@ -109,9 +109,15 @@ const VERBOSE = process.argv.includes('--verbose');
  *   SettingsHub 新增模式上下文条与纯动作域引导卡片,15 处原生 alert/confirm 迁移为带标题与危险语义的
  *   useFeedback 非阻塞弹窗;全部资产实测 620,149 gz(超 617,100 约 3,049 B),首屏仅 199,997 / 317,030
  *   (余 117 KB),全部单 chunk 均在预算内。属功能正常增长,按协议上调到实测值 + 10% ≈ 682,200。
+ * 全部资产 682,200 → 753,900(2026-12-05,全栈生图系统 Milestone A+B+C + 吸收画风工作台后重测):
+ *   落地 10 个全懒加载生图组件(MessageIllustCard / ImageLightbox / SelectionIllustPill /
+ *   ImageGalleryModal / ImageInpaintModal / ImageGenSection / ImageGenStyleTab / ImageGenGeekTab)
+ *   及 SettingsHub 回到顶部入口;全部资产实测 685,304 gz(超 682,200 约 3,104 B),首屏仅
+ *   212,439 / 317,030(余 104.6 KB,零首屏膨胀),全部 116 个单 chunk 均在预算内。
+ *   属功能正常增长,按协议上调到实测值 + 10% ≈ 753,900。
  */
 const FIRST_PAINT_BUDGET_GZ = 317030;
-const ALL_ASSETS_BUDGET_GZ = 682200;
+const ALL_ASSETS_BUDGET_GZ = 753900;
 
 /**
  * 单 chunk 预算:键为「去哈希后的文件名」(`index.js` / `index.css` / `vendor.js` …)。
