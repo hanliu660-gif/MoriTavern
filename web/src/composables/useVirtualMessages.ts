@@ -246,11 +246,26 @@ export function useVirtualMessages(opts: UseVirtualMessagesOptions) {
 
   function handleEntries(entries: IntersectionObserverEntry[]): void {
     const scroller = opts.scrollArea.value;
-    const prevScrollHeight = scroller ? scroller.scrollHeight : 0;
-    const prevScrollTop = scroller ? scroller.scrollTop : 0;
     const pinnedBottom = scroller
       ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80
       : false;
+    // 在占位↔真实切换前，选当前视口最靠上的一条可见行作锚点，记录其相对视口顶的偏移。
+    // 切换后仅按锚点实际位移相对补偿：视口下方展开时 shift=0，根治向下滑突然加速/蹿跳。
+    let anchorId: RowId | null = null;
+    let anchorTopBefore = 0;
+    if (scroller && !pinnedBottom && scroller.scrollTop > 0) {
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      let bestTop = Number.POSITIVE_INFINITY;
+      for (const [rid, el] of observed) {
+        if (!el.isConnected) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom > scrollerTop && rect.top < bestTop) {
+          bestTop = rect.top;
+          anchorId = rid;
+          anchorTopBefore = rect.top;
+        }
+      }
+    }
     let changed = false;
     for (const entry of entries) {
       const el = entry.target as HTMLElement;
@@ -267,12 +282,17 @@ export function useVirtualMessages(opts: UseVirtualMessagesOptions) {
         changed = true;
       }
     }
-    // 占位↔真实切换后:若用户在上方阅读且上方高度变化,补偿 scrollTop 防画面跳动,再补跑脚本/面板水合
+    // 占位↔真实切换后:仅当视口锚点实际移位（上方高度变化且浏览器未自锚）时补偿，避免下方行展开触发跳动
     if (changed) {
       void nextTick(() => {
-        if (scroller && !pinnedBottom && prevScrollTop > 0 && prevScrollHeight > 0) {
-          const delta = scroller.scrollHeight - prevScrollHeight;
-          if (delta !== 0) scroller.scrollTop = Math.max(0, prevScrollTop + delta);
+        if (scroller && !pinnedBottom && anchorId !== null) {
+          const liveAnchor = observed.get(anchorId);
+          if (liveAnchor && liveAnchor.isConnected) {
+            const shift = liveAnchor.getBoundingClientRect().top - anchorTopBefore;
+            if (Math.abs(shift) >= 1) {
+              scroller.scrollTop = Math.max(0, scroller.scrollTop + shift);
+            }
+          }
         }
         opts.onRowsChanged?.();
       });
