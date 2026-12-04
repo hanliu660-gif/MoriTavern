@@ -116,16 +116,19 @@ impl AssistantVars {
         out
     }
 
-    /// 应用 JSON Patch 操作序列(全部成功或首个失败即返回 Err,不做部分回滚)。
+    /// 应用 JSON Patch 操作序列(原子快照回滚:任一致命失败回滚到调用前状态)。
     /// 支持 op 集合:replace(含 insert,二者语义相同均为 set)/ delta / remove / move;
     /// Insert 已并入 Replace,此处分支不复存在。
     pub fn apply_patches(&mut self, ops: &[PatchOp]) -> Result<(), String> {
+        let snapshot = self.tree.clone();
         for op in ops {
             match op {
                 PatchOp::Replace { path, value, .. } => self.set(path, value.clone()),
                 PatchOp::Delta { path, value, .. } => {
-                    self.add(path, *value)
-                        .map_err(|e| format!("delta 失败({path}): {e}"))?;
+                    if let Err(e) = self.add(path, *value) {
+                        self.tree = snapshot;
+                        return Err(format!("delta 失败({path}): {e}"));
+                    }
                 }
                 PatchOp::Remove { path, .. } => {
                     let segs = split_path(path);
@@ -148,7 +151,8 @@ impl AssistantVars {
 
 // ===================== 路径工具 =====================
 
-/// 拆分变量路径:剥 stat_data 前缀;支持点分隔与斜杠分隔(/心之所向/好感度)。
+/// 拆分变量路径:剥 stat_data 前缀;支持点分隔与斜杠分隔(/心之所向/好感度),
+/// 斜杠段按 RFC 6901 还原 `~1` → `/` 与 `~0` → `~`。
 /// 危险段(__proto__/constructor/prototype)被过滤,与前端 pathGet/pathSet 语义一致
 /// (LLM 输出不可信,防御原型污染;serde_json::Value 无原型但保持路径行为一致)。
 pub(crate) fn split_path(path: &str) -> Vec<String> {
@@ -169,7 +173,7 @@ pub(crate) fn split_path(path: &str) -> Vec<String> {
     };
     if p.contains('/') {
         p.split('/')
-            .map(|s| s.trim().to_string())
+            .map(|s| s.trim().replace("~1", "/").replace("~0", "~"))
             .filter(|s| safe(s))
             .collect()
     } else {

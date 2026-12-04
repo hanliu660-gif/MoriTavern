@@ -392,9 +392,15 @@ function installMvu(snapshot) {
   }
   var bus = {};
   function on(ev, cb) {
-    if (typeof cb !== 'function') return function () {};
+    if (typeof cb !== 'function') {
+      var noop = function () {};
+      noop.stop = noop;
+      return noop;
+    }
     (bus[ev] || (bus[ev] = [])).push(cb);
-    return function () { off(ev, cb); };
+    var unsub = function () { off(ev, cb); };
+    unsub.stop = unsub;
+    return unsub;
   }
   function off(ev, cb) {
     var list = bus[ev];
@@ -407,9 +413,12 @@ function installMvu(snapshot) {
     if (list) for (var i = 0; i < list.length; i++) { try { list[i](payload); } catch (e) { /* 订阅者异常不影响写回 */ } }
     return Promise.resolve(true);
   }
+  function clearEvent(ev) { delete bus[ev]; }
+  function clearAllEvents() { bus = {}; }
+  try { window.addEventListener('pagehide', clearAllEvents); } catch (e) { /* 忽略 */ }
   var Mvu = {
-    getVariables: view,
-    getMvuData: view,
+    getVariables: function () { var v = view(); v.delta_data = {}; return v; },
+    getMvuData: function () { var v = view(); v.delta_data = {}; return v; },
     replaceMvuData: function (data) {
       if (!data || typeof data !== 'object') return;
       // 作者脚本写回的是**裸值树**(与酒馆一致):这里原样上报,宿主
@@ -421,16 +430,23 @@ function installMvu(snapshot) {
       try { state.display_data = JSON.parse(JSON.stringify(disp)); } catch (e) { state.display_data = {}; }
       // 上报宿主:变量真身在 chat store,只有落库后刷新/切会话才不会丢
       kdPost({ type: 'mvu-replace', data: { stat_data: state.stat_data, display_data: state.display_data } });
-      emit(Mvu.events.VARIABLE_UPDATE_ENDED, view());
+      emit(Mvu.events.VARIABLE_UPDATE_ENDED, Mvu.getMvuData());
       return Promise.resolve();
     },
     parseMessage: function (text) {
       var raw = String(text == null ? '' : text);
-      var cleaned = raw.replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, '');
+      var cleaned = raw.replace(/<(?:UpdateVariable|VariableUpdate)\b[^>]*>[\s\S]*?<\/(?:UpdateVariable|VariableUpdate)>/gi, '');
       return { cleaned: cleaned, commands: [] };
     },
     isDuringExtraAnalysis: false,
-    events: { VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended', VARIABLE_UPDATE_STARTED: 'mag_variable_update_started' },
+    events: {
+      VARIABLE_INITIALIZED: 'mag_variable_initialized',
+      VARIABLE_UPDATE_STARTED: 'mag_variable_update_started',
+      COMMAND_PARSED: 'mag_command_parsed',
+      VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended',
+      BEFORE_MESSAGE_UPDATE: 'mag_before_message_update',
+      SINGLE_VARIABLE_UPDATED: 'mag_variable_updated',
+    },
     on: on,
     off: off,
     emit: emit,
@@ -440,10 +456,13 @@ function installMvu(snapshot) {
   };
   window.Mvu = Mvu;
   // 作者卡常直接读裸全局(不与 window.Mvu 归一),两套都装
-  if (typeof window.getAllVariables !== 'function') window.getAllVariables = view;
+  if (typeof window.getAllVariables !== 'function') window.getAllVariables = Mvu.getMvuData;
   if (typeof window.eventOn !== 'function') window.eventOn = on;
   if (typeof window.eventOff !== 'function') window.eventOff = off;
   if (typeof window.eventEmit !== 'function') window.eventEmit = emit;
+  if (typeof window.eventEmitAndWait !== 'function') window.eventEmitAndWait = emit;
+  if (typeof window.eventClearEvent !== 'function') window.eventClearEvent = clearEvent;
+  if (typeof window.eventClearAll !== 'function') window.eventClearAll = clearAllEvents;
   if (typeof window.getVariables !== 'function') window.getVariables = function () { return view(); };
   if (typeof window.waitGlobalInitialized !== 'function') {
     window.waitGlobalInitialized = function (name) { return Mvu.waitGlobalInitialized(name); };
@@ -1303,6 +1322,20 @@ function scheduleHeight() {
 if (typeof ResizeObserver === 'function') {
   try { new ResizeObserver(scheduleHeight).observe(document.body); } catch (e) { /* 忽略 */ }
 }
+// 同步酒馆助手 --TH-viewport-height 视口高度 CSS 变量(初始取自身高,宿主 viewport 消息实时覆写)
+function setViewportHeightVar(px) {
+  try {
+    var n = Number(px);
+    if (Number.isFinite(n) && n > 0 && document.documentElement) {
+      document.documentElement.style.setProperty('--TH-viewport-height', Math.round(n) + 'px');
+    }
+  } catch (e) { /* 忽略 */ }
+}
+setViewportHeightVar(window.innerHeight || 720);
+window.addEventListener('message', function (ev) {
+  var d = ev && ev.data;
+  if (d && d.type === 'viewport' && typeof d.height === 'number') setViewportHeightVar(d.height);
+});
 window.addEventListener('load', reportHeight);
 setInterval(function () { reportHeight(); }, 2000);
 // 每次文档加载都发 ready(首次加载与 reload 都走这里),父页面监听常驻,

@@ -111,16 +111,14 @@
     "pseudocode": "解析(文本):\n  屏蔽(块标量/思考区/字符串/注释/围栏)\n  栈式配对 → 更新块[]、补丁块[]\n  for 块 in 更新块:\n    若 块内能提到补丁数组 → 走补丁通道\n    否则 逐条命令: 匹配命令名 + 括号配对 + 引号感知 + 参数按三层括号深度切分 + 必须跟分号\n  命令归一: remove/unset→delete, assign→insert\n\n执行(命令):\n  switch 归一后命令:\n    set    → 见 mvu.vwd.pair\n    insert → schema 三校验 → 数组追加/按位插入,对象合并/设键\n    delete → 数组下标早处理(跳过展示记录) → 按键/下标/值删\n    add    → 日期或数字增量\n    (无 default: 其余一律静默丢弃)\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/assistant/patch.rs:13-33",
-      "server-rs/src/parsing/assistant/patch.rs:54-113",
-      "server-rs/src/parsing/assistant/patch.rs:169-252",
-      "server-rs/src/parsing/assistant/patch.rs:269-316",
-      "server-rs/src/parsing/assistant/vars.rs:112-136",
-      "web/src/mvu/variables.ts:90-124"
+      "server-rs/src/parsing/assistant/patch.rs:50-145",
+      "server-rs/src/parsing/assistant/patch.rs:285-415",
+      "server-rs/src/parsing/assistant/vars.rs:119-185",
+      "web/src/mvu/parser.ts:33-135"
     ],
-    "note": "0.4.5+st.1 已在前后端完整实装 `PatchOp::Move`（源缺失跳过，否则写目标并删源，有意区别于上游静默无操作），补丁 op 大小写不敏感，支持 `replace`/`set`/`insert`、`delta`（含数值串）、`add`/`addvar`（数值增量/非数值覆写）、`remove`、`move` 及围栏剥离。仍存差异：仅认 `UpdateVariable`/`JSONPatch`（无别名与栈式配对），文本命令仅认 `_.set`（无 `insert`/`delete`/`add`），无 `~1`/`~0` 转义与 schema 校验。"
+    "note": "0.4.5+st.1 Phase 4 已补齐 `<UpdateVariable>`/`<VariableUpdate>` 与 `<JSONPatch>`/`<json_patch>` 别名、`<think>`/`<thinking>`/`<reasoning>`/`<analysis>` 屏蔽、RFC 6901 `~1`/`~0` 路径反转义、原子快照回滚以及 `_.set`/`_.insert`/`_.assign`/`_.delete`/`_.remove`/`_.unset`/`_.add` 全部 7 种文本命令；并有意保留有效 `PatchOp::Move`。"
   },
   "sources": [
     {

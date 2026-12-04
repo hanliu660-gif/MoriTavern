@@ -122,14 +122,14 @@
     "修复记录": "Kedai 2026-10-31 已修正 `VARIABLE_UPDATE_ENDED` 常量与 emit 点统一为 `mag_variable_update_ended`（此前曾误绑至废弃事件值 `mag_variable_updated`，导致硬编码正确事件名的卡片收不到更新）；`tavern-compat-shim.ts` 的 `updateVariablesWith` 同时派发 `mag_variable_updated` 与 `mag_variable_update_ended` 兼顾旧卡。"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:67-79",
+      "web/src/sandbox/boot/mvu-tavern.ts:72-95",
       "web/src/sandbox/tavern-compat-shim.ts:38-52",
-      "server-rs/src/api/resource_frame_template.html:410-440",
-      "web/src/mvu/host.ts:107-142"
+      "server-rs/src/api/resource_frame_template.html:415-468",
+      "web/src/mvu/host.ts:107-160"
     ],
-    "note": "已对齐 2 个核心事件常量（`VARIABLE_UPDATE_ENDED='mag_variable_update_ended'`、`VARIABLE_UPDATE_STARTED='mag_variable_update_started'`），`updateVariablesWith` 亦双发 `mag_variable_updated` 兼容旧卡。但仅覆盖 6 个公共事件中的 2 个，缺 `VARIABLE_INITIALIZED`/`COMMAND_PARSED`/`BEFORE_MESSAGE_UPDATE`/`SINGLE_VARIABLE_UPDATED` 常量及 2 个对外通道，`host.ts` 的 `Mvu` 亦无 `.events`。"
+    "note": "0.4.5+st.1 Phase 4 已在沙箱 boot、整页资源帧模板与 `mvu/host.ts` 三处统一补齐全部 6 个 MVU 公共事件常量（`VARIABLE_INITIALIZED`、`VARIABLE_UPDATE_STARTED`、`COMMAND_PARSED`、`VARIABLE_UPDATE_ENDED`、`BEFORE_MESSAGE_UPDATE`、`SINGLE_VARIABLE_UPDATED`）与 `delta_data` 字段，同时保留 `mag_variable_updated` 兼容双发。"
   },
   "sources": [
     {

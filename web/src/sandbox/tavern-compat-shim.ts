@@ -50,11 +50,29 @@ const updateVariablesWith=function(updater,opts){
     });
   });
 };
-let __kdLastMsgIdCache=0;
+let __kdLastMsgIdCache=-1;
+const __kdSyncLastMsgId=function(){rpc('chat-last-id').then(function(n){if(typeof n==='number'&&Number.isInteger(n))__kdLastMsgIdCache=n;}).catch(function(){});};
+__kdSyncLastMsgId();
+eventOn('message_received',__kdSyncLastMsgId);
+eventOn('message_sent',__kdSyncLastMsgId);
+eventOn('message_deleted',__kdSyncLastMsgId);
+eventOn('chat_id_changed',__kdSyncLastMsgId);
 const getLastMessageId=function(){return __kdLastMsgIdCache;};
 const setChatMessages=function(messages,opts){
   const arr=Array.isArray(messages)?messages:[];
   return rpc('chat-messages-set',arr,opts&&typeof opts==='object'?opts:{});
+};
+const createChatMessages=function(messages,opts){
+  const arr=Array.isArray(messages)?messages:[];
+  return rpc('chat-messages-create',arr,opts&&typeof opts==='object'?opts:{});
+};
+const deleteChatMessages=function(ids,opts){
+  const arr=Array.isArray(ids)?ids:[ids];
+  return rpc('chat-messages-delete',arr,opts&&typeof opts==='object'?opts:{});
+};
+const createLorebookEntries=function(name,list){
+  if(!__KD_LOREBOOK__||String(name)!==__KD_LOREBOOK__)return Promise.resolve({created:0,entries:[]});
+  return rpc('lorebook-create',String(name),Array.isArray(list)?list:[]);
 };
 const getCharLorebooks=function(){
   return __KD_LOREBOOK__?{primary:__KD_LOREBOOK__,additional:[]}:{primary:null,additional:[]};
@@ -63,9 +81,8 @@ const getTokenCountAsync=function(text){
   const s=String(text??'');
   return Promise.resolve(Math.ceil(s.length/3));
 };
-const generateRaw=function(){
-  warn('[kedai] 当前隔离沙箱未开放 generateRaw（无外网/直连 LLM 权限），该功能已降级');
-  return Promise.reject(new Error('当前沙箱环境暂不支持 generateRaw'));
+const generateRaw=function(opts){
+  return rpc('generate-raw',opts&&typeof opts==='object'?opts:{});
 };
 let __kdStCtxCache={chat:[],characters:[],characterId:'',name1:'用户',name2:'',chatMetadata:{}};
 let __kdStCtxFetched=false;
@@ -114,6 +131,9 @@ globalThis.replaceScriptButtons=replaceScriptButtons;
 globalThis.updateVariablesWith=updateVariablesWith;
 globalThis.getLastMessageId=getLastMessageId;
 globalThis.setChatMessages=setChatMessages;
+globalThis.createChatMessages=createChatMessages;
+globalThis.deleteChatMessages=deleteChatMessages;
+globalThis.createLorebookEntries=createLorebookEntries;
 globalThis.getCharLorebooks=getCharLorebooks;
 globalThis.getTokenCountAsync=getTokenCountAsync;
 globalThis.generateRaw=generateRaw;

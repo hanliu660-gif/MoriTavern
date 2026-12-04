@@ -57,14 +57,13 @@
     "pseudocode": "解析脚本(源码):\n  词法扫描:\n    识别 '/' 命令名、命名参数(key=val)、引号串、闭包 '{: ... :}'、转义 '\\x'、注释 '//' '/#' '/* *|'\n    遇到 '|'  → 结束当前命令，标记 传递管道=真\n    遇到 '||' → 结束当前命令，标记 传递管道=假（断管）\n    遇到 '{:' → 递归解析为延迟求值的 闭包对象（不立即展开内部宏）\n\n执行链(命令序列, 作用域):\n  管道值 = ''\n  for 命令 in 命令序列:\n    若 是注释: 跳过（保持 管道值 不变）\n    实参 = 展开宏(命令.原参, 作用域, 动态宏={pipe: 管道值})\n    若 省略位置参数 且 未显式用 pipe 宏: 位置参数 = 管道值\n    输出 = 执行命令(命令.名, 实参, 作用域)\n    管道值 = 命令.传递管道 ? 输出 : ''\n  返回 管道值\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "server-rs/src/slash/registry.rs:114-134",
-      "server-rs/src/slash/registry.rs:224-283",
-      "server-rs/src/scripts/bridge.rs:311-378",
-      "web/src/components/ChatInput.vue:270-309"
+      "server-rs/src/slash/stscript_parse.rs:1-355",
+      "server-rs/src/slash/stscript.rs:40-260",
+      "server-rs/src/slash/registry.rs:150-170"
     ],
-    "note": "Kedai 后端 SlashRegistry 与 EvalBridge.trigger_slash 每次只解析单条命令：按首空白切命令名与原始参数，parse_args 只支持单/双引号与 `::` 分词，split_key_value 用 `::` 或 `=` 拆一对键值。完全没有 `|` 管道、`||` 断管、`{: :}` 闭包、`key=val` 命名参数表、`\\` 转义、`//`/`/#`/`/* *|` 注释与 `{{pipe}}` 注入；前端 ChatInput 仅做 `/` 命令联想补全，不执行脚本。"
+    "note": "0.4.5+st.1 Phase 4 已实装完整 STscript 词法与管道引擎：支持 `|` 传管（`{{pipe}}` 与省略位置参数隐式补位）、`||` 断管、`{: :}` 任意嵌套延迟求值闭包、命名参数 `key=val` / 位置参数、反斜杠转义及 `//`/`/#`/`/* *|` 管道透传注释。"
   },
   "sources": [
     {

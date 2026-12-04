@@ -11,6 +11,10 @@ import * as api from '../api';
 import { parseScriptTreeImport, stripByExportWith } from '../scriptTreeIO';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import {
+  isHighPrivilegeScriptsEnabled,
+  setHighPrivilegeScriptsEnabled,
+} from '../utils/scriptPrivilege';
 import SkeletonBlock from './SkeletonBlock.vue';
 
 const store = useAppStore();
@@ -28,6 +32,17 @@ const editing = ref<{ folder: number | null; script: number | null } | null>(nul
 // ===== 导入导出(阶段六 6e) =====
 /** 导出时仅保留 data/button(按 export_with 语义剥离 content/info) */
 const onlyDataButton = ref(false);
+/** 高权限脚本写入独立安全开关（默认关闭；与逐卡 JS 授权独立） */
+const highPrivilegeEnabled = ref(isHighPrivilegeScriptsEnabled());
+function onToggleHighPrivilege(): void {
+  highPrivilegeEnabled.value = setHighPrivilegeScriptsEnabled(highPrivilegeEnabled.value);
+  msg.value = {
+    kind: 'ok',
+    text: highPrivilegeEnabled.value
+      ? '已开启高权限脚本写入（允许已授权脚本修改世界书条目与高权限 RPC）'
+      : '已关闭高权限脚本写入（恢复默认安全只读限制）',
+  };
+}
 const exporting = ref(false);
 const importing = ref(false);
 /** 导入后已替换列表但未保存(提示用户点「保存脚本」写入) */
@@ -239,8 +254,21 @@ onMounted(() => {
         <h2 class="flex items-center gap-2">
           <span class="sv-supreme pink" /> 脚本管理
         </h2>
-        <!-- 导出 / 导入(阶段六 6e) -->
+        <!-- 高权限安全开关 + 导出 / 导入(阶段六 6e) -->
         <div class="flex items-center gap-2" style="margin-right: var(--space-2)">
+          <label
+            class="sv-note"
+            style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1)"
+            title="独立安全开关（默认关闭）：开启后允许已授权脚本写入世界书条目或触发高权限 RPC，密钥仍由宿主隔离"
+          >
+            <input
+              v-model="highPrivilegeEnabled"
+              type="checkbox"
+              data-testid="high-privilege-scripts-toggle"
+              @change="onToggleHighPrivilege"
+            />
+            高权限写入
+          </label>
           <label class="sv-note" style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1)" title="导出时按酒馆 export_with 语义仅保留 data/button,剥离 content/info">
             <input v-model="onlyDataButton" type="checkbox" />
             仅 data/button

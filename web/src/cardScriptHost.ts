@@ -22,6 +22,7 @@ import { getPromptInject, savePromptInject } from './api/settings';
 import type { WorldBookEntry } from './api/types';
 import { visibleCardScriptButtonsOf, type CardScript } from './cardScripts';
 import { clearCardScriptButtons, setStaticCardScriptButtons } from './utils/cardScriptButtons';
+import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
 
 /** 聊天消息视图(getChatMessages 的数据源;由调用方注入以便测试与解耦 store) */
 export interface CardChatMessage {
@@ -97,40 +98,156 @@ function toHelperEntry(e: WorldBookEntry): Record<string, unknown> {
 }
 
 /**
- * lorebook-set:GET 全量 → 只应用 {uid, enabled} 白名单 → PUT 全量 → 返回更新视图。
- * 并发说明: kedai 世界书写回只有全量 PUT(无单条 PATCH),脚本回写与用户手动编辑
- * 并发时后写覆盖先写——与酒馆全量保存语义一致,此处注释明示风险。
+ * lorebook-set:
+ * - 默认模式:只应用 {uid, enabled} 白名单(防卡脚本借道改写世界书提示词)
+ * - 高权限模式(用户显式开启高权限脚本写入):允许同时更新 comment/content/keys/position/depth/order/constant/probability
  */
 async function applyLorebookSet(
   characterId: string,
   list: unknown[],
+  highPrivilege: boolean,
 ): Promise<{ updated: number; entries: Array<Record<string, unknown>> }> {
-  const patches = new Map<number, boolean>();
+  const patches = new Map<number, Record<string, unknown>>();
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
-    const o = item as { uid?: unknown; enabled?: unknown };
+    const o = item as Record<string, unknown>;
     const uid = Number(o.uid);
-    if (!Number.isInteger(uid) || typeof o.enabled !== 'boolean') continue;
-    patches.set(uid, o.enabled);
+    if (!Number.isInteger(uid)) continue;
+    if (!highPrivilege && typeof o.enabled !== 'boolean') continue;
+    patches.set(uid, o);
   }
   const current = await getCharacterWorldEntries(characterId);
   let updated = 0;
   const next = current.map((e) => {
-    const state = patches.get(e.id);
-    if (state === undefined || (e.enabled !== false) === state) return e;
-    updated += 1;
-    return { ...e, enabled: state };
+    const patch = patches.get(e.id);
+    if (!patch) return e;
+    if (!highPrivilege) {
+      const state = Boolean(patch.enabled);
+      if ((e.enabled !== false) === state) return e;
+      updated += 1;
+      return { ...e, enabled: state };
+    }
+    const merged: WorldBookEntry = { ...e };
+    let changed = false;
+    if (typeof patch.enabled === 'boolean' && (e.enabled !== false) !== patch.enabled) {
+      merged.enabled = patch.enabled;
+      changed = true;
+    }
+    if (typeof patch.comment === 'string' && patch.comment !== (e.comment ?? '')) {
+      merged.comment = patch.comment;
+      changed = true;
+    }
+    if (typeof patch.content === 'string' && patch.content !== (e.content ?? '')) {
+      merged.content = patch.content;
+      changed = true;
+    }
+    const rawKeys = Array.isArray(patch.keys) ? patch.keys : Array.isArray(patch.key) ? patch.key : null;
+    if (rawKeys) {
+      merged.keys = rawKeys.map((k) => String(k));
+      changed = true;
+    }
+    if (typeof patch.constant === 'boolean' && (e.constant === true) !== patch.constant) {
+      merged.constant = patch.constant;
+      changed = true;
+    }
+    if (typeof patch.position === 'number' && Number.isInteger(patch.position)) {
+      merged.position = patch.position;
+      changed = true;
+    }
+    if (typeof patch.depth === 'number' && Number.isInteger(patch.depth)) {
+      merged.depth = patch.depth;
+      changed = true;
+    }
+    if (typeof patch.order === 'number' && Number.isInteger(patch.order)) {
+      merged.order = patch.order;
+      changed = true;
+    }
+    if (changed) updated += 1;
+    return merged;
   });
   const saved = updated > 0 ? await saveCharacterWorldEntries(characterId, next) : current;
   return { updated, entries: saved.map(toHelperEntry) };
 }
 
-/** kedai 消息 → 酒馆助手 getChatMessages 条目形态 */
-function toHelperChatMessage(m: CardChatMessage): Record<string, unknown> {
+/** lorebook-create(需高权限脚本开关):向角色内嵌世界书追加新条目并落盘 */
+async function applyLorebookCreate(
+  characterId: string,
+  list: unknown[],
+): Promise<{ created: number; entries: Array<Record<string, unknown>> }> {
+  const current = await getCharacterWorldEntries(characterId);
+  let nextId = current.reduce((m, e) => Math.max(m, e.id ?? 0), -1) + 1;
+  const added: WorldBookEntry[] = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const o = raw as Record<string, unknown>;
+    const rawKeys = Array.isArray(o.keys) ? o.keys : Array.isArray(o.key) ? o.key : [];
+    const rawSec = Array.isArray(o.keys_secondary)
+      ? o.keys_secondary
+      : Array.isArray(o.keysecondary)
+        ? o.keysecondary
+        : [];
+    added.push({
+      id: nextId++,
+      comment: typeof o.comment === 'string' ? o.comment : '',
+      content: typeof o.content === 'string' ? o.content : '',
+      keys: rawKeys.map((k) => String(k)),
+      keys_secondary: rawSec.map((k) => String(k)),
+      enabled: o.enabled !== false,
+      constant: o.constant === true,
+      position: typeof o.position === 'number' ? o.position : 0,
+      depth: typeof o.depth === 'number' ? o.depth : 4,
+      order: typeof o.order === 'number' ? o.order : 100,
+    });
+  }
+  const saved = added.length > 0 ? await saveCharacterWorldEntries(characterId, [...current, ...added]) : current;
+  return { created: added.length, entries: saved.map(toHelperEntry) };
+}
+
+/**
+ * ST / 酒馆助手聊天消息 range 解析:
+ * - 先展开 {{lastMessageId}} 宏
+ * - 支持 "all"、单个整数(负数=1-based 深度,-1=最后一楼)、"a-b" 区间(自动排序)
+ * - 越界夹紧到 [0, len-1];非法格式返回空数组
+ */
+export function parseChatMessageRange(range: unknown, total: number): number[] {
+  if (total <= 0) return [];
+  const lastId = total - 1;
+  const clamp = (n: number): number => Math.max(0, Math.min(lastId, n));
+  const resolveIndex = (n: number): number => clamp(n < 0 ? total + n : n);
+
+  if (typeof range === 'number') {
+    if (!Number.isInteger(range)) return [];
+    return [resolveIndex(range)];
+  }
+  const raw = String(range ?? '').trim();
+  if (!raw) return [];
+  const expanded = raw.replace(/\{\{\s*lastMessageId\s*\}\}/gi, String(lastId)).trim();
+  if (expanded.toLowerCase() === 'all') {
+    return Array.from({ length: total }, (_, i) => i);
+  }
+  const single = /^-?\d+$/.exec(expanded);
+  if (single) {
+    return [resolveIndex(Number(single[0]))];
+  }
+  const span = /^(-?\d+)\s*-\s*(-?\d+)$/.exec(expanded);
+  if (span) {
+    const a = resolveIndex(Number(span[1]));
+    const b = resolveIndex(Number(span[2]));
+    const [lo, hi] = a <= b ? [a, b] : [b, a];
+    const out: number[] = [];
+    for (let i = lo; i <= hi; i += 1) out.push(i);
+    return out;
+  }
+  return [];
+}
+
+/** kedai 消息 → 酒馆助手 getChatMessages 条目形态(支持 include_swipes 不对称双形状) */
+function toHelperChatMessage(
+  m: CardChatMessage,
+  messageId: number,
+  includeSwipes = false,
+): Record<string, unknown> {
   const extra = m.extra ?? {};
-  // kedai extra.swipes 元素为 {swipe_id, content, ts}(含激活版本);酒馆形态
-  // swipes 是全部版本文本数组、swipe_id 指向当前版本,此处降维为文本数组。
-  // 无版本数据时退化为 [content]/0(单版本),轮询类脚本据此按 swipe 0 处理。
   const rawSwipes = Array.isArray(extra.swipes) ? extra.swipes : [];
   const texts = rawSwipes.map((s) => {
     if (s && typeof s === 'object' && typeof (s as { content?: unknown }).content === 'string') {
@@ -138,13 +255,38 @@ function toHelperChatMessage(m: CardChatMessage): Record<string, unknown> {
     }
     return typeof s === 'string' ? s : '';
   });
+  const swipes = texts.length > 0 ? texts : [m.content];
   const swipeId =
-    typeof extra.swipe_id === 'number' && Number.isInteger(extra.swipe_id) ? extra.swipe_id : 0;
+    typeof extra.swipe_id === 'number' && Number.isInteger(extra.swipe_id) && extra.swipe_id >= 0 && extra.swipe_id < swipes.length
+      ? extra.swipe_id
+      : 0;
+  const swipesData = swipes.map(() => ({}));
+  const swipesInfo = swipes.map(() => ({}));
+  const isHidden = m.role === 'system';
+
+  if (includeSwipes) {
+    // ST 多页形状:带 swipes_info,不含 message/data/extra
+    return {
+      message_id: messageId,
+      role: m.role,
+      is_hidden: isHidden,
+      swipe_id: swipeId,
+      swipes,
+      swipes_data: swipesData,
+      swipes_info: swipesInfo,
+    };
+  }
   return {
+    message_id: messageId,
     role: m.role,
+    is_hidden: isHidden,
+    message: m.content,
     content: m.content,
-    swipes: texts.length > 0 ? texts : [m.content],
-    swipe_id: swipeId >= 0 && swipeId < (texts.length || 1) ? swipeId : 0,
+    data: {},
+    extra: { ...extra },
+    swipe_id: swipeId,
+    swipes,
+    swipes_data: swipesData,
   };
 }
 
@@ -225,24 +367,90 @@ export function makeCardScriptRpcExtensions(
         const name = String(args[0] ?? '');
         if (!opts.lorebookName || name !== opts.lorebookName) return { handled: true, value: false };
         const list = Array.isArray(args[1]) ? args[1] : [];
-        return { handled: true, value: await applyLorebookSet(opts.characterId, list) };
+        return {
+          handled: true,
+          value: await applyLorebookSet(opts.characterId, list, isHighPrivilegeScriptsEnabled()),
+        };
+      }
+      case 'lorebook-create': {
+        if (!isHighPrivilegeScriptsEnabled()) {
+          return {
+            handled: true,
+            value: { ok: false, created: 0, reason: '未开启「高权限脚本写入」安全开关，已拒绝创建世界书条目' },
+          };
+        }
+        const name = String(args[0] ?? '');
+        if (!opts.lorebookName || name !== opts.lorebookName) {
+          return { handled: true, value: { ok: false, created: 0, entries: [] } };
+        }
+        const list = Array.isArray(args[1]) ? args[1] : [];
+        return { handled: true, value: await applyLorebookCreate(opts.characterId, list) };
       }
       case 'chat-messages': {
-        // 楼层序号 0-based;负数从末尾数(-1 = 最后一条);越界返回空数组
-        const id = Number(args[0]);
         const msgs = opts.readMessages();
-        const idx = Number.isInteger(id) ? (id >= 0 ? id : msgs.length + id) : -1;
-        if (idx < 0 || idx >= msgs.length) return { handled: true, value: [] };
-        return { handled: true, value: [toHelperChatMessage(msgs[idx])] };
+        const rangeArg = args[0];
+        const queryOpts = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as {
+          include_swipes?: boolean;
+          role?: string;
+          hide_state?: string;
+        };
+        const includeSwipes = queryOpts.include_swipes === true;
+        const roleFilter = typeof queryOpts.role === 'string' ? queryOpts.role : 'all';
+        const hideFilter = typeof queryOpts.hide_state === 'string' ? queryOpts.hide_state : 'all';
+        // 兼容旧单值越界行为:数字越界时若是单数字且不在 [ -len, len-1 ],按 ST 规则夹紧
+        const indices = parseChatMessageRange(rangeArg, msgs.length);
+        const out: Array<Record<string, unknown>> = [];
+        for (const idx of indices) {
+          const m = msgs[idx];
+          if (!m) continue;
+          if (roleFilter !== 'all' && m.role !== roleFilter) continue;
+          const isHidden = m.role === 'system';
+          if (hideFilter === 'hidden' && !isHidden) continue;
+          if (hideFilter === 'unhidden' && isHidden) continue;
+          out.push(toHelperChatMessage(m, idx, includeSwipes));
+        }
+        return { handled: true, value: out };
       }
       case 'chat-last-id': {
         const msgs = opts.readMessages();
         return { handled: true, value: msgs.length - 1 };
       }
-      case 'chat-messages-set': {
+      case 'chat-messages-set':
+      case 'chat-messages-create':
+      case 'chat-messages-delete': {
+        if (!isHighPrivilegeScriptsEnabled()) {
+          return {
+            handled: true,
+            value: {
+              ok: false,
+              reason: '未开启「高权限脚本写入」安全开关（可在脚本管理顶部显式开启）',
+            },
+          };
+        }
         return {
           handled: true,
-          value: { ok: false, reason: '当前隔离沙箱为只读消息视图，未开启直接改写历史消息' },
+          value: {
+            ok: false,
+            reason: '高权限开关已启用，当前沙箱上下文未绑定写聊天回调',
+          },
+        };
+      }
+      case 'generate-raw': {
+        if (!isHighPrivilegeScriptsEnabled()) {
+          return {
+            handled: true,
+            value: {
+              ok: false,
+              error: '未开启「高权限脚本写入」安全开关，已拒绝 generateRaw 调用',
+            },
+          };
+        }
+        return {
+          handled: true,
+          value: {
+            ok: false,
+            error: '当前隔离沙箱未绑定宿主代理生成通道（密钥绝不下发给沙箱）',
+          },
         };
       }
       case 'floors-get': {

@@ -208,18 +208,43 @@ const _=Object.freeze({
 const __kdMvuSchemas=[];
 const registerMvuSchema=function(schema){__kdMvuSchemas.push(schema);return schema;};
 const __kdMakeZod=(kind,meta)=>{
-  const cfg=Object.assign({kind,transforms:[],hasDefault:false,defaultVal:undefined,hasCatch:false,catchVal:undefined,coerce:null,shape:null},meta||{});
+  const cfg=Object.assign({kind,transforms:[],hasDefault:false,defaultVal:undefined,hasCatch:false,catchVal:undefined,coerce:null,shape:null,optional:false,nullable:false,minVal:null,maxVal:null,intOnly:false,nonEmpty:false},meta||{});
   const derive=(patch)=>__kdMakeZod(cfg.kind,Object.assign({},cfg,{transforms:cfg.transforms.slice()},patch));
   const evalVal=(v)=>{
     let val=v;
     if(val===undefined&&cfg.hasDefault)val=typeof cfg.defaultVal==='function'?cfg.defaultVal():__kdCloneDeep(cfg.defaultVal);
-    if(val!==undefined&&val!==null&&cfg.coerce){
+    if(val===undefined){if(cfg.optional||cfg.kind==='any'||cfg.kind==='unknown'||cfg.kind==='undefined'||cfg.kind==='void')return val;throw new Error('Expected '+cfg.kind+', received undefined');}
+    if(val===null){if(cfg.nullable||cfg.kind==='any'||cfg.kind==='unknown'||cfg.kind==='null')return val;throw new Error('Expected '+cfg.kind+', received null');}
+    if(cfg.coerce){
       if(cfg.coerce==='number')val=Number(val);
       else if(cfg.coerce==='string')val=String(val);
       else if(cfg.coerce==='boolean')val=Boolean(val);
       else if(cfg.coerce==='date')val=new Date(val);
     }
-    if(cfg.kind==='object'&&cfg.shape&&val&&typeof val==='object'&&!Array.isArray(val)){
+    if(cfg.kind==='string'){
+      if(typeof val!=='string')throw new Error('Expected string');
+      if(cfg.nonEmpty&&val.length===0)throw new Error('String must not be empty');
+      if(cfg.minVal!==null&&val.length<cfg.minVal)throw new Error('String shorter than '+cfg.minVal);
+      if(cfg.maxVal!==null&&val.length>cfg.maxVal)throw new Error('String longer than '+cfg.maxVal);
+    }else if(cfg.kind==='number'){
+      if(typeof val!=='number'||Number.isNaN(val))throw new Error('Expected number');
+      if(cfg.intOnly&&!Number.isInteger(val))throw new Error('Expected integer');
+      if(cfg.minVal!==null&&val<cfg.minVal)throw new Error('Number less than '+cfg.minVal);
+      if(cfg.maxVal!==null&&val>cfg.maxVal)throw new Error('Number greater than '+cfg.maxVal);
+    }else if(cfg.kind==='boolean'){
+      if(typeof val!=='boolean')throw new Error('Expected boolean');
+    }else if(cfg.kind==='enum'&&Array.isArray(cfg.options)){
+      if(!cfg.options.includes(val))throw new Error('Invalid enum value');
+    }else if(cfg.kind==='literal'){
+      if(val!==cfg.value)throw new Error('Expected literal '+String(cfg.value));
+    }else if(cfg.kind==='array'){
+      if(!Array.isArray(val))throw new Error('Expected array');
+      if(cfg.nonEmpty&&val.length===0)throw new Error('Array must not be empty');
+      if(cfg.minVal!==null&&val.length<cfg.minVal)throw new Error('Array shorter than '+cfg.minVal);
+      if(cfg.maxVal!==null&&val.length>cfg.maxVal)throw new Error('Array longer than '+cfg.maxVal);
+      if(cfg.item&&typeof cfg.item.parse==='function')val=val.map((it)=>cfg.item.parse(it));
+    }else if(cfg.kind==='object'&&cfg.shape){
+      if(!val||typeof val!=='object'||Array.isArray(val))throw new Error('Expected object');
       const res=Object.assign({},val);
       for(const k of Object.keys(cfg.shape)){
         const sub=cfg.shape[k];
@@ -241,15 +266,15 @@ const __kdMakeZod=(kind,meta)=>{
     optional:()=>derive({optional:true}),
     nullable:()=>derive({nullable:true}),
     nullish:()=>derive({optional:true,nullable:true}),
-    min:()=>derive({}),
-    max:()=>derive({}),
-    int:()=>derive({}),
-    positive:()=>derive({}),
-    nonnegative:()=>derive({}),
-    negative:()=>derive({}),
+    min:(n)=>derive({minVal:typeof n==='number'?n:null}),
+    max:(n)=>derive({maxVal:typeof n==='number'?n:null}),
+    int:()=>derive({intOnly:true}),
+    positive:()=>derive({minVal:Number.MIN_VALUE}),
+    nonnegative:()=>derive({minVal:0}),
+    negative:()=>derive({maxVal:-Number.MIN_VALUE}),
     finite:()=>derive({}),
-    length:()=>derive({}),
-    nonempty:()=>derive({}),
+    length:(n)=>derive({minVal:typeof n==='number'?n:null,maxVal:typeof n==='number'?n:null}),
+    nonempty:()=>derive({nonEmpty:true}),
     regex:()=>derive({}),
     email:()=>derive({}),
     url:()=>derive({}),

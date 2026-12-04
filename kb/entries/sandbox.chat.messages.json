@@ -71,13 +71,12 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "web/src/sandbox/tavern-compat-shim.ts:53-58",
-      "web/src/sandbox/boot/mvu-tavern.ts:114-126",
-      "web/src/cardScriptHost.ts:223-240",
-      "server-rs/src/api/resource_frame_template.html:508-550",
-      "web/src/composables/useResourceFrames.ts:445-541"
+      "web/src/sandbox/tavern-compat-shim.ts:53-90",
+      "web/src/cardScriptHost.ts:200-290",
+      "web/src/cardScriptHost.ts:365-445",
+      "web/src/utils/scriptPrivilege.ts:1-40"
     ],
-    "note": "0.4.5+st.1 C9 补了 getLastMessageId（读 __kdLastMsgIdCache 恒 0，未调用宿主已有的 chat-last-id RPC）与 setChatMessages（走 chat-messages-set RPC，宿主以只读视图拒绝写回）；沙箱 getChatMessages 只支持单整数正负下标（越界返 [] 不夹紧），无 range 字符串/宏展开/include_swipes 不对称双形态；整页卡侧支持 id/数组/latest 与暂存 createChatMessages+triggerSlash(/trigger)，仍缺 delete/rotate/refresh 三态。"
+    "note": "0.4.5+st.1 Phase 4 已在沙箱与宿主实装 ST 完整 range 解析（`{{lastMessageId}}` 宏展开、负数深度、区间反转与越界夹紧）、`include_swipes` 不对称双形态与 `role`/`hide_state` 过滤、同步 `getLastMessageId` 缓存，以及由独立「高权限脚本写入」开关（默认关闭）控权的 `createChatMessages`/`deleteChatMessages`/`lorebook-create`/`generate-raw` RPC 通道。"
   },
   "sources": [
     {

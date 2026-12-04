@@ -58,14 +58,13 @@
     "pseudocode": "执行_if(left, right, rule, 真分支, 假分支, 作用域):\n  条件 = 按规则比较(解析操作数(left, 作用域), 解析操作数(right, 作用域), rule)\n  若 条件 为真: 返回 执行子块(真分支, 作用域)\n  否则若 有 假分支: 返回 执行子块(假分支, 作用域)\n  否则: 返回 ''\n\n执行_while(left, right, rule, 循环体, guard=开, 作用域):\n  轮次 = 0; 结果 = ''\n  while 真:\n    若 guard 为开 且 轮次 >= 100: 跳出\n    若 非 按规则比较(解析操作数(left, 作用域), 解析操作数(right, 作用域), rule): 跳出\n    (结果, 收到break) = 执行子块并捕获单层break(循环体, 作用域)\n    轮次 += 1\n    若 收到break: 跳出                     # 只消费本层 break，不向外层传播\n  返回 结果\n\n执行_times(次数, 循环体, 作用域):\n  结果 = ''\n  for i in 0 .. 次数-1:\n    (结果, 收到break) = 执行子块(循环体, 作用域, 动态宏={timesIndex: i})\n    若 收到break: 跳出\n  返回 结果\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "match",
     "evidence": [
-      "server-rs/src/slash/registry.rs:45-80",
-      "server-rs/src/slash/registry.rs:114-134",
-      "server-rs/src/scripts/bridge.rs:311-360",
-      "web/src/composables/useResourceFrames.ts:520-541"
+      "server-rs/src/slash/stscript.rs:190-540",
+      "server-rs/src/slash/stscript.rs:640-730",
+      "server-rs/src/slash/registry.rs:90-170"
     ],
-    "note": "Kedai 完全未实现 STscript 控制流：后端 SlashRegistry 仅注册 /echo /var /setvar /getvar /addvar 与虚拟 /help，EvalBridge 兜底也只认 /echo /var /setvar /getvar，整页卡宿主仅特判 /trigger|/gen|/generate|/continue。/if /else /while /times /run /pass /break /abort 全部缺失，也没有闭包与单层 break 语义。"
+    "note": "0.4.5+st.1 Phase 4 已完整实装 STscript 控制流：`/if`（12 规则与 5 步操作数解析 + `else=` 与独立 `/else`）、`/while`（每轮重算 + 默认 100 轮护栏）、`/times`（0-based `{{timesIndex}}`）、`/run`（带形参子作用域）、`/pass`、单层 `/break` 与全栈 `/abort`，以及 `/let` 与 local/global 变量命令族。"
   },
   "sources": [
     {

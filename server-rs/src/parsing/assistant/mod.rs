@@ -21,6 +21,7 @@ pub mod ejs;
 mod ctx;
 mod initvar;
 mod inject_tag;
+mod json5_repair;
 mod patch;
 mod plugins;
 mod render;
@@ -29,6 +30,7 @@ mod vars;
 pub use ctx::*;
 pub use initvar::*;
 pub use inject_tag::*;
+pub use json5_repair::*;
 pub use patch::*;
 pub use plugins::*;
 pub use render::*;
@@ -590,5 +592,68 @@ mod tests {
         let (gen, rest) = collect_generate_entries(&[e1, e2, e3], &mut v);
         assert!(gen.is_empty());
         assert_eq!(rest.len(), 3);
+    }
+
+    #[test]
+    fn parse_update_variable_aliases_json5_and_thinking_mask() {
+        let text = "<think><UpdateVariable>_.set('污染', 0, 99);</UpdateVariable></think>\
+            正文<VariableUpdate><json_patch>\n// 注释\n[{ op: 'replace', path: '/a~1b/c~0d', value: 7, },]\n</json_patch></VariableUpdate>";
+        let (clean, ops) = parse_update_variable(text);
+        assert!(clean.contains("正文"));
+        assert!(!clean.contains("VariableUpdate"));
+        assert_eq!(ops.len(), 1);
+        let mut vars = AssistantVars::new();
+        vars.apply_patches(&ops).unwrap();
+        assert_eq!(vars.tree()["a/b"]["c~d"], json!(7));
+        assert!(vars.get_value("污染").is_none());
+    }
+
+    #[test]
+    fn parse_text_commands_insert_delete_add_and_rollback() {
+        let text = "<UpdateVariable>\
+            _.insert('背包', '物品', '长剑');//获得武器\n\
+            _.add('金币', 50);//奖励\n\
+            _.delete('旧标记');//清理\n\
+            </UpdateVariable>";
+        let (_clean, ops) = parse_update_variable(text);
+        assert_eq!(ops.len(), 3);
+        let mut vars = AssistantVars::new();
+        vars.set("金币", json!(10));
+        vars.set("旧标记", json!(true));
+        vars.apply_patches(&ops).unwrap();
+        assert_eq!(vars.get_value("背包.物品"), Some(&json!("长剑")));
+        assert_eq!(vars.get_value("金币"), Some(&json!(60.0)));
+        assert_eq!(vars.get_value("旧标记"), None);
+
+        // 原子回滚:前条 replace 成功、后条 delta 失败 → 整批回滚
+        vars.set("文字", json!("非数字"));
+        let bad = vec![
+            PatchOp::Replace {
+                path: "金币".into(),
+                value: json!(999),
+                reason: None,
+            },
+            PatchOp::Delta {
+                path: "文字".into(),
+                value: 1.0,
+                reason: None,
+            },
+        ];
+        assert!(vars.apply_patches(&bad).is_err());
+        assert_eq!(vars.get_value("金币"), Some(&json!(60.0)));
+    }
+
+    #[test]
+    fn initvar_json5_existing_wins_and_meta_cleanup() {
+        let content = "<initvar>\n```json5\n{\n  // 初始变量\n  $meta: { extensible: true },\n  角色: { 好感度: [0, '初始'], 姓名: ['甲', '名'] },\n  列表: ['item1', '$__META_EXTENSIBLE__$', { $arrayMeta: true }],\n  新键: 1,\n}\n```\n</initvar>";
+        let init = collect_init_vars(&[entry("[InitVar]", content)]);
+        assert!(init.tree().get("$meta").is_none());
+        assert_eq!(init.tree()["列表"], json!(["item1"]));
+
+        let existing = json!({ "角色": { "好感度": [50, "已存档"] }, "已有键": 2 });
+        let merged = merge_init_vars_existing_wins(&existing, init.tree());
+        assert_eq!(merged["角色"], json!({ "好感度": [50, "已存档"] }));
+        assert_eq!(merged["新键"], json!(1));
+        assert_eq!(merged["已有键"], json!(2));
     }
 }

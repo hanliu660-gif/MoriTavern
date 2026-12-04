@@ -104,22 +104,38 @@ export function installMvuGlobals(): void {
 
   const w = window as unknown as Record<string, unknown>;
 
+  const MVU_EVENTS = Object.freeze({
+    VARIABLE_INITIALIZED: 'mag_variable_initialized',
+    VARIABLE_UPDATE_STARTED: 'mag_variable_update_started',
+    COMMAND_PARSED: 'mag_command_parsed',
+    VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended',
+    BEFORE_MESSAGE_UPDATE: 'mag_before_message_update',
+    SINGLE_VARIABLE_UPDATED: 'mag_variable_updated',
+  });
+
   w.Mvu = {
-    getVariables: () => activeContext?.variables ?? { stat_data: {}, display_data: {} },
+    getVariables: () => {
+      const v = activeContext?.variables ?? { stat_data: {}, display_data: {} };
+      return { stat_data: v.stat_data, display_data: v.display_data, delta_data: {} };
+    },
     // ---- 原版 MagVarUpdate 兼容 API(别名,保留现有 getVariables 不破坏兼容) ----
-    /** 当前变量数据快照({ stat_data, display_data }) */
+    /** 当前变量数据快照({ stat_data, display_data, delta_data }) */
     getMvuData: () => {
       const v = activeContext?.variables ?? { stat_data: {}, display_data: {} };
-      return { stat_data: v.stat_data, display_data: v.display_data };
+      return { stat_data: v.stat_data, display_data: v.display_data, delta_data: {} };
     },
-    /** 整体替换变量数据(脚本内主动设置);触发 mag_variable_updated 事件 */
+    /** 整体替换变量数据(脚本内主动设置);触发 mag_variable_update_ended 事件 */
     replaceMvuData: (data: { stat_data?: Record<string, unknown>; display_data?: Record<string, unknown> }) => {
       if (!activeContext || !data || typeof data !== 'object') return;
       const stat = data.stat_data && typeof data.stat_data === 'object' ? data.stat_data : {};
       activeContext.variables.stat_data = stat;
       activeContext.variables.display_data =
         data.display_data && typeof data.display_data === 'object' ? data.display_data : stat;
-      emit('mag_variable_update_ended', { stat_data: stat, display_data: activeContext.variables.display_data });
+      emit('mag_variable_update_ended', {
+        stat_data: stat,
+        display_data: activeContext.variables.display_data,
+        delta_data: {},
+      });
     },
     /** 解析消息中的 <UpdateVariable> 块,返回 { cleaned, commands }(kedai 解析器) */
     parseMessage: (text: unknown) => {
@@ -131,6 +147,7 @@ export function installMvuGlobals(): void {
     },
     /** 是否处于额外分析中(兼容原版字段;kedai 无独立分析阶段,恒为 false) */
     isDuringExtraAnalysis: false,
+    events: MVU_EVENTS,
     on: (event: string, cb: MvuEventCb) => {
       if (!eventBus.has(event)) eventBus.set(event, new Set());
       eventBus.get(event)!.add(cb);

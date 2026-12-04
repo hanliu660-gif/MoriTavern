@@ -266,10 +266,46 @@ describe('makeCardScriptRpcExtensions(chat-messages:楼层序号/swipe 视图)',
     expect(list[0].swipe_id).toBe(0);
   });
 
-  it('越界/非法 id 返回空数组', async () => {
-    expect((await makeRpc()('chat-messages', [5, {}])).value).toEqual([]);
-    expect((await makeRpc()('chat-messages', [-3, {}])).value).toEqual([]);
+  it('越界 id 按 ST 规则夹紧到边界，非法格式返回空数组', async () => {
+    const hi = (await makeRpc()('chat-messages', [5, {}])).value as Array<Record<string, unknown>>;
+    expect(hi).toHaveLength(1);
+    expect(hi[0].message_id).toBe(1);
+    const lo = (await makeRpc()('chat-messages', [-3, {}])).value as Array<Record<string, unknown>>;
+    expect(lo).toHaveLength(1);
+    expect(lo[0].message_id).toBe(0);
     expect((await makeRpc()('chat-messages', ['abc', {}])).value).toEqual([]);
+  });
+
+  it('支持区间/宏展开 range 与 include_swipes 不对称多页形状', async () => {
+    const span = (await makeRpc()('chat-messages', ['0-{{lastMessageId}}', {}])).value as Array<
+      Record<string, unknown>
+    >;
+    expect(span.map((m) => m.message_id)).toEqual([0, 1]);
+    expect(span[0].message).toBe('开场v1');
+    expect(span[0].swipes_info).toBeUndefined();
+
+    const multi = (await makeRpc()('chat-messages', ['1-0', { include_swipes: true }])).value as Array<
+      Record<string, unknown>
+    >;
+    expect(multi.map((m) => m.message_id)).toEqual([0, 1]);
+    expect(multi[0].message).toBeUndefined();
+    expect(multi[0].swipes_info).toHaveLength(2);
+  });
+
+  it('高权限开关关闭时拒绝 lorebook-create 与 generate-raw', async () => {
+    const createRes = (await makeRpc()('lorebook-create', ['内嵌书', [{ comment: '新', content: 'x' }]])).value as {
+      ok?: boolean;
+      created?: number;
+    };
+    expect(createRes.ok).toBe(false);
+    expect(createRes.created).toBe(0);
+
+    const genRes = (await makeRpc()('generate-raw', [{ user_input: 'hi' }])).value as {
+      ok?: boolean;
+      error?: string;
+    };
+    expect(genRes.ok).toBe(false);
+    expect(genRes.error).toContain('高权限脚本写入');
   });
 
   it('未知 op 返回 handled=false(回退内置分发)', async () => {

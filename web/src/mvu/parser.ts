@@ -30,8 +30,104 @@ export interface UpdateVariableParse {
   initvar?: string;
 }
 
-/** 提取全部 `<UpdateVariable>` 块(不区分大小写,容忍属性/空白) */
-const BLOCK_RE = /<\s*UpdateVariable\b[^>]*>([\s\S]*?)<\/\s*UpdateVariable\s*>/gi;
+/** 提取全部 `<UpdateVariable>` / `<VariableUpdate>` 块(不区分大小写,容忍属性/空白) */
+const BLOCK_RE = /<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>([\s\S]*?)<\/\s*(?:UpdateVariable|VariableUpdate)\s*>/gi;
+
+/** 屏蔽思考标签(`<think>`/`<thinking>`/`<reasoning>`)内容,避免思考区示例污染变量 */
+function maskOuterThinking(text: string): string {
+  return text.replace(
+    /<\s*(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\s*(?:think|thinking|reasoning)\s*>/gi,
+    (m) => ' '.repeat(m.length),
+  );
+}
+
+/** 剥离可选 Markdown 代码围栏 */
+function stripCodeFence(raw: string): string {
+  const t = raw.trim();
+  if (t.startsWith('```')) {
+    const nl = t.indexOf('\n');
+    const body = nl >= 0 ? t.slice(nl + 1) : t.slice(3);
+    const end = body.lastIndexOf('```');
+    return (end >= 0 ? body.slice(0, end) : body).trim();
+  }
+  return t;
+}
+
+/** 轻量 JSON5 容错修复(去注释/尾随逗号/单引号/弯引号/无引号键名) */
+export function repairJson5(input: string): string {
+  // 1. 剥字符串外 // 与 /* */ 注释,弯引号归一,单引号转双引号
+  let out = '';
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i];
+    if (ch === '"') {
+      out += ch;
+      i++;
+      let esc = false;
+      while (i < input.length) {
+        const c = input[i++];
+        out += c;
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') break;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '\u2018' || ch === '\u2019') {
+      out += '"';
+      i++;
+      let esc = false;
+      while (i < input.length) {
+        const c = input[i++];
+        if (esc) {
+          out += c === "'" ? "'" : c === '"' ? '\\"' : `\\${c}`;
+          esc = false;
+        } else if (c === '\\') {
+          esc = true;
+        } else if (c === "'" || c === '\u2018' || c === '\u2019') {
+          break;
+        } else if (c === '"') {
+          out += '\\"';
+        } else {
+          out += c;
+        }
+      }
+      out += '"';
+      continue;
+    }
+    if (ch === '\u201C' || ch === '\u201D') {
+      out += '"';
+      i++;
+      continue;
+    }
+    if (ch === '/' && input[i + 1] === '/') {
+      i += 2;
+      while (i < input.length && input[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && input[i + 1] === '*') {
+      i += 2;
+      while (i + 1 < input.length && !(input[i] === '*' && input[i + 1] === '/')) i++;
+      i = Math.min(i + 2, input.length);
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  // 2. 对象内无引号键名补双引号(仅在 { 或 , 之后)
+  const quoted = out.replace(/([{,]\s*)([A-Za-z_$\u4e00-\u9fff][\w$-\u4e00-\u9fff]*)(\s*:)/g, '$1"$2"$3');
+  // 3. 剥离 } / ] 之前的尾随逗号
+  return quoted.replace(/,(\s*[}\]])/g, '$1');
+}
+
+function parseJsonTolerant(raw: string): unknown {
+  const body = stripCodeFence(raw);
+  try {
+    return JSON.parse(body);
+  } catch {
+    return JSON.parse(repairJson5(body));
+  }
+}
 
 /** 匹配 `_.set(` 开头到语句结束(含 `)` 与 `;//原因` 注释)的调用片段 */
 function findSetCalls(content: string): string[] {
@@ -137,7 +233,7 @@ function splitTopLevel(s: string): string[] {
   return parts;
 }
 
-/** 解析任意 JS 风格字面量:字符串(单/双引号)、数字、布尔、null、对象、数组 */
+/** 解析任意 JS 风格字面量:字符串(单/双引号)、数字、布尔、null、对象、数组(含 JSON5 容错) */
 export function parseJsValue(raw: string): JsonValue {
   const t = raw.trim();
   if (t.startsWith("'") || t.startsWith('"')) {
@@ -147,6 +243,13 @@ export function parseJsValue(raw: string): JsonValue {
     // 其余按 JSON 解析(对象/数组/数字/布尔/null)
     return JSON.parse(t) as JsonValue;
   } catch {
+    if (t.startsWith('{') || t.startsWith('[')) {
+      try {
+        return parseJsonTolerant(t) as JsonValue;
+      } catch {
+        /* 回落字符串 */
+      }
+    }
     // 兜底:视作字符串
     return stripQuotes(t);
   }
@@ -231,20 +334,30 @@ function findBlockReason(s: string): string {
 export function parseUpdateVariable(text: string): UpdateVariableParse {
   const commands: UpdateCommand[] = [];
   let cleaned = text;
+  const scanText = maskOuterThinking(text);
   const blocks: string[] = [];
+  const removeRanges: Array<[number, number]> = [];
   BLOCK_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = BLOCK_RE.exec(text)) !== null) {
+  while ((m = BLOCK_RE.exec(scanText)) !== null) {
     blocks.push(m[1]);
+    removeRanges.push([m.index, m.index + m[0].length]);
   }
   let initvar: string | undefined;
   if (blocks.length > 0) {
-    cleaned = text.replace(BLOCK_RE, '');
+    let out = '';
+    let last = 0;
+    for (const [s, e] of removeRanges) {
+      out += text.slice(last, s);
+      last = e;
+    }
+    out += text.slice(last);
+    cleaned = out;
     for (const block of blocks) {
       // <initvar> 初始化段(开场白播种初始变量;多段拼接)
       const iv = extractInitVar(block);
       if (iv) initvar = initvar ? `${initvar}\n${iv}` : iv;
-      // 优先酒馆助手 JSONPatch 格式
+      // 优先酒馆助手 JSONPatch 格式(含 <json_patch> 与 JSON5 容错)
       const jsonPatch = parseJsonPatchBlock(block);
       if (jsonPatch) {
         commands.push(...jsonPatch);
@@ -267,18 +380,29 @@ function extractInitVar(block: string): string | undefined {
   return body ? body : undefined;
 }
 
-/** 解析块内 <JSONPatch> 数组为更新命令;无该标签或解析失败返回 null */
+/** 解析块内 <JSONPatch>/<json_patch> 数组为更新命令(支持围栏与 JSON5 容错);无该标签或解析失败返回 null */
 function parseJsonPatchBlock(block: string): UpdateCommand[] | null {
-  const m = /<\s*JSONPatch\b[^>]*>([\s\S]*?)<\/\s*JSONPatch\s*>/i.exec(block);
-  if (!m) return null;
+  const m = /<\s*(?:JSONPatch|json_patch)\b[^>]*>([\s\S]*?)<\/\s*(?:JSONPatch|json_patch)\s*>/i.exec(block);
+  let rawBody: string | null = m ? m[1] : null;
+  if (rawBody === null) {
+    const trimmed = stripCodeFence(block);
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      rawBody = trimmed;
+    } else {
+      return null;
+    }
+  }
   let arr: Array<Record<string, unknown>>;
   try {
-    arr = JSON.parse(m[1]) as Array<Record<string, unknown>>;
+    const parsed = parseJsonTolerant(rawBody);
+    if (!Array.isArray(parsed)) return null;
+    arr = parsed as Array<Record<string, unknown>>;
   } catch {
     return null;
   }
   const cmds: UpdateCommand[] = [];
   for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
     const cmd = jsonPatchToCommand(item);
     if (cmd) cmds.push(cmd);
   }
@@ -287,7 +411,7 @@ function parseJsonPatchBlock(block: string): UpdateCommand[] | null {
 
 /** 单条 JSON Patch 操作 → UpdateCommand(/心之所向/好感度 → 心之所向.好感度) */
 function jsonPatchToCommand(item: Record<string, unknown>): UpdateCommand | null {
-  const op = String(item.op ?? '');
+  const op = String(item.op ?? '').trim().toLowerCase();
   // move 用 from/to;move 外操作用 path(与后端 extract_json_patch 一致)
   const rawPath = op === 'move' ? item.to ?? item.path ?? item.from ?? '' : item.path ?? item.from ?? '';
   const path = pathToDots(String(rawPath));
@@ -300,6 +424,7 @@ function jsonPatchToCommand(item: Record<string, unknown>): UpdateCommand | null
       return { op: 'set', path, oldValue: null, newValue: item.value as JsonValue, reason };
     case 'delta':
     case 'add':
+    case 'addvar':
       return { op: 'delta', path, oldValue: null, newValue: item.value as JsonValue, reason };
     case 'remove':
       return { op: 'remove', path, oldValue: null, newValue: null, reason };
@@ -313,12 +438,13 @@ function jsonPatchToCommand(item: Record<string, unknown>): UpdateCommand | null
   }
 }
 
-/** /a/b/c → a.b.c */
+/** /a/b/c → a.b.c (支持 RFC 6901 ~1 → / 与 ~0 → ~) */
 function pathToDots(p: string): string {
   return p
     .replace(/^\//, '')
     .split('/')
     .filter((s) => s.length > 0)
+    .map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'))
     .join('.');
 }
 

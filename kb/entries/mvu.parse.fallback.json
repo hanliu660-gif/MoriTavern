@@ -55,15 +55,14 @@
     "pseudocode": "# 链一:通用文本解析\n通用解析(文本):\n  像JSON = 文本.去前导空白().首字符 ∈ ['[', '{']\n  if 非 像JSON:\n    尝试: 返回 YAML解析(文本, 支持合并键)\n  尝试: 返回 JSON5解析(文本)\n  尝试: 返回 标准JSON解析(修复(文本))\n  if 像JSON:\n    尝试: 返回 YAML解析(文本, 支持合并键)\n  抛错(打包三方错误信息为 YAML 字符串)\n\n# 链二:更新块专用\n更新块解析(文本):\n  干净 = 去首尾空白 → 去开头围栏 → 去结尾围栏 → 再去空白\n  尝试: 返回 JSON5解析(干净)\n  否则: 返回 通用解析(干净)\n  落地前: 断言 isJsonSafe(结果)     # 拒循环引用/非有限数/非 JSON 类型\n\n# 链三:命令参数\n参数解析(值):\n  若 值 非字符串: 返回 值\n  若 值是 true/false/null/undefined 字面量: 返回对应值\n  尝试 标准JSON\n  若 以 '{' 或 '[' 开头: 尝试 JSON5\n  若 以单引号包裹: 尝试 YAML\n  尝试 受限表达式求值        # 禁 eval,冻结命名空间 + AST 过滤\n  尝试 YAML\n  兜底: 去掉首尾引号/反斜杠/空格/反引号\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/assistant/initvar.rs:38-63",
-      "server-rs/src/parsing/assistant/initvar.rs:66-144",
-      "server-rs/src/parsing/assistant/patch.rs:75-113",
-      "server-rs/src/parsing/assistant/patch.rs:359-368",
-      "web/src/mvu/parser.ts:271-286"
+      "server-rs/src/parsing/assistant/json5_repair.rs:1-80",
+      "server-rs/src/parsing/assistant/initvar.rs:90-145",
+      "server-rs/src/parsing/assistant/patch.rs:50-145",
+      "web/src/mvu/parser.ts:33-135"
     ],
-    "note": "Kedai 无上游「链一 YAML 优先 / 链二 JSON5 优先」反转体系：① `[InitVar]` 按 `_.set` → 严格 JSON → 自研缩进 YAML 解析（无 JSON5/jsonrepair/`<<` 合并键）；② 补丁侧 0.4.5 新增 `strip_code_fence` 剥围栏与无 `<JSONPatch>` 围栏数组容错，但仍走严格 `serde_json`（前端 `JSON.parse`），失败回落 `_.set`；③ 参数 `parse_js_value` 无受限数学表达式求值与 JSON5/YAML 回退。"
+    "note": "0.4.5+st.1 Phase 4 已在前后端实装 JSON5 容错修复（去注释/尾随逗号/单引号/弯引号/无引号键名）与 `is_json_safe`，并按上游两条反转链区分：`[InitVar]` 按「像 JSON 先 JSON5 后 YAML，否则先 YAML 后 JSON5」回退；`<JSONPatch>` 与 `_.set` 对象/数组参数优先走 JSON5 容错解析。仍缺 YAML `<<` 合并键与链三受限数学表达式求值。"
   },
   "sources": [
     {

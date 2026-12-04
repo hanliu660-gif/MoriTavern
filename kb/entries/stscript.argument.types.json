@@ -43,14 +43,13 @@
     "pseudocode": "声明命令参数(元数据):\n  # 9 种类型仅用于补全、文档与静态提示\n  类型集合 = {STRING, NUMBER, RANGE, BOOLEAN, VARIABLE_NAME, CLOSURE, SUBCOMMAND, LIST, DICTIONARY}\n  保存(name, aliasList, typeList, isRequired, forceEnum, defaultValue, enumList, enumProvider)\n\n执行命令(命令定义, 实参表, 位置串, 作用域):\n  # 框架层不按 isRequired / forceEnum 抛错，不自动填 defaultValue，不按 typeList 强转型\n  命名实参 = 归一名与别名(实参表)          # 闭包保留闭包对象，其余保持字符串或字符串数组\n  位置实参 = 命令定义.拆位置参数 ? 拆分列表(位置串) : 合并字符串(位置串)\n  返回 命令定义.回调(命名实参, 位置实参)\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "partial",
     "evidence": [
-      "server-rs/src/slash/registry.rs:18-35",
-      "server-rs/src/slash/registry.rs:153-204",
-      "server-rs/src/slash/registry.rs:224-283",
-      "server-rs/src/api/slash_commands.rs:8-10"
+      "server-rs/src/slash/stscript_parse.rs:4-20",
+      "server-rs/src/slash/stscript_parse.rs:180-355",
+      "server-rs/src/slash/registry.rs:90-150"
     ],
-    "note": "Kedai 的 SlashCommand 仅有 name / description / params（纯展示用字符串）与统一接收原始 `&str` 的 Rust 闭包 handler，没有 ARGUMENT_TYPE 9 种类型枚举，也没有 SlashCommandArgument / SlashCommandNamedArgument 结构、aliasList、enumList/enumProvider 或 splitUnnamedArgument 配置；每个内置命令在 handler 内手工调用 parse_args / split_key_value 解析文本。"
+    "note": "0.4.5+st.1 Phase 4 已定义完整 9 种 `ArgumentType` 枚举并实装命名/位置参数与闭包解析器（遵循上游运行期不强制校验/不自动填默认值契约）；尚缺声明式 `aliasList`/`enumProvider` 自动补全元数据。"
   },
   "sources": [
     {

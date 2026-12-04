@@ -61,25 +61,39 @@ const __kdPushVars=function(){
 //      宿主在应用 UpdateVariable 后广播 mvu-event,此处合并变量树并触发订阅) ----
 const __kdEventBus=new Map();
 const __kdFireEvent=function(ev,payload){const set=__kdEventBus.get(ev);if(!set)return;set.forEach(function(cb){Promise.resolve().then(function(){cb(payload);}).catch(function(e){warn('事件回调出错: '+(e&&e.message?e.message:e));});});};
-const eventOn=function(ev,cb){if(typeof cb!=='function')return function(){};if(!__kdEventBus.has(ev))__kdEventBus.set(ev,new Set());__kdEventBus.get(ev).add(cb);return function(){const s=__kdEventBus.get(ev);if(s)s.delete(cb);};};
+const __kdFireEventSync=function(ev,payload){const set=__kdEventBus.get(ev);if(!set)return;set.forEach(function(cb){try{cb(payload);}catch(e){warn('事件回调出错: '+(e&&e.message?e.message:e));}});};
 const eventOff=function(ev,cb){const s=__kdEventBus.get(ev);if(s)s.delete(cb);};
+const eventOn=function(ev,cb){if(typeof cb!=='function'){const noop=function(){};noop.stop=noop;return noop;}if(!__kdEventBus.has(ev))__kdEventBus.set(ev,new Set());__kdEventBus.get(ev).add(cb);const unsub=function(){eventOff(ev,cb);};unsub.stop=unsub;return unsub;};
+const eventOnce=function(ev,cb){if(typeof cb!=='function'){const noop=function(){};noop.stop=noop;return noop;}const w=function(p){eventOff(ev,w);return cb(p);};return eventOn(ev,w);};
 const eventEmit=function(ev,payload){__kdFireEvent(ev,payload);return Promise.resolve(true);};
+const eventEmitAndWait=function(ev,payload){__kdFireEventSync(ev,payload);return Promise.resolve(true);};
+const eventClearEvent=function(ev){__kdEventBus.delete(ev);};
+const eventClearAll=function(){__kdEventBus.clear();};
+try{if(typeof addEventListener==='function')addEventListener('pagehide',eventClearAll);}catch(_e){}
+const __kdMvuEvents=Object.freeze({
+  VARIABLE_INITIALIZED:'mag_variable_initialized',
+  VARIABLE_UPDATE_STARTED:'mag_variable_update_started',
+  COMMAND_PARSED:'mag_command_parsed',
+  VARIABLE_UPDATE_ENDED:'mag_variable_update_ended',
+  BEFORE_MESSAGE_UPDATE:'mag_before_message_update',
+  SINGLE_VARIABLE_UPDATED:'mag_variable_updated',
+});
 const Mvu=Object.freeze({
-  getVariables:()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data)}),
-  getMvuData:()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data)}),
+  getVariables:()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data),delta_data:{}}),
+  getMvuData:()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data),delta_data:{}}),
   waitGlobalInitialized,
   replaceMvuData:(data)=>{if(!data||typeof data!=='object')return;const stat=data.stat_data&&typeof data.stat_data==='object'?data.stat_data:{};variables.stat_data=stat;variables.display_data=(data.display_data&&typeof data.display_data==='object')?data.display_data:stat;__kdPushVars();},
-  parseMessage:(text)=>{try{const raw=String(text??'');let cleaned=raw;const m=/<UpdateVariable>[\\s\\S]*?<\\/UpdateVariable>/gi.exec(cleaned);if(m)cleaned=cleaned.slice(0,m.index)+cleaned.slice(m.index+m[0].length);return{cleaned,commands:[]};}catch{return{cleaned:String(text??''),commands:[]};}},
+  parseMessage:(text)=>{try{const raw=String(text??'');let cleaned=raw;const m=/<(?:UpdateVariable|VariableUpdate)\\b[^>]*>[\\s\\S]*?<\\/(?:UpdateVariable|VariableUpdate)>/gi.exec(cleaned);if(m)cleaned=cleaned.slice(0,m.index)+cleaned.slice(m.index+m[0].length);return{cleaned,commands:[]};}catch{return{cleaned:String(text??''),commands:[]};}},
   isDuringExtraAnalysis:false,
-  // 事件名常量(对齐 MagVarUpdate 生态)+ 订阅 API(wuwa 状态栏检查 window.eventOn && window.Mvu 后订阅)
-  events:Object.freeze({VARIABLE_UPDATE_ENDED:'mag_variable_update_ended',VARIABLE_UPDATE_STARTED:'mag_variable_update_started'}),
+  // 全部 6 个公共事件名常量(对齐 MagVarUpdate 生态)+ 订阅 API
+  events:__kdMvuEvents,
   on:eventOn,
   off:eventOff,
   emit:eventEmit,
 });
-const getAllVariables=()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data)});
+const getAllVariables=()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data),delta_data:{}});
 // ---- 酒馆变量 API(全局/消息两级):全局级持久化到宿主 localStorage(按角色),状态栏设置跨渲染保留 ----
-const getVariables=function(opts){if(opts&&opts.type==='global')return structuredClone(__kdGlobals);return {stat_data:__kdStatView(),display_data:structuredClone(variables.display_data)};};
+const getVariables=function(opts){if(opts&&opts.type==='global')return structuredClone(__kdGlobals);return {stat_data:__kdStatView(),display_data:structuredClone(variables.display_data),delta_data:{}};};
 const replaceVariables=function(vars,opts){
   const isGlobal=!!(opts&&opts.type==='global');
   const t=isGlobal?__kdGlobals:variables;
@@ -103,20 +117,19 @@ const insertOrAssignVariables=function(vars,opts){
 globalThis.$=$;globalThis.jQuery=$;globalThis._=_;globalThis.z=z;globalThis.registerMvuSchema=registerMvuSchema;
 globalThis.Mvu=Mvu;globalThis.getAllVariables=getAllVariables;
 globalThis.getVariables=getVariables;globalThis.replaceVariables=replaceVariables;globalThis.insertOrAssignVariables=insertOrAssignVariables;
-globalThis.eventOn=eventOn;globalThis.eventOff=eventOff;globalThis.eventEmit=eventEmit;
+globalThis.eventOn=eventOn;globalThis.eventOnce=eventOnce;globalThis.eventOff=eventOff;globalThis.eventEmit=eventEmit;globalThis.eventEmitAndWait=eventEmitAndWait;globalThis.eventClearEvent=eventClearEvent;globalThis.eventClearAll=eventClearAll;
 globalThis.waitGlobalInitialized=waitGlobalInitialized;globalThis.errorCatched=errorCatched;globalThis.toastr=toastr;
 // 酒馆运行期裸全局(实测缺口:露出日记-0615 的卡级脚本「悬浮球-0613」「额外请求-0615」
 // 一进函数体就调 getScriptId(),缺失即 ReferenceError,整批卡级脚本判失败并显示红字)。
 // getScriptId():酒馆里返回当前脚本 id,卡用它做正则绑定/设置面板的键;kedai 无脚本 id
 // 概念,给稳定占位值即可(同一会话内一致,卡片按等值判等)。
 globalThis.getScriptId=function(){return 'kedai-script';};
-// 楼层写操作:kedai 沙箱没有写聊天的通道(宿主不转发),给同步占位避免整段卡脚本炸掉;
+// 楼层写操作:经高权限安全开关控权的宿主 RPC 转发(默认关闭,需用户在脚本管理里显式开启);
 let __kdChatWriteWarned=false;
 const __kdChatWriteStub=function(name){return function(){
   if(!__kdChatWriteWarned){__kdChatWriteWarned=true;warn(name+' 在 kedai 沙箱里不可写(仅占位,不落库)');}
   return Promise.resolve([]);
 };};
-globalThis.createChatMessages=__kdChatWriteStub('createChatMessages');
 globalThis.triggerSlash=__kdChatWriteStub('triggerSlash');
 globalThis.getCurrentMessageId=function(){return -1;};
 globalThis.getChatMessages=function(id,opts){
@@ -127,16 +140,34 @@ globalThis.getChatMessages=function(id,opts){
 globalThis.substitudeMacros=function(text){return typeof text==='string'?text:String(text??'');};
 const Dom=Object.freeze({setText:(selector,text)=>rpc('setText',selector,text),setHtml:(selector,html)=>rpc('setHtml',selector,html),setAttribute:(selector,name,value)=>rpc('setAttribute',selector,name,value)});
 const fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,localStorage=__kdMemoryStorage,sessionStorage=__kdSessionStorage;
-// ---- 酒馆事件常量(对齐酒馆助手 tavern_events;值即事件总线键) ----
+// ---- 酒馆事件常量(对齐酒馆助手 tavern_events + iframe_events;值即事件总线键) ----
 const tavern_events=Object.freeze({
   MESSAGE_SWIPED:'message_swiped',
   MESSAGE_SENT:'message_sent',
   MESSAGE_RECEIVED:'message_received',
   MESSAGE_EDITED:'message_edited',
+  MESSAGE_UPDATED:'message_updated',
   MESSAGE_DELETED:'message_deleted',
+  USER_MESSAGE_RENDERED:'user_message_rendered',
+  CHARACTER_MESSAGE_RENDERED:'character_message_rendered',
+  GENERATION_STARTED:'generation_started',
+  GENERATION_STOPPED:'generation_stopped',
+  GENERATION_ENDED:'generation_ended',
+  GENERATION_AFTER_COMMANDS:'GENERATION_AFTER_COMMANDS',
+  CHAT_COMPLETION_PROMPT_READY:'chat_completion_prompt_ready',
+  WORLDINFO_SETTINGS_UPDATED:'worldinfo_settings_updated',
+  SETTINGS_UPDATED:'settings_updated',
+  CHAT_CHANGED:'chat_id_changed',
+});
+const iframe_events=Object.freeze({
+  IFRAME_RENDER_STARTED:'iframe_render_started',
+  IFRAME_RENDER_ENDED:'iframe_render_ended',
   GENERATION_STARTED:'generation_started',
   GENERATION_ENDED:'generation_ended',
-  CHAT_CHANGED:'chat_id_changed',
+  STREAM_TOKEN_RECEIVED_FULLY:'stream_token_received_fully',
+  STREAM_TOKEN_RECEIVED_INCREMENTALLY:'stream_token_received_incrementally',
+  REASONING_TOKEN_RECEIVED_FULLY:'reasoning_token_received_fully',
+  REASONING_TOKEN_RECEIVED_INCREMENTALLY:'reasoning_token_received_incrementally',
 });
 // ---- TavernHelper 音频 API(阶段五 5a):8 个方法对齐酒馆 @types/function/audio.d.ts ----
 const __kdAudioDefaults={bgm:{enabled:true,mode:'repeat_all',muted:false,volume:50},ambient:{enabled:true,mode:'play_one_and_stop',muted:false,volume:50}};
@@ -168,8 +199,12 @@ const TavernHelper=Object.freeze({
   getCurrentAudio:function(type){const t=type==='ambient'?'ambient':'bgm';const c=__kdAudioCache.current[t]||__kdAudioEmpty();return {src:c.src||'',title:c.title||'',playing:!!c.playing,progress:typeof c.progress==='number'?c.progress:0};},
   errorCatched:errorCatched,
   eventOn:eventOn,
+  eventOnce:eventOnce,
   eventOff:eventOff,
   eventEmit:eventEmit,
+  eventEmitAndWait:eventEmitAndWait,
+  eventClearEvent:eventClearEvent,
+  eventClearAll:eventClearAll,
   getVariables:getVariables,
   replaceVariables:replaceVariables,
   insertOrAssignVariables:insertOrAssignVariables,
@@ -180,6 +215,8 @@ const TavernHelper=Object.freeze({
   replaceScriptButtons:replaceScriptButtons,
   getLastMessageId:getLastMessageId,
   setChatMessages:setChatMessages,
+  createChatMessages:createChatMessages,
+  deleteChatMessages:deleteChatMessages,
   getTokenCountAsync:getTokenCountAsync,
   generateRaw:generateRaw,
   getCurrentCharPrimaryLorebook:function(){return __KD_LOREBOOK__;},
@@ -188,11 +225,13 @@ const TavernHelper=Object.freeze({
   getLorebookEntries:function(name){if(!__KD_LOREBOOK__||String(name)!==__KD_LOREBOOK__)return Promise.resolve(null);return rpc('lorebook-entries',String(name));},
   getWorldbook:function(name){return this.getLorebookEntries(name);},
   setLorebookEntries:function(name,list){if(!__KD_LOREBOOK__||String(name)!==__KD_LOREBOOK__)return Promise.resolve(false);return rpc('lorebook-set',String(name),Array.isArray(list)?list:[]);},
+  createLorebookEntries:createLorebookEntries,
   updateWorldbookWith:function(name,fn){const self=this;return self.getLorebookEntries(name).then(function(entries){if(!entries||typeof fn!=='function')return entries;const next=fn(entries.map(function(e){return e;}));return Array.isArray(next)?self.setLorebookEntries(name,next).then(function(){return next;}):entries;});},
-  // ---- 聊天消息读取(楼层序号 0-based;include_swipe 带 swipes/swipe_id) ----
-  getChatMessages:function(id,opts){return rpc('chat-messages',Number(id)||0,opts&&typeof opts==='object'?opts:{});},
+  // ---- 聊天消息读取(支持单索引/负数深度/区间字符串如 "0-5"/"0-{{lastMessageId}}"/"all" 及 include_swipes) ----
+  getChatMessages:function(range,opts){return rpc('chat-messages',range===undefined?0:range,opts&&typeof opts==='object'?opts:{});},
 });
 globalThis.TavernHelper=TavernHelper;
+globalThis.iframe_events=iframe_events;
 // ---- kedai 扩展能力(Kedai 命名空间;悬浮窗/面板类脚本的宿主管理桥) ----
 // 酒馆悬浮窗的常见功能是管理「预设条目」;在 kedai 里对应物是**提示词注入楼层**。
 // 该桥只暴露保守面:读楼层摘要(顺序/角色/启停/字数,**不含正文**)与单条启停写入;

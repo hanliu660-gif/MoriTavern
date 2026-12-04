@@ -87,43 +87,72 @@ impl SlashRegistry {
             .insert(command.name.clone(), Arc::new(command));
     }
 
-    /// 命令清单(含虚拟 /help),按名称排序。
+    /// 命令清单(含虚拟 /help 与全部 STscript 内建控制流/变量命令),按名称排序。
     pub fn list(&self) -> Vec<SlashCommandMeta> {
+        let mut seen = std::collections::HashSet::new();
         let mut out: Vec<SlashCommandMeta> = {
             let guard = self.commands.read().unwrap_or_else(|e| e.into_inner());
             guard
                 .values()
-                .map(|c| SlashCommandMeta {
-                    name: c.name.clone(),
-                    description: c.description.clone(),
-                    params: c.params.clone(),
+                .map(|c| {
+                    seen.insert(c.name.clone());
+                    SlashCommandMeta {
+                        name: c.name.clone(),
+                        description: c.description.clone(),
+                        params: c.params.clone(),
+                    }
                 })
                 .collect()
         };
-        out.push(SlashCommandMeta {
-            name: "help".into(),
-            description: "列出全部 Slash 命令与用法".into(),
-            params: String::new(),
-        });
+        let builtins: &[(&str, &str, &str)] = &[
+            ("help", "列出全部 Slash 命令与用法", ""),
+            ("if", "条件分支(支持 12 种 rule 与 else 闭包)", "left=<左> right=<右> rule=<规则> {: ... :}"),
+            ("else", "衔接上一条 /if 的假分支", "{: ... :}"),
+            ("while", "条件循环(每轮重算,默认 100 轮护栏)", "left=<左> right=<右> rule=<规则> {: ... :}"),
+            ("times", "固定次数循环(注入 0-based {{timesIndex}})", "<次数> {: ... :}"),
+            ("run", "执行闭包或词法变量中保存的闭包", "<闭包|变量名> [k=v ...]"),
+            ("pass", "静默把参数送入管道 {{pipe}}", "<value>"),
+            ("break", "跳出最内层循环或闭包(可携带返回值)", "[value]"),
+            ("abort", "中止整条 STscript 执行栈", "[reason]"),
+            ("let", "声明当前词法作用域变量", "<key> <value|闭包>"),
+            ("incvar", "对当前作用域/本地变量加 1", "<key>"),
+            ("decvar", "对当前作用域/本地变量减 1", "<key>"),
+            ("flushvar", "删除本地变量", "<key>"),
+            ("setglobalvar", "写入 global 作用域变量", "key=<key> <value>"),
+            ("getglobalvar", "读取 global 作用域变量", "<key>"),
+            ("addglobalvar", "对 global 数值变量累加", "key=<key> <数值>"),
+            ("incglobalvar", "对 global 数值变量加 1", "<key>"),
+            ("decglobalvar", "对 global 数值变量减 1", "<key>"),
+            ("flushglobalvar", "删除 global 变量", "<key>"),
+            ("trim", "去除首尾空白(缺省读 {{pipe}})", "[text]"),
+            ("len", "求数组/对象/字符串长度(缺省读 {{pipe}})", "[value]"),
+        ];
+        for (name, desc, params) in builtins {
+            if seen.insert((*name).to_string()) {
+                out.push(SlashCommandMeta {
+                    name: (*name).to_string(),
+                    description: (*desc).to_string(),
+                    params: (*params).to_string(),
+                });
+            }
+        }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
 
-    /// 执行命令:命中返回 Some(结果字符串),未知命令返回 None(调用方兜底)。
-    /// 命令名去前导 /;参数为命令名后的原始文本。
-    pub fn execute(&self, raw: &str, vars: &mut ScopeVars) -> Option<String> {
-        let cmd = raw.trim();
-        if cmd.is_empty() {
-            return Some(String::new());
-        }
-        let (name, args) = match cmd.find(char::is_whitespace) {
-            Some(i) => (&cmd[..i], cmd[i..].trim()),
-            None => (cmd, ""),
-        };
-        let name = name.trim_start_matches('/');
-        if name == "help" {
-            return Some(self.help_text());
-        }
+    pub(super) fn has_command(&self, name: &str) -> bool {
+        self.commands
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(name)
+    }
+
+    pub(super) fn execute_registered(
+        &self,
+        name: &str,
+        args: &str,
+        vars: &mut ScopeVars,
+    ) -> Option<String> {
         let command = self
             .commands
             .read()
@@ -133,8 +162,13 @@ impl SlashRegistry {
         command.map(|c| (c.handler)(args, vars))
     }
 
+    /// 执行命令或完整 STscript 管道脚本:命中返回 Some(结果字符串),单条未知命令返回 None。
+    pub fn execute(&self, raw: &str, vars: &mut ScopeVars) -> Option<String> {
+        super::stscript::execute_stscript(self, raw, vars)
+    }
+
     /// /help 正文:逐行列出命令名 + 参数 + 说明。
-    fn help_text(&self) -> String {
+    pub(super) fn help_text(&self) -> String {
         let mut lines = vec!["可用 Slash 命令:".to_string()];
         for m in self.list() {
             let params = if m.params.is_empty() {
@@ -420,10 +454,12 @@ mod tests {
     }
 
     #[test]
-    fn list_includes_six_commands() {
+    fn list_includes_builtin_and_stscript_commands() {
         let names: Vec<String> = reg().list().into_iter().map(|m| m.name).collect();
-        assert_eq!(names.len(), 6);
-        assert!(names.contains(&"help".to_string()));
+        assert!(names.len() >= 25, "应含基础命令与 STscript 控制流/变量命令: {names:?}");
+        for expected in ["help", "echo", "if", "while", "times", "run", "pass", "break", "abort", "let"] {
+            assert!(names.contains(&expected.to_string()), "缺少 {expected}");
+        }
     }
 
     #[test]

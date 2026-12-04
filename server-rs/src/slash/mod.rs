@@ -10,5 +10,8 @@
 //   - 脚本侧:TavernHelper.triggerSlash → EvalBridge.trigger_slash → registry.execute;
 //   - API 侧:GET /api/slash/commands 返回命令清单(前端输入框联想)。
 pub mod registry;
+pub mod stscript;
+pub mod stscript_parse;
 
 pub use registry::{parse_args, split_key_value, SlashCommand, SlashCommandMeta, SlashRegistry};
+pub use stscript::ArgumentType;

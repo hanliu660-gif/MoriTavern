@@ -60,15 +60,13 @@
     "pseudocode": "注册(事件类型, 监听器):\n  包装 = 映射[本iframe][事件类型][监听器] 或 新建(闭包住本iframe身份, 含参数归一化)\n  总线.挂(事件类型, 包装)            # ← 无条件挂,这就是「不去重」的成因\n  返回 { 取消: 移除(事件类型, 包装) }  # ← 传错参数,实际无效\n\n# 正确移除(上游的有效路径)\n移除(事件类型, 监听器):\n  包装 = 映射[本iframe][事件类型].取(监听器)\n  若 包装: 映射.删(监听器); 总线.摘(事件类型, 包装)\n\n# iframe 卸载\n清空全部():\n  for 事件类型 in 映射[本iframe]:\n    for (监听器, 包装) in 该类型表: 总线.摘(事件类型, 包装)\n  删掉 映射[本iframe]\n\n# 包装层参数归一化\n包装(参数...):\n  若 事件类型 in 七类消息级事件:\n    首参 = 转整数(参数[0])\n    若 失败: **直接返回**(监听器不调用)\n    参数[0] = 首参\n  调用 监听器(参数...)\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "partial",
     "evidence": [
-      "web/src/sandbox/boot/mvu-tavern.ts:62-66",
-      "web/src/sandbox/boot/mvu-tavern.ts:131-140",
-      "web/src/sandbox/tavern-compat-shim.ts:12",
-      "web/src/sandbox/tavern-compat-shim.ts:76-77",
-      "web/src/utils/sandboxBroadcast.ts:59-80"
+      "web/src/sandbox/boot/mvu-tavern.ts:62-75",
+      "web/src/sandbox/boot/mvu-tavern.ts:145-175",
+      "web/src/sandbox/tavern-compat-shim.ts:12"
     ],
-    "note": "0.4.5+st.1 沙箱事件总线（Map<ev, Set<cb>>）与 C9 新增了 getButtonEvent(name) 和 SillyTavern.getContext().eventSource(on/off/emit/once)，CHAT_CHANGED 值已对齐 chat_id_changed；但仍四处不同：①仅列 8 个 tavern_events（非 82）且无 9 个 iframe_events；②Set 存储自动去重且 eventOn 返回可直接调用的取消函数（非 {stop}）；③eventEmit 异步微任务触发且缺 eventEmitAndWait；④无七类消息事件首参 parseInt 归一化。"
+    "note": "0.4.5+st.1 Phase 4 已补齐 `eventOnce`/`eventEmitAndWait`（同步派发）/`eventClearEvent`/`eventClearAll`、修复 `eventOn` 返回句柄兼具直接调用与 `.stop()` 方法，并扩展 `tavern_events` 与 `iframe_events` 常量表；事件总线按 Set 去重（有意优于上游 bug），未收录全部 82 个罕见 ST 内部事件。"
   },
   "sources": [
     {

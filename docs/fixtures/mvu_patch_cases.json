@@ -75,17 +75,17 @@
       ]
     },
     {
-      "name": "JS 风格对象(裸键)非法 JSON → 两端一致退化为字符串",
+      "name": "JS 风格对象(裸键)JSON5 容错 → 两端一致解析为对象",
       "input": "<UpdateVariable>\n_.set('状态', { hp: 80 });\n</UpdateVariable>",
       "ops": [
-        { "op": "set", "path": "状态", "new": "{ hp: 80 }", "reason": null }
+        { "op": "set", "path": "状态", "new": { "hp": 80 }, "reason": null }
       ]
     },
     {
-      "name": "JS 风格数组(单引号)非法 JSON → 两端一致退化为字符串",
+      "name": "JS 风格数组(单引号)JSON5 容错 → 两端一致解析为数组",
       "input": "<UpdateVariable>\n_.set('队友', ['芽衣']);\n</UpdateVariable>",
       "ops": [
-        { "op": "set", "path": "队友", "new": "['芽衣']", "reason": null }
+        { "op": "set", "path": "队友", "new": ["芽衣"], "reason": null }
       ]
     },
     {

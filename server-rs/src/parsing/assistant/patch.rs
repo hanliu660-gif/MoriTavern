@@ -1,6 +1,7 @@
 // 输出协议解析与应用(L1 老层 · parsing/assistant):
 // <UpdateVariable>/<JSONPatch> 输出协议解析。
 // 兼容 JSON Patch(RFC 6902 子集 + delta 扩展)与 MagVarUpdate 的 _.set(...) 两种协议。
+use super::json5_repair::{parse_json_tolerant, strip_code_fence};
 use serde_json::Value;
 
 // ===================== JSON Patch 操作 =====================
@@ -46,52 +47,75 @@ impl PatchOp {
 
 // ===================== 输出协议解析 =====================
 
-/// 从 AI 输出中提取 <UpdateVariable> 块:
+/// 屏蔽思考/分析标签内部内容(等长空格替换),避免思考区示例被误判为变量更新命令。
+fn mask_thinking_tags(text: &str) -> String {
+    let re = regex::Regex::new(
+        r"(?is)<\s*(think|thinking|reasoning|analysis|analyze)\b[^>]*>[\s\S]*?</\s*(?:think|thinking|reasoning|analysis|analyze)\s*>",
+    )
+    .expect("thinking 屏蔽正则为常量,编译必然成功");
+    re.replace_all(text, |caps: &regex::Captures| " ".repeat(caps[0].len()))
+        .into_owned()
+}
+
+/// 从 AI 输出中提取 `<UpdateVariable>` / `<VariableUpdate>` 块:
 /// 返回 (剥离块后的文本, 解析出的补丁操作)。
 /// 兼容两种块内格式:
-///   1. assistant 格式:<Analysis>…</Analysis><JSONPatch>[{...}]</JSONPatch>
-///   2. MagVarUpdate 格式:_.set('path', old, new);//原因
+///   1. assistant 格式:<Analysis>…</Analysis><JSONPatch>[{...}]</JSONPatch>(兼容 `<json_patch>` 与 JSON5)
+///   2. MagVarUpdate 格式:_.set / _.insert / _.assign / _.delete / _.remove / _.unset / _.add
 pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
     let mut ops = Vec::new();
-    // 正则为写死字面量,编译必然成功。
-    // `<\s*` / `</\s*`:容忍标签名与尖括号之间的空白(如 `< UpdateVariable >`)——
-    // 前端 BLOCK_RE 一直允许(其注释即「容忍属性/空白」),此前 Rust 侧不允许,
-    // 导致同一段文本两端行为不一致(由 docs/fixtures/mvu_patch_cases.json 对拍发现)。
-    let re = regex::Regex::new(r"(?is)<\s*UpdateVariable\b[^>]*>([\s\S]*?)</\s*UpdateVariable\s*>")
-        .expect("UpdateVariable 块正则为常量,编译必然成功");
-    for cap in re.captures_iter(text) {
+    // 屏蔽外层思考区(<think>/<thinking>/<reasoning>),避免思考过程里的示范标签被误执行
+    let outer_re = regex::Regex::new(
+        r"(?is)<\s*(think|thinking|reasoning)\b[^>]*>[\s\S]*?</\s*(?:think|thinking|reasoning)\s*>",
+    )
+    .expect("外层思考屏蔽正则为常量,编译必然成功");
+    let scan_text = outer_re
+        .replace_all(text, |caps: &regex::Captures| " ".repeat(caps[0].len()))
+        .into_owned();
+    let re = regex::Regex::new(
+        r"(?is)<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>([\s\S]*?)</\s*(?:UpdateVariable|VariableUpdate)\s*>",
+    )
+    .expect("UpdateVariable 块正则为常量,编译必然成功");
+    let mut remove_ranges: Vec<(usize, usize)> = Vec::new();
+    for cap in re.captures_iter(&scan_text) {
+        if let Some(m) = cap.get(0) {
+            remove_ranges.push((m.start(), m.end()));
+        }
         let block = &cap[1];
         if let Some(p) = extract_json_patch(block) {
             ops.extend(p);
         } else {
-            ops.extend(parse_set_statements(block));
+            let masked_block = mask_thinking_tags(block);
+            ops.extend(parse_set_statements(&masked_block));
         }
     }
-    let cleaned = re.replace_all(text, "").to_string();
+    if remove_ranges.is_empty() {
+        return (text.to_string(), ops);
+    }
+    let mut cleaned = String::with_capacity(text.len());
+    let mut last = 0usize;
+    for (s, e) in remove_ranges {
+        if s >= last && e <= text.len() {
+            cleaned.push_str(&text[last..s]);
+            last = e;
+        }
+    }
+    if last <= text.len() {
+        cleaned.push_str(&text[last..]);
+    }
     (cleaned, ops)
 }
 
-/// 剥离可选 Markdown 代码围栏(```json ... ``` / ``` ... ```),供 <JSONPatch> 与字符串化 patches 共用。
-fn strip_code_fence(raw: &str) -> &str {
-    let t = raw.trim();
-    if let Some(rest) = t.strip_prefix("```") {
-        let body = rest.find('\n').map(|i| &rest[i + 1..]).unwrap_or(rest);
-        if let Some(end) = body.rfind("```") {
-            return body[..end].trim();
-        }
-        return body.trim();
-    }
-    t
-}
-
-/// 提取块内 <JSONPatch> 数组并解析为操作;支持 Markdown 代码围栏,解析失败记 warn。
+/// 提取块内 `<JSONPatch>` / `<json_patch>` 数组并解析为操作;支持 Markdown 代码围栏与 JSON5 容错。
 fn extract_json_patch(block: &str) -> Option<Vec<PatchOp>> {
-    let re = regex::Regex::new(r"(?is)<\s*JSONPatch\b[^>]*>([\s\S]*?)</\s*JSONPatch\s*>")
-        .expect("JSONPatch 块正则为常量,编译必然成功");
+    let re = regex::Regex::new(
+        r"(?is)<\s*(?:JSONPatch|json_patch)\b[^>]*>([\s\S]*?)</\s*(?:JSONPatch|json_patch)\s*>",
+    )
+    .expect("JSONPatch 块正则为常量,编译必然成功");
     let raw_body = if let Some(cap) = re.captures(block) {
         cap.get(1)?.as_str()
     } else {
-        // 容错:部分模型直接在 <UpdateVariable> 内输出围栏 JSON 数组而漏写 <JSONPatch> 标签
+        // 容错:部分模型直接在 <UpdateVariable> 内输出围栏 JSON/JSON5 数组而漏写 <JSONPatch> 标签
         let trimmed = strip_code_fence(block);
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             trimmed
@@ -103,10 +127,10 @@ fn extract_json_patch(block: &str) -> Option<Vec<PatchOp>> {
     if body.is_empty() {
         return None;
     }
-    match serde_json::from_str::<Value>(body) {
+    match parse_json_tolerant(body) {
         Ok(v) => parse_patch_array(&v),
         Err(e) => {
-            tracing::warn!(error = %e, "MVU JSONPatch 块 JSON 解析失败");
+            tracing::warn!(error = %e, "MVU JSONPatch 块 JSON/JSON5 解析失败");
             None
         }
     }
@@ -137,13 +161,13 @@ pub fn parse_patch_array(v: &Value) -> Option<Vec<PatchOp>> {
             if !trimmed.starts_with('[') {
                 return None;
             }
-            match serde_json::from_str::<Value>(trimmed) {
+            match parse_json_tolerant(trimmed) {
                 Ok(parsed) => {
                     owned = parsed;
                     owned.as_array()?
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "MVU patches 字符串 JSON 解析失败");
+                    tracing::warn!(error = %e, "MVU patches 字符串 JSON/JSON5 解析失败");
                     return None;
                 }
             }
@@ -264,14 +288,20 @@ pub fn parse_patch_array(v: &Value) -> Option<Vec<PatchOp>> {
     }
 }
 
-/// 解析 MagVarUpdate 风格 _.set('path', old, new);//原因 语句(移植前端 parser.ts)
-/// 被 initvar 模块([InitVar] 初始变量)复用,故为 pub(super)
+/// 解析 MagVarUpdate 风格文本命令(`_.set`/`_.insert`/`_.assign`/`_.delete`/`_.remove`/`_.unset`/`_.add`)。
+/// 被 initvar 模块([InitVar] 初始变量)复用,故为 pub(super)。
 pub(super) fn parse_set_statements(block: &str) -> Vec<PatchOp> {
     let mut ops = Vec::new();
     // 正则为写死字面量,编译必然成功
-    let re = regex::Regex::new(r"[_.]\s*set\s*\(").expect("set 语句正则为常量,编译必然成功");
+    let re = regex::Regex::new(r"[_.]\s*(set|insert|assign|delete|remove|unset|add)\s*\(")
+        .expect("MVU 命令正则为常量,编译必然成功");
     let mut i = 0usize;
-    while let Some(m) = re.find(&block[i..]) {
+    while let Some(cap) = re.captures(&block[i..]) {
+        let Some(m) = cap.get(0) else { break };
+        let cmd_name = cap
+            .get(1)
+            .map(|g| g.as_str().to_ascii_lowercase())
+            .unwrap_or_else(|| "set".to_string());
         let open_idx = i + m.end() - 1; // '(' 位置
         let Some(close_idx) = scan_balanced(block, open_idx) else {
             break;
@@ -291,37 +321,26 @@ pub(super) fn parse_set_statements(block: &str) -> Vec<PatchOp> {
             while k < block.len() && block.as_bytes()[k].is_ascii_whitespace() {
                 k += 1;
             }
-            // 分号后(跳过空白)紧跟 // 注释 → 吸收到行尾(与前端 findSetCalls 一致:
-            // 判断位置是跳过空白后的 k,而非分号位置,兼容 ';//原因' 与 ';// 原因')
             if block[k..].starts_with("//") {
                 stmt_end = block[stmt_end..]
                     .find('\n')
-                    .map(|i| i + stmt_end)
+                    .map(|idx| idx + stmt_end)
                     .unwrap_or(block.len());
             }
         }
         let body = &block[open_idx..stmt_end];
-        if let Some((path, value, reason)) = parse_set_body(body) {
-            ops.push(PatchOp::Replace {
-                path,
-                value,
-                reason,
-            });
+        if let Some(op) = parse_command_body(&cmd_name, body) {
+            ops.push(op);
         }
-        // 继续扫描下一段;stmt_end 可能已到块末尾(注释吸收到行尾),需 clamp 到 len,
-        // 否则 block[i..] 越界 panic(前端 JS slice 越界返回空,find 即终止)
         i = (stmt_end + 1).min(block.len());
     }
     ops
 }
 
-/// 解析 _.set 语句体(含 '(' 起、含 ');//原因' 或 ';//原因'),返回 (path, value, reason)。
-/// reason 提取与前端 parseSetStatement 一致:行注释优先,其次块注释;
-/// 行注释截断代码,块注释保留在代码中参与切分(前端 findBlockReason 不截断,行为逐字对齐)。
-fn parse_set_body(body: &str) -> Option<(String, Value, Option<String>)> {
+/// 解析单条 MVU 文本命令体,并按命令名归一化为 PatchOp。
+fn parse_command_body(cmd: &str, body: &str) -> Option<PatchOp> {
     let mut code = body.to_string();
     let reason = if let Some(idx) = find_line_comment(&code) {
-        // 先取注释内容为 owned 字符串,再截断代码(避免借用冲突)
         let comment = code[idx + 2..]
             .trim()
             .trim_end_matches(';')
@@ -343,18 +362,63 @@ fn parse_set_body(body: &str) -> Option<(String, Value, Option<String>)> {
         code
     };
     let parts = split_top_level(code);
-    if parts.len() < 2 {
-        return None;
+    match cmd {
+        "delete" | "remove" | "unset" => {
+            if parts.is_empty() {
+                return None;
+            }
+            let path = strip_quotes(parts[0].trim()).to_string();
+            if path.is_empty() {
+                return None;
+            }
+            Some(PatchOp::Remove { path, reason })
+        }
+        "add" => {
+            if parts.len() != 2 {
+                return None;
+            }
+            let path = strip_quotes(parts[0].trim()).to_string();
+            if path.is_empty() {
+                return None;
+            }
+            let val = parse_js_value(&parts[1]);
+            let n = parse_numeric_delta(Some(&val))?;
+            Some(PatchOp::Delta {
+                path,
+                value: n,
+                reason,
+            })
+        }
+        // set / insert / assign:2 参(path, new)或 3 参(path, old_or_key, new)
+        _ => {
+            if parts.len() < 2 {
+                return None;
+            }
+            let base = strip_quotes(parts[0].trim()).to_string();
+            if base.is_empty() {
+                return None;
+            }
+            let path = if matches!(cmd, "insert" | "assign") && parts.len() >= 3 {
+                let sub = strip_quotes(parts[1].trim());
+                if sub.is_empty() {
+                    base
+                } else {
+                    format!("{base}.{sub}")
+                }
+            } else {
+                base
+            };
+            let new_v = parse_js_value(&parts[parts.len() - 1]);
+            Some(PatchOp::Replace {
+                path,
+                value: new_v,
+                reason,
+            })
+        }
     }
-    let path = strip_quotes(parts[0].trim()).to_string();
-    if path.is_empty() {
-        return None;
-    }
-    let new_v = parse_js_value(&parts[parts.len() - 1]);
-    Some((path, new_v, reason))
 }
 
-/// 解析 JS 风格字面量:字符串(单/双引号)、数字、布尔、null、对象、数组;其余按字符串。
+/// 解析 JS 风格字面量:字符串(单/双引号)、数字、布尔、null、对象/数组(含 JSON5 容错);其余按字符串。
 /// 字符串分支做转义还原(unescape_js_string),与前端 parseJsValue 一致。
 fn parse_js_value(raw: &str) -> Value {
     let t = raw.trim();
@@ -363,6 +427,11 @@ fn parse_js_value(raw: &str) -> Value {
     }
     if let Ok(v) = serde_json::from_str::<Value>(t) {
         return v;
+    }
+    if t.starts_with('{') || t.starts_with('[') {
+        if let Ok(v) = parse_json_tolerant(t) {
+            return v;
+        }
     }
     Value::String(t.to_string())
 }

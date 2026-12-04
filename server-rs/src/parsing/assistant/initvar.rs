@@ -5,10 +5,14 @@ use serde_json::{json, Map, Value};
 
 use crate::parsing::world_book::WorldEntry;
 
+use super::json5_repair::{parse_json_tolerant, strip_code_fence};
 use super::patch::{parse_set_statements, PatchOp};
 use super::vars::{path_set, split_path, AssistantVars};
 
 // ===================== [InitVar] 初始变量 =====================
+
+/// MVU 数组可扩展魔法标记(初始化清理阶段移除,不占 token)。
+pub const MVU_EXTENSIBLE_SENTINEL: &str = "$__META_EXTENSIBLE__$";
 
 /// [InitVar] 条目判定(大小写不敏感,兼容 [InitialVariables] 别名)。
 /// 社区卡标签大小写随意(如碧蓝卡 `[initvar]变量初始化` 全小写),
@@ -20,8 +24,8 @@ pub fn is_init_var_comment(comment: &str) -> bool {
 
 /// 从世界书条目(角色卡内嵌 + 独立世界书)收集 [InitVar] 初始变量。
 /// 与前端 initvar.ts 约定一致:只看 comment 含 [InitVar] 的条目(不要求 enabled),
-/// 条目内容支持 _.set(...) 语句 / 整体 JSON / YAML 风格缩进;按条目顺序深度合并。
-/// 兼容 ST-Prompt-Template 的 [InitialVariables] 标签(与 [InitVar] 语义一致)。
+/// 条目内容支持 _.set(...) 语句 / 整体 JSON & JSON5 / YAML 风格缩进;
+/// 同书多条目按顺序深度合并(对象深合并,数组整体替换),并清理声明期 `$meta` 标记。
 pub fn collect_init_vars(entries: &[WorldEntry]) -> AssistantVars {
     let mut tree = json!({});
     for e in entries {
@@ -32,12 +36,81 @@ pub fn collect_init_vars(entries: &[WorldEntry]) -> AssistantVars {
             merge_deep(&mut tree, &p);
         }
     }
+    clean_mvu_metadata(&mut tree);
     AssistantVars { tree }
 }
 
-fn parse_init_var_content(content: &str) -> Option<Value> {
+/// ST/MVU 顶层浅展开「已有值赢」合并:
+/// 最终变量 = init 顶层键 + existing 顶层键(existing 已有键整块胜出,不回填旧键下的新子键)。
+pub fn merge_init_vars_existing_wins(existing: &Value, init: &Value) -> Value {
+    let mut out = Map::new();
+    if let Some(init_map) = init.as_object() {
+        for (k, v) in init_map {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(existing_map) = existing.as_object() {
+        for (k, v) in existing_map {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+/// 清理 MVU 声明期元数据(`$meta` 对象键、`$arrayMeta` 数组元素与可扩展哨兵元素)。
+pub fn clean_mvu_metadata(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            map.remove("$meta");
+            for val in map.values_mut() {
+                clean_mvu_metadata(val);
+            }
+        }
+        Value::Array(arr) => {
+            arr.retain(|item| {
+                if item.as_str() == Some(MVU_EXTENSIBLE_SENTINEL) {
+                    return false;
+                }
+                if item
+                    .as_object()
+                    .map(|o| o.contains_key("$arrayMeta"))
+                    .unwrap_or(false)
+                {
+                    return false;
+                }
+                true
+            });
+            for item in arr.iter_mut() {
+                clean_mvu_metadata(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 剥离世界书 [InitVar] 条目外层可选的 `<initvar>\n...\n</initvar>` 与 Markdown 代码围栏。
+fn preprocess_init_var_content(raw: &str) -> String {
+    let mut text = raw.trim().to_string();
+    if let Ok(re) = regex::Regex::new(r"(?is)^\s*<\s*initvar\b[^>]*>\r?\n([\s\S]*?)\r?\n</\s*initvar\s*>\s*$") {
+        if let Some(cap) = re.captures(&text) {
+            if let Some(inner) = cap.get(1) {
+                text = inner.as_str().trim().to_string();
+            }
+        }
+    }
+    strip_code_fence(&text).to_string()
+}
+
+/// 链一(通用文本四段回退):
+///   - 像 JSON(`{`/`[` 开头):先试 JSON / JSON5 修复,失败再试缩进 YAML
+///   - 不像 JSON:先试 _.set 与缩进 YAML,失败再试 JSON / JSON5 修复
+fn parse_init_var_content(raw: &str) -> Option<Value> {
+    let content = preprocess_init_var_content(raw);
+    if content.is_empty() {
+        return None;
+    }
     // 1. _.set(...) 语句序列
-    let ops = parse_set_statements(content);
+    let ops = parse_set_statements(&content);
     if !ops.is_empty() {
         let mut tree = json!({});
         for op in ops {
@@ -47,19 +120,28 @@ fn parse_init_var_content(content: &str) -> Option<Value> {
         }
         return Some(tree);
     }
-    // 2. 整体 JSON 对象
-    if let Ok(v) = serde_json::from_str::<Value>(content) {
+    let looks_json = content.starts_with('{') || content.starts_with('[');
+    if looks_json {
+        // 像 JSON:JSON / JSON5 修复优先,失败回落 YAML
+        if let Ok(v) = parse_json_tolerant(&content) {
+            if v.is_object() {
+                return Some(v);
+            }
+        }
+        let y = parse_indented_yaml(&content);
+        return y.as_object().map(|m| !m.is_empty()).unwrap_or(false).then_some(y);
+    }
+    // 不像 JSON:YAML 优先,失败回落 JSON / JSON5 修复
+    let y = parse_indented_yaml(&content);
+    if y.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
+        return Some(y);
+    }
+    if let Ok(v) = parse_json_tolerant(&content) {
         if v.is_object() {
             return Some(v);
         }
     }
-    // 3. YAML 风格缩进键值对(社区 [InitVar] 常见格式)
-    let y = parse_indented_yaml(content);
-    if y.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
-        Some(y)
-    } else {
-        None
-    }
+    None
 }
 
 /// 解析 YAML 风格缩进键值对(字符串/数字/布尔/null;忽略注释与列表)
