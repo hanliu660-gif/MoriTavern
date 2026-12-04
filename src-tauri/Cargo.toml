@@ -7,7 +7,8 @@ license = "MIT"
 
 [lib]
 name = "kedai_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# 仅保留 Android cdylib(.so) 与桌面 rlib;去掉 iOS 专属 staticlib(避免每次 Windows 构建白白打包 266MB .lib)
+crate-type = ["cdylib", "rlib"]
 
 # 两个可执行入口均为桌面专属(main.rs/portable_main.rs 带 windows_subsystem 属性)。
 # 注意:不加 required-features/feature 门控——桌面构建脚本(build.ps1)与 AGENTS.md

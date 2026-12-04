@@ -5,7 +5,7 @@
   "identifier": "com.kedai.app",
   "build": {
     "beforeBuildCommand": "",
-    "frontendDist": "../web/dist"
+    "frontendDist": "tauri-placeholder-dist"
   },
   "app": {
     "windows": [

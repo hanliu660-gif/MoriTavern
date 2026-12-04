@@ -346,9 +346,9 @@ Push-Location $Root
 try {
     $ErrorActionPreference = "Continue"
     if ($Dev) {
-        & $env:ComSpec /d /c "cargo build --target-dir `"$CargoTargetDir`" -p kedai-server-bin --bin kedai-server 2>&1"
+        & $env:ComSpec /d /c "cargo build --target-dir `"$CargoTargetDir`" --bin kedai-server 2>&1"
     } else {
-        & $env:ComSpec /d /c "cargo build --profile $CargoProfile --target-dir `"$CargoTargetDir`" -p kedai-server-bin --bin kedai-server 2>&1"
+        & $env:ComSpec /d /c "cargo build --profile $CargoProfile --target-dir `"$CargoTargetDir`" --bin kedai-server 2>&1"
     }
     $code = $LASTEXITCODE
     if ($code -ne 0) {
@@ -382,7 +382,7 @@ if ($Tauri) {
         $ErrorActionPreference = "Stop"
         Pop-Location
     }
-    $installer = Get-ChildItem "$Root\src-tauri\target\release\bundle\nsis\*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $installer = Get-ChildItem "$CargoTargetDir\release\bundle\nsis\*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($installer) {
         Write-Host "[OK] 安装程序: $($installer.FullName)" -ForegroundColor Green
         # 安装包位于 target 内,清理 target 前先复制到 dist\ 保留产物
