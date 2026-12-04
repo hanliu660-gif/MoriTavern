@@ -168,7 +168,7 @@ fn get_string_vec(v: &Value, keys: &[&str]) -> Vec<String> {
 /// **调用方不止角色卡**:全局正则库(IMPHUB ⑥,`services/regex_service.rs`)的落盘文件与
 /// 导入入参也走这里——同一套键名映射只有这一处实现,库里的条目与卡里的条目口径不会分叉。
 /// 取不到查找模式的条目返回 `None`(调用方负责跳过并计数,不得静默丢弃)。
-pub(crate) fn normalize_script(v: &Value) -> Option<RegexScript> {
+pub fn normalize_script(v: &Value) -> Option<RegexScript> {
     let find_regex = get_str(v, &["findRegex", "find_regex"])
         .unwrap_or("")
         .trim()

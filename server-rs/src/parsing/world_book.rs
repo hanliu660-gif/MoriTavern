@@ -31,7 +31,7 @@ fn regex_cache() -> &'static RegexCache {
 /// 按 (pattern, 大小写敏感) 取编译后的正则;编译失败返回 None 并缓存该结果
 /// (与既有「编译失败跳过该 pattern、不拖垮整条目」容错语义一致;失败也缓存,
 /// 避免每轮对同一坏模式重复尝试编译)。
-pub(crate) fn compile_regex_cached(
+pub fn compile_regex_cached(
     pattern: &str,
     case_sensitive: bool,
 ) -> Option<Arc<regex::Regex>> {
@@ -539,9 +539,9 @@ pub fn entry_matches_texts(e: &WorldEntry, texts: &[String]) -> bool {
 /// 与 [`entry_matches_texts`] 同语义,但允许调用方复用**已小写化**的文本池。
 ///
 /// `lowered` 为 `None` 时按需现算(既有调用方);`Some` 时必须与 `texts` 等长且逐条
-/// 对应——由 [`WorldScanPool`](crate::services::prompt_kit::WorldScanPool) 每轮构建一次,
+/// 对应——由 `WorldScanPool` 每轮构建一次,
 /// 避免「每个大小写不敏感条目都把整段历史重新小写化」的 O(条目数×历史) 开销。
-pub(crate) fn entry_matches_texts_prepared(
+pub fn entry_matches_texts_prepared(
     e: &WorldEntry,
     texts: &[String],
     lowered: Option<&[String]>,
@@ -550,7 +550,7 @@ pub(crate) fn entry_matches_texts_prepared(
 }
 
 /// 该条目在子串分支是否可能消费小写池(ALGO-6,2026-11-05)。
-pub(crate) fn entry_needs_lowered(e: &WorldEntry) -> bool {
+pub fn entry_needs_lowered(e: &WorldEntry) -> bool {
     if e.use_regex || e.case_sensitive {
         return false;
     }

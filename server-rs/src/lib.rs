@@ -6,18 +6,20 @@ pub mod agents;
 pub mod api;
 pub mod config;
 pub mod connectors;
-pub mod contracts;
+pub use kedai_contracts as contracts;
 pub mod data_location;
 pub mod mcp;
-pub mod migration;
-pub mod models;
-pub mod parsing;
-pub mod plugins;
-pub mod scripts;
+pub use kedai_core::{migration, models, parsing};
+pub use kedai_plugins as plugins;
+pub use kedai_scripts as scripts;
 pub mod services;
-pub mod slash;
+pub use kedai_slash as slash;
 pub mod tools;
-pub mod utils;
+pub mod utils {
+    pub use kedai_core::utils::*;
+    #[cfg(test)]
+    pub use kedai_test_support as test_support;
+}
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, OnceLock};

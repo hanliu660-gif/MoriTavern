@@ -66,7 +66,7 @@ pub struct GenerationParams {
 
 impl GenerationParams {
     /// 派生调用可能清空工具或改成强制指定工具；此时不能继承自动执行策略。
-    pub(crate) fn is_focused_action_round(&self) -> bool {
+    pub fn is_focused_action_round(&self) -> bool {
         self.focused_action && self.tool_choice == ToolChoice::Auto && !self.tools.is_empty()
     }
 }

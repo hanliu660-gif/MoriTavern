@@ -155,7 +155,7 @@ impl AssistantVars {
 /// 斜杠段按 RFC 6901 还原 `~1` → `/` 与 `~0` → `~`。
 /// 危险段(__proto__/constructor/prototype)被过滤,与前端 pathGet/pathSet 语义一致
 /// (LLM 输出不可信,防御原型污染;serde_json::Value 无原型但保持路径行为一致)。
-pub(crate) fn split_path(path: &str) -> Vec<String> {
+pub fn split_path(path: &str) -> Vec<String> {
     let mut p = path.trim();
     if p == "stat_data" {
         return Vec::new();
@@ -184,7 +184,7 @@ pub(crate) fn split_path(path: &str) -> Vec<String> {
     }
 }
 
-pub(crate) fn path_get<'a>(mut cur: &'a Value, segs: &[String]) -> Option<&'a Value> {
+pub fn path_get<'a>(mut cur: &'a Value, segs: &[String]) -> Option<&'a Value> {
     for s in segs {
         match cur {
             Value::Object(m) => cur = m.get(s)?,
@@ -199,7 +199,7 @@ pub(crate) fn path_get<'a>(mut cur: &'a Value, segs: &[String]) -> Option<&'a Va
 }
 
 /// 按路径写值;中间标量自动替换为对象/数组(与前端 pathSet 语义一致)
-pub(crate) fn path_set(root: &mut Value, segs: &[String], v: Value) {
+pub fn path_set(root: &mut Value, segs: &[String], v: Value) {
     if segs.is_empty() {
         *root = v;
         return;

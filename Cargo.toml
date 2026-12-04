@@ -3,6 +3,11 @@ resolver = "2"
 members = [
     "crates/kedai-assets",
     "crates/kedai-test-support",
+    "crates/kedai-core",
+    "crates/kedai-contracts",
+    "crates/kedai-slash",
+    "crates/kedai-scripts",
+    "crates/kedai-plugins",
     "crates/kedai-server-bin",
     "server-rs",
     "src-tauri",

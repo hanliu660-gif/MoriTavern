@@ -1,0 +1,19 @@
+[package]
+name = "kedai-plugins"
+version = "0.4.5+st.1"
+edition = "2021"
+description = "Kedai JSON 指令插件加载器(L3 独立编译单元)"
+license = "MIT"
+
+[dependencies]
+kedai-core = { path = "../kedai-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures = "0.3"
+tracing = "0.1"
+
+[dev-dependencies]
+kedai-test-support = { path = "../kedai-test-support" }
+
+[lints.rust]
+linker_messages = "allow"

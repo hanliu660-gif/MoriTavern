@@ -2042,6 +2042,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "kedai-contracts"
+version = "0.4.5+st.1"
+dependencies = [
+ "kedai-core",
+ "kedai-test-support",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "kedai-core"
+version = "0.4.5+st.1"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "fancy-regex",
+ "flate2",
+ "futures",
+ "kedai-test-support",
+ "r2d2",
+ "r2d2_sqlite",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sqlite-vec",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "kedai-desktop"
 version = "0.4.5+st.1"
 dependencies = [
@@ -2062,6 +2100,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "kedai-plugins"
+version = "0.4.5+st.1"
+dependencies = [
+ "futures",
+ "kedai-core",
+ "kedai-test-support",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "kedai-scripts"
+version = "0.4.5+st.1"
+dependencies = [
+ "kedai-core",
+ "kedai-slash",
+ "rquickjs",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "kedai-server"
 version = "0.4.5+st.1"
 dependencies = [
@@ -2078,12 +2139,16 @@ dependencies = [
  "image",
  "jni",
  "kedai-assets",
+ "kedai-contracts",
+ "kedai-core",
+ "kedai-plugins",
+ "kedai-scripts",
+ "kedai-slash",
  "kedai-test-support",
  "r2d2",
  "r2d2_sqlite",
  "regex",
  "reqwest 0.12.28",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2111,6 +2176,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "kedai-slash"
+version = "0.4.5+st.1"
+dependencies = [
+ "kedai-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
