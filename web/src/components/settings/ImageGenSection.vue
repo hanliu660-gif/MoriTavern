@@ -15,7 +15,7 @@ import {
   type ImageGenProfile,
   type ImageProviderKind,
 } from '../../api/imageGen';
-import { getSettings } from '../../api/settings';
+import { getSettings, refreshModels, testConnect, type ConnectionProbeParams } from '../../api/settings';
 import { showToast } from '../../composables/useFeedback';
 const ImageGenGeekTab = defineAsyncComponent(() => import('./ImageGenGeekTab.vue'));
 
@@ -43,6 +43,13 @@ const testingDraw = ref(false);
 const testPreviewUrl = ref('');
 const testPreviewMeta = ref('');
 const extractingDna = ref(false);
+
+// 副 API 导演探测与专用模型选择
+const directorModels = ref<string[]>([]);
+const directorManualModel = ref(false);
+const loadingDirectorModels = ref(false);
+const testingDirector = ref(false);
+const directorFeedback = ref('');
 
 const selectedProfile = computed<ImageGenProfile | null>(() => {
   if (!draft.value) return null;
@@ -97,6 +104,70 @@ watch(selectedProfileId, () => {
   manualModelInput.value = false;
   manualSamplerInput.value = false;
 });
+
+watch(
+  () => draft.value?.director.connection_id,
+  () => {
+    directorModels.value = [];
+    directorManualModel.value = false;
+    directorFeedback.value = '';
+  },
+);
+
+function buildDirectorProbe(): ConnectionProbeParams {
+  const dir = draft.value?.director;
+  const probe: ConnectionProbeParams = {};
+  if (dir?.connection_id.trim()) probe.connection_id = dir.connection_id.trim();
+  if (dir?.model_override.trim()) probe.connection = { model: dir.model_override.trim() };
+  return probe;
+}
+
+async function loadDirectorModels(): Promise<void> {
+  if (!draft.value || loadingDirectorModels.value) return;
+  loadingDirectorModels.value = true;
+  directorFeedback.value = '';
+  try {
+    const res = await refreshModels(buildDirectorProbe());
+    directorModels.value = res.models;
+    if (res.models.length > 0) {
+      directorManualModel.value = false;
+      directorFeedback.value = res.message || `已拉取 ${res.models.length} 个模型，可在上方下拉框为副 API 单独指定`;
+    } else {
+      directorFeedback.value = res.message || '该连接未返回模型列表，可手动填写模型名';
+    }
+  } catch (e: unknown) {
+    directorFeedback.value = `拉取模型失败：${e instanceof Error ? e.message : String(e)}`;
+    showToast(directorFeedback.value, 'error');
+  } finally {
+    loadingDirectorModels.value = false;
+  }
+}
+
+async function testDirectorConn(): Promise<void> {
+  if (!draft.value || testingDirector.value) return;
+  testingDirector.value = true;
+  directorFeedback.value = '';
+  try {
+    const res = await testConnect(buildDirectorProbe());
+    if (res.models?.length) {
+      directorModels.value = res.models;
+      directorManualModel.value = false;
+    }
+    directorFeedback.value = res.ok
+      ? `副 API 连通正常${res.message ? `：${res.message}` : ''}`
+      : `副 API 不可用：${res.message || '连接失败'}`;
+    showToast(directorFeedback.value, res.ok ? 'success' : 'error');
+  } catch (e: unknown) {
+    directorFeedback.value = `副 API 测试失败：${e instanceof Error ? e.message : String(e)}`;
+    showToast(directorFeedback.value, 'error');
+  } finally {
+    testingDirector.value = false;
+  }
+}
+
+function openConnectionsSettings(): void {
+  appStore.openSettingsAt('connections');
+}
 
 onMounted(() => {
   if (props.show) void loadAll();
@@ -579,7 +650,15 @@ const providerLabels: Record<ImageProviderKind, string> = {
       <!-- 分页 2：双轨提词与社区标签 -->
       <div v-else-if="activeTab === 'director'" class="kd-ig-stack">
         <section class="kd-ig-card">
-          <h4 class="kd-ig-card-title">轨道 B · 独立副 API 析图导演（复用连接池）</h4>
+          <div class="kd-ig-card-head">
+            <h4 class="kd-ig-card-title">轨道 B · 独立副 API 析图导演（复用连接池）</h4>
+            <div class="kd-ig-inline">
+              <button type="button" class="kd-ig-ghost-sm" :disabled="testingDirector" @click="testDirectorConn">
+                {{ testingDirector ? '测试中…' : '测试副 API' }}
+              </button>
+              <button type="button" class="kd-ig-ghost-sm" @click="openConnectionsSettings">去管理/新增连接 →</button>
+            </div>
+          </div>
           <div class="kd-ig-checks">
             <label><input v-model="draft.director.enabled" type="checkbox" @change="markDirty" /> 启用副 API 自动把剧情翻译为画面提示词（强烈推荐）</label>
             <label><input v-model="draft.director.auto_after_reply" type="checkbox" @change="markDirty" /> 每次主回复结束后自动配图（关闭则仅在点击「配图」或划词时触发）</label>
@@ -590,9 +669,43 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <span>副 API 连接</span>
               <select v-model="draft.director.connection_id" @change="markDirty">
                 <option value="">沿用当前默认聊天连接</option>
-                <option v-for="c in connectionOptions" :key="c.id" :value="c.id">{{ c.name }} ({{ c.model }})</option>
+                <option v-for="c in connectionOptions" :key="c.id" :value="c.id">{{ c.name }}（{{ c.model || '未设默认模型' }}）</option>
               </select>
             </label>
+            <div class="kd-ig-field">
+              <span>副 API 专用模型（留空沿用连接默认）</span>
+              <div class="kd-ig-combo">
+                <select
+                  v-if="directorModels.length > 0 && !directorManualModel"
+                  v-model="draft.director.model_override"
+                  @change="markDirty"
+                >
+                  <option value="">（沿用该连接默认模型）</option>
+                  <option v-for="m in [...new Set([draft.director.model_override, ...directorModels].filter(Boolean))]" :key="m" :value="m">
+                    {{ m }}
+                  </option>
+                </select>
+                <input
+                  v-else
+                  v-model="draft.director.model_override"
+                  type="text"
+                  placeholder="留空用连接默认，或点右侧拉取"
+                  @input="markDirty"
+                />
+                <button
+                  v-if="directorModels.length > 0"
+                  type="button"
+                  class="kd-ig-ghost-sm"
+                  @click="directorManualModel = !directorManualModel"
+                >{{ directorManualModel ? '选单' : '手填' }}</button>
+                <button
+                  type="button"
+                  class="kd-ig-ghost-sm"
+                  :disabled="loadingDirectorModels"
+                  @click="loadDirectorModels"
+                >{{ loadingDirectorModels ? '拉取中…' : '拉取模型' }}</button>
+              </div>
+            </div>
             <label class="kd-ig-field">
               <span>提示词方言</span>
               <select v-model="draft.director.target_dialect" @change="markDirty">
@@ -606,6 +719,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <input v-model.number="draft.director.max_images_per_turn" type="number" min="1" max="4" @input="markDirty" />
             </label>
           </div>
+          <p v-if="directorFeedback" class="kd-ig-probe-note">{{ directorFeedback }}</p>
           <label class="kd-ig-field">
             <span>自定义导演系统提示词（留空使用内置精调模板）</span>
             <textarea v-model="draft.director.system_prompt_override" rows="3" class="kd-ig-textarea" @input="markDirty"></textarea>
@@ -731,54 +845,18 @@ const providerLabels: Record<ImageProviderKind, string> = {
 <style scoped>
 .kd-ig-studio { display: flex; flex-direction: column; gap: var(--space-3); }
 .kd-ig-loading, .kd-ig-empty { padding: var(--space-4); text-align: center; color: var(--sv-ink-faint); font-size: var(--text-xs); }
-.kd-ig-hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-}
+.kd-ig-hero { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); }
 .kd-ig-hero-left { display: flex; flex-direction: column; gap: var(--space-1); }
 .kd-ig-master-toggle { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
 .kd-ig-master-label { font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); }
 .kd-ig-hero-sub { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-hero-actions, .kd-ig-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.kd-ig-tab {
-  padding: var(--space-1-5) var(--space-3);
-  border-radius: 999px;
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-  color: var(--sv-ink-soft);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  cursor: pointer;
-}
-.kd-ig-tab.active {
-  background: var(--sv-pink-dark);
-  border-color: var(--sv-pink-dark);
-  color: var(--sv-white);
-}
-.kd-ig-engine-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  gap: var(--space-3);
-  align-items: start;
-}
+.kd-ig-tab { padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; }
+.kd-ig-tab.active { background: var(--sv-pink-dark); border-color: var(--sv-pink-dark); color: var(--sv-white); }
+.kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-3); align-items: start; }
 .kd-ig-col-main, .kd-ig-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.kd-ig-card, .kd-ig-test-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-3-5);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line);
-  background: var(--sv-surface-elevated);
-}
+.kd-ig-card, .kd-ig-test-panel { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface-elevated); }
 .kd-ig-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-card-title { margin: 0; font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); }
 .kd-ig-prof-bar { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }

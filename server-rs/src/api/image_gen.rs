@@ -12,7 +12,7 @@ use tokio::sync::watch;
 
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
-use crate::api::{not_found, upstream, validation};
+use crate::api::{err_status, not_found, validation};
 use crate::connectors::Connector;
 
 type ApiResult = Response;
@@ -24,24 +24,79 @@ fn ok_json(v: Value) -> Response {
 fn conflict_json(v: Value) -> Response {
     (StatusCode::CONFLICT, Json(v)).into_response()
 }
+
+/// 将生图引擎与副 API 的上游/配置错误记入日志，同时把对用户可读的脱敏原因直接透传给前端提示条。
+fn image_gen_error(detail: String) -> Response {
+    tracing::error!(error = %detail, "生图或副 API 调用失败");
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("model is not specified")
+        || lower.contains("未指定文字模型")
+        || lower.contains("model 字段为空")
+    {
+        return validation(
+            "副 API 未指定文字模型：请先在聊天底部「— 模型 —」或「生图工作台 → 2. 提词与标签 → 副 API 专用模型」选定可用模型",
+        );
+    }
+    // 单行压缩并截断，避免整段 HTML/JSON 堆叠撑爆 toast，且不泄漏本地文件路径
+    let compact: String = detail
+        .replace(['\r', '\n'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean: String = compact.chars().take(220).collect();
+    err_status(
+        if clean.is_empty() {
+            "生图请求失败，请检查生图引擎或副 API 配置".to_string()
+        } else {
+            clean
+        },
+        StatusCode::BAD_GATEWAY,
+    )
+}
 use crate::services::image_gen::config::{ImageGenConfig, ImageProviderKind};
 use crate::services::image_gen::nai_advanced::parse_naiv4vibe_json;
 use crate::services::image_gen::prompt_director;
 use crate::services::image_gen::{DirectGenerateInput, GenerateMessageInput, InpaintInput};
 
-/// 按生图导演配置从现有连接池解析副 API 连接器；未指定连接时回退默认聊天连接。
-async fn resolve_director_connector(state: &AppState, connection_id: &str) -> Connector {
+/// 按生图导演配置从现有连接池解析副 API 连接器；支持按 `model_override` 覆盖模型而不改动主聊天连接。
+async fn resolve_director_connector(
+    state: &AppState,
+    connection_id: &str,
+    model_override: &str,
+) -> Result<Connector, String> {
     let cid = connection_id.trim();
-    if !cid.is_empty() {
-        let profile = {
-            let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+    let m_ov = model_override.trim();
+    let resolved_profile = {
+        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        if !cid.is_empty() {
             s.connections.iter().find(|c| c.id == cid).cloned()
-        };
-        if let Some(p) = profile {
-            return state.engine.connector_pool.connector_for(&p);
+        } else if !m_ov.is_empty() {
+            let active_id = s.active_connection_id.as_deref().unwrap_or("");
+            s.connections
+                .iter()
+                .find(|c| c.id == active_id)
+                .or_else(|| s.connections.iter().find(|c| c.enabled))
+                .or_else(|| s.connections.first())
+                .cloned()
+        } else {
+            None
         }
+    };
+
+    let conn = if let Some(mut p) = resolved_profile {
+        if !m_ov.is_empty() {
+            p.id = format!("{}::imgdir::{}", p.id, m_ov);
+            p.model = m_ov.to_string();
+        }
+        state.engine.connector_pool.connector_for(&p)
+    } else {
+        state.engine.connector.read().await.clone()
+    };
+
+    if conn.type_name() != "mock" && conn.model().trim().is_empty() {
+        return Err("副 API 未指定文字模型".to_string());
     }
-    state.engine.connector.read().await.clone()
+    Ok(conn)
 }
 
 /// GET /api/image-gen/config — 返回脱敏后的完整生图配置。
@@ -79,7 +134,7 @@ pub async fn probe(
 ) -> ApiResult {
     match state.image_gen.probe_profile(&body.profile_id).await {
         Ok(v) => ok_json(v),
-        Err(e) => upstream(e),
+        Err(e) => image_gen_error(e),
     }
 }
 
@@ -100,7 +155,7 @@ pub async fn generate_direct(
                     "reason": reason
                 }));
             }
-            upstream(e)
+            image_gen_error(e)
         }
     }
 }
@@ -112,7 +167,16 @@ pub async fn generate_for_message(
 ) -> ApiResult {
     let cfg = state.image_gen.get_config();
     let director_conn = if cfg.director.enabled && input.prompt_override.is_none() {
-        Some(resolve_director_connector(&state, &cfg.director.connection_id).await)
+        match resolve_director_connector(
+            &state,
+            &cfg.director.connection_id,
+            &cfg.director.model_override,
+        )
+        .await
+        {
+            Ok(c) => Some(c),
+            Err(e) => return image_gen_error(e),
+        }
     } else {
         None
     };
@@ -133,7 +197,7 @@ pub async fn generate_for_message(
                     "reason": reason
                 }));
             }
-            upstream(e)
+            image_gen_error(e)
         }
     }
 }
@@ -197,7 +261,16 @@ pub async fn rewrite_and_regenerate(
         return validation("请描述你希望修改的画面细节");
     }
     let cfg = state.image_gen.get_config();
-    let conn = resolve_director_connector(&state, &cfg.director.connection_id).await;
+    let conn = match resolve_director_connector(
+        &state,
+        &cfg.director.connection_id,
+        &cfg.director.model_override,
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => return image_gen_error(e),
+    };
     let provider_kind = cfg
         .profile_by_id(body.profile_id.as_deref().unwrap_or(""))
         .map(|p| p.provider.clone())
@@ -215,7 +288,7 @@ pub async fn rewrite_and_regenerate(
     .await
     {
         Ok(r) => r,
-        Err(e) => return upstream(e),
+        Err(e) => return image_gen_error(e),
     };
 
     let gen_input = GenerateMessageInput {
@@ -238,7 +311,7 @@ pub async fn rewrite_and_regenerate(
 
     match state.image_gen.generate_for_message(gen_input, None).await {
         Ok(res) => ok_json(json!({ "ok": true, "result": res })),
-        Err(e) => upstream(e),
+        Err(e) => image_gen_error(e),
     }
 }
 
@@ -269,14 +342,23 @@ pub async fn extract_dna(
         .collect();
 
     let cfg = state.image_gen.get_config();
-    let conn = resolve_director_connector(&state, &cfg.director.connection_id).await;
+    let conn = match resolve_director_connector(
+        &state,
+        &cfg.director.connection_id,
+        &cfg.director.model_override,
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => return image_gen_error(e),
+    };
     match state
         .image_gen
         .extract_dna(&conn, &ch.id, &ch.chara_name, &ch.description, &wb_excerpt)
         .await
     {
         Ok(dna) => ok_json(json!({ "ok": true, "dna": dna })),
-        Err(e) => upstream(e),
+        Err(e) => image_gen_error(e),
     }
 }
 
@@ -345,7 +427,16 @@ pub async fn analyze_comfy(
 ) -> ApiResult {
     let conn = if body.use_llm {
         let cfg = state.image_gen.get_config();
-        Some(resolve_director_connector(&state, &cfg.director.connection_id).await)
+        match resolve_director_connector(
+            &state,
+            &cfg.director.connection_id,
+            &cfg.director.model_override,
+        )
+        .await
+        {
+            Ok(c) => Some(c),
+            Err(e) => return image_gen_error(e),
+        }
     } else {
         None
     };
@@ -414,6 +505,6 @@ pub async fn inpaint(
 ) -> ApiResult {
     match state.image_gen.inpaint_slot(input).await {
         Ok(res) => ok_json(json!({ "ok": true, "result": res })),
-        Err(e) => upstream(e),
+        Err(e) => image_gen_error(e),
     }
 }
