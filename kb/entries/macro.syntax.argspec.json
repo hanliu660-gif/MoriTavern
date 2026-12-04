@@ -8,9 +8,21 @@
     "基本形态": "宏由双花括号包裹：`{{名}}`、`{{名 参数}}`、`{{名::参数}}`。",
     "名大小写不敏感": "文档明确：`{{User}}`、`{{USER}}`、`{{user}}` 解析到同一宏。实现层是把查找键统一转小写后比对。",
     "参数分隔三档": [
-      { "形式": "双冒号（推荐）", "语义": "多参数分隔符。出现它即进入多参数模式", "例": "`{{setvar::名::值}}`、`{{random::a::b::c}}`" },
-      { "形式": "空格分隔（推荐，仅单参数）", "语义": "宏名与唯一参数之间用空白", "例": "`{{getvar 我的变量}}`、`{{roll 1d20}}`、`{{reverse Hello World}}`" },
-      { "形式": "单冒号（legacy，不推荐但有效）", "语义": "引入参数；**不切分多参数**，后面整段算一个参数", "例": "`{{roll:1d20}}`、`{{reverse:abc::def}}` → 参数是 `abc::def` 一整段" }
+      {
+        "形式": "双冒号（推荐）",
+        "语义": "多参数分隔符。出现它即进入多参数模式",
+        "例": "`{{setvar::名::值}}`、`{{random::a::b::c}}`"
+      },
+      {
+        "形式": "空格分隔（推荐，仅单参数）",
+        "语义": "宏名与唯一参数之间用空白",
+        "例": "`{{getvar 我的变量}}`、`{{roll 1d20}}`、`{{reverse Hello World}}`"
+      },
+      {
+        "形式": "单冒号（legacy，不推荐但有效）",
+        "语义": "引入参数；**不切分多参数**，后面整段算一个参数",
+        "例": "`{{roll:1d20}}`、`{{reverse:abc::def}}` → 参数是 `abc::def` 一整段"
+      }
     ],
     "参数分隔的边界语义（实现级）": [
       "判断依据是「分隔符出现了没有」，不是「数了一下有几个参数」：只有单冒号或只有空白 → 整段就是一个参数，内部的冒号与双冒号都保留在参数值里。",
@@ -27,14 +39,14 @@
     "转义": "反斜杠转义的花括号在**整串求值之后**才还原（`\\{` → `{`、`\\}` → `}`）；三连花括号 `{{{char}}}` 结果是「一个字面 `{` + 宏内容」。"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:54-117",
-      "server-rs/src/parsing/macros.rs:193-203",
-      "server-rs/src/parsing/macros.rs:206-380",
-      "server-rs/src/parsing/macros.rs:424-451"
+      "server-rs/src/parsing/macros/mod.rs:60-99",
+      "server-rs/src/parsing/macros/eval.rs:10-90",
+      "server-rs/src/parsing/macros/eval.rs:244-365",
+      "server-rs/src/parsing/macros/builtins.rs:84-210"
     ],
-    "note": "单遍扫描 + 前缀匹配：0.4.5 新增 `random::` 列表选择（支持 `::` 与 `,`）与 `strip_prefix_ci`（仅 `random::`/`random:`/`roll:`），`{{//注释}}` 仅整行空白时剥换行。但仍缺空格分隔单参（`{{getvar x}}` 落未知宏）、通用单冒号 legacy、反斜杠转义与嵌套参数递归展开（`find_macro_end` 遇首个 `}}` 即止），且变量宏前缀大小写敏感，`{{trim}}` 语义亦不同。"
+    "note": "已实现 ST 四层流水线与三种参数分隔符（:: 多参 / 空格单参 / : legacy 单参）、宏名大小写不敏感、嵌套宏内层先解、未知宏外壳保留（内层已求值）、反斜杠转义花括号与三连花括号、整行注释吸收与 trim 后处理器。"
   },
   "sources": [
     {
@@ -58,6 +70,9 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/macros/engine/MacroEngine.js#L273-L323"
     }
   ],
-  "related": ["macro.eval.order", "macro.registry.args"],
+  "related": [
+    "macro.eval.order",
+    "macro.registry.args"
+  ],
   "updated": "2026-12-04"
 }

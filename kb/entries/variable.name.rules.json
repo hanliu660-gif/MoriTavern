@@ -39,9 +39,8 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/assistant/vars.rs:144-171",
-      "server-rs/src/parsing/macros.rs:261-295",
-      "server-rs/src/services/session_service.rs:742-760"
+      "server-rs/src/parsing/macros/vars.rs:395-425",
+      "server-rs/src/parsing/macros/builtins.rs:365-425"
     ],
     "note": "Kedai 扁平会话变量 `session_vars` 仅判 `!k.is_empty()`、无字符集/长度正则（支持中文等任意非空键，方向与上游一致）。但变量树与作用域路径经 `split_path` 按 `/` 或 `.` 切段并过滤 `__proto__`/`constructor`/`prototype`（点号与斜杠被解释为嵌套路径，非字面键）；变量简写语法（`{{.名}}`/`{{$名}}`）未实现。"
   },
@@ -67,6 +66,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/Usage/macros.md#L382-L404"
     }
   ],
-  "related": ["variable.store.scope", "macro.variable.family", "variable.resolve.order"],
+  "related": [
+    "variable.store.scope",
+    "macro.variable.family",
+    "variable.resolve.order"
+  ],
   "updated": "2026-12-04"
 }

@@ -47,14 +47,13 @@
     "pseudocode": "输出 = \"\"; 光标 = 0\nfor 元素 in 顶层元素(按起始偏移升序):\n  if 元素起始 > 光标: 输出 += 原文[光标..元素起始]\n  if 元素是纯文本: 输出 += 原文切片; 光标 = 元素结束\n  else if 元素标记为原样保留: 输出 += 原文切片\n  else: 输出 += 求值(元素)\n  光标 = 元素结束\nthen 后处理(输出)\n\n求值(宏元素):\n  名 = 取宏名(统一小写查表)\n  若 声明了延迟参数解析:\n    参数 = 原文切片(不做嵌套解析)\n  else:\n    参数 = [递归解析(每个参数原文) 按偏移升序]\n  若 有 scoped 内容:\n    若 能接受额外参数 且 未声明延迟:\n      参数 += [修剪(解析(scoped 原文))]   # 修剪可被保留空白标志关掉\n    否则: 该开闭标签对整体原样保留\n  return 规范化(handler(参数, 环境))\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:50-117",
-      "server-rs/src/parsing/macros.rs:193-203",
-      "server-rs/src/parsing/macros.rs:206-380",
-      "server-rs/src/parsing/macros.rs:273-295"
+      "server-rs/src/parsing/macros/eval.rs:10-190",
+      "server-rs/src/parsing/macros/eval.rs:460-575",
+      "server-rs/src/parsing/macros/cond.rs:12-105"
     ],
-    "note": "Kedai 单遍从左到右扫描（另增 `expand_macros_readonly` 跳过副作用宏），`setvar`→`getvar` 时序符合且实时同步 `scopes`。但仍缺三件事：① `find_macro_end` 只找首个 `}}`，参数内嵌套宏不递归展开；② 无 scoped 语法（`{{宏}}…{{/宏}}` 原样保留）；③ `{{trim}}` 仍是修饰下一个宏输出的 `trim_next` 标志，而非后处理器删标记及两侧换行。"
+    "note": "已按 ST 四层流水线实现：预处理（<USER>/<BOT>）→ 源码出现顺序边求值边输出 → 参数内层先解与 scoped 末参追加（列表宏拒绝 scoped）→ 延迟参数解析条件宏 → 后处理（else/trim/转义花括号）。"
   },
   "sources": [
     {
@@ -83,6 +82,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/macros/engine/MacroEngine.js#L372-L413"
     }
   ],
-  "related": ["macro.syntax.argspec", "macro.registry.args", "macro.flags"],
+  "related": [
+    "macro.syntax.argspec",
+    "macro.registry.args",
+    "macro.flags"
+  ],
   "updated": "2026-12-04"
 }

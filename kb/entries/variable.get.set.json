@@ -14,14 +14,52 @@
       "4. **自动数字化**：值 trim 后非空且能转成数字 → 返回**数字类型**；否则返回原始字符串（undefined/null 归一到空串）。"
     ],
     "自动数字化的完整边界": [
-      { "库里存的": "物理形态", "读出来": "说明" },
-      { "库里存的": "`\"5\"`", "物理形态": "普通字符串", "读出来": "**数字 5**", "说明": "能转数就转" },
-      { "库里存的": "`\"5 apples\"`", "物理形态": "普通字符串", "读出来": "字符串", "说明": "转不了数，原样" },
-      { "库里存的": "`\"\"`", "物理形态": "空串", "读出来": "空串", "说明": "trim 后为空 ⇒ 走字符串分支" },
-      { "库里存的": "`0`", "物理形态": "数字", "读出来": "数字 0", "说明": "本就数字" },
-      { "库里存的": "`\"0\"`", "物理形态": "字符串", "读出来": "数字 0", "说明": "「0」也是数" },
-      { "库里存的": "`\"true\"`", "物理形态": "字符串", "读出来": "**字符串 `true`**", "说明": "`Number('true')` 是 NaN ⇒ 不转" },
-      { "库里存的": "未定义", "物理形态": "不存在", "读出来": "空串", "说明": "不报错" }
+      {
+        "库里存的": "物理形态",
+        "读出来": "说明"
+      },
+      {
+        "库里存的": "`\"5\"`",
+        "物理形态": "普通字符串",
+        "读出来": "**数字 5**",
+        "说明": "能转数就转"
+      },
+      {
+        "库里存的": "`\"5 apples\"`",
+        "物理形态": "普通字符串",
+        "读出来": "字符串",
+        "说明": "转不了数，原样"
+      },
+      {
+        "库里存的": "`\"\"`",
+        "物理形态": "空串",
+        "读出来": "空串",
+        "说明": "trim 后为空 ⇒ 走字符串分支"
+      },
+      {
+        "库里存的": "`0`",
+        "物理形态": "数字",
+        "读出来": "数字 0",
+        "说明": "本就数字"
+      },
+      {
+        "库里存的": "`\"0\"`",
+        "物理形态": "字符串",
+        "读出来": "数字 0",
+        "说明": "「0」也是数"
+      },
+      {
+        "库里存的": "`\"true\"`",
+        "物理形态": "字符串",
+        "读出来": "**字符串 `true`**",
+        "说明": "`Number('true')` 是 NaN ⇒ 不转"
+      },
+      {
+        "库里存的": "未定义",
+        "物理形态": "不存在",
+        "读出来": "空串",
+        "说明": "不报错"
+      }
     ],
     "set 的两种物理形态（核心差异）": {
       "无索引": "`容器[名] = 值` —— **原样存，不做类型转换、不做 JSON 化**。存字符串就是字符串，存数字就是数字。",
@@ -48,11 +86,8 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:261-295",
-      "server-rs/src/services/session_service.rs:718-760",
-      "server-rs/src/services/session_service.rs:765-801",
-      "server-rs/src/parsing/assistant/vars.rs:54-66",
-      "server-rs/src/parsing/assistant/render.rs:84-99"
+      "server-rs/src/parsing/macros/vars.rs:62-193",
+      "server-rs/src/parsing/macros/vars.rs:286-350"
     ],
     "note": "Kedai 会话扁平变量 `session_vars` 为纯 TEXT（`HashMap<String, String>`），`getvar::` 无自动数字化、无 `index` JSON 索引通道、无 `as` 目标类型转换、无懒初始化副作用；`setvar::` 仅在命中 `assistant_vars` 树时调用 `infer_value` 推断 JSON 类型，其余原样存串并同步 `scopes.chat_flat`。"
   },
@@ -78,6 +113,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/slash-commands.js#L934-L1050"
     }
   ],
-  "related": ["variable.store.scope", "variable.add.inc.dec", "macro.variable.family"],
+  "related": [
+    "variable.store.scope",
+    "variable.add.inc.dec",
+    "macro.variable.family"
+  ],
   "updated": "2026-12-04"
 }

@@ -15,76 +15,159 @@
     "按类归组（每类列出主宏名；括号内为别名）": [
       {
         "类": "名字类（5）",
-        "宏": ["user", "char", "group（别名 charIfNotGroup）", "groupNotMuted", "notChar"]
+        "宏": [
+          "user",
+          "char",
+          "group（别名 charIfNotGroup）",
+          "groupNotMuted",
+          "notChar"
+        ]
       },
       {
         "类": "卡字段类（14）",
         "宏": [
-          "charPrompt", "charInstruction",
-          "charDescription（别名 description）", "charPersonality（别名 personality）",
-          "charScenario（别名 scenario）", "persona", "mesExamplesRaw", "mesExamples",
-          "charDepthPrompt", "charCreatorNotes（别名 creatorNotes）",
-          "charFirstMessage（别名 greeting）", "charVersion（别名 version / char_version，均隐藏）",
-          "model", "original"
+          "charPrompt",
+          "charInstruction",
+          "charDescription（别名 description）",
+          "charPersonality（别名 personality）",
+          "charScenario（别名 scenario）",
+          "persona",
+          "mesExamplesRaw",
+          "mesExamples",
+          "charDepthPrompt",
+          "charCreatorNotes（别名 creatorNotes）",
+          "charFirstMessage（别名 greeting）",
+          "charVersion（别名 version / char_version，均隐藏）",
+          "model",
+          "original"
         ],
         "说明": "其中 `mesExamples` 带计算逻辑（在 instruct 且非 openai 模式下会做示例解析与指令模式格式化）；`original` 有副作用（一次性消费，第二次调用返回空串）。"
       },
       {
         "类": "聊天/会话类（9）",
-        "宏": ["lastMessage", "lastMessageId", "lastUserMessage", "lastCharMessage", "firstIncludedMessageId", "firstDisplayedMessageId", "lastSwipeId", "currentSwipeId", "allChatRange"],
+        "宏": [
+          "lastMessage",
+          "lastMessageId",
+          "lastUserMessage",
+          "lastCharMessage",
+          "firstIncludedMessageId",
+          "firstDisplayedMessageId",
+          "lastSwipeId",
+          "currentSwipeId",
+          "allChatRange"
+        ],
         "说明": "全部零参数。`firstDisplayedMessageId` 读 DOM（取聊天区消息节点上的 id 属性）。"
       },
       {
         "类": "时间类（8）",
-        "宏": ["time", "date", "weekday", "isotime", "isodate", "datetimeformat", "idleDuration（别名 idle_duration，隐藏）", "timeDiff"],
+        "宏": [
+          "time",
+          "date",
+          "weekday",
+          "isotime",
+          "isodate",
+          "datetimeformat",
+          "idleDuration（别名 idle_duration，隐藏）",
+          "timeDiff"
+        ],
         "说明": "`time` 支持时区偏移参数；`idleDuration` 是「距最后一条消息过了多久」；`timeDiff` 是人化时间差。"
       },
       {
         "类": "随机类（3）",
-        "宏": ["random", "roll", "pick"],
+        "宏": [
+          "random",
+          "roll",
+          "pick"
+        ],
         "说明": "`random` 与 `pick` 声明了列表参数（`list: true`）；`pick` 是**确定性随机**——种子由「聊天 id 哈希 + 整串内容哈希 + 宏在文本中的偏移 + 重掷种子」合成，所以要 `/reroll-pick` 才变。"
       },
       {
         "类": "工具类（8）",
-        "宏": ["space", "newline", "noop", "trim", "reverse", "//（别名 comment，隐藏）", "banned", "outlet"],
+        "宏": [
+          "space",
+          "newline",
+          "noop",
+          "trim",
+          "reverse",
+          "//（别名 comment，隐藏）",
+          "banned",
+          "outlet"
+        ],
         "说明": "`banned` 有副作用（把词推进外部禁用词数组）；`outlet` 取世界书 outlet 桶的内容；`//` 是注释宏（合法标识符特例）。"
       },
       {
         "类": "条件类（2）",
-        "宏": ["if", "else"],
+        "宏": [
+          "if",
+          "else"
+        ],
         "说明": "`if` 必须延迟参数解析（见 macro.conditional）；`else` 只产出内部标记，靠后处理器清理。"
       },
       {
         "类": "变量类（18）",
         "宏": [
-          "getvar", "setvar", "addvar", "incvar", "decvar", "hasvar（别名 varexists）", "deletevar（别名 flushvar）", "setvarkey（别名 setvarindex）", "getvarkey（别名 getvarindex）",
-          "getglobalvar", "setglobalvar", "addglobalvar", "incglobalvar", "decglobalvar", "hasglobalvar（别名 globalvarexists）", "deleteglobalvar（别名 flushglobalvar）", "setglobalvarkey（别名 setglobalvarindex）", "getglobalvarkey（别名 getglobalvarindex）"
+          "getvar",
+          "setvar",
+          "addvar",
+          "incvar",
+          "decvar",
+          "hasvar（别名 varexists）",
+          "deletevar（别名 flushvar）",
+          "setvarkey（别名 setvarindex）",
+          "getvarkey（别名 getvarindex）",
+          "getglobalvar",
+          "setglobalvar",
+          "addglobalvar",
+          "incglobalvar",
+          "decglobalvar",
+          "hasglobalvar（别名 globalvarexists）",
+          "deleteglobalvar（别名 flushglobalvar）",
+          "setglobalvarkey（别名 setglobalvarindex）",
+          "getglobalvarkey（别名 getglobalvarindex）"
         ]
       },
       {
         "类": "指令模式类（19）",
         "宏": [
-          "instructStoryStringPrefix", "instructStoryStringSuffix",
-          "instructUserPrefix（别名 instructInput）", "instructUserSuffix",
-          "instructAssistantPrefix（别名 instructOutput）", "instructAssistantSuffix（别名 instructSeparator）",
-          "instructSystemPrefix", "instructSystemSuffix",
-          "instructFirstAssistantPrefix（别名 instructFirstOutputPrefix）", "instructLastAssistantPrefix（别名 instructLastOutputPrefix）",
-          "instructStop", "instructUserFiller", "instructSystemInstructionPrefix",
-          "instructFirstUserPrefix（别名 instructFirstInput）", "instructLastUserPrefix（别名 instructLastInput）",
+          "instructStoryStringPrefix",
+          "instructStoryStringSuffix",
+          "instructUserPrefix（别名 instructInput）",
+          "instructUserSuffix",
+          "instructAssistantPrefix（别名 instructOutput）",
+          "instructAssistantSuffix（别名 instructSeparator）",
+          "instructSystemPrefix",
+          "instructSystemSuffix",
+          "instructFirstAssistantPrefix（别名 instructFirstOutputPrefix）",
+          "instructLastAssistantPrefix（别名 instructLastOutputPrefix）",
+          "instructStop",
+          "instructUserFiller",
+          "instructSystemInstructionPrefix",
+          "instructFirstUserPrefix（别名 instructFirstInput）",
+          "instructLastUserPrefix（别名 instructLastInput）",
           "defaultSystemPrompt（别名 instructSystem / instructSystemPrompt）",
-          "exampleSeparator（别名 chatSeparator）", "chatStart",
+          "exampleSeparator（别名 chatSeparator）",
+          "chatStart",
           "systemPrompt"
         ],
         "说明": "除最后一条 `systemPrompt` 是直接注册外，其余 18 条由帮助函数展开。**共同语义**：零参数、开关关闭时返回空串、无返回值说明字段。"
       },
       {
         "类": "状态/其它类（4）",
-        "宏": ["lastGenerationType", "hasExtension", "input", "isMobile"],
+        "宏": [
+          "lastGenerationType",
+          "hasExtension",
+          "input",
+          "isMobile"
+        ],
         "说明": "`lastGenerationType` 在**注册期**挂事件监听（生成开始时记录类型、切聊天时清空）；`hasExtension` 检查扩展是否启用；`input` 读输入框 DOM；`isMobile` 返回布尔。"
       },
       {
         "类": "上限类（3）",
-        "宏": ["maxPrompt（别名 maxPromptTokens）", "maxContext（别名 maxContextTokens）", "maxResponse（别名 maxResponseTokens）"],
+        "宏": [
+          "maxPrompt（别名 maxPromptTokens）",
+          "maxContext（别名 maxContextTokens）",
+          "maxResponse（别名 maxResponseTokens）"
+        ],
         "说明": "取各上下文上限的数值。"
       }
     ],
@@ -99,18 +182,67 @@
     ],
     "只读 DOM 的宏（无浏览器环境必须给替代）": "`input`（读输入框）、`firstDisplayedMessageId`（读聊天区消息节点的 id 属性）。",
     "Kedai 覆盖对账（现状：`server-rs/src/parsing/macros.rs` 硬编码 match 树 + `expand_macros_readonly`）": [
-      { "类": "名字类", "有": "char / character_name / user / user_name", "缺": "group / groupNotMuted / notChar（及其别名）" },
-      { "类": "卡字段类", "有": "personality / scenario / character_description / user_description / mes_example / mes_example_block / firstmessage(first)", "缺": "charPrompt / charInstruction / persona（Kedai 自命名 user_description）/ mesExamplesRaw / mesExamples（Kedai 自命名 mes_example）/ charDepthPrompt / charCreatorNotes / charVersion / model / original" },
-      { "类": "聊天类", "有": "lastMessage(mes / last) / lastUserMessage / lastCharMessage / firstMessage(first)", "缺": "lastMessageId / firstIncludedMessageId / firstDisplayedMessageId / lastSwipeId / currentSwipeId / allChatRange" },
-      { "类": "时间类", "有": "time / datetime(date)", "缺": "weekday / isotime / isodate / datetimeformat / idleDuration / timeDiff；且 time 返回 24 小时制秒级字符串，与上游本地化短格式不同" },
-      { "类": "随机类", "有": "random（0..1000）/ random:min,max / random::a::b::c 与 random::a,b,c 候选列表 / roll（默认 1d20，支持 `roll:NdM±x`）", "缺": "pick（确定性种子）" },
-      { "类": "工具类", "有": "newline(lf) / trim / //注释（整行空白才剥换行）/ idle / pipe（后两者空串占位）", "缺": "space / noop / reverse / banned / outlet" },
-      { "类": "条件类", "有": "**无**", "缺": "if / else 全套" },
-      { "类": "变量类", "有": "getvar / setvar / addvar / var（简易取值）", "缺": "incvar / decvar / hasvar / deletevar / setvarkey / getvarkey + **整套 9 个 global 宏**" },
-      { "类": "指令模式类", "有": "**无**", "缺": "19 条全部（Kedai 无指令模式）" },
-      { "类": "状态/其它类", "有": "input（读 ctx.user_input，无 DOM 依赖）", "缺": "lastGenerationType / hasExtension / isMobile" },
-      { "类": "上限类", "有": "**无**", "缺": "maxPrompt / maxContext / maxResponse" },
-      { "类": "额外有（上游没有的）", "有": "`var::` / `user_description` / `mes_example` / `mes_example_block` / 8 作用域宏族（get|format × chat/character/preset/global）/ get_message_variable / format_message_variable", "缺": "—", "说明": "Kedai 服务端自建作用域宏族与卡字段宏名，且提供 `expand_macros_readonly` 用于历史消息只读展开。" }
+      {
+        "类": "名字类",
+        "有": "char / character_name / user / user_name",
+        "缺": "group / groupNotMuted / notChar（及其别名）"
+      },
+      {
+        "类": "卡字段类",
+        "有": "personality / scenario / character_description / user_description / mes_example / mes_example_block / firstmessage(first)",
+        "缺": "charPrompt / charInstruction / persona（Kedai 自命名 user_description）/ mesExamplesRaw / mesExamples（Kedai 自命名 mes_example）/ charDepthPrompt / charCreatorNotes / charVersion / model / original"
+      },
+      {
+        "类": "聊天类",
+        "有": "lastMessage(mes / last) / lastUserMessage / lastCharMessage / firstMessage(first)",
+        "缺": "lastMessageId / firstIncludedMessageId / firstDisplayedMessageId / lastSwipeId / currentSwipeId / allChatRange"
+      },
+      {
+        "类": "时间类",
+        "有": "time / datetime(date)",
+        "缺": "weekday / isotime / isodate / datetimeformat / idleDuration / timeDiff；且 time 返回 24 小时制秒级字符串，与上游本地化短格式不同"
+      },
+      {
+        "类": "随机类",
+        "有": "random（0..1000）/ random:min,max / random::a::b::c 与 random::a,b,c 候选列表 / roll（默认 1d20，支持 `roll:NdM±x`）",
+        "缺": "pick（确定性种子）"
+      },
+      {
+        "类": "工具类",
+        "有": "newline(lf) / trim / //注释（整行空白才剥换行）/ idle / pipe（后两者空串占位）",
+        "缺": "space / noop / reverse / banned / outlet"
+      },
+      {
+        "类": "条件类",
+        "有": "**无**",
+        "缺": "if / else 全套"
+      },
+      {
+        "类": "变量类",
+        "有": "getvar / setvar / addvar / var（简易取值）",
+        "缺": "incvar / decvar / hasvar / deletevar / setvarkey / getvarkey + **整套 9 个 global 宏**"
+      },
+      {
+        "类": "指令模式类",
+        "有": "**无**",
+        "缺": "19 条全部（Kedai 无指令模式）"
+      },
+      {
+        "类": "状态/其它类",
+        "有": "input（读 ctx.user_input，无 DOM 依赖）",
+        "缺": "lastGenerationType / hasExtension / isMobile"
+      },
+      {
+        "类": "上限类",
+        "有": "**无**",
+        "缺": "maxPrompt / maxContext / maxResponse"
+      },
+      {
+        "类": "额外有（上游没有的）",
+        "有": "`var::` / `user_description` / `mes_example` / `mes_example_block` / 8 作用域宏族（get|format × chat/character/preset/global）/ get_message_variable / format_message_variable",
+        "缺": "—",
+        "说明": "Kedai 服务端自建作用域宏族与卡字段宏名，且提供 `expand_macros_readonly` 用于历史消息只读展开。"
+      }
     ],
     "易错点": [
       "用 grep 的 76 当宏条数：实际主宏 93",
@@ -125,13 +257,11 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:54-190",
-      "server-rs/src/parsing/macros.rs:206-250",
-      "server-rs/src/parsing/macros.rs:251-379",
-      "server-rs/src/parsing/macros.rs:384-401",
-      "server-rs/src/parsing/macros.rs:434-484"
+      "server-rs/src/parsing/macros/builtins.rs:84-210",
+      "server-rs/src/parsing/macros/builtins.rs:245-485",
+      "server-rs/src/parsing/macros/builtins.rs:486-640"
     ],
-    "note": "Kedai 为硬编码 match 树 + 前缀分支，0.4.5+st.1 新增 `user_description`、`mes_example`/`mes_example_block`、`random::` 列表选择（支持 `::` 与 `,`）及 `expand_macros_readonly` 只读展开。仍整类缺：if/else、指令模式 19 条、上限 3 条、global 变量 9 条、inc/dec/has/delete/key、pick、reverse、group 三件套、outlet、weekday/isotime/isodate。"
+    "note": "已补齐名字类（含 group/notChar）、卡字段类（含 description/persona/mesExamples/original 一次性消费/model）、会话类（含 lastMessageId/allChatRange）、时间类（weekday/isotime/isodate/datetimeformat/UTC 偏移）、确定性 pick、工具类（space/noop/reverse/outlet/trim/comment）、条件类（if/else）、18 个 local+global 变量宏及上限类；仅指令模式 19 宏与纯 DOM 宏未实现。"
   },
   "sources": [
     {
@@ -165,6 +295,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/macros/macro-system.js#L66-L85"
     }
   ],
-  "related": ["macro.variable.family", "macro.conditional", "macro.alias.rules"],
+  "related": [
+    "macro.variable.family",
+    "macro.conditional",
+    "macro.alias.rules"
+  ],
   "updated": "2026-12-04"
 }

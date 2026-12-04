@@ -321,6 +321,65 @@ impl ScopeVars {
             }
         }
     }
+
+    /// 删除指定作用域下的键/路径;存在且删除返回 true。
+    pub fn delete(&mut self, scope: Scope, path: &str) -> bool {
+        let segs = split_path(path);
+        if segs.is_empty() {
+            return false;
+        }
+        match scope {
+            Scope::Chat => {
+                let mut removed = false;
+                if segs.len() == 1 && self.chat_flat.remove(&segs[0]).is_some() {
+                    removed = true;
+                }
+                if self.chat_tree.remove(path) {
+                    removed = true;
+                }
+                removed
+            }
+            Scope::Message
+            | Scope::Character
+            | Scope::Preset
+            | Scope::Global
+            | Scope::Script
+            | Scope::Extension => {
+                let id = match scope {
+                    Scope::Message => self.message_scope_id.clone().unwrap_or_default(),
+                    Scope::Character => self.character_scope_id.clone().unwrap_or_default(),
+                    Scope::Preset => self.preset_scope_id.clone().unwrap_or_default(),
+                    _ => String::new(),
+                };
+                if let Some(root) = self.others.get_mut(&(scope, id)) {
+                    remove_path_from_value(root, &segs)
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+fn remove_path_from_value(root: &mut Value, segs: &[String]) -> bool {
+    if segs.is_empty() {
+        return false;
+    }
+    let mut cur = root;
+    for seg in &segs[..segs.len() - 1] {
+        match cur {
+            Value::Object(map) => match map.get_mut(seg) {
+                Some(next) => cur = next,
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    let last = &segs[segs.len() - 1];
+    match cur {
+        Value::Object(map) => map.remove(last).is_some(),
+        _ => false,
+    }
 }
 
 // ===================== 测试 =====================

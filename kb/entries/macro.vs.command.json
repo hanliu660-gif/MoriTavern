@@ -73,11 +73,8 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:54-117",
-      "server-rs/src/parsing/macros.rs:238-246",
-      "server-rs/src/parsing/macros.rs:373-378",
-      "server-rs/src/api/macros.rs:59-94",
-      "server-rs/src/slash/registry.rs:38-149"
+      "server-rs/src/parsing/macros/eval.rs:95-190",
+      "server-rs/src/parsing/macros/builtins.rs:315-350"
     ],
     "note": "Kedai 的宏与命令分层独立：宏侧为 `expand_macros` 单遍扫描（`api/macros.rs` 为 `/api/macros/expand` 离线调试端点），无法调 slash；命令侧由 `slash/registry.rs` 的 `SlashRegistry` 独立注册执行（内置 `/echo`/`/var`/`/setvar`/`/getvar`/`/addvar`/`/help`）。但缺命令向宏环境注入动态宏的耦合：`{{pipe}}` 硬编码返回空串，`{{var::k}}` 直接读 `ctx.vars`。"
   },
@@ -103,6 +100,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/tests/frontend/MacroSlashCommands.e2e.js#L1-L177"
     }
   ],
-  "related": ["macro.eval.context", "macro.eval.order", "macro.builtin.catalog"],
+  "related": [
+    "macro.eval.context",
+    "macro.eval.order",
+    "macro.builtin.catalog"
+  ],
   "updated": "2026-12-04"
 }

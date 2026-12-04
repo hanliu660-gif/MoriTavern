@@ -7,17 +7,49 @@
   "spec": {
     "为什么有两套": "同一批变量在两个不同场景被解析，**顺序不同**。写错会导致「变量明明存在却取不到」或「名为数字的变量永远取不到」。",
     "第一套：通用变量解析（四步）": [
-      { "序": 1, "来源": "脚本作用域变量", "说明": "slash 命令作用域，会沿父链上溯" },
-      { "序": 2, "来源": "local（本聊天）", "说明": "存在才取" },
-      { "序": 3, "来源": "global（全局）", "说明": "存在才取" },
-      { "序": 4, "来源": "**原样返回名字本身**", "说明": "找不到**不报错**，把入参当字符串返回" }
+      {
+        "序": 1,
+        "来源": "脚本作用域变量",
+        "说明": "slash 命令作用域，会沿父链上溯"
+      },
+      {
+        "序": 2,
+        "来源": "local（本聊天）",
+        "说明": "存在才取"
+      },
+      {
+        "序": 3,
+        "来源": "global（全局）",
+        "说明": "存在才取"
+      },
+      {
+        "序": 4,
+        "来源": "**原样返回名字本身**",
+        "说明": "找不到**不报错**，把入参当字符串返回"
+      }
     ],
     "第二套：布尔/数值操作数解析（五步，数字档在最前）": [
-      { "序": 1, "来源": "**数字字面量**", "说明": "能转成数就当数字用" },
-      { "序": 2, "来源": "脚本作用域变量" },
-      { "序": 3, "来源": "local" },
-      { "序": 4, "来源": "global" },
-      { "序": 5, "来源": "字符串字面量" }
+      {
+        "序": 1,
+        "来源": "**数字字面量**",
+        "说明": "能转成数就当数字用"
+      },
+      {
+        "序": 2,
+        "来源": "脚本作用域变量"
+      },
+      {
+        "序": 3,
+        "来源": "local"
+      },
+      {
+        "序": 4,
+        "来源": "global"
+      },
+      {
+        "序": 5,
+        "来源": "字符串字面量"
+      }
     ],
     "两套的**唯一实质差别**": "第二套多了「数字字面量在最前」这一档 ⇒ **名为 `123` 的变量永远取不到**（会先被当数字 123）。第一套没有这一档，所以 `{{getvar::123}}` 能取到变量 `123`。\n⇒ 复刻时若把两套合成一套，必然有一边错。",
     "第一套的「找不到返回名字」的后果": [
@@ -40,11 +72,8 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/scopes.rs:1-23",
-      "server-rs/src/parsing/scopes.rs:165-259",
-      "server-rs/src/parsing/macros.rs:261-272",
-      "server-rs/src/parsing/macros.rs:384-401",
-      "server-rs/src/slash/registry.rs:170-182"
+      "server-rs/src/parsing/macros/vars.rs:62-145",
+      "server-rs/src/parsing/macros/builtins.rs:425-470"
     ],
     "note": "Kedai 采用 7 作用域模型，合并视图 `view` 读链为 `message → chat树 → chat扁平 → character → preset → global`（`script`/`extension` 不进读链），`getvar_display` 跳过扁平镜像由宏层以实时 `ctx.vars` 兜底。两条关键差异：① 未命中均返回空串（不返回变量名本身）；② 无「数字字面量优先」的第二套操作数解析链。"
   },
@@ -70,6 +99,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/Usage/macros.md#L369-L394"
     }
   ],
-  "related": ["variable.store.scope", "variable.get.set", "variable.name.rules"],
+  "related": [
+    "variable.store.scope",
+    "variable.get.set",
+    "variable.name.rules"
+  ],
   "updated": "2026-12-04"
 }

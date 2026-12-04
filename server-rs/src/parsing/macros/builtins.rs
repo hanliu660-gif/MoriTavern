@@ -1,0 +1,652 @@
+// ST 内建宏分派与参数契约(strictArgs 校验、确定性 pick、骰子/时间/工具/作用域/变量宏)。
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chrono::{FixedOffset, Utc};
+
+use crate::parsing::scopes::Scope;
+
+use super::vars::{
+    add_global, add_local, delete_global, delete_local, get_global_raw, get_local_display,
+    get_local_raw, get_var_key, has_global, has_local, set_global, set_local, set_var_key,
+    EvalState,
+};
+use super::{MacroCtx, MacroExt};
+
+/// 伪随机递增序号:避免同一纳秒内连续调用 {{random}}/{{roll}} 返回完全相同的值
+static RNG_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 内部后处理标记(私用区码点,避免与正文冲突)
+pub(super) const TRIM_MARKER: &str = "\u{E000}KEDAI_TRIM\u{E001}";
+pub(super) const ELSE_MARKER: &str = "\u{E000}KEDAI_ELSE\u{E001}";
+
+/// 宏参数契约(驱动 scoped 块判定与 strictArgs 校验)
+#[derive(Clone, Copy)]
+pub(super) struct MacroSpec {
+    pub min_args: usize,
+    pub max_args: Option<usize>,
+    pub is_list: bool,
+    pub is_delayed: bool,
+}
+
+impl MacroSpec {
+    pub const fn fixed(n: usize) -> Self {
+        Self {
+            min_args: n,
+            max_args: Some(n),
+            is_list: false,
+            is_delayed: false,
+        }
+    }
+    pub const fn range(min: usize, max: usize) -> Self {
+        Self {
+            min_args: min,
+            max_args: Some(max),
+            is_list: false,
+            is_delayed: false,
+        }
+    }
+    pub const fn list(min: usize) -> Self {
+        Self {
+            min_args: min,
+            max_args: None,
+            is_list: true,
+            is_delayed: false,
+        }
+    }
+    pub const fn delayed(min: usize, max: usize) -> Self {
+        Self {
+            min_args: min,
+            max_args: Some(max),
+            is_list: false,
+            is_delayed: true,
+        }
+    }
+
+    /// 检查给定参数个数是否符合严格契约
+    pub fn accepts_count(self, n: usize) -> bool {
+        if n < self.min_args {
+            return false;
+        }
+        if let Some(max) = self.max_args {
+            if n > max {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 能否接受 scoped 内容作为额外最后一个参数(ST 契约:list 宏一律不接受)
+    pub fn accepts_scoped(self, explicit_args: usize) -> bool {
+        if self.is_list {
+            return false;
+        }
+        self.accepts_count(explicit_args + 1)
+    }
+}
+
+/// 查询已知宏的参数契约(宏名已小写);None 表示未知宏
+pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
+    match lower {
+        // 条件宏(延迟参数解析)
+        "if" => Some(MacroSpec::delayed(1, 3)),
+        "else" => Some(MacroSpec::fixed(0)),
+
+        // 零参数名字/卡字段/会话/上限/状态/工具宏
+        "char"
+        | "character_name"
+        | "user"
+        | "user_name"
+        | "group"
+        | "charifnotgroup"
+        | "groupnotmuted"
+        | "notchar"
+        | "user_description"
+        | "persona"
+        | "personality"
+        | "charpersonality"
+        | "scenario"
+        | "charscenario"
+        | "character_description"
+        | "chardescription"
+        | "description"
+        | "mes_example"
+        | "mes_example_block"
+        | "mesexamples"
+        | "mesexamplesraw"
+        | "charprompt"
+        | "charinstruction"
+        | "charcreatornotes"
+        | "creatornotes"
+        | "charfirstmessage"
+        | "greeting"
+        | "charversion"
+        | "version"
+        | "char_version"
+        | "model"
+        | "original"
+        | "lastmessage"
+        | "mes"
+        | "last"
+        | "lastmessageid"
+        | "lastusermessage"
+        | "lastcharmessage"
+        | "firstmessage"
+        | "first"
+        | "firstincludedmessageid"
+        | "lastswipeid"
+        | "currentswipeid"
+        | "allchatrange"
+        | "input"
+        | "idle"
+        | "pipe"
+        | "trim"
+        | "weekday"
+        | "isotime"
+        | "isodate"
+        | "date"
+        | "datetime"
+        | "maxprompt"
+        | "maxprompttokens"
+        | "maxcontext"
+        | "maxcontexttokens"
+        | "maxresponse"
+        | "maxresponsetokens"
+        | "ismobile" => Some(MacroSpec::fixed(0)),
+
+        // 0 或 1 参
+        "newline" | "lf" | "space" | "time" | "roll" => Some(MacroSpec::range(0, 1)),
+        "hasextension" | "datetimeformat" | "reverse" | "outlet" => Some(MacroSpec::fixed(1)),
+        "noop" | "comment" => Some(MacroSpec {
+            min_args: 0,
+            max_args: None,
+            is_list: false,
+            is_delayed: false,
+        }),
+
+        // 列表宏(不接受 scoped)
+        "random" => Some(MacroSpec::list(0)),
+        "pick" => Some(MacroSpec::list(1)),
+
+        // ST 18 变量宏 + 别名 + Kedai 既有 var
+        "getvar" | "var" | "incvar" | "decvar" | "hasvar" | "varexists" | "deletevar"
+        | "flushvar" | "getglobalvar" | "incglobalvar" | "decglobalvar" | "hasglobalvar"
+        | "globalvarexists" | "deleteglobalvar" | "flushglobalvar" => Some(MacroSpec::fixed(1)),
+        "setvar" | "addvar" | "getvarkey" | "getvarindex" | "setglobalvar" | "addglobalvar"
+        | "getglobalvarkey" | "getglobalvarindex" => Some(MacroSpec::fixed(2)),
+        "setvarkey" | "setvarindex" | "setglobalvarkey" | "setglobalvarindex" => {
+            Some(MacroSpec::fixed(3))
+        }
+
+        // Kedai 10 作用域读取/格式化宏
+        "get_chat_variable"
+        | "get_character_variable"
+        | "get_preset_variable"
+        | "get_global_variable"
+        | "get_message_variable"
+        | "format_chat_variable"
+        | "format_character_variable"
+        | "format_preset_variable"
+        | "format_global_variable"
+        | "format_message_variable" => Some(MacroSpec::range(0, 1)),
+
+        _ => {
+            // 兼容旧式 time_UTC+8 / time_UTC-5
+            if lower.starts_with("time_utc") {
+                Some(MacroSpec::fixed(0))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// 宏是否为只读安全(readonly 模式下允许求值)
+pub(super) fn is_readonly_allowed(lower: &str) -> bool {
+    !matches!(
+        lower,
+        "setvar"
+            | "addvar"
+            | "incvar"
+            | "decvar"
+            | "deletevar"
+            | "flushvar"
+            | "setvarkey"
+            | "setvarindex"
+            | "setglobalvar"
+            | "addglobalvar"
+            | "incglobalvar"
+            | "decglobalvar"
+            | "deleteglobalvar"
+            | "flushglobalvar"
+            | "setglobalvarkey"
+            | "setglobalvarindex"
+            | "time"
+            | "date"
+            | "datetime"
+            | "weekday"
+            | "isotime"
+            | "isodate"
+            | "datetimeformat"
+            | "random"
+            | "roll"
+            | "pick"
+    ) && !lower.starts_with("time_utc")
+}
+
+/// 执行单个已知宏;返回 `Ok(output)` 或 `Err(())`(契约不符 → 保留原样)。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn invoke_builtin(
+    lower: &str,
+    args: &[String],
+    offset: usize,
+    source_full: &str,
+    ctx: &mut MacroCtx<'_>,
+    ext: &MacroExt<'_>,
+    state: &mut EvalState,
+) -> Result<String, ()> {
+    let spec = lookup_spec(lower).ok_or(())?;
+    if !spec.accepts_count(args.len()) {
+        return Err(());
+    }
+
+    let out = match lower {
+        // 名字类
+        "char" | "character_name" | "group" | "charifnotgroup" | "groupnotmuted" => {
+            ctx.character_name.to_string()
+        }
+        "user" | "user_name" | "notchar" => ctx.user_name.to_string(),
+
+        // 卡字段类
+        "user_description" | "persona" => ctx.user_description.to_string(),
+        "personality" | "charpersonality" => ctx.personality.to_string(),
+        "scenario" | "charscenario" => ctx.scenario.to_string(),
+        "character_description" | "chardescription" | "description" => {
+            ctx.character_description.to_string()
+        }
+        "mes_example" | "mesexamples" | "mesexamplesraw" => ctx.mes_example.to_string(),
+        "mes_example_block" => {
+            if ctx.mes_example.trim().is_empty() {
+                String::new()
+            } else {
+                format!("【对话示例】\n{}", ctx.mes_example)
+            }
+        }
+        "charprompt" => ext.char_prompt.unwrap_or("").to_string(),
+        "charinstruction" => ext.char_instruction.unwrap_or("").to_string(),
+        "charcreatornotes" | "creatornotes" => ext.char_creator_notes.unwrap_or("").to_string(),
+        "charfirstmessage" | "greeting" => ext
+            .char_first_message
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                ctx.history
+                    .first()
+                    .map(|(_, c)| c.clone())
+                    .unwrap_or_default()
+            }),
+        "charversion" | "version" | "char_version" => ext.char_version.unwrap_or("").to_string(),
+        "model" => ext.model.unwrap_or("").to_string(),
+        "original" => {
+            if state.original_consumed {
+                String::new()
+            } else {
+                state.original_consumed = true;
+                ext.original.unwrap_or("").to_string()
+            }
+        }
+
+        // 聊天/会话类
+        "lastmessage" | "mes" | "last" => last_by_role(ctx.history, None),
+        "lastusermessage" => last_by_role(ctx.history, Some("user")),
+        "lastcharmessage" => last_by_role(ctx.history, Some("assistant")),
+        "firstmessage" | "first" => ctx
+            .history
+            .first()
+            .map(|(_, c)| c.clone())
+            .unwrap_or_default(),
+        "lastmessageid" => {
+            if ctx.history.is_empty() {
+                String::new()
+            } else {
+                (ctx.history.len() - 1).to_string()
+            }
+        }
+        "firstincludedmessageid" => {
+            if ctx.history.is_empty() {
+                String::new()
+            } else {
+                "0".to_string()
+            }
+        }
+        "allchatrange" => {
+            if ctx.history.is_empty() {
+                String::new()
+            } else {
+                format!("0-{}", ctx.history.len() - 1)
+            }
+        }
+        "lastswipeid" | "currentswipeid" => "0".to_string(),
+
+        // 工具类
+        "newline" | "lf" => {
+            let n = args
+                .first()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(0, 1000);
+            "\n".repeat(n)
+        }
+        "space" => {
+            let n = args
+                .first()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(0, 1000);
+            " ".repeat(n)
+        }
+        "trim" => TRIM_MARKER.to_string(),
+        "else" => ELSE_MARKER.to_string(),
+        "noop" | "comment" | "idle" => String::new(),
+        "pipe" => ext.pipe.unwrap_or("").to_string(),
+        "input" => ctx.user_input.to_string(),
+        "reverse" => args[0].chars().rev().collect(),
+        "outlet" => ext
+            .outlets
+            .and_then(|m| m.get(args[0].trim()))
+            .cloned()
+            .unwrap_or_default(),
+
+        // 时间类
+        "time" => {
+            if let Some(tz) = args.first() {
+                format_time_with_offset(tz, "%H:%M:%S")
+            } else {
+                now_str("%H:%M:%S")
+            }
+        }
+        "datetime" | "date" => now_str("%Y-%m-%d %H:%M:%S"),
+        "weekday" => now_str("%A"),
+        "isotime" => now_str("%H:%M"),
+        "isodate" => now_str("%Y-%m-%d"),
+        "datetimeformat" => now_str(args[0].trim()),
+
+        // 上限与状态类
+        "maxprompt" | "maxprompttokens" | "maxcontext" | "maxcontexttokens" => {
+            ext.max_context.map(|n| n.to_string()).unwrap_or_default()
+        }
+        "maxresponse" | "maxresponsetokens" => {
+            ext.max_response.map(|n| n.to_string()).unwrap_or_default()
+        }
+        "ismobile" | "hasextension" => "false".to_string(),
+
+        // 随机类
+        "random" => eval_random(args),
+        "roll" => {
+            let spec = args.first().map(String::as_str).unwrap_or("1d20");
+            roll(spec).to_string()
+        }
+        "pick" => eval_pick(args, offset, source_full, ext),
+
+        // Local 变量家族(9)
+        "getvar" => get_local_display(&args[0], ctx),
+        "var" => ctx.vars.get(args[0].trim()).cloned().unwrap_or_default(),
+        "setvar" => {
+            set_local(&args[0], &args[1], ctx);
+            String::new()
+        }
+        "addvar" => {
+            add_local(&args[0], &args[1], ctx);
+            String::new()
+        }
+        "incvar" => add_local(&args[0], "1", ctx),
+        "decvar" => add_local(&args[0], "-1", ctx),
+        "hasvar" | "varexists" => if has_local(&args[0], ctx) {
+            "true"
+        } else {
+            "false"
+        }
+        .to_string(),
+        "deletevar" | "flushvar" => {
+            delete_local(&args[0], ctx);
+            String::new()
+        }
+        "getvarkey" | "getvarindex" => get_var_key(get_local_raw(&args[0], ctx), &args[1]),
+        "setvarkey" | "setvarindex" => {
+            let updated = set_var_key(get_local_raw(&args[0], ctx), &args[1], &args[2]);
+            set_local(&args[0], &updated, ctx);
+            String::new()
+        }
+
+        // Global 变量家族(9)
+        "getglobalvar" => get_global_raw(&args[0], ctx, state).unwrap_or_default(),
+        "setglobalvar" => {
+            set_global(&args[0], &args[1], ctx, state);
+            String::new()
+        }
+        "addglobalvar" => {
+            add_global(&args[0], &args[1], ctx, state);
+            String::new()
+        }
+        "incglobalvar" => add_global(&args[0], "1", ctx, state),
+        "decglobalvar" => add_global(&args[0], "-1", ctx, state),
+        "hasglobalvar" | "globalvarexists" => if has_global(&args[0], ctx, state) {
+            "true"
+        } else {
+            "false"
+        }
+        .to_string(),
+        "deleteglobalvar" | "flushglobalvar" => {
+            delete_global(&args[0], ctx, state);
+            String::new()
+        }
+        "getglobalvarkey" | "getglobalvarindex" => {
+            get_var_key(get_global_raw(&args[0], ctx, state), &args[1])
+        }
+        "setglobalvarkey" | "setglobalvarindex" => {
+            let updated = set_var_key(get_global_raw(&args[0], ctx, state), &args[1], &args[2]);
+            set_global(&args[0], &updated, ctx, state);
+            String::new()
+        }
+
+        // Kedai 10 作用域读取/格式化宏
+        "get_chat_variable"
+        | "get_character_variable"
+        | "get_preset_variable"
+        | "get_global_variable"
+        | "format_chat_variable"
+        | "format_character_variable"
+        | "format_preset_variable"
+        | "format_global_variable" => {
+            let (scope, is_format) = match lower {
+                "get_chat_variable" => (Scope::Chat, false),
+                "get_character_variable" => (Scope::Character, false),
+                "get_preset_variable" => (Scope::Preset, false),
+                "get_global_variable" => (Scope::Global, false),
+                "format_chat_variable" => (Scope::Chat, true),
+                "format_character_variable" => (Scope::Character, true),
+                "format_preset_variable" => (Scope::Preset, true),
+                _ => (Scope::Global, true),
+            };
+            let p = args.first().map(|s| s.trim()).unwrap_or("");
+            if let Some(sv) = ctx.scopes.as_deref() {
+                if is_format {
+                    sv.format_scope(scope, if p.is_empty() { None } else { Some(p) })
+                } else {
+                    sv.read_scope(scope, p)
+                        .map(|v| crate::parsing::assistant::value_to_display(&v))
+                        .unwrap_or_default()
+                }
+            } else {
+                String::new()
+            }
+        }
+        "get_message_variable" | "format_message_variable" => {
+            let is_format = lower.starts_with("format_");
+            let p = args.first().map(|s| s.trim()).unwrap_or("");
+            if let Some(sv) = ctx.scopes.as_deref() {
+                if is_format {
+                    sv.format_scope(Scope::Message, if p.is_empty() { None } else { Some(p) })
+                } else {
+                    sv.read_scope(Scope::Message, p)
+                        .map(|v| crate::parsing::assistant::value_to_display(&v))
+                        .unwrap_or_default()
+                }
+            } else if let Some(av) = ctx.assistant_vars.as_deref() {
+                av.format(if p.is_empty() { None } else { Some(p) })
+            } else {
+                String::new()
+            }
+        }
+
+        _ => {
+            if let Some(offset_part) = lower.strip_prefix("time_utc") {
+                format_time_with_offset(&format!("UTC{offset_part}"), "%H:%M:%S")
+            } else {
+                return Err(());
+            }
+        }
+    };
+    Ok(out)
+}
+
+fn last_by_role(history: &[(String, String)], role: Option<&str>) -> String {
+    for (r, c) in history.iter().rev() {
+        match role {
+            Some(target) if r == target => return c.clone(),
+            None => return c.clone(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn eval_random(args: &[String]) -> String {
+    if args.is_empty() {
+        return rand_range(0, 1000).to_string();
+    }
+    if args.len() == 1 {
+        let raw = args[0].trim();
+        // 兼容 {{random:min,max}}(两个整数范围)与 {{random::a,b,c}}(候选列表)
+        let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+        if parts.len() == 2 {
+            if let (Ok(min), Ok(max)) = (parts[0].parse::<i64>(), parts[1].parse::<i64>()) {
+                return rand_range(min, max).to_string();
+            }
+        }
+        let choices: Vec<&str> = parts.into_iter().filter(|s| !s.is_empty()).collect();
+        if choices.is_empty() {
+            return String::new();
+        }
+        let idx = rand_range(0, choices.len() as i64) as usize;
+        return choices[idx].to_string();
+    }
+    let choices: Vec<&str> = args
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if choices.is_empty() {
+        return String::new();
+    }
+    let idx = rand_range(0, choices.len() as i64) as usize;
+    choices[idx].to_string()
+}
+
+/// {{pick::a::b::c}} / {{pick:a,b,c}}:基于 (chat_id, source_full, offset, salt) 的确定性选择。
+fn eval_pick(args: &[String], offset: usize, source_full: &str, ext: &MacroExt<'_>) -> String {
+    let choices: Vec<&str> = if args.len() == 1 {
+        args[0]
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else {
+        args.iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    if choices.is_empty() {
+        return String::new();
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    let feed = |state: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *state ^= b as u64;
+            *state = state.wrapping_mul(0x100000001b3);
+        }
+        *state ^= 0xff;
+        *state = state.wrapping_mul(0x100000001b3);
+    };
+    feed(&mut h, ext.chat_id.unwrap_or("").as_bytes());
+    feed(&mut h, source_full.as_bytes());
+    feed(&mut h, &offset.to_le_bytes());
+    feed(&mut h, &ext.pick_seed_salt.to_le_bytes());
+    // SplitMix64 终混
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58476d1ce4e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d049bb133111eb);
+    h ^= h >> 31;
+    let idx = (h as usize) % choices.len();
+    choices[idx].to_string()
+}
+
+/// 简化骰子:支持 NdM(+/-x)(如 1d20、2d6+3、1d100-10)
+fn roll(spec: &str) -> i64 {
+    let s = spec.trim().to_lowercase();
+    let (dice_part, mod_part) = match s.find('+') {
+        Some(i) => (&s[..i], s[i + 1..].trim().parse::<i64>().unwrap_or(0)),
+        None => match s.find('-') {
+            Some(i) => (&s[..i], -s[i + 1..].trim().parse::<i64>().unwrap_or(0)),
+            None => (s.as_str(), 0),
+        },
+    };
+    let (n_str, m_str) = match dice_part.find('d') {
+        Some(i) => (&dice_part[..i], &dice_part[i + 1..]),
+        None => ("1", dice_part),
+    };
+    let n: i64 = n_str.trim().parse().unwrap_or(1).max(1);
+    let m: i64 = m_str.trim().parse().unwrap_or(20).max(1);
+    let mut total = 0i64;
+    for _ in 0..n {
+        total += rand_range(1, m + 1);
+    }
+    total + mod_part
+}
+
+fn rand_range(min: i64, max: i64) -> i64 {
+    if max <= min {
+        return min;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = RNG_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut seed = (now as u64) ^ seq.wrapping_mul(0x9E3779B97F4A7C15) ^ 0x9E3779B97F4A7C15;
+    seed = seed
+        .wrapping_mul(0x2545F4914F6CDD1D)
+        .wrapping_add(0x9E3779B9);
+    seed ^= seed >> 30;
+    let range = (max - min) as u64;
+    min + (seed % range) as i64
+}
+
+fn now_str(fmt: &str) -> String {
+    chrono::Local::now().format(fmt).to_string()
+}
+
+fn format_time_with_offset(tz: &str, fmt: &str) -> String {
+    let t = tz.trim().to_ascii_uppercase();
+    let offset_str = t
+        .strip_prefix("UTC")
+        .or_else(|| t.strip_prefix("GMT"))
+        .unwrap_or(&t);
+    if let Ok(hours) = offset_str.trim().parse::<i32>() {
+        if let Some(off) = FixedOffset::east_opt(hours.clamp(-14, 14) * 3600) {
+            return Utc::now().with_timezone(&off).format(fmt).to_string();
+        }
+    }
+    now_str(fmt)
+}

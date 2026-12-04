@@ -65,6 +65,16 @@ impl AssistantVars {
         path_set(&mut self.tree, &segs, v);
     }
 
+    /// 按点路径删除键;存在且删除返回 true
+    pub fn remove(&mut self, path: &str) -> bool {
+        let segs = split_path(path);
+        if segs.is_empty() || path_get(&self.tree, &segs).is_none() {
+            return false;
+        }
+        remove_path(&mut self.tree, &segs);
+        true
+    }
+
     /// 数值加 delta;目标非数字返回 Err;路径不存在按 0 起步创建
     pub fn add(&mut self, path: &str, delta: f64) -> Result<(), String> {
         let segs = split_path(path);

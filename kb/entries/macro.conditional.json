@@ -7,8 +7,14 @@
   "spec": {
     "为什么单列一条": "这是「看起来对、实际全跑一遍」的典型。条件宏如果不声明「延迟参数解析」，引擎会**先把两条分支里的嵌套宏都求值一遍**，再交给 handler 挑一条 ⇒ 分支里的 `setvar` / `addvar` 会**双跑**，变量被写坏。这是最容易做成「结果文本看着对」而副作用全错的实现。",
     "两种写法都支持": [
-      { "形态": "块式", "写法": "开标签 + scoped 内容 + 闭标签；可直接带条件参数" },
-      { "形态": "内联式", "写法": "条件与内容各作为一个参数" }
+      {
+        "形态": "块式",
+        "写法": "开标签 + scoped 内容 + 闭标签；可直接带条件参数"
+      },
+      {
+        "形态": "内联式",
+        "写法": "条件与内容各作为一个参数"
+      }
     ],
     "条件可以是什么（四类，都合法）": [
       "**裸宏名**：若该宏无需参数，引擎会自动解析它并取结果作条件（例如用某角色字段宏直接当条件）。",
@@ -37,13 +43,13 @@
     "pseudocode": "# 注册时:条件宏声明「延迟参数解析 = 真」\n\n求值(条件宏):\n  条件原文 = 参数原文                     # 未预先解析\n  内容原文 = scoped 内容 或 第二参数原文    # 未预先解析\n\n  # 切分(仅顶层寻找 else)\n  若 内容原文 里 顶层存在 else 标记:\n    真支原文, 假支原文 = 切分(内容原文)\n  否则:\n    真支原文 = 内容原文; 假支原文 = 无\n\n  条件值 = 解析(条件原文)                 # 第一次主动解析(带偏移)\n  若 条件原文 以 '!' 开头: 条件值 = 取反(条件值)\n\n  若 条件值 为真: 选中 = 真支原文 或 空串\n  否则: 选中 = 假支原文 或 空串\n\n  输出 = 解析(选中)                       # 第二次主动解析(带偏移)\n  输出 = 修剪(输出, 保留空白标志)          # 由 handler 自己调\n  返回 输出\n\n# 后处理:清理残留的 else 内部标记\n"
   },
   "kedai": {
-    "status": "missing",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:193-203",
-      "server-rs/src/parsing/macros.rs:206-250",
-      "server-rs/src/parsing/macros.rs:251-379"
+      "server-rs/src/parsing/macros/cond.rs:12-160",
+      "server-rs/src/parsing/macros/cond.rs:162-280",
+      "server-rs/src/parsing/macros/builtins.rs:84-90"
     ],
-    "note": "Kedai 完全没有条件宏：`expand_one` 的 match 分支与前缀分支里均无 `if`/`else`。`{{if 条件}}…{{else}}…{{/if}}` 会经 `find_macro_end` 按首个 `}}` 切分后整体落进未知宏原样保留分支，分支正文与闭标签原样发给模型，条件逻辑完全不生效。"
+    "note": "已完整实现延迟参数解析 {{if}}（块式与内联式）：仅在顶层切分 {{else}}、仅求值选中分支（未选分支 setvar/addvar 绝不执行）、ST falsy 全集（空/false/0/off/no）、! 取反、&&/|| 与比较符、裸零参宏名与变量简写，并受 # 保留空白控制。"
   },
   "sources": [
     {
@@ -67,6 +73,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/macros/engine/MacroEngine.js#L316-L323"
     }
   ],
-  "related": ["macro.eval.order", "macro.trim.semantics", "macro.builtin.catalog"],
+  "related": [
+    "macro.eval.order",
+    "macro.trim.semantics",
+    "macro.builtin.catalog"
+  ],
   "updated": "2026-12-04"
 }

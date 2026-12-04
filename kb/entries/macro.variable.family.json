@@ -10,15 +10,69 @@
       "global（全局级）": "跨聊天持久。宏名带 global，与 local 家族一一对应。"
     },
     "local 家族（9 个）": [
-      { "宏名": "getvar", "参数": "名", "返回": "变量值", "副作用": "无", "备注": "不存在返回空串，不报错；纯数字字符串在读取时会被转成数字再转回字符串" },
-      { "宏名": "setvar", "参数": "名, 值", "返回": "空串", "副作用": "写 local", "备注": "显式传两个参数" },
-      { "宏名": "addvar", "参数": "名, 值", "返回": "空串", "副作用": "写 local", "备注": "数值相加；非数值时退化为字符串追加" },
-      { "宏名": "incvar", "参数": "名", "返回": "新值", "副作用": "写 local", "备注": "**返回自增后的值**，不是空串" },
-      { "宏名": "decvar", "参数": "名", "返回": "新值", "副作用": "写 local", "备注": "**返回自减后的值**" },
-      { "宏名": "hasvar", "参数": "名", "返回": "`true`/`false` 字符串", "副作用": "无", "别名": "varexists" },
-      { "宏名": "deletevar", "参数": "名", "返回": "空串", "副作用": "删 local", "别名": "flushvar" },
-      { "宏名": "setvarkey", "参数": "名, 键, 值", "返回": "空串", "副作用": "写 local（按索引）", "别名": "setvarindex" },
-      { "宏名": "getvarkey", "参数": "名, 键", "返回": "对应索引的值", "副作用": "无", "别名": "getvarindex" }
+      {
+        "宏名": "getvar",
+        "参数": "名",
+        "返回": "变量值",
+        "副作用": "无",
+        "备注": "不存在返回空串，不报错；纯数字字符串在读取时会被转成数字再转回字符串"
+      },
+      {
+        "宏名": "setvar",
+        "参数": "名, 值",
+        "返回": "空串",
+        "副作用": "写 local",
+        "备注": "显式传两个参数"
+      },
+      {
+        "宏名": "addvar",
+        "参数": "名, 值",
+        "返回": "空串",
+        "副作用": "写 local",
+        "备注": "数值相加；非数值时退化为字符串追加"
+      },
+      {
+        "宏名": "incvar",
+        "参数": "名",
+        "返回": "新值",
+        "副作用": "写 local",
+        "备注": "**返回自增后的值**，不是空串"
+      },
+      {
+        "宏名": "decvar",
+        "参数": "名",
+        "返回": "新值",
+        "副作用": "写 local",
+        "备注": "**返回自减后的值**"
+      },
+      {
+        "宏名": "hasvar",
+        "参数": "名",
+        "返回": "`true`/`false` 字符串",
+        "副作用": "无",
+        "别名": "varexists"
+      },
+      {
+        "宏名": "deletevar",
+        "参数": "名",
+        "返回": "空串",
+        "副作用": "删 local",
+        "别名": "flushvar"
+      },
+      {
+        "宏名": "setvarkey",
+        "参数": "名, 键, 值",
+        "返回": "空串",
+        "副作用": "写 local（按索引）",
+        "别名": "setvarindex"
+      },
+      {
+        "宏名": "getvarkey",
+        "参数": "名, 键",
+        "返回": "对应索引的值",
+        "副作用": "无",
+        "别名": "getvarindex"
+      }
     ],
     "global 家族（9 个，与 local 一一对应）": "getglobalvar / setglobalvar / addglobalvar / incglobalvar / decglobalvar / hasglobalvar / deleteglobalvar / setglobalvarkey / getglobalvarkey；别名分别是 globalvarexists / flushglobalvar / setglobalvarindex / getglobalvarindex。语义与 local 版完全同构，只是落到全局存储。",
     "参数个数是硬约束": "这些宏全部开启严格参数校验：参数个数不符时**该宏原样保留为文本**（不报错、不吞文本）。例如 `{{setvar::x}}` 只给一个参数会被拒绝并原样留下。",
@@ -31,12 +85,36 @@
       "`{{.分数 += 10}}` ≈ `{{addvar::分数::10}}`（简写版的返回值是空串，与宏版一致）"
     ],
     "简写运算符的语义差异（易错）": [
-      { "运算": "`||`", "语义": "变量为 falsy 时返回默认值，否则返回变量值", "注意": "存在但 falsy 也会返回默认" },
-      { "运算": "`??`", "语义": "**仅变量不存在**时返回默认值", "注意": "与 `||` 的关键区别：已存在但值为 `0`/空串时**返回变量本身**" },
-      { "运算": "`||=` / `??=`", "语义": "前者 falsy 时写入并返回，后者不存在时写入并返回", "注意": "写操作" },
-      { "运算": "`==` / `!=`", "语义": "**字符串**比较", "注意": "`1` 与 `'1'` 相等" },
-      { "运算": "`>` `>=` `<` `<=`", "语义": "**数值**比较", "注意": "任一侧非数字时返回字符串 `false`（不是空串）" },
-      { "运算": "`-=`", "语义": "非数字时告警并返回空串，否则按负数相加", "注意": "不是独立减法实现" }
+      {
+        "运算": "`||`",
+        "语义": "变量为 falsy 时返回默认值，否则返回变量值",
+        "注意": "存在但 falsy 也会返回默认"
+      },
+      {
+        "运算": "`??`",
+        "语义": "**仅变量不存在**时返回默认值",
+        "注意": "与 `||` 的关键区别：已存在但值为 `0`/空串时**返回变量本身**"
+      },
+      {
+        "运算": "`||=` / `??=`",
+        "语义": "前者 falsy 时写入并返回，后者不存在时写入并返回",
+        "注意": "写操作"
+      },
+      {
+        "运算": "`==` / `!=`",
+        "语义": "**字符串**比较",
+        "注意": "`1` 与 `'1'` 相等"
+      },
+      {
+        "运算": "`>` `>=` `<` `<=`",
+        "语义": "**数值**比较",
+        "注意": "任一侧非数字时返回字符串 `false`（不是空串）"
+      },
+      {
+        "运算": "`-=`",
+        "语义": "非数字时告警并返回空串，否则按负数相加",
+        "注意": "不是独立减法实现"
+      }
     ],
     "falsy 判定（简写的共用定义）": "以下都算 falsy：空串、数字 0、字符串 `0`、`false`、`off`、null、undefined、布尔 false。注意字符串 `'false'` / `'off'` 也在其中——这与直觉不符。",
     "易错点": [
@@ -49,14 +127,13 @@
     "pseudocode": "getvar(名) → 存储.取(名) 归一化; 缺失折成空串\nsetvar(名,值) → 存储.写(名,值); 输出空串\naddvar(名,值) → 若 值是数 且 旧值可转数: 旧加值; 否则按字符串拼接; 输出空串\nincvar(名) → 存储.写(名, 旧加一); 输出新值\ndecvar(名) → 存储.写(名, 旧减一); 输出新值\nhasvar(名) → 存在折成字面 true, 否则字面 false\ndeletevar(名) → 存储.删(名); 输出空串\n参数个数不符 → 整个宏原样保留"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:141-188",
-      "server-rs/src/parsing/macros.rs:261-295",
-      "server-rs/src/parsing/macros.rs:296-334",
-      "server-rs/src/parsing/macros.rs:338-401"
+      "server-rs/src/parsing/macros/vars.rs:62-285",
+      "server-rs/src/parsing/macros/vars.rs:286-560",
+      "server-rs/src/parsing/macros/builtins.rs:365-425"
     ],
-    "note": "Kedai 仅实现 `getvar::`/`setvar::`/`addvar::`（优先写变量树 `stat_data` 或已有路径，余者落扁平表，0.4.5 起写入时实时同步 `scopes`；只读模式保留 `setvar`/`addvar` 原文），外加 `var::` 与 10 个作用域读取/格式化宏；缺 `incvar`/`decvar`/`hasvar`/`deletevar`/`setvarkey`/`getvarkey`、全套 9 个 ST global 宏与变量简写（`.名`/`$名`）。"
+    "note": "已完整实现 local + global 全套 18 个变量宏及其别名（get/set/add/inc/dec/has/delete/getvarkey/setvarkey）、strictArgs 参数个数校验与变量简写语法（.name/$name 及 =/+=/-=/++/--/||/??/||=/??=/比较符），并实时同步 scopes 与 assistant_vars。"
   },
   "sources": [
     {
@@ -85,6 +162,9 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/variables.js#L22-L45"
     }
   ],
-  "related": ["macro.syntax.argspec", "variable.store.scope"],
+  "related": [
+    "macro.syntax.argspec",
+    "variable.store.scope"
+  ],
   "updated": "2026-12-04"
 }

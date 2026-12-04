@@ -77,12 +77,8 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/scopes.rs:1-23",
-      "server-rs/src/parsing/scopes.rs:227-323",
-      "server-rs/src/parsing/macros.rs:261-334",
-      "server-rs/src/agents/engine/messages/context.rs:655-668",
-      "server-rs/src/agents/engine/mod.rs:516-553",
-      "server-rs/src/agents/engine/mod.rs:798-809"
+      "server-rs/src/parsing/macros/vars.rs:155-350",
+      "server-rs/src/parsing/scopes.rs:163-370"
     ],
     "note": "Kedai 实现了更细的 7 作用域（`session_vars`/`session_assistant_vars`/`scope_variables` 三张 SQLite 表，启动加载 character 种子与 global，构建后保存 `session_vars`，收尾 `take_others` 批量落库）。但宏层无自动数字化、无数组优先的 add 三级降级、无 `inc`/`dec`/`exists`/`delete` 与 ST `chat_metadata`/设置双落点。"
   },

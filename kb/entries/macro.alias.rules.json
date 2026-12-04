@@ -35,9 +35,21 @@
       ]
     },
     "宏名与变量名的规则互不相同（三条易混正则的归属）": [
-      { "规则": "字母开头 + 词字符/下划线/连字符", "归属": "**宏标识符**（`{{宏名}}` 里的名字）", "特例": "`//` 合法" },
-      { "规则": "字母开头 + 词字符/下划线/连字符 + 不以连字符或下划线结尾", "归属": "**变量简写**（`{{.名}}` / `{{$名}}`）", "范围": "仅简写语法" },
-      { "规则": "变量名本身", "归属": "**只有「非空」校验**", "范围": "任意非空字符串" }
+      {
+        "规则": "字母开头 + 词字符/下划线/连字符",
+        "归属": "**宏标识符**（`{{宏名}}` 里的名字）",
+        "特例": "`//` 合法"
+      },
+      {
+        "规则": "字母开头 + 词字符/下划线/连字符 + 不以连字符或下划线结尾",
+        "归属": "**变量简写**（`{{.名}}` / `{{$名}}`）",
+        "范围": "仅简写语法"
+      },
+      {
+        "规则": "变量名本身",
+        "归属": "**只有「非空」校验**",
+        "范围": "任意非空字符串"
+      }
     ],
     "易错点": [
       "宏名做成大小写敏感：`{{User}}` 失效",
@@ -53,11 +65,10 @@
   "kedai": {
     "status": "partial",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:206-260",
-      "server-rs/src/parsing/macros.rs:261-375",
-      "server-rs/src/parsing/macros.rs:424-431"
+      "server-rs/src/parsing/macros/builtins.rs:84-210",
+      "server-rs/src/parsing/macros/builtins.rs:245-425"
     ],
-    "note": "Kedai 零参宏在 `expand_one` 统一 `name.to_lowercase()`，`random::`/`random:`/`roll:` 用 `strip_prefix_ci` 大小写不敏感；但 `getvar::`/`setvar::`/`addvar::`/`var::` 及作用域宏族用大小写敏感 `strip_prefix`（`{{GetVar::x}}` 不命中）。别名靠 match `|` 并列复用同一分支，无别名表/可见性/覆盖注册；变量简写（`{{.名}}`/`{{$名}}`）未实现。"
+    "note": "所有内建宏名与 ST 常用别名（如 description/persona/mesExamples/varexists/flushvar/getvarindex 等）均走统一小写查找并共享同一参数契约与实现；运行期动态别名注册暂未提供。"
   },
   "sources": [
     {
@@ -86,6 +97,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern-Docs/blob/main/Usage/macros.md#L369-L520"
     }
   ],
-  "related": ["macro.builtin.catalog", "variable.name.rules", "macro.registry.args"],
+  "related": [
+    "macro.builtin.catalog",
+    "variable.name.rules",
+    "macro.registry.args"
+  ],
   "updated": "2026-12-04"
 }

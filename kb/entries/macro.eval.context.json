@@ -6,14 +6,46 @@
   "authority": "src",
   "spec": {
     "环境结构（八个顶层分组）": [
-      { "组": "原始串", "内容": "content（本次要展开的整串）", "备注": "求值器拿它算哈希" },
-      { "组": "内容哈希", "内容": "contentHash", "备注": "**供给 `pick` 做确定性种子**（同串同位置结果稳定）" },
-      { "组": "名字", "内容": "user / char / group / groupNotMuted / notChar", "备注": "group 系列在无群聊时按「当前角色」或「当前用户」兜底" },
-      { "组": "角色卡字段", "内容": "description / personality / scenario / persona / charPrompt / charInstruction / mesExamplesRaw / charDepthPrompt / creatorNotes / version / firstMessage / alternateGreetings（共 12 项）", "备注": "**惰性 getter**：不读就不取；除 alternateGreetings 兜底空数组外，其余兜底空串" },
-      { "组": "系统", "内容": "model", "备注": "当前生成所用模型名" },
-      { "组": "函数", "内容": "original（一次性）/ postProcess（单宏结果后处理）", "备注": "见下两条" },
-      { "组": "动态宏表", "内容": "dynamicMacros", "备注": "键小写归一；运行时优先于注册表" },
-      { "组": "扩展位", "内容": "extra", "备注": "**声明了但引擎从不往里填任何东西**——是个空对象占位" }
+      {
+        "组": "原始串",
+        "内容": "content（本次要展开的整串）",
+        "备注": "求值器拿它算哈希"
+      },
+      {
+        "组": "内容哈希",
+        "内容": "contentHash",
+        "备注": "**供给 `pick` 做确定性种子**（同串同位置结果稳定）"
+      },
+      {
+        "组": "名字",
+        "内容": "user / char / group / groupNotMuted / notChar",
+        "备注": "group 系列在无群聊时按「当前角色」或「当前用户」兜底"
+      },
+      {
+        "组": "角色卡字段",
+        "内容": "description / personality / scenario / persona / charPrompt / charInstruction / mesExamplesRaw / charDepthPrompt / creatorNotes / version / firstMessage / alternateGreetings（共 12 项）",
+        "备注": "**惰性 getter**：不读就不取；除 alternateGreetings 兜底空数组外，其余兜底空串"
+      },
+      {
+        "组": "系统",
+        "内容": "model",
+        "备注": "当前生成所用模型名"
+      },
+      {
+        "组": "函数",
+        "内容": "original（一次性）/ postProcess（单宏结果后处理）",
+        "备注": "见下两条"
+      },
+      {
+        "组": "动态宏表",
+        "内容": "dynamicMacros",
+        "备注": "键小写归一；运行时优先于注册表"
+      },
+      {
+        "组": "扩展位",
+        "内容": "extra",
+        "备注": "**声明了但引擎从不往里填任何东西**——是个空对象占位"
+      }
     ],
     "两条特殊语义（复刻最容易漏）": [
       {
@@ -49,10 +81,9 @@
   "kedai": {
     "status": "differs",
     "evidence": [
-      "server-rs/src/parsing/macros.rs:17-39",
-      "server-rs/src/parsing/macros.rs:54-117",
-      "server-rs/src/parsing/macros.rs:206-250",
-      "server-rs/src/api/macros.rs:17-41"
+      "server-rs/src/parsing/macros/mod.rs:19-70",
+      "server-rs/src/parsing/macros/eval.rs:10-45",
+      "server-rs/src/parsing/macros/builtins.rs:245-360"
     ],
     "note": "Kedai 没有独立环境层与 provider 扩展点：`MacroCtx` 现为 12 个字段（0.4.5 新增 `user_description` 与 `mes_example`，`/api/macros/expand` 的 `MacroExpandCtx` 镜像同批字段），缺 `contentHash`、`dynamicMacros`、`postProcess`、`model`、一次性 `original` 及群聊名字三兄弟；`user_input`/`scopes`/`assistant_vars` 为 Kedai 额外字段。"
   },
@@ -78,6 +109,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/macros/engine/MacroEngine.js#L218-L232"
     }
   ],
-  "related": ["macro.eval.order", "macro.builtin.catalog", "macro.alias.rules"],
+  "related": [
+    "macro.eval.order",
+    "macro.builtin.catalog",
+    "macro.alias.rules"
+  ],
   "updated": "2026-12-04"
 }
