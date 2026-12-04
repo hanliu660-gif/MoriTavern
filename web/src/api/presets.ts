@@ -1,5 +1,5 @@
 // 多预设库 + ST 完整 messages[] 装配预览 + 会话级作者注 API 封装。
-import { request } from './client';
+import { ApiError, apiErrorMessage, authorizedFetch, BASE, request, retryOnUnauthorized } from './client';
 import type {
   AssembledMessagePreview,
   AuthorNoteConfig,
@@ -32,12 +32,12 @@ export interface PresetPreviewResponse {
 }
 
 export async function listPresets(): Promise<PresetListResponse> {
-  return request<PresetListResponse>('/api/presets');
+  return request<PresetListResponse>('/presets');
 }
 
 export async function getPreset(id: string): Promise<PresetLibraryEntry> {
   const res = await request<{ ok: boolean; preset: PresetLibraryEntry }>(
-    `/api/presets/${encodeURIComponent(id)}`,
+    `/presets/${encodeURIComponent(id)}`,
   );
   return res.preset;
 }
@@ -51,10 +51,20 @@ export async function importPresetFile(
   if (opts?.name) fd.append('name', opts.name);
   if (opts?.activate !== undefined) fd.append('activate', opts.activate ? 'true' : 'false');
   if (opts?.importRegex) fd.append('import_regex', opts.importRegex);
-  return request<PresetImportResponse>('/api/presets/import', {
-    method: 'POST',
-    body: fd,
-  });
+  const res = await retryOnUnauthorized(() =>
+    authorizedFetch(`${BASE}/presets/import`, { method: 'POST', body: fd }, false),
+  );
+  if (!res.ok) {
+    let body: { error?: string; code?: string } = {};
+    try {
+      body = (await res.json()) as { error?: string; code?: string };
+    } catch {
+      /* 忽略非 JSON 错误体 */
+    }
+    const code = body.code ?? (res.status === 401 ? 'UNAUTHORIZED' : undefined);
+    throw new ApiError(res.status, code, body.error, apiErrorMessage(res.status, code, body.error));
+  }
+  return (await res.json()) as PresetImportResponse;
 }
 
 export async function updatePreset(
@@ -66,7 +76,7 @@ export async function updatePreset(
   presets: PresetLibraryMeta[];
   config?: PromptInjectConfig | null;
 }> {
-  return request(`/api/presets/${encodeURIComponent(id)}`, {
+  return request(`/presets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify(patch),
   });
@@ -75,7 +85,7 @@ export async function updatePreset(
 export async function deletePreset(
   id: string,
 ): Promise<{ ok: boolean; active_id: string | null; presets: PresetLibraryMeta[] }> {
-  return request(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return request(`/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export async function activatePreset(id: string): Promise<{
@@ -84,7 +94,7 @@ export async function activatePreset(id: string): Promise<{
   presets: PresetLibraryMeta[];
   config: PromptInjectConfig;
 }> {
-  return request(`/api/presets/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+  return request(`/presets/${encodeURIComponent(id)}/activate`, { method: 'POST' });
 }
 
 export async function applyPresetSampling(id: string): Promise<{
@@ -97,7 +107,7 @@ export async function applyPresetSampling(id: string): Promise<{
     max_context_tokens: number;
   };
 }> {
-  return request(`/api/presets/${encodeURIComponent(id)}/apply-sampling`, { method: 'POST' });
+  return request(`/presets/${encodeURIComponent(id)}/apply-sampling`, { method: 'POST' });
 }
 
 export async function previewPresetMessages(params?: {
@@ -110,12 +120,12 @@ export async function previewPresetMessages(params?: {
   if (params?.characterId) qs.set('character_id', params.characterId);
   if (params?.presetId) qs.set('preset_id', params.presetId);
   const tail = qs.toString() ? `?${qs.toString()}` : '';
-  return request<PresetPreviewResponse>(`/api/presets/preview${tail}`);
+  return request<PresetPreviewResponse>(`/presets/preview${tail}`);
 }
 
 export async function getAuthorNote(sessionId: string): Promise<AuthorNoteConfig> {
   const res = await request<{ ok: boolean; author_note: AuthorNoteConfig }>(
-    `/api/chat/sessions/${encodeURIComponent(sessionId)}/author-note`,
+    `/chat/sessions/${encodeURIComponent(sessionId)}/author-note`,
   );
   return res.author_note;
 }
@@ -125,7 +135,7 @@ export async function saveAuthorNote(
   authorNote: AuthorNoteConfig,
 ): Promise<AuthorNoteConfig> {
   const res = await request<{ ok: boolean; author_note: AuthorNoteConfig }>(
-    `/api/chat/sessions/${encodeURIComponent(sessionId)}/author-note`,
+    `/chat/sessions/${encodeURIComponent(sessionId)}/author-note`,
     {
       method: 'PUT',
       body: JSON.stringify({ author_note: authorNote }),
