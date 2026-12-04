@@ -12,6 +12,7 @@ use crate::services::contract_changelog_service::ContractChangelogService;
 use crate::services::executor_service::ExecutorService;
 use crate::services::kaleido_state_service::KaleidoStateService;
 use crate::services::memory_service::MemoryService;
+use crate::services::preset_library_service::PresetLibraryService;
 use crate::services::prompt_inject_service::PromptInjectService;
 use crate::services::quick_reply_service::QuickReplyService;
 use crate::services::regex_service::RegexScriptService;
@@ -62,8 +63,10 @@ pub struct CoreServices {
     pub model: Arc<Mutex<String>>,
     /// 运行期设置(API 连接 + 生成参数),前端可编辑并持久化到 data/settings.json
     pub settings: Arc<Mutex<RuntimeSettings>>,
-    /// 提示词注入配置(简单模式 + 楼层系统),持久化到 data/prompt_floors.json
+    /// 提示词注入配置(简单模式 + 楼层系统 + ST 原生预设),持久化到 data/prompt_floors.json
     pub prompt_inject: Arc<Mutex<PromptInjectService>>,
+    /// 多预设库 + 会话级作者注(data/presets/ + data/author_notes.json)
+    pub preset_library: Arc<Mutex<PresetLibraryService>>,
     /// 用户设定(角色扮演专属):DATA_DIR/user_persona.json;任务模式不消费
     pub user_persona: Arc<Mutex<UserPersonaService>>,
     /// 全局正则库(IMPHUB ⑥,2026-10-09):跨角色的**显示层**正则,
@@ -333,10 +336,11 @@ impl AppState {
             }
         }
 
-        // 提示词注入配置(简单模式 + 楼层系统);先于 engine 创建以便注入引擎
+        // 提示词注入配置(简单模式 + 楼层系统 + ST 原生预设);先于 engine 创建以便注入引擎
         let prompt_inject = Arc::new(Mutex::new(PromptInjectService::new(
             config.data_dir.clone(),
         )));
+        let preset_library = Arc::new(Mutex::new(PresetLibraryService::new(&config.data_dir)));
 
         // 用户设定(角色扮演专属;任务模式不消费);同样先于 engine 创建
         let user_persona = Arc::new(Mutex::new(UserPersonaService::new(config.data_dir.clone())));
@@ -439,7 +443,8 @@ impl AppState {
                     slash: slash.clone(),
                 },
             )
-            .with_regex_service(regex.clone()),
+            .with_regex_service(regex.clone())
+            .with_preset_library(preset_library.clone()),
         );
         let engine_model = engine.model();
         // 批次 4.3b:引擎弱引用注入 ToolDeps(子 agent 工具化经 run_tool_loop 跑
@@ -484,6 +489,7 @@ impl AppState {
                 model: Arc::new(Mutex::new(engine_model)),
                 settings,
                 prompt_inject,
+                preset_library,
                 user_persona,
                 regex,
                 audio,

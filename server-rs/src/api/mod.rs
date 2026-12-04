@@ -30,6 +30,7 @@ pub mod macros;
 pub mod mcp;
 pub mod memory;
 pub mod plugins;
+pub mod presets;
 pub mod prompt_inject;
 pub mod quick_replies;
 pub mod regex_scripts;

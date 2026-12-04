@@ -199,11 +199,13 @@ impl SimplePromptConfig {
 
 /// 注入模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum InjectMode {
     #[default]
     Simple,
     Complex,
+    /// SillyTavern 原生预设模式(A1~A10 稀疏槽位 + RELATIVE=0 / ABSOLUTE=1 深度插入)
+    StPreset,
 }
 
 /// 提示词注入整体配置(全局)
@@ -215,6 +217,12 @@ pub struct PromptInjectConfig {
     pub simple: SimplePromptConfig,
     #[serde(default)]
     pub floors: Vec<PromptFloor>,
+    /// 原生 ST 预设文档(仅 mode == StPreset 时由 st_assemble 消费)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st_preset: Option<crate::parsing::st_preset::StPresetDocument>,
+    /// 当前激活的多预设库 ID(用于 UI 高亮与同步保存)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_preset_id: Option<String>,
 }
 
 impl Default for PromptInjectConfig {
@@ -223,6 +231,8 @@ impl Default for PromptInjectConfig {
             mode: InjectMode::Simple,
             simple: SimplePromptConfig::default(),
             floors: Vec::new(),
+            st_preset: None,
+            active_preset_id: None,
         }
     }
 }

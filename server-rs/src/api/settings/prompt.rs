@@ -295,6 +295,30 @@ pub async fn prompt_preview(
                     );
                 }
             }
+            crate::services::prompt_inject_service::InjectMode::StPreset => {
+                if let Some(doc) = &inject.st_preset {
+                    for entry in &doc.prompt_order {
+                        if !entry.enabled {
+                            continue;
+                        }
+                        if let Some(item) = doc
+                            .prompts
+                            .iter()
+                            .find(|p| p.identifier == entry.identifier)
+                        {
+                            if !item.content.trim().is_empty() {
+                                push_preview_layer(
+                                    &mut layers,
+                                    format!("st_preset:{}", item.name),
+                                    &item.role,
+                                    4,
+                                    item.content.clone(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

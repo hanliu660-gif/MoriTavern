@@ -51,14 +51,14 @@
     "pseudocode": "for 层 in 0..最大深度:\n  本层 = 提示词中 (深度 全等 层) 且 正文非空 者\n  若 本层 为空: 继续\n  按 顺序值 **降序** 分组\n  for 组 in 降序组:\n    for 角色 in [系统, 用户, 助手]:\n      内容 = 组内该角色各条 用换行 合并\n      若非空: 待插 += (角色, 内容)\n  若 待插 非空:\n    消息数组.在(层 + 已插入数) 处插入 待插\n    已插入数 += 待插长度\n消息数组 = 翻转(消息数组)\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/preset.rs:190-226",
-      "server-rs/src/models/types.rs:481-498",
-      "server-rs/src/agents/engine/messages/build.rs:371-390",
-      "web/src/api/types/settings.ts:329-369"
+      "server-rs/src/parsing/st_preset.rs:42-105",
+      "server-rs/src/parsing/st_preset.rs:280-360",
+      "server-rs/src/agents/engine/messages/st_assemble.rs:425-525",
+      "web/src/components/settings/StPresetPanel.vue:1-220"
     ],
-    "note": "双重差异：①解析期 preset.rs::map_position 将 ST 的 injection_position 映射为 0→System/1→Before/2→(depth>0?Depth:After)，且 system_prompt 优先于 injection_position，与 ST「0=RELATIVE/1=ABSOLUTE」不符；②运行期 build.rs 进一步将复杂模式楼层统一归位位置 4（system 拼入首 system，user/assistant 紧随其后按 order 排），FloorPosition 的 Before/After/Depth 与 depth 已不参与注入。"
+    "note": "已在 InjectMode::StPreset 原生预设模式下完整对齐 ST 两档语义：严格 == 1 为 ABSOLUTE（In-chat 深度插入），其余为 RELATIVE(0) 走 prompt_order 槽位；ABSOLUTE 按 depth 0..=max 枚举、同层 injection_order 降序分组、组内按 system→user→assistant 换行合并、插到 depth+inserted 后整体翻转。旧 Simple/Complex 模式零回归保留。"
   },
   "sources": [
     {
@@ -82,6 +82,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/openai.js#L1473-L1493"
     }
   ],
-  "related": ["prompt.slot.assignment", "prompt.pinned.identifiers", "prompt.anchor.code"],
+  "related": [
+    "prompt.slot.assignment",
+    "prompt.pinned.identifiers",
+    "prompt.anchor.code"
+  ],
   "updated": "2026-12-04"
 }

@@ -45,6 +45,7 @@ pub mod memory_service;
 #[cfg(target_os = "android")]
 pub mod native_bridge_android;
 pub mod pov;
+pub mod preset_library_service;
 pub mod prompt_inject_service;
 pub mod prompt_kit;
 pub mod quick_reply_service;

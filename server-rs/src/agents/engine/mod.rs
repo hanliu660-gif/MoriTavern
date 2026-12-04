@@ -47,7 +47,7 @@ use tokio::sync::{mpsc, watch, RwLock};
 pub(super) mod archive;
 pub(super) mod compaction;
 pub(crate) mod executor;
-pub(super) mod messages;
+pub(crate) mod messages;
 pub(super) mod mvu;
 pub(super) mod plan;
 pub(super) mod reflector_integration;
@@ -193,6 +193,9 @@ pub struct AgentEngine {
     world_timing: Mutex<HashMap<String, HashMap<i64, worldbook::WorldTimingState>>>,
     /// C8:可选全局正则库(供后端 prompt_only 正则管线消费,与角色卡正则合并)
     regex_service: Option<Arc<Mutex<crate::services::regex_service::RegexScriptService>>>,
+    /// ST 兼容 Phase 1:多预设库与会话级作者注存储
+    preset_library:
+        Option<Arc<Mutex<crate::services::preset_library_service::PresetLibraryService>>>,
 }
 
 impl AgentEngine {
@@ -230,6 +233,7 @@ impl AgentEngine {
             runs: Mutex::new(HashMap::new()),
             world_timing: Mutex::new(HashMap::new()),
             regex_service: None,
+            preset_library: None,
             contract_registry: storage.contract_registry,
             kaleido_state: storage.kaleido_state,
             user_scripts: ext.user_scripts,
@@ -244,6 +248,15 @@ impl AgentEngine {
         regex: Arc<Mutex<crate::services::regex_service::RegexScriptService>>,
     ) -> Self {
         self.regex_service = Some(regex);
+        self
+    }
+
+    /// 挂接多预设库与会话级作者注服务
+    pub fn with_preset_library(
+        mut self,
+        preset_library: Arc<Mutex<crate::services::preset_library_service::PresetLibraryService>>,
+    ) -> Self {
+        self.preset_library = Some(preset_library);
         self
     }
 

@@ -112,21 +112,21 @@ pub(in crate::agents::engine) struct LiteraryTexts<'a> {
 /// 用结构体收口,避免每加一个卡字段就改全部调用点。各字段在 build 层分别经
 /// `untrusted_boundary("character_card.*")` 包裹。
 #[derive(Default, Clone, Copy)]
-pub(in crate::agents::engine) struct CardTexts<'a> {
-    pub(in crate::agents::engine) description: &'a str,
-    pub(in crate::agents::engine) personality: &'a str,
-    pub(in crate::agents::engine) scenario: &'a str,
-    pub(in crate::agents::engine) mes_example: &'a str,
+pub(crate) struct CardTexts<'a> {
+    pub(crate) description: &'a str,
+    pub(crate) personality: &'a str,
+    pub(crate) scenario: &'a str,
+    pub(crate) mes_example: &'a str,
 }
 
 /// 用户设定文本(USERPERSONA-1):称呼、用户角色原文与已包裹的【用户角色】段。
 /// `block` 由装配层用 `user_persona_service::block()` 生成(单一出处),build 层只负责
 /// 在模板之后、注入层之前拼入 system。
 #[derive(Default, Clone, Copy)]
-pub(in crate::agents::engine) struct PersonaTexts<'a> {
-    pub(in crate::agents::engine) user_name: &'a str,
-    pub(in crate::agents::engine) user_description: &'a str,
-    pub(in crate::agents::engine) block: Option<&'a str>,
+pub(crate) struct PersonaTexts<'a> {
+    pub(crate) user_name: &'a str,
+    pub(crate) user_description: &'a str,
+    pub(crate) block: Option<&'a str>,
 }
 
 /// build_llm_messages 的 6 层位置版本(位置定义见 build_llm_messages 文档)。

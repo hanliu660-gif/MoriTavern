@@ -14,6 +14,7 @@ export * from './sessions';
 export * from './worldbooks';
 export * from './plugins';
 export * from './settings';
+export * from './presets';
 export * from './skills';
 export * from './scripts';
 export * from './quickReplies';

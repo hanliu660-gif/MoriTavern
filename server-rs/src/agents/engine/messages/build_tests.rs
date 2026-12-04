@@ -1854,6 +1854,7 @@ fn pov_anchor_stays_after_complex_system_floor() {
             enabled: true,
             order: 0,
         }],
+        ..Default::default()
     };
     let (messages, _) = build_llm_messages_with_position(
         "芽衣",

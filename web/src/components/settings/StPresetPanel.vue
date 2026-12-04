@@ -1,0 +1,481 @@
+<script setup lang="ts">
+// SillyTavern 原生预设管理面板:多预设库 CRUD / 导入 / 一键切换 / 按需一键同步采样参数 /
+// 完整 messages[] 装配预览 / prompt_order 顺序与 RELATIVE/ABSOLUTE 深度编辑。
+import { ref, computed, onMounted } from 'vue';
+import * as api from '../../api';
+import { useAppStore } from '../../store';
+import { FLOOR_ROLE_LABELS } from '../../composables/usePromptInject';
+
+const PINNED_IDS = new Set([
+  'main',
+  'worldInfoBefore',
+  'worldInfoAfter',
+  'charDescription',
+  'charPersonality',
+  'scenario',
+  'personaDescription',
+  'dialogueExamples',
+  'chatHistory',
+  'nsfw',
+  'jailbreak',
+  'enhanceDefinitions',
+]);
+
+const props = defineProps<{
+  draft: api.PromptInjectConfig;
+}>();
+
+const emit = defineEmits<{
+  (e: 'synced', config: api.PromptInjectConfig): void;
+}>();
+
+const store = useAppStore();
+const presets = ref<api.PresetLibraryMeta[]>([]);
+const selectedId = ref<string>('');
+const busy = ref(false);
+const feedback = ref('');
+const feedbackErr = ref(false);
+const editingId = ref<string | null>(null);
+const previewOpen = ref(false);
+const previewLoading = ref(false);
+const previewList = ref<api.AssembledMessagePreview[]>([]);
+const fileInput = ref<HTMLInputElement | null>(null);
+
+const activeDoc = computed<api.StPresetDocument | null>(() => props.draft.st_preset ?? null);
+
+const orderedRows = computed(() => {
+  const doc = activeDoc.value;
+  if (!doc) return [];
+  const map = new Map<string, api.StPromptItem>();
+  for (const item of doc.prompts) {
+    map.set(item.identifier, item);
+  }
+  return doc.prompt_order
+    .map((entry, index) => ({
+      entry,
+      item: map.get(entry.identifier) ?? null,
+      index,
+    }))
+    .filter((row): row is { entry: api.StPromptOrderEntry; item: api.StPromptItem; index: number } =>
+      row.item !== null,
+    );
+});
+
+const selectedMeta = computed(
+  () => presets.value.find((p) => p.id === selectedId.value) ?? null,
+);
+
+function setMsg(text: string, err = false): void {
+  feedback.value = text;
+  feedbackErr.value = err;
+  if (!err) {
+    setTimeout(() => {
+      if (feedback.value === text) feedback.value = '';
+    }, 3000);
+  }
+}
+
+async function refreshList(): Promise<void> {
+  try {
+    const res = await api.listPresets();
+    presets.value = res.presets;
+    selectedId.value =
+      res.active_id ??
+      props.draft.active_preset_id ??
+      res.presets[0]?.id ??
+      '';
+  } catch (e) {
+    setMsg(`加载预设库失败：${(e as Error).message}`, true);
+  }
+}
+
+function triggerFilePick(): void {
+  fileInput.value?.click();
+}
+
+async function onFilePicked(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  busy.value = true;
+  try {
+    const res = await api.importPresetFile(file, { activate: true });
+    presets.value = res.presets;
+    selectedId.value = res.preset.id;
+    if (res.config) {
+      emit('synced', res.config);
+    }
+    setMsg(`已导入并激活预设「${res.preset.name}」（采样参数未自动覆盖）`);
+  } catch (err) {
+    setMsg(`导入失败：${(err as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onActivateSelected(): Promise<void> {
+  if (!selectedId.value || busy.value) return;
+  busy.value = true;
+  try {
+    const res = await api.activatePreset(selectedId.value);
+    presets.value = res.presets;
+    emit('synced', res.config);
+    setMsg(`已切换预设「${res.preset.name}」（未覆盖当前采样参数）`);
+  } catch (err) {
+    setMsg(`切换失败：${(err as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onApplySampling(): Promise<void> {
+  if (!selectedId.value || busy.value) return;
+  busy.value = true;
+  try {
+    const res = await api.applyPresetSampling(selectedId.value);
+    if (res.applied.length === 0) {
+      setMsg('该预设未包含可同步的采样参数');
+    } else {
+      await store.loadSettings();
+      setMsg(`已按需同步采样参数：${res.applied.join('、')}`);
+    }
+  } catch (err) {
+    setMsg(`同步采样参数失败：${(err as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onDeleteSelected(): Promise<void> {
+  if (!selectedId.value || busy.value) return;
+  busy.value = true;
+  try {
+    const res = await api.deletePreset(selectedId.value);
+    presets.value = res.presets;
+    selectedId.value = res.active_id ?? res.presets[0]?.id ?? '';
+    await store.loadPromptInject();
+    if (store.promptInject) {
+      emit('synced', JSON.parse(JSON.stringify(store.promptInject)) as api.PromptInjectConfig);
+    }
+    setMsg('已从预设库删除');
+  } catch (err) {
+    setMsg(`删除失败：${(err as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onSaveActivePreset(): Promise<void> {
+  const doc = activeDoc.value;
+  const id = props.draft.active_preset_id ?? selectedId.value;
+  if (!doc || !id || busy.value) return;
+  busy.value = true;
+  try {
+    const res = await api.updatePreset(id, { name: doc.name, document: doc });
+    presets.value = res.presets;
+    if (res.config) emit('synced', res.config);
+    setMsg('当前预设已保存');
+  } catch (err) {
+    setMsg(`保存预设失败：${(err as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function moveEntry(idx: number, dir: -1 | 1): void {
+  const doc = activeDoc.value;
+  if (!doc) return;
+  const to = idx + dir;
+  if (to < 0 || to >= doc.prompt_order.length) return;
+  const arr = doc.prompt_order;
+  [arr[idx], arr[to]] = [arr[to], arr[idx]];
+}
+
+function addCustomPrompt(): void {
+  const doc = activeDoc.value;
+  if (!doc) return;
+  const id = `custom-${Date.now()}`;
+  doc.prompts.push({
+    identifier: id,
+    name: '自定义条目',
+    role: 'system',
+    content: '',
+    system_prompt: false,
+    marker: false,
+    enabled: true,
+    injection_position: 0,
+    injection_depth: null,
+    injection_order: 100,
+    forbid_overrides: false,
+  });
+  doc.prompt_order.push({ identifier: id, enabled: true });
+  editingId.value = id;
+}
+
+function removeCustomPrompt(id: string): void {
+  const doc = activeDoc.value;
+  if (!doc || PINNED_IDS.has(id)) return;
+  doc.prompts = doc.prompts.filter((p) => p.identifier !== id);
+  doc.prompt_order = doc.prompt_order.filter((e) => e.identifier !== id);
+  if (editingId.value === id) editingId.value = null;
+}
+
+async function loadPreview(): Promise<void> {
+  previewOpen.value = true;
+  previewLoading.value = true;
+  try {
+    const res = await api.previewPresetMessages({
+      sessionId: store.currentSessionId,
+      characterId: store.currentCharacterId,
+      presetId: selectedId.value || undefined,
+    });
+    previewList.value = res.messages;
+  } catch (err) {
+    setMsg(`预览失败：${(err as Error).message}`, true);
+  } finally {
+    previewLoading.value = false;
+  }
+}
+
+onMounted(() => {
+  void refreshList();
+});
+</script>
+
+<template>
+  <div class="sv-stack">
+    <p class="sv-note">
+      原生兼容 SillyTavern 预设：保留 12 个内建锚点、chatHistory 前后槽位、ABSOLUTE 深度插入与角色卡覆写。
+      切换预设不会覆盖您的采样参数，如需同步请点击「同步采样参数」。
+    </p>
+
+    <div class="sv-inp-row">
+      <label class="sv-inp-tag">预设库</label>
+      <select v-model="selectedId" class="sv-select st-preset-select" :disabled="busy || !presets.length">
+        <option v-if="!presets.length" value="">尚未导入预设</option>
+        <option v-for="p in presets" :key="p.id" :value="p.id">
+          {{ p.name }}{{ p.is_active ? '（当前）' : '' }}（{{ p.prompt_count }} 项）
+        </option>
+      </select>
+      <input
+        ref="fileInput"
+        type="file"
+        accept=".json,application/json"
+        class="st-hidden-input"
+        @change="onFilePicked"
+      />
+      <button type="button" class="sv-btn ghost" :disabled="busy" @click="triggerFilePick">导入 ST 预设</button>
+      <button
+        type="button"
+        class="sv-btn ghost"
+        :disabled="busy || !selectedId || selectedMeta?.is_active"
+        @click="onActivateSelected"
+      >
+        切换激活
+      </button>
+    </div>
+
+    <div class="sv-btn-row">
+      <button
+        type="button"
+        class="sv-btn ghost"
+        :disabled="busy || !selectedMeta?.has_sampling"
+        title="仅按需把预设里的 temperature/top_p/max_tokens 应用到设置"
+        @click="onApplySampling"
+      >
+        同步采样参数
+      </button>
+      <button type="button" class="sv-btn ghost" :disabled="previewLoading" @click="loadPreview">
+        {{ previewLoading ? '生成预览中…' : '预览完整消息' }}
+      </button>
+      <button
+        type="button"
+        class="sv-btn ghost"
+        :disabled="busy || !activeDoc"
+        @click="onSaveActivePreset"
+      >
+        保存预设改动
+      </button>
+      <button
+        type="button"
+        class="sv-btn danger"
+        :disabled="busy || !selectedId"
+        @click="onDeleteSelected"
+      >
+        删除预设
+      </button>
+    </div>
+
+    <div v-if="feedback" class="sv-feedback" :class="feedbackErr ? 'err' : 'ok'">{{ feedback }}</div>
+
+    <!-- 完整 messages[] 装配预览 -->
+    <div v-if="previewOpen" class="st-preview-box">
+      <div class="st-preview-head">
+        <span>完整 messages[] 预览（共 {{ previewList.length }} 条）</span>
+        <button type="button" class="sv-btn ghost sv-btn-sm" @click="previewOpen = false">收起</button>
+      </div>
+      <div v-if="!previewList.length" class="sv-note">暂无可输出消息条目。</div>
+      <div v-for="m in previewList" :key="m.index" class="st-preview-row">
+        <span class="st-badge">{{ m.role }}</span>
+        <span class="st-badge muted">{{ m.source_name || m.source_id }}</span>
+        <span v-if="m.depth !== undefined && m.depth !== null" class="st-badge depth">@D{{ m.depth }}</span>
+        <pre class="st-preview-content">{{ m.content }}</pre>
+      </div>
+    </div>
+
+    <!-- 当前激活预设条目列表 -->
+    <template v-if="activeDoc">
+      <div class="sv-inp-row">
+        <label class="sv-inp-tag">预设名</label>
+        <input v-model="activeDoc.name" type="text" class="sv-input" spellcheck="false" />
+      </div>
+
+      <div
+        v-for="row in orderedRows"
+        :key="row.entry.identifier"
+        class="floor-row"
+        :class="{ 'st-history-divider': row.entry.identifier === 'chatHistory' }"
+      >
+        <button
+          type="button"
+          class="sv-btn ghost"
+          :class="{ 'sv-btn-on': row.entry.enabled }"
+          @click="row.entry.enabled = !row.entry.enabled"
+        >
+          {{ row.entry.enabled ? '开' : '关' }}
+        </button>
+        <span class="st-item-name" :title="row.entry.identifier">
+          {{ row.item.name || row.entry.identifier }}
+        </span>
+        <span v-if="PINNED_IDS.has(row.entry.identifier)" class="st-badge muted">锚点</span>
+        <span v-if="row.item.injection_position === 1" class="st-badge depth">
+          @D{{ row.item.injection_depth ?? 0 }}
+        </span>
+        <select v-model="row.item.role" class="sv-select floor-select" title="消息角色">
+          <option v-for="(label, val) in FLOOR_ROLE_LABELS" :key="val" :value="val">{{ label }}</option>
+        </select>
+        <div class="floor-actions">
+          <button type="button" class="sv-btn ghost sv-btn-square" title="上移" @click="moveEntry(row.index, -1)">↑</button>
+          <button type="button" class="sv-btn ghost sv-btn-square" title="下移" @click="moveEntry(row.index, 1)">↓</button>
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-square"
+            :title="editingId === row.entry.identifier ? '收起' : '编辑'"
+            @click="editingId = editingId === row.entry.identifier ? null : row.entry.identifier"
+          >
+            ✎
+          </button>
+          <button
+            type="button"
+            class="sv-btn danger sv-btn-square"
+            :disabled="PINNED_IDS.has(row.entry.identifier)"
+            :title="PINNED_IDS.has(row.entry.identifier) ? '内建锚点不可删除' : '删除条目'"
+            @click="removeCustomPrompt(row.entry.identifier)"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div v-if="editingId === row.entry.identifier" class="st-item-editor">
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">位置</label>
+            <select v-model.number="row.item.injection_position" class="sv-select">
+              <option :value="0">相对顺序（RELATIVE）</option>
+              <option :value="1">聊天流深度（ABSOLUTE）</option>
+            </select>
+            <template v-if="row.item.injection_position === 1">
+              <label class="sv-inp-tag">深度</label>
+              <input v-model.number="row.item.injection_depth" type="number" min="0" max="999" class="sv-input inject-num" />
+              <label class="sv-inp-tag">顺序</label>
+              <input v-model.number="row.item.injection_order" type="number" class="sv-input inject-num" />
+            </template>
+          </div>
+          <textarea
+            v-model="row.item.content"
+            rows="4"
+            class="sv-input floor-content"
+            placeholder="提示词内容，支持完整 ST 宏与条件分支"
+            spellcheck="false"
+          />
+        </div>
+      </div>
+
+      <div class="sv-btn-row">
+        <button type="button" class="sv-btn ghost sv-btn-fill" @click="addCustomPrompt">+ 新增预设条目</button>
+      </div>
+    </template>
+    <div v-else class="sv-note inject-empty">点击上方「导入 ST 预设」导入 SillyTavern 原生预设 JSON。</div>
+  </div>
+</template>
+
+<style scoped>
+.st-hidden-input {
+  display: none;
+}
+.st-preset-select {
+  flex: 1;
+  min-width: 0;
+}
+.st-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-badge {
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.st-badge.muted {
+  color: var(--ink-muted);
+}
+.st-badge.depth {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.st-history-divider {
+  border-color: var(--accent);
+}
+.st-item-editor {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.st-preview-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 360px;
+  overflow-y: auto;
+}
+.st-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.st-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-start;
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+}
+.st-preview-content {
+  width: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--text-xs);
+}
+</style>

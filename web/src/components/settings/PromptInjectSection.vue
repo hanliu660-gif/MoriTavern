@@ -10,6 +10,7 @@ import { onMounted } from 'vue';
 import type { usePromptInject } from '../../composables/usePromptInject';
 import { FLOOR_ROLE_LABELS, MACRO_HINTS } from '../../composables/usePromptInject';
 import SkeletonBlock from '../SkeletonBlock.vue';
+import StPresetPanel from './StPresetPanel.vue';
 
 const props = withDefaults(defineProps<{
   /** usePromptInject 的返回对象(壳共享实例) */
@@ -44,6 +45,9 @@ onMounted(async () => {
           </button>
           <button :class="{ active: injectDraft.mode === 'complex' }" @click="injectDraft.mode = 'complex'">
             复杂
+          </button>
+          <button :class="{ active: injectDraft.mode === 'st_preset' }" @click="injectDraft.mode = 'st_preset'">
+            原生预设
           </button>
         </div>
         <SkeletonBlock v-else :lines="1" width="132px" />
@@ -139,6 +143,14 @@ onMounted(async () => {
           启用的项目会合成一条注入提示词拼入系统提示词末尾，人称锚定随后作为最后一条静态指令；对所有会话生效；支持宏(如
           <code v-pre>{{time}}</code>、<code v-pre>{{random:1,100}}</code>)。
         </p>
+      </template>
+
+      <!-- 原生 ST 预设模式:多预设库 + 12 锚点 + RELATIVE/ABSOLUTE 深度 + 预览 -->
+      <template v-else-if="injectDraft?.mode === 'st_preset'">
+        <StPresetPanel
+          :draft="injectDraft"
+          @synced="(cfg) => { injectDraft = cfg; }"
+        />
       </template>
 
       <!-- 复杂模式:楼层系统(仿 SillyTavern Prompt Manager) -->

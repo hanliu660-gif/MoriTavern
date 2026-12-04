@@ -1,7 +1,7 @@
 // 世界书 / 契约 / 契约历史 / 变量引擎 / 提示词注入 / 全局正则 / 快速回复路由(自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    contract_history, contracts, kaleido, prompt_inject, quick_replies, regex_scripts,
+    contract_history, contracts, kaleido, presets, prompt_inject, quick_replies, regex_scripts,
     user_persona, world_books,
 };
 use axum::routing::{get, post, put};
@@ -59,6 +59,24 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             get(prompt_inject::get_prompt_inject).put(prompt_inject::update_prompt_inject),
         )
         .route("/api/prompt-inject/import", post(prompt_inject::import))
+        // ST 多预设库 CRUD + 一键切换 + 按需同步采样参数 + 完整 messages[] 装配预览
+        .route("/api/presets", get(presets::list_presets))
+        .route("/api/presets/import", post(presets::import_preset))
+        .route(
+            "/api/presets/preview",
+            get(presets::preview_assembled_messages),
+        )
+        .route(
+            "/api/presets/{id}",
+            get(presets::get_preset)
+                .put(presets::update_preset)
+                .delete(presets::delete_preset),
+        )
+        .route("/api/presets/{id}/activate", post(presets::activate_preset))
+        .route(
+            "/api/presets/{id}/apply-sampling",
+            post(presets::apply_preset_sampling),
+        )
         // 用户设定(USERPERSONA-1):角色扮演专属的全局用户角色配置
         .route(
             "/api/user-persona",

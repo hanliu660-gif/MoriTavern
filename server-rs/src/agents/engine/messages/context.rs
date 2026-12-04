@@ -42,6 +42,11 @@ pub(in crate::agents::engine) struct CollectedCtx {
     pub(in crate::agents::engine) scenario: String,
     /// 角色卡对话示例(CARD-1):`{{mes_example}}` / `{{mes_example_block}}` 的数据源。
     pub(in crate::agents::engine) mes_example: String,
+    /// ST 原生预设覆写源:角色卡 system_prompt / post_history_instructions
+    pub(in crate::agents::engine) card_system_prompt: String,
+    pub(in crate::agents::engine) card_post_history: String,
+    /// 会话级作者注(Author's Note)
+    pub(in crate::agents::engine) author_note: Option<crate::parsing::st_preset::AuthorNoteConfig>,
     /// 用户称呼(USERPERSONA-1):启用且有称呼 → 该称呼;否则「用户」。
     pub(in crate::agents::engine) user_name: String,
     /// 用户角色设定原文(未包裹;供 `{{user_description}}`,build 层负责包裹)。
@@ -540,25 +545,38 @@ impl AgentEngine {
         // 反思未通过放弃重试时,附在自动建议之后;注入角色(user/assistant;system 钳制为 user)
         let reflect_advice_supplement = settings_snap.reflect_advice_prompt.clone();
         let reflect_advice_role = settings_snap.reflect_advice_role.clone();
-        // 提示词注入:配置快照已提前获取(inject_snapshot);角色卡个性/情景/对话示例(供宏)
-        let (personality, scenario, mes_example) =
+        // 提示词注入:配置快照已提前获取(inject_snapshot);角色卡个性/情景/对话示例与覆写字段(供宏与 ST 预设)
+        let (personality, scenario, mes_example, card_system_prompt, card_post_history) =
             match character.as_ref().and_then(|c| c.data_raw.as_ref()) {
-                Some(raw) => (
-                    raw.get("personality")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    raw.get("scenario")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    raw.get("mes_example")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
+                Some(raw) => {
+                    let pick = |k: &str| {
+                        raw.get(k)
+                            .or_else(|| raw.get("data").and_then(|d| d.get(k)))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    (
+                        pick("personality"),
+                        pick("scenario"),
+                        pick("mes_example"),
+                        pick("system_prompt"),
+                        pick("post_history_instructions"),
+                    )
+                }
+                None => (
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
                 ),
-                None => (String::new(), String::new(), String::new()),
             };
+        let author_note = self.preset_library.as_ref().map(|pl| {
+            pl.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_author_note(session_id)
+        });
         // 位置0 预设尾部提示词与注入角色(空 = 禁用;system 在尾部钳制为 user)
         let preset_tail_snapshot = settings_snap.preset_tail_prompt.clone();
         let preset_tail = if preset_tail_snapshot.trim().is_empty() {
@@ -573,6 +591,9 @@ impl AgentEngine {
             personality,
             scenario,
             mes_example,
+            card_system_prompt,
+            card_post_history,
+            author_note,
             user_name,
             user_description,
             user_persona_block,
@@ -615,42 +636,63 @@ impl AgentEngine {
         recall_query_vec: Option<&[f32]>,
     ) -> Vec<i64> {
         // 反思失败建议(位置0):本轮初始构建时恒为空(未失败/未生成),后续失败才注入
+        let is_st_preset_mode = ctx.inject_snapshot.mode
+            == crate::services::prompt_inject_service::InjectMode::StPreset
+            && ctx.inject_snapshot.st_preset.is_some();
         let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
-        let (messages, mut protected_tail) = build_llm_messages_with_card(
-            &ctx.chara_name,
-            CardTexts {
-                description: &ctx.chara_desc,
-                personality: &ctx.personality,
-                scenario: &ctx.scenario,
-                mes_example: &ctx.mes_example,
-            },
-            PersonaTexts {
-                user_name: &ctx.user_name,
-                user_description: &ctx.user_description,
-                block: ctx.user_persona_block.as_deref(),
-            },
-            &req.user_input,
-            &ctx.world_constant,
-            &ctx.world_triggered,
-            &ctx.history_tuples,
-            &ctx.history_images,
-            ctx.custom_prompt.as_deref(),
-            Some(&ctx.inject_snapshot),
-            ctx.preset_tail.as_deref(),
-            &ctx.preset_tail_role,
-            None,
-            &ctx.reflect_advice_role,
-            rctx.session_vars,
-            rctx.assistant_vars,
-            Some(&mut *scopes_guard),
-            // 文学能力包(LIT-2/LIT-3/LIT-6):四段文本(全 None 时行为与加参数前一致)
-            LiteraryTexts {
-                default_suffix: ctx.literary_default_suffix,
-                tail: ctx.literary_tail,
-                note: ctx.literary_note,
-                style: ctx.literary_style,
-            },
-        );
+        let (messages, mut protected_tail) = if let Some(doc) = ctx
+            .inject_snapshot
+            .st_preset
+            .as_ref()
+            .filter(|_| is_st_preset_mode)
+        {
+            super::st_assemble::assemble_for_engine(
+                doc,
+                ctx,
+                &req.user_input,
+                session_id,
+                &self.model(),
+                rctx.session_vars,
+                rctx.assistant_vars,
+                &mut scopes_guard,
+            )
+        } else {
+            build_llm_messages_with_card(
+                &ctx.chara_name,
+                CardTexts {
+                    description: &ctx.chara_desc,
+                    personality: &ctx.personality,
+                    scenario: &ctx.scenario,
+                    mes_example: &ctx.mes_example,
+                },
+                PersonaTexts {
+                    user_name: &ctx.user_name,
+                    user_description: &ctx.user_description,
+                    block: ctx.user_persona_block.as_deref(),
+                },
+                &req.user_input,
+                &ctx.world_constant,
+                &ctx.world_triggered,
+                &ctx.history_tuples,
+                &ctx.history_images,
+                ctx.custom_prompt.as_deref(),
+                Some(&ctx.inject_snapshot),
+                ctx.preset_tail.as_deref(),
+                &ctx.preset_tail_role,
+                None,
+                &ctx.reflect_advice_role,
+                rctx.session_vars,
+                rctx.assistant_vars,
+                Some(&mut *scopes_guard),
+                // 文学能力包(LIT-2/LIT-3/LIT-6):四段文本(全 None 时行为与加参数前一致)
+                LiteraryTexts {
+                    default_suffix: ctx.literary_default_suffix,
+                    tail: ctx.literary_tail,
+                    note: ctx.literary_note,
+                    style: ctx.literary_style,
+                },
+            )
+        };
         drop(scopes_guard);
         // 会话变量(session_vars 表):宏 {{setvar}}/{{addvar}} 写入、{{getvar}} 读取;
         // 展开过程中可能产生新变量,构建完成后写回持久化
@@ -821,35 +863,64 @@ impl AgentEngine {
         // @INJECT / GENERATE:idx / GENERATE:REGEX 与 C7 世界书 @D(position=4) 精确消息插入:
         // 在上下文裁剪之前应用(位置以构建期消息数组为准;裁剪后再插入会被切掉或定位漂移)。
         let mut all_insertions = ctx.inject_insertions.clone();
-        if !ctx.world_at_depth.is_empty() {
-            let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
-            let mut depth_mctx = MacroCtx {
-                character_name: &ctx.chara_name,
-                character_description: &ctx.chara_desc,
-                user_name: &ctx.user_name,
-                user_description: &ctx.user_description,
-                user_input: &req.user_input,
-                personality: &ctx.personality,
-                scenario: &ctx.scenario,
-                mes_example: &ctx.mes_example,
-                history: &ctx.history_tuples,
-                vars: rctx.session_vars,
-                assistant_vars: Some(rctx.assistant_vars),
-                scopes: Some(&mut *scopes_guard),
-            };
-            for inj in &ctx.world_at_depth {
-                let Some(d) = inj.at_depth else { continue };
-                let expanded = expand_macros(&inj.text, &mut depth_mctx);
-                if expanded.trim().is_empty() {
-                    continue;
+        if !is_st_preset_mode {
+            let need_depth_macro = !ctx.world_at_depth.is_empty()
+                || ctx.author_note.as_ref().is_some_and(|an| {
+                    an.enabled && !an.content.trim().is_empty() && an.interval > 0
+                });
+            if need_depth_macro {
+                let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
+                let mut depth_mctx = MacroCtx {
+                    character_name: &ctx.chara_name,
+                    character_description: &ctx.chara_desc,
+                    user_name: &ctx.user_name,
+                    user_description: &ctx.user_description,
+                    user_input: &req.user_input,
+                    personality: &ctx.personality,
+                    scenario: &ctx.scenario,
+                    mes_example: &ctx.mes_example,
+                    history: &ctx.history_tuples,
+                    vars: rctx.session_vars,
+                    assistant_vars: Some(rctx.assistant_vars),
+                    scopes: Some(&mut *scopes_guard),
+                };
+                for inj in &ctx.world_at_depth {
+                    let Some(d) = inj.at_depth else { continue };
+                    let expanded = expand_macros(&inj.text, &mut depth_mctx);
+                    if expanded.trim().is_empty() {
+                        continue;
+                    }
+                    all_insertions.push((
+                        InjectInsertion::Depth {
+                            depth: d.max(0) as usize,
+                            role: inj.role.clone(),
+                        },
+                        untrusted_boundary("world_book", &expanded),
+                    ));
                 }
-                all_insertions.push((
-                    InjectInsertion::Depth {
-                        depth: d.max(0) as usize,
-                        role: inj.role.clone(),
-                    },
-                    untrusted_boundary("world_book", &expanded),
-                ));
+                if let Some(an) = ctx.author_note.as_ref() {
+                    let turn = ctx
+                        .history_tuples
+                        .iter()
+                        .filter(|(r, _)| r == "user")
+                        .count() as u32;
+                    if an.enabled
+                        && !an.content.trim().is_empty()
+                        && an.interval > 0
+                        && (an.interval == 1 || turn.is_multiple_of(an.interval))
+                    {
+                        let expanded = expand_macros(&an.content, &mut depth_mctx);
+                        if !expanded.trim().is_empty() {
+                            all_insertions.push((
+                                InjectInsertion::Depth {
+                                    depth: an.depth as usize,
+                                    role: an.role.clone(),
+                                },
+                                expanded,
+                            ));
+                        }
+                    }
+                }
             }
         }
         if !all_insertions.is_empty() {

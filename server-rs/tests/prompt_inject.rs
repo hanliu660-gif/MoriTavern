@@ -713,3 +713,105 @@ async fn history_display_setvar_does_not_persist() {
         "显示层 addvar 不应持久化:\n{reply}"
     );
 }
+
+#[tokio::test]
+async fn st_preset_library_activate_on_demand_sampling_author_note_and_preview() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (sid, cid) = new_session(app).await;
+
+    // 1) 记住导入前的温度设置(用于断言激活预设绝不静默覆盖用户采样参数)
+    let (st0, before_settings) = send_json(app, "GET", "/api/settings", json!({})).await;
+    assert_eq!(st0, StatusCode::OK);
+    let orig_temp = before_settings["default_temperature"].as_f64().unwrap();
+
+    // 2) 导入原生 ST 预设(带温度 1.42 + ABSOLUTE depth=0 + assistant prefill)
+    let preset_json = json!({
+        "name": "酒馆原生测试预设",
+        "temperature": 1.42,
+        "top_p": 0.88,
+        "openai_max_tokens": 3072,
+        "prompts": [
+            { "identifier": "main", "name": "主提示词", "role": "system", "content": "主词-{{char}}", "system_prompt": true },
+            { "identifier": "prefill", "name": "预填", "role": "assistant", "content": "继续：", "injection_position": 0 }
+        ],
+        "prompt_order": [
+            { "character_id": 100001, "order": [
+                { "identifier": "main", "enabled": true },
+                { "identifier": "chatHistory", "enabled": true },
+                { "identifier": "prefill", "enabled": true }
+            ] }
+        ]
+    });
+    let (st_imp, imp_body) = send_json(app, "POST", "/api/presets/import", preset_json).await;
+    assert_eq!(st_imp, StatusCode::OK, "import body: {imp_body}");
+    let preset_id = imp_body["preset"]["id"].as_str().unwrap().to_string();
+    assert_eq!(imp_body["config"]["mode"], "st_preset");
+
+    // 3) 断言切换/导入未覆盖用户采样参数
+    let (_, after_imp_settings) = send_json(app, "GET", "/api/settings", json!({})).await;
+    assert_eq!(
+        after_imp_settings["default_temperature"].as_f64().unwrap(),
+        orig_temp,
+        "导入/激活 ST 预设绝不能静默覆盖用户采样参数"
+    );
+
+    // 4) 按需一键同步采样参数
+    let (st_apply, apply_body) = send_json(
+        app,
+        "POST",
+        &format!("/api/presets/{preset_id}/apply-sampling"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(st_apply, StatusCode::OK, "apply body: {apply_body}");
+    assert!(
+        (apply_body["settings"]["default_temperature"]
+            .as_f64()
+            .unwrap()
+            - 1.42)
+            .abs()
+            < 1e-6
+    );
+
+    // 5) 保存会话级作者注(depth=0)
+    let (st_an, an_body) = send_json(
+        app,
+        "PUT",
+        &format!("/api/chat/sessions/{sid}/author-note"),
+        json!({
+            "author_note": {
+                "enabled": true,
+                "content": "作者注：慢节奏描写",
+                "depth": 0,
+                "role": "system",
+                "interval": 1,
+                "position": "in_chat"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st_an, StatusCode::OK, "an body: {an_body}");
+
+    // 6) 预览完整 messages[]:验证 main + authorNote + prefill 顺序与来源归因
+    let (st_prev, prev_body) = send_json(
+        app,
+        "GET",
+        &format!("/api/presets/preview?session_id={sid}&character_id={cid}&preset_id={preset_id}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(st_prev, StatusCode::OK, "preview body: {prev_body}");
+    let msgs = prev_body["messages"].as_array().unwrap();
+    let ids: Vec<&str> = msgs
+        .iter()
+        .map(|m| m["source_id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"main"), "ids: {ids:?}");
+    assert!(ids.contains(&"authorNote"), "ids: {ids:?}");
+    assert_eq!(
+        ids.last(),
+        Some(&"prefill"),
+        "prefill 应在数组末尾: {ids:?}"
+    );
+}

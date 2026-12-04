@@ -6,18 +6,78 @@
   "authority": "src",
   "spec": {
     "12 个内建锚点": [
-      { "identifier": "main", "可删": "否", "可编辑": "是", "特征": "主提示词，有默认正文；即使被禁用也保留空内容替身（供相对注入落点用）" },
-      { "identifier": "worldInfoBefore", "可删": "否", "可编辑": "**强制可编辑**", "特征": "标记位（无正文），由世界书 before 档填充" },
-      { "identifier": "worldInfoAfter", "可删": "否", "可编辑": "**强制可编辑**", "特征": "标记位，由世界书 after 档填充" },
-      { "identifier": "charDescription", "可删": "否", "可编辑": "**强制可编辑**", "特征": "标记位，由角色描述填充" },
-      { "identifier": "charPersonality", "可删": "否", "可编辑": "**强制可编辑**", "特征": "标记位" },
-      { "identifier": "scenario", "可删": "否", "可编辑": "**强制可编辑**", "特征": "标记位" },
-      { "identifier": "personaDescription", "可删": "否", "可编辑": "**强制可编辑**", "特征": "标记位" },
-      { "identifier": "dialogueExamples", "可删": "否", "可编辑": "否", "特征": "标记位，示例对话" },
-      { "identifier": "chatHistory", "可删": "否", "可编辑": "否", "特征": "标记位，聊天历史" },
-      { "identifier": "nsfw", "可删": "否", "可编辑": "是", "特征": "默认正文为空" },
-      { "identifier": "jailbreak", "可删": "否", "可编辑": "是", "特征": "历史之后指令（Post-History Instructions）" },
-      { "identifier": "enhanceDefinitions", "可删": "否", "可编辑": "是", "特征": "唯一「是系统提示但不是标记位」的项" }
+      {
+        "identifier": "main",
+        "可删": "否",
+        "可编辑": "是",
+        "特征": "主提示词，有默认正文；即使被禁用也保留空内容替身（供相对注入落点用）"
+      },
+      {
+        "identifier": "worldInfoBefore",
+        "可删": "否",
+        "可编辑": "**强制可编辑**",
+        "特征": "标记位（无正文），由世界书 before 档填充"
+      },
+      {
+        "identifier": "worldInfoAfter",
+        "可删": "否",
+        "可编辑": "**强制可编辑**",
+        "特征": "标记位，由世界书 after 档填充"
+      },
+      {
+        "identifier": "charDescription",
+        "可删": "否",
+        "可编辑": "**强制可编辑**",
+        "特征": "标记位，由角色描述填充"
+      },
+      {
+        "identifier": "charPersonality",
+        "可删": "否",
+        "可编辑": "**强制可编辑**",
+        "特征": "标记位"
+      },
+      {
+        "identifier": "scenario",
+        "可删": "否",
+        "可编辑": "**强制可编辑**",
+        "特征": "标记位"
+      },
+      {
+        "identifier": "personaDescription",
+        "可删": "否",
+        "可编辑": "**强制可编辑**",
+        "特征": "标记位"
+      },
+      {
+        "identifier": "dialogueExamples",
+        "可删": "否",
+        "可编辑": "否",
+        "特征": "标记位，示例对话"
+      },
+      {
+        "identifier": "chatHistory",
+        "可删": "否",
+        "可编辑": "否",
+        "特征": "标记位，聊天历史"
+      },
+      {
+        "identifier": "nsfw",
+        "可删": "否",
+        "可编辑": "是",
+        "特征": "默认正文为空"
+      },
+      {
+        "identifier": "jailbreak",
+        "可删": "否",
+        "可编辑": "是",
+        "特征": "历史之后指令（Post-History Instructions）"
+      },
+      {
+        "identifier": "enhanceDefinitions",
+        "可删": "否",
+        "可编辑": "是",
+        "特征": "唯一「是系统提示但不是标记位」的项"
+      }
     ],
     "四张判定名单": [
       "可删名单：只有「非系统提示」的项可删 ⇒ 上面 12 个**全部不可删**。用户自建提示词才可删。",
@@ -44,14 +104,13 @@
     ]
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/preset.rs:1-23",
-      "server-rs/src/parsing/preset.rs:109-160",
-      "server-rs/src/agents/engine/messages/build.rs:260-355",
-      "web/src/api/types/settings.ts:358-376"
+      "server-rs/src/parsing/st_preset.rs:15-45",
+      "server-rs/src/parsing/st_preset.rs:195-275",
+      "server-rs/src/agents/engine/messages/st_assemble.rs:175-305"
     ],
-    "note": "Kedai 预设导入已支持 prompt_order 优选 100001 组及 enabled 覆盖，但仍不识别 ST 的 12 个内建锚点特殊地位：无不可删/强制可编辑/可开关三名单，无 7 锚点写死调用序列，也无缺失锚点自动补回；纯标记位锚点（如 worldInfoBefore/chatHistory）在 preset.rs 匹配阶段跳过或因展开为空被 build.rs 丢弃，角色/世界书/人物设定改由 build.rs 固定 6 层与 {{world_info}} 等宏注入。"
+    "note": "已在 st_preset.rs 建模全部 12 个内建锚点（缺失自动补回、悬空 prompt_order 引用清洗、UI 禁止删除）并在 st_assemble.rs 按写死的 7 锚点序列先占位，随后按 prompt_order 补齐其余 RELATIVE 项与控制类尾部压入；同时支持角色卡 system_prompt/post_history_instructions 经 {{original}} 覆写。"
   },
   "sources": [
     {
@@ -80,6 +139,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/PromptManager.js#L2087-L2141"
     }
   ],
-  "related": ["prompt.slot.assignment", "prompt.injection.two_modes", "prompt.anchor.code"],
+  "related": [
+    "prompt.slot.assignment",
+    "prompt.injection.two_modes",
+    "prompt.anchor.code"
+  ],
   "updated": "2026-12-04"
 }

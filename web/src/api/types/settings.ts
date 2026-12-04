@@ -324,10 +324,98 @@ export type RuntimeSettingsPatch = Partial<
 > &
   RuntimeSettingsPatchOverrides;
 
-/** 提示词注入模式:简单模式 / 复杂模式(楼层系统) */
-export type InjectMode = 'simple' | 'complex';
+/** 提示词注入模式:简单模式 / 复杂模式(楼层系统) / 原生 ST 预设模式 */
+export type InjectMode = 'simple' | 'complex' | 'st_preset';
 export type FloorPosition = 'system' | 'before' | 'after' | 'depth';
 export type FloorRole = 'system' | 'user' | 'assistant';
+
+/** 单条 ST 原生提示词条目 */
+export interface StPromptItem {
+  identifier: string;
+  name: string;
+  role: FloorRole;
+  content: string;
+  system_prompt: boolean;
+  marker: boolean;
+  enabled: boolean;
+  /** 0 = RELATIVE(参与 prompt_order), 1 = ABSOLUTE(按 depth 插入对话流) */
+  injection_position: number;
+  injection_depth?: number | null;
+  injection_order: number;
+  forbid_overrides: boolean;
+  injection_trigger?: string[];
+  extra?: Record<string, unknown>;
+}
+
+/** ST prompt_order 单条顺序引用 */
+export interface StPromptOrderEntry {
+  identifier: string;
+  enabled: boolean;
+}
+
+/** ST 预设顶层采样参数(仅按需一键同步) */
+export interface StSamplingParams {
+  temperature?: number | null;
+  top_p?: number | null;
+  top_k?: number | null;
+  min_p?: number | null;
+  frequency_penalty?: number | null;
+  presence_penalty?: number | null;
+  repetition_penalty?: number | null;
+  openai_max_tokens?: number | null;
+  openai_max_context?: number | null;
+  squash_system_messages?: boolean;
+  pin_examples?: boolean;
+  continue_prefill?: boolean;
+}
+
+/** 完整无损 ST 原生预设文档 */
+export interface StPresetDocument {
+  name: string;
+  prompts: StPromptItem[];
+  prompt_order: StPromptOrderEntry[];
+  sampling: StSamplingParams;
+  raw_extra?: Record<string, unknown>;
+}
+
+/** 多预设库列表项 */
+export interface PresetLibraryMeta {
+  id: string;
+  name: string;
+  updated_at: number;
+  prompt_count: number;
+  has_sampling: boolean;
+  is_active: boolean;
+}
+
+/** 多预设库完整条目 */
+export interface PresetLibraryEntry {
+  id: string;
+  name: string;
+  updated_at: number;
+  document: StPresetDocument;
+}
+
+/** 会话级作者注(ST Author's Note) */
+export interface AuthorNoteConfig {
+  enabled: boolean;
+  content: string;
+  depth: number;
+  role: FloorRole;
+  interval: number;
+  position: 'in_chat' | 'in_prompt';
+}
+
+/** ST 完整 messages[] 装配预览项 */
+export interface AssembledMessagePreview {
+  index: number;
+  role: string;
+  source_id: string;
+  source_name: string;
+  kind: string;
+  depth?: number | null;
+  content: string;
+}
 
 /** 禁词条目:输出中出现 word 时注入自省提示词(所有模式),deep/agent/custom 另由引擎工具替换为 replacement */
 export interface BannedWordEntry {
@@ -373,6 +461,8 @@ export interface PromptInjectConfig {
   mode: InjectMode;
   simple: SimplePromptConfig;
   floors: PromptFloor[];
+  st_preset?: StPresetDocument | null;
+  active_preset_id?: string | null;
 }
 
 /** 导入结果(替换现有楼层) */

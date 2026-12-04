@@ -279,6 +279,8 @@ pub async fn export_bundle(
                 mode: cfg.mode,
                 simple: cfg.simple,
                 floors,
+                st_preset: cfg.st_preset,
+                active_preset_id: cfg.active_preset_id,
             },
         })
     } else {

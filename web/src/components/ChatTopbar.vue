@@ -7,6 +7,7 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { computeHitRate } from '../contextStats';
 import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
+import AuthorNoteModal from './AuthorNoteModal.vue';
 
 const emit = defineEmits<{
   /** 打开开场选择器(new=新建会话时选择;switch=当前会话内重置开场) */
@@ -30,6 +31,7 @@ const currentScripts = computed(() => currentCharacter.value?.regex_scripts ?? [
 const hasRenderableScripts = computed(() => cardHasRenderableScripts(currentScripts.value));
 const renderHintDismissed = ref<Set<string>>(new Set());
 const jsHintDismissed = ref<Set<string>>(new Set());
+const authorNoteOpen = ref(false);
 /** 两条提示共用的判定输入(真值表见 renderHints.ts 与其测试) */
 const hintState = computed(() => {
   const id = currentCharacterId.value;
@@ -266,6 +268,15 @@ onBeforeUnmount(() => {
         <span class="sv-topbar-js-dot" :class="{ on: currentScriptAuthorized }" />
         JS {{ currentScriptAuthorized ? '已授权' : '禁用' }}
       </button>
+      <button
+        v-if="currentSessionId"
+        type="button"
+        class="sv-btn ghost sv-btn-sm sv-topbar-js"
+        title="配置当前会话的作者注（Author's Note）"
+        @click="authorNoteOpen = true"
+      >
+        作者注
+      </button>
       </div>
       <!-- Agent 面板开关(面板合并后原「调用情况」独立拨杆收编:与任务工作台顶栏同一入口,
            开合并面板(Agent 状态 / 调用情况双 tab,tab 位置由 uiPrefs.callTraceOpen 记忆),两模式共用)
@@ -349,6 +360,12 @@ onBeforeUnmount(() => {
     <button type="button" class="sv-btn ghost sv-btn-sm" title="查看风险后为当前角色卡启用 JavaScript" @click="confirmScriptAuthorization">授权 JS</button>
     <button type="button" class="sv-icon-btn" title="不再提示(仅此角色)" @click="dismissJsAuthHint">✕</button>
   </div>
+
+  <AuthorNoteModal
+    :open="authorNoteOpen"
+    :session-id="currentSessionId"
+    @close="authorNoteOpen = false"
+  />
 </template>
 
 <style scoped>

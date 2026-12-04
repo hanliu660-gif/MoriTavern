@@ -31,13 +31,13 @@
     "pseudocode": "槽位数组 = 空\nfor id in 锚点序列(写死):\n  若 不在启用清单 → 跳过\n  若 该角色禁用 ∧ id 非主提示词 → 跳过\n  若 该提示词处于绝对注入档 → 跳过\n  槽位数组[清单.indexOf(id)] = 取消息(该提示词)\nfor 其它启用提示词 in 清单顺序:\n  槽位数组[清单.indexOf(id)] = 取消息(该提示词)\n追加 控制类提示词到末尾（不占槽）\n取最终消息时: for 项 in 槽位数组: 若 空洞 或 空内容 → 跳过(告警)\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/preset.rs:106-164",
-      "server-rs/src/agents/engine/messages/build.rs:374-441",
-      "server-rs/src/agents/engine/messages/context.rs:411-419"
+      "server-rs/src/agents/engine/messages/st_assemble.rs:92-174",
+      "server-rs/src/agents/engine/messages/st_assemble.rs:340-420",
+      "server-rs/src/agents/engine/messages/st_assemble_tests.rs:1-190"
     ],
-    "note": "0.4.5+st.1 预设导入已补齐 prompt_order 优选 100001 组、prompt_order[].enabled 覆盖 prompts[].enabled（STIMP-L1）及可选 strict_order 停用孤立项；但装配仍非 ST 的稀疏下标槽位赋值，而是按 6 层固定布局把启用楼层顺序拼入位置 4（空内容跳过，无空洞），且未实现禁用 main 保留空替身与缺失锚点追加末尾语义。"
+    "note": "已在 st_assemble.rs 实现 ST 稀疏下标槽位赋值（slots: Vec<Option<Vec<SlotMessage>>>）：被跳过槽位保留 None 空洞不左移，禁用 main 仍保留空替身槽位承载 in_prompt 相对扩展，最终拉平时跳过空洞与空内容消息。"
   },
   "sources": [
     {
@@ -66,6 +66,11 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/PromptManager.js#L1006-L1035"
     }
   ],
-  "related": ["prompt.injection.two_modes", "prompt.pinned.identifiers", "prompt.anchor.code", "prompt.extension.inject"],
+  "related": [
+    "prompt.injection.two_modes",
+    "prompt.pinned.identifiers",
+    "prompt.anchor.code",
+    "prompt.extension.inject"
+  ],
   "updated": "2026-12-04"
 }

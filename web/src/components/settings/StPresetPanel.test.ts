@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import StPresetPanel from './StPresetPanel.vue';
+import * as api from '../../api';
+
+describe('StPresetPanel', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.restoreAllMocks();
+  });
+
+  it('renders preset library, pinned anchor badge, depth badge, and messages preview', async () => {
+    vi.spyOn(api, 'listPresets').mockResolvedValue({
+      ok: true,
+      active_id: 'p-1',
+      presets: [
+        { id: 'p-1', name: '测试预设', updated_at: 1, prompt_count: 2, has_sampling: true, is_active: true },
+      ],
+    });
+    vi.spyOn(api, 'previewPresetMessages').mockResolvedValue({
+      ok: true,
+      preset_name: '测试预设',
+      count: 1,
+      messages: [
+        { index: 0, role: 'system', source_id: 'main', source_name: 'Main', kind: 'relative', content: '主词正文' },
+      ],
+    });
+
+    const draft: api.PromptInjectConfig = {
+      mode: 'st_preset',
+      simple: {
+        word_count_enabled: false,
+        word_count: 200,
+        paraphrase_enabled: false,
+        dialogue_enabled: false,
+        perspective_enabled: false,
+        perspective: '第三人称',
+      },
+      floors: [],
+      active_preset_id: 'p-1',
+      st_preset: {
+        name: '测试预设',
+        prompts: [
+          {
+            identifier: 'main',
+            name: 'Main Prompt',
+            role: 'system',
+            content: '主词正文',
+            system_prompt: true,
+            marker: false,
+            enabled: true,
+            injection_position: 0,
+            injection_depth: null,
+            injection_order: 100,
+            forbid_overrides: false,
+          },
+          {
+            identifier: 'abs1',
+            name: '深度提醒',
+            role: 'system',
+            content: '保持节奏',
+            system_prompt: false,
+            marker: false,
+            enabled: true,
+            injection_position: 1,
+            injection_depth: 2,
+            injection_order: 50,
+            forbid_overrides: false,
+          },
+        ],
+        prompt_order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'abs1', enabled: true },
+        ],
+        sampling: { temperature: 0.8 },
+      },
+    };
+
+    const wrapper = mount(StPresetPanel, { props: { draft } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('测试预设');
+    expect(wrapper.text()).toContain('锚点');
+    expect(wrapper.text()).toContain('@D2');
+
+    const previewBtn = wrapper.findAll('button').find((b) => b.text().includes('预览完整消息'));
+    expect(previewBtn).toBeTruthy();
+    await previewBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('完整 messages[] 预览');
+    expect(wrapper.text()).toContain('主词正文');
+  });
+});

@@ -271,6 +271,24 @@ pub fn system_inject_text(cfg: &PromptInjectConfig) -> String {
                 }
             }
         }
+        InjectMode::StPreset => {
+            if let Some(doc) = &cfg.st_preset {
+                for entry in &doc.prompt_order {
+                    if !entry.enabled {
+                        continue;
+                    }
+                    if let Some(item) = doc
+                        .prompts
+                        .iter()
+                        .find(|p| p.identifier == entry.identifier)
+                    {
+                        if item.role == "system" && !item.content.trim().is_empty() {
+                            parts.push(item.content.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
     }
     parts.join("\n")
 }
