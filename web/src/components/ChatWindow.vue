@@ -83,7 +83,13 @@ function scrollToLatest(): void {
   const el = scrollArea.value;
   if (!el) return;
   isPinnedToBottom.value = true;
-  el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+  if (prefersReducedMotion() || dist > 3000) {
+    el.scrollTop = el.scrollHeight;
+    requestAnimationFrame(() => { if (scrollArea.value && isPinnedToBottom.value) { scrollArea.value.scrollTop = scrollArea.value.scrollHeight; updateScrollButton(); } });
+  } else {
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }
   showScrollButton.value = false;
 }
 
@@ -91,8 +97,14 @@ function scrollToTop(): void {
   const el = scrollArea.value;
   if (!el) return;
   isPinnedToBottom.value = false;
-  el.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  // 虚拟列表跨百楼直达顶部并在首屏挂载后的两帧锁 0，防 scroll anchoring 顶回中途
+  el.scrollTop = 0;
   showScrollTopButton.value = false;
+  requestAnimationFrame(() => {
+    if (!scrollArea.value) return;
+    scrollArea.value.scrollTop = 0;
+    requestAnimationFrame(() => { if (scrollArea.value) { scrollArea.value.scrollTop = 0; updateScrollButton(); } });
+  });
 }
 
 /** 角色头像 URL(空态快捷卡用;与聊天头像同一路径规则) */
