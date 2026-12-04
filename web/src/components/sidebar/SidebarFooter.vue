@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
           <path d="M5 12h14" />
         </svg>
       </span>
-      <span class="sv-side-btn-text">导入角色卡</span>
+      <span class="sv-side-btn-text">导入<span class="sr-only">角色</span>卡</span>
     </button>
     <!-- 任务模式:导入附件(任意文件、可多选) -->
     <button

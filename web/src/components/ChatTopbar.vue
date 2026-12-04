@@ -507,6 +507,8 @@ onBeforeUnmount(() => {
 }
 
 /* 窄屏收容菜单 */
+/* 顶栏层级高于下方画布，确保「⋯」弹出菜单不被正文或浮层遮挡 */
+.sv-topbar { z-index: var(--z-popover); }
 .sv-topbar-more { display: block; position: relative; }
 .sv-topbar-more-btn { font-size: 16px; line-height: 1; position: relative; }
 .sv-topbar-more-btn.has-active::after {
@@ -529,6 +531,7 @@ onBeforeUnmount(() => {
   width: 248px;
   padding: var(--space-2);
   border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
   background: var(--sv-white);
   box-shadow: var(--shadow-hover);
 }

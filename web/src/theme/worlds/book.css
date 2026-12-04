@@ -64,17 +64,17 @@ html[data-palette='book'] .sv-main {
   position: relative;
 }
 
-/* 右上角朱红燕尾丝带书签 */
+/* 右上角朱红燕尾丝带书签（垂于页眉双细线之下，绝不遮挡顶栏「⋯」按钮） */
 html[data-palette='book'] .sv-main::after {
   content: '';
   position: absolute;
-  top: 0;
-  right: 22px;
-  width: 16px;
-  height: 38px;
+  top: 52px;
+  right: 18px;
+  width: 15px;
+  height: 36px;
   background: linear-gradient(180deg, #9b2622 0%, #7d1b18 100%);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.22);
   pointer-events: none;
   z-index: 4;
 }
