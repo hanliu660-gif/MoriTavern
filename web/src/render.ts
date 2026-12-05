@@ -10,7 +10,7 @@
 import sanitizeHtml from 'sanitize-html';
 import type { RegexScript } from './api';
 import { parseUpdateVariable } from './mvu/parser';
-import { renderMarkdown } from './markdown';
+import { renderMarkdownWithHtml, stripHtmlComments } from './markdown';
 import {
   applyKeyframeRename,
   sanitizeScopedCss,
@@ -888,13 +888,16 @@ export function renderScopedScripts(
   return { html, blocks };
 }
 
-/** 正文段渲染:markdown 渲染,保留换行段落;剥离残留脚本占位符 */
+/** 正文段渲染:与无脚本 HTML 路径同口径(剥注释 + html:true markdown + 消息白名单清洗),
+ *  使酒馆预设常用的 <game>/<story>/<content> 等包裹标签在命中正则前后一致隐藏,不再裸露 */
 function renderMdSegment(seg: string): string {
   let s = seg;
   // 占位符若残留(替换异常)则静默丢弃,避免控制字符进入页面
   s = s.replace(/\u0000/g, '');
   if (!s.trim()) return '';
-  return renderMarkdown(s);
+  const cleaned = stripHtmlComments(s);
+  if (!cleaned.trim()) return '';
+  return sanitizeMessageHtml(renderMarkdownWithHtml(cleaned));
 }
 
 /** 兼容旧调用:清洗脚本 HTML(不含 script,样式作用域化由 buildScopedScriptHtml 负责) */

@@ -1079,4 +1079,27 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     expect(payload.html).not.toContain('alert(1)');
     expect(payload.html).not.toContain('onclick="evil()"');
   });
+
+  it('命中正则脚本后,正文段包裹标签(<game>...</game>)与无脚本 HTML 路径一致被隐藏不裸露', () => {
+    resetInlineCards();
+    const scripts = [
+      {
+        id: 'fold',
+        script_name: '思维链折叠',
+        find_regex: '/<think_nya>([\\s\\S]*?)<\\/think_nya>/g',
+        replace_string: '<details><summary>思考</summary>$1</details>',
+        trim_strings: [],
+        placement: [2],
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+      },
+    ];
+    const msg = '<think_nya>内部思考</think_nya>\n<game>连接在胸前的细银链被手指勾住。</game>';
+    const r = renderScopedScripts(msg, scripts, 'm11', 0, { placement: 2 }, true);
+    if (!r) throw new Error('应命中思维链脚本');
+    expect(r.html).toContain('连接在胸前的细银链被手指勾住。');
+    expect(r.html).not.toContain('game');
+    expect(r.html).not.toContain('&lt;game&gt;');
+  });
 });
