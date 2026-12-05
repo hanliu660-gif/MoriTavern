@@ -83,7 +83,6 @@ pub async fn save_tree(
 //   GET    /api/script-authorizations?character_id=   查询授权态(含实时计算的 current_hash)
 //   PUT    /api/script-authorizations                 授权(hash 由前端回传后端下发的值)
 //   DELETE /api/script-authorizations?character_id=   撤销
-//   GET    /api/script-authorizations/list            全部已授权角色
 //
 // **哈希唯一来源是后端**:GET 返回 `current_hash`,前端授权时原样回传。这样不存在
 // 「前后端各算一遍哈希、算法漂移导致永久不匹配」的风险——只有一份实现
@@ -210,16 +209,6 @@ pub async fn revoke_authorization(
     match state.db_call(move || svc.revoke(&id)).await {
         Err(e) => db_err(&e),
         Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
-        Ok(Err(e)) => err_with_code(ErrorCode::Validation, e, StatusCode::BAD_REQUEST),
-    }
-}
-
-/// GET /api/script-authorizations/list — 全部已授权角色(设置页展示)
-pub async fn list_authorizations(State(state): State<Arc<AppState>>) -> Response {
-    let svc = state.script_authorizations.clone();
-    match state.db_call(move || svc.list()).await {
-        Err(e) => db_err(&e),
-        Ok(Ok(rows)) => Json(json!({ "grants": rows })).into_response(),
         Ok(Err(e)) => err_with_code(ErrorCode::Validation, e, StatusCode::BAD_REQUEST),
     }
 }

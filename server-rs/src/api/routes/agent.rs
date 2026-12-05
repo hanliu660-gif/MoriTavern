@@ -9,8 +9,6 @@ pub(crate) fn agent_routes() -> Router<Arc<AppState>> {
     Router::new()
         // Agent
         .route("/api/agent/plan", post(agent::plan))
-        .route("/api/agent/execute", post(agent::execute))
-        .route("/api/agent/interrupt", post(agent::interrupt))
         .route(
             "/api/agent/tool-permissions",
             get(tool_permissions::list)

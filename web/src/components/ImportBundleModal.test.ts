@@ -20,7 +20,7 @@ vi.mock('../api', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../api')>();
   return {
     ...orig,
-    importPromptPreset: vi.fn(),
+    importPresetFile: vi.fn(),
     savePromptInject: vi.fn(),
     getPromptInject: vi.fn(),
     importSkills: vi.fn(),
@@ -85,7 +85,14 @@ async function feed(wrapper: ReturnType<typeof mount>, payload: unknown, name?: 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  mocked.importPromptPreset.mockResolvedValue({ ok: true, imported: 2, config: { mode: 'complex', simple: {}, floors: [] } });
+  mocked.importPresetFile.mockResolvedValue({
+    ok: true,
+    preset: { id: 'p-1', name: 'ST测试预设', updated_at: 1, document: { name: 'ST测试预设', prompts: [{}, {}], prompt_order: [], sampling: {} } },
+    active_id: 'p-1',
+    presets: [],
+    imported_regex: 0,
+    config: null,
+  });
   mocked.savePromptInject.mockImplementation(async (cfg: unknown) => cfg);
   mocked.getPromptInject.mockResolvedValue({ mode: 'complex', simple: {}, floors: [] });
   mocked.importSkills.mockResolvedValue({ ok: true, imported: 1 });
@@ -180,6 +187,24 @@ describe('ImportBundleModal(综合导入)', () => {
     await feed(wrapper, { foo: 1 });
     expect(wrapper.text()).toContain('解析失败');
     expect(wrapper.text()).toContain('无法识别');
+  });
+
+  it('酒馆 ST 预设 JSON 统一走原生多预设库 importPresetFile 而不是旧楼层接口', async () => {
+    const { wrapper } = await mountModal();
+    const stPreset = {
+      prompts: [
+        { identifier: 'main', name: 'Main', role: 'system', content: 'hi', system_prompt: true, enabled: true },
+      ],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    };
+    await feed(wrapper, stPreset, 'meow.json');
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('开始导入'));
+    await btn?.trigger('click');
+    await flushPromises();
+
+    expect(mocked.importPresetFile).toHaveBeenCalledTimes(1);
+    expect(mocked.importPresetFile.mock.calls[0][1]).toEqual({ activate: true });
+    expect(wrapper.text()).toContain('原生 ST 预设');
   });
 });
 

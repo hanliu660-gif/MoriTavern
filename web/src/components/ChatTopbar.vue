@@ -245,6 +245,27 @@ async function exportCleanFromMenu(format: 'md' | 'html'): Promise<void> {
   }
 }
 
+async function exportJsonlFromMenu(): Promise<void> {
+  moreOpen.value = false;
+  const sid = currentSessionId.value;
+  if (!sid) return;
+  try {
+    const { exportChatJsonl } = await import('../api/sessions');
+    const text = await exportChatJsonl(sid);
+    const cur = sessions.value.find((s) => s.id === sid);
+    const blob = new Blob([text], { type: 'application/x-ndjson;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${cur?.title || 'chat'}.jsonl`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('已导出 SillyTavern .jsonl 记录', 'success');
+  } catch (e: unknown) {
+    showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
 function onAndroidBack(e: Event): void {
   if (!moreOpen.value) return;
   e.preventDefault();
@@ -504,12 +525,21 @@ onBeforeUnmount(() => {
           </button>
           <div v-if="currentSessionId" class="sv-topbar-export-row">
             <button type="button" class="sv-topbar-export-btn" role="menuitem" @click="exportCleanFromMenu('html')">
-              导出阅读 HTML
+              阅读 HTML
             </button>
             <button type="button" class="sv-topbar-export-btn" role="menuitem" @click="exportCleanFromMenu('md')">
-              导出阅读 MD
+              阅读 MD
             </button>
           </div>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="exportJsonlFromMenu"
+          >
+            <span>导出酒馆聊天记录</span><b>.jsonl</b>
+          </button>
           <button
             v-if="currentSessionId"
             type="button"

@@ -1,19 +1,13 @@
 // 插件(自定义工具)API。后端契约见 server-rs/src/api/plugins.rs:
-//   GET /api/plugins/tools、POST /api/plugins/tools/upload、POST /api/plugins/tools/reload、
+//   GET /api/plugins/tools、POST /api/plugins/tools/reload、
 //   DELETE /api/plugins/tools/{name}、POST /api/plugins/tools/move、POST /api/plugins/tools/import、
 //   GET /api/plugins/tools/export
 import { request } from './client';
-import { uploadForm } from './stream';
 import type { PluginToolsStatus } from './types';
 
 /** 列出已注册工具插件 + 磁盘文件 */
 export async function listPluginTools(): Promise<PluginToolsStatus> {
   return request<PluginToolsStatus>('/plugins/tools');
-}
-
-/** 导入工具插件 JSON 文件(multipart) */
-export async function uploadPluginTool(file: File): Promise<{ ok: boolean; name: string; file: string }> {
-  return uploadForm<{ ok: boolean; name: string; file: string }>('/plugins/tools/upload', file);
 }
 
 /** 热重载全部工具插件(全量同步:增删都收敛;`removed` = 本次差集注销数) */

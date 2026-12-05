@@ -20,7 +20,7 @@ const props = withDefaults(defineProps<{
 
 const {
   importInput, importError, exportMsg, clearMsg,
-  onImportFile, clearAllData, exportChat,
+  onImportFile, clearAllData, exportChat, exportChatJsonl,
   undoEnabled, undoMsg, saveUndoEnabled,
 } = props.state;
 
@@ -59,14 +59,17 @@ async function onCleanupScratch(): Promise<void> {
       <div class="sv-data-row">
         <div class="info">
           <b>导出聊天</b>
-          <span>当前会话导出为 SillyTavern 兼容 JSON</span>
+          <span>导出为 SillyTavern 标准 .jsonl（含 swipes）或 JSON</span>
         </div>
-        <button class="sv-btn ghost" :disabled="!currentSessionId" @click="exportChat">导出</button>
+        <div class="sv-btn-row">
+          <button class="sv-btn ghost" :disabled="!currentSessionId" @click="exportChatJsonl">导出酒馆 .jsonl</button>
+          <button class="sv-btn ghost" :disabled="!currentSessionId" @click="exportChat">导出 JSON</button>
+        </div>
       </div>
       <div class="sv-data-row">
         <div class="info">
           <b>导入聊天</b>
-          <span>导入 JSON 替换当前会话内容</span>
+          <span>支持酒馆 .jsonl 与 JSON，替换当前会话内容</span>
         </div>
         <button class="sv-btn ghost" :disabled="!currentSessionId" @click="importInput?.click()">导入</button>
       </div>
@@ -101,9 +104,9 @@ async function onCleanupScratch(): Promise<void> {
     <div v-if="clearMsg" class="sv-feedback ok">{{ clearMsg }}</div>
     <div v-if="undoMsg" class="sv-feedback" :class="undoMsg.startsWith('保存失败') ? 'err' : 'ok'">{{ undoMsg }}</div>
     <div v-if="scratchMsg" class="sv-feedback" :class="scratchMsg.startsWith('清理失败') ? 'err' : 'ok'">{{ scratchMsg }}</div>
-    <input ref="importInput" type="file" accept=".json,application/json" class="hidden" @change="onImportFile" />
+    <input ref="importInput" type="file" accept=".json,.jsonl,.ndjson,application/json" class="hidden" @change="onImportFile" />
     <p v-if="!isTaskMode" class="sv-note">
-      导入格式与 SillyTavern 兼容：<code>[{"role":"user","content":"..."}]</code>
+      导入格式完全兼容 SillyTavern：支持原生 <code>.jsonl</code> 聊天记录与 <code>[{"role":"user","content":"..."}]</code>
     </p>
     <p v-else class="sv-note">
       任务模式没有会话概念，聊天导出 / 导入 / 清空已隐藏；回退快照为全局开关，两模式共用。

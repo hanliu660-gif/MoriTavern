@@ -1,5 +1,5 @@
 // 会话 / 消息 API(含 history / clear / export / import)
-import { request } from './client';
+import { ApiError, apiErrorMessage, authorizedFetch, BASE, request, retryOnUnauthorized } from './client';
 import {
   requireArrayField,
   requireNullableObjectField,
@@ -187,4 +187,58 @@ export async function exportChat(sessionId: string): Promise<{ session_id: strin
 
 export async function importChat(sessionId: string, messages: StMessage[]): Promise<{ ok: boolean; imported: number }> {
   return request('/import/chat', { method: 'POST', body: JSON.stringify({ session_id: sessionId, messages }) });
+}
+
+/** 导出 SillyTavern 标准 `.jsonl` 聊天记录（含 header、swipes、swipe_id、extra） */
+export async function exportChatJsonl(sessionId: string): Promise<string> {
+  const res = await retryOnUnauthorized(() =>
+    authorizedFetch(`${BASE}/export/chat/jsonl?session_id=${encodeURIComponent(sessionId)}`, {}, false),
+  );
+  if (!res.ok) {
+    let body: { error?: string; code?: string } = {};
+    try {
+      body = (await res.json()) as { error?: string; code?: string };
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    const code = body.code ?? (res.status === 401 ? 'UNAUTHORIZED' : undefined);
+    throw new ApiError(res.status, code, body.error, apiErrorMessage(res.status, code, body.error));
+  }
+  return res.text();
+}
+
+/** 导入 SillyTavern 标准 `.jsonl` 聊天记录（原子替换当前会话） */
+export async function importChatJsonl(
+  sessionId: string,
+  jsonl: string,
+): Promise<{ ok: boolean; imported: number; user_name?: string; character_name?: string }> {
+  return request('/import/chat/jsonl', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId, jsonl }),
+  });
+}
+
+/** 判断文本/文件名是否为 SillyTavern `.jsonl` 聊天记录（兼容多行 NDJSON 或单行 ST 消息对象） */
+export function isJsonlChatText(text: string, fileName?: string): boolean {
+  if (fileName && /\.(?:jsonl|ndjson)$/i.test(fileName.trim())) return true;
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.startsWith('[')) return false;
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return false;
+  if (lines.length > 1) {
+    try {
+      const first = JSON.parse(lines[0]) as unknown;
+      return typeof first === 'object' && first !== null && !Array.isArray(first);
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const obj = JSON.parse(lines[0]) as Record<string, unknown>;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+    if (Array.isArray(obj.messages)) return false;
+    return 'mes' in obj || 'chat_metadata' in obj || 'character_name' in obj;
+  } catch {
+    return false;
+  }
 }

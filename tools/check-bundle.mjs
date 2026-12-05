@@ -166,6 +166,9 @@ const CHUNK_BUDGETS_GZ = {
   //   TaskAuthorizationPanel 倒计时与「本任务允许/全部允许」/ TaskResultPanel sticky 追问与一键修复。
   //   TaskBoard 仍为懒加载 chunk,不进首屏(首屏实测 194KB / 317KB)。
   'TaskBoard.js': 24500,
+  // 2026-12-06:设置中心懒加载 chunk(不进首屏)新增酒馆 .jsonl 聊天导入/导出与全局副 API/备用地址入口;
+  // 实测 12,084 gz,按协议上调至实测 + 10% ≈ 13,300。
+  'SettingsHub.js': 13300,
 };
 
 /**

@@ -157,17 +157,16 @@ async fn prompt_preview_is_layered_and_redacts_history() {
 }
 
 #[tokio::test]
-async fn agent_execute_is_explicitly_not_implemented() {
+async fn dead_legacy_routes_removed() {
     let app = test_app();
-    let (status, body) = send_json(
-        app,
-        "POST",
-        "/api/agent/execute",
-        json!({ "session_id": "unused" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body["error"], json!("该接口尚未实现,请使用 /api/chat/send"));
+    let (st1, _) = send_json(app, "POST", "/api/agent/execute", json!({ "session_id": "x" })).await;
+    assert_eq!(st1, StatusCode::NOT_FOUND);
+    let (st2, _) = send_json(app, "POST", "/api/agent/interrupt", json!({ "session_id": "x" })).await;
+    assert_eq!(st2, StatusCode::NOT_FOUND);
+    let (st3, _) = send_json(app, "POST", "/api/image-gen/direct", json!({})).await;
+    assert_eq!(st3, StatusCode::NOT_FOUND);
+    let (st4, _) = send_json(app, "GET", "/api/script-authorizations/list", json!({})).await;
+    assert_eq!(st4, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

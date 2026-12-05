@@ -4,8 +4,6 @@ import type {
   AgentFlowBundle,
   AgentFlowConfig,
   AgentFlowLibrary,
-  AgentMode,
-  AgentPlan,
   FlowImportReport,
   ToolPermission,
 } from './types';
@@ -28,15 +26,6 @@ export async function getGrants(
   return { session: data.grants?.session ?? [], role: data.grants?.role ?? [] };
 }
 
-export async function authorizeTool(tool: string, scope: 'session' | 'role', sessionId: string): Promise<void> {
-  // 10s 超时:防止请求挂起导致前端 authorizing 永久占用、授权按钮全部禁用
-  await request('/agent/tool-permissions', {
-    method: 'POST',
-    body: JSON.stringify({ session_id: sessionId, tool, scope }),
-    signal: AbortSignal.timeout(10000),
-  });
-}
-
 export async function resolveToolAuthorization(
   tool: string,
   decision: 'once' | 'session' | 'role' | 'deny',
@@ -55,17 +44,6 @@ export async function revokeTool(tool: string, scope: 'session' | 'role', sessio
   await request('/agent/tool-permissions', {
     method: 'DELETE',
     body: JSON.stringify({ session_id: sessionId, tool, scope }),
-  });
-}
-
-export async function agentPlan(
-  message: string,
-  agentMode: AgentMode,
-  sessionId?: string,
-): Promise<AgentPlan> {
-  return request('/agent/plan', {
-    method: 'POST',
-    body: JSON.stringify({ message, agent_mode: agentMode, session_id: sessionId }),
   });
 }
 

@@ -64,14 +64,22 @@ export function useDataManager() {
     if (!file) return;
     importError.value = '';
     try {
-      const messages = JSON.parse(await file.text());
-      if (!Array.isArray(messages)) throw new Error('文件须为 SillyTavern 消息数组');
       const sid = currentSessionId.value;
       if (!sid) {
         importError.value = '请先选择一个角色会话';
         return;
       }
-      await api.importChat(sid, messages);
+      const text = await file.text();
+      if (api.isJsonlChatText(text, file.name)) {
+        const res = await api.importChatJsonl(sid, text);
+        await store.loadHistory(sid);
+        showToast(`已导入酒馆 .jsonl 记录，共 ${res.imported} 条消息`, 'success');
+        return;
+      }
+      const parsed = JSON.parse(text) as unknown;
+      const messages = Array.isArray(parsed) ? parsed : (parsed as { messages?: unknown[] })?.messages;
+      if (!Array.isArray(messages)) throw new Error('文件须为 SillyTavern .jsonl 或消息 JSON 数组');
+      await api.importChat(sid, messages as api.StMessage[]);
       await store.loadHistory(sid);
       showToast(`导入成功，共 ${messages.length} 条消息`, 'success');
     } catch (err) {
@@ -113,9 +121,29 @@ export function useDataManager() {
     }
   }
 
+  async function exportChatJsonl(): Promise<void> {
+    const sid = currentSessionId.value;
+    if (!sid) {
+      importError.value = '请先选择一个角色会话再导出';
+      return;
+    }
+    importError.value = '';
+    try {
+      const text = await api.exportChatJsonl(sid);
+      const { saveExportFile } = await import('../exportFile');
+      const fileName = `kedai-chat-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`;
+      const saved = await saveExportFile(fileName, text);
+      if (!saved) return;
+      exportMsg.value = `已导出酒馆格式:${fileName}`;
+      setTimeout(() => (exportMsg.value = ''), 3000);
+    } catch (e) {
+      importError.value = `导出失败:${(e as Error).message}`;
+    }
+  }
+
   return {
     importInput, importError, exportMsg, clearMsg, characterLabel, confirmRevokeScriptAuthorization,
-    onImportFile, clearAllData, exportChat,
+    onImportFile, clearAllData, exportChat, exportChatJsonl,
     undoEnabled, undoMsg, saveUndoEnabled,
   };
 }

@@ -35,13 +35,6 @@ export async function listPresets(): Promise<PresetListResponse> {
   return request<PresetListResponse>('/presets');
 }
 
-export async function getPreset(id: string): Promise<PresetLibraryEntry> {
-  const res = await request<{ ok: boolean; preset: PresetLibraryEntry }>(
-    `/presets/${encodeURIComponent(id)}`,
-  );
-  return res.preset;
-}
-
 export async function importPresetFile(
   file: File,
   opts?: { name?: string; activate?: boolean; importRegex?: '' | 'append' | 'replace' },

@@ -1,9 +1,8 @@
-// Agent 路由:/api/agent/plan、execute、interrupt
+// Agent 路由:/api/agent/plan
 use crate::agents::planner::{make_custom_plan, make_plan};
 use crate::api::app_state::AppState;
-use crate::api::{err_status, validation};
+use crate::api::validation;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -16,12 +15,6 @@ pub struct PlanBody {
     pub message: Option<String>,
     #[serde(default)]
     pub agent_mode: Option<String>,
-    #[serde(default)]
-    pub session_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct SessionBody {
     #[serde(default)]
     pub session_id: Option<String>,
 }
@@ -119,29 +112,6 @@ pub async fn plan(State(state): State<Arc<AppState>>, Json(body): Json<PlanBody>
         "history": history,
     }))
     .into_response()
-}
-
-/// POST /api/agent/execute:未实现的历史桩，明确返回 501，避免客户端误判为已执行。
-pub async fn execute(Json(_body): Json<SessionBody>) -> Response {
-    err_status(
-        "该接口尚未实现,请使用 /api/chat/send",
-        StatusCode::NOT_IMPLEMENTED,
-    )
-}
-
-/// POST /api/agent/interrupt:中断 Agent(等价 /api/chat/stop)
-pub async fn interrupt(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SessionBody>,
-) -> Response {
-    let Some(sid) = body.session_id else {
-        return validation("缺少 session_id");
-    };
-    if sid.trim().is_empty() {
-        return validation("缺少 session_id");
-    }
-    state.engine.stop(&sid);
-    Json(json!({ "ok": true })).into_response()
 }
 
 /// GET /api/chat/sessions/{id}/agent/trace:读取角色扮演模式下该会话的

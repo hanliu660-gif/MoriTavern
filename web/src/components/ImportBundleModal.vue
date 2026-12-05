@@ -118,14 +118,13 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
         const p = section.payload;
         if (p.format === 'st_preset') {
           const file = new File([p.text], p.fileName || 'preset.json', { type: 'application/json' });
-          const res = await api.importPromptPreset(file, presetStrategy.value, {
-            strictOrder: presetStrictOrder.value,
-          });
+          // 统一走原生多预设库接口（保留 12 个 ST 锚点与预设库条目；附带正则由 ⑥ 预设正则段独立勾选控制）
+          const res = await api.importPresetFile(file, { activate: true });
           await store.loadPromptInject();
           return {
             ...base,
             status: 'ok',
-            summary: `已导入 ${res.imported} 条楼层(${presetStrategy.value === 'append' ? '追加' : '替换'}${presetStrictOrder.value ? '，严格按 prompt_order 启用' : ''})`,
+            summary: `已导入并激活原生 ST 预设「${res.preset.name}」（${res.preset.document.prompts.length} 项，保留 12 锚点）`,
           };
         }
         if (presetStrategy.value === 'append') {

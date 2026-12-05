@@ -109,7 +109,6 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
         )
         .route("/api/image-gen/probe", post(image_gen::probe))
         .route("/api/image-gen/test", post(image_gen::generate_direct))
-        .route("/api/image-gen/direct", post(image_gen::generate_direct))
         .route(
             "/api/image-gen/generate",
             post(image_gen::generate_for_message),

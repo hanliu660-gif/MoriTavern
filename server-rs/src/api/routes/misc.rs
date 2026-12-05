@@ -225,10 +225,6 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
                 .put(user_scripts::grant_authorization)
                 .delete(user_scripts::revoke_authorization),
         )
-        .route(
-            "/api/script-authorizations/list",
-            get(user_scripts::list_authorizations),
-        )
         // slash 命令清单(阶段四 4a):前端输入框联想
         .route("/api/slash/commands", get(slash_commands::list_commands))
         // 宏调试(阶段六 6b):纯扁平 vars 展开,供前端「宏调试」面板验证模板结果

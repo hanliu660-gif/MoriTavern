@@ -166,7 +166,20 @@ async function exportSession(s: api.SessionWithCharacter): Promise<void> {
   }
 }
 
-/** 导入 JSON 替换指定会话内容 */
+/** 导出单个会话为 SillyTavern 标准 .jsonl（含 swipes/extra） */
+async function exportSessionJsonl(s: api.SessionWithCharacter): Promise<void> {
+  try {
+    const text = await api.exportChatJsonl(s.id);
+    const fileName = `kedai-${charName(s)}-${s.title.replace(/[\\/:*?"<>|]/g, '_')}-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`;
+    const saved = await saveExportFile(fileName, text);
+    if (!saved) return;
+    feedback.value = { kind: 'ok', text: `已导出酒馆 .jsonl:${fileName}` };
+  } catch (e) {
+    feedback.value = { kind: 'err', text: `导出失败:${(e as Error).message}` };
+  }
+}
+
+/** 导入 JSON / 酒馆 .jsonl 替换指定会话内容 */
 const importInput = ref<HTMLInputElement | null>(null);
 const importTarget = ref<api.SessionWithCharacter | null>(null);
 const importError = ref('');
@@ -178,15 +191,23 @@ async function onImportFile(e: Event): Promise<void> {
   if (!file || !importTarget.value) return;
   importError.value = '';
   try {
-    const messages = JSON.parse(await file.text());
-    const arr = Array.isArray(messages) ? messages : (messages as { messages?: unknown[] }).messages;
-    if (!Array.isArray(arr)) throw new Error('文件须为 SillyTavern 消息数组或 {messages:[...]}');
     const target = importTarget.value;
-    await api.importChat(target.id, arr as api.StMessage[]);
+    const text = await file.text();
+    let count = 0;
+    if (api.isJsonlChatText(text, file.name)) {
+      const res = await api.importChatJsonl(target.id, text);
+      count = res.imported;
+    } else {
+      const messages = JSON.parse(text) as unknown;
+      const arr = Array.isArray(messages) ? messages : (messages as { messages?: unknown[] }).messages;
+      if (!Array.isArray(arr)) throw new Error('文件须为 SillyTavern .jsonl、消息数组或 {messages:[...]}');
+      await api.importChat(target.id, arr as api.StMessage[]);
+      count = arr.length;
+    }
     if (currentSessionId.value === target.id) {
       await store.loadHistory(target.id);
     }
-    feedback.value = { kind: 'ok', text: `已导入 ${arr.length} 条消息到「${target.title}」` };
+    feedback.value = { kind: 'ok', text: `已导入 ${count} 条消息到「${target.title}」` };
     importTarget.value = null;
   } catch (err) {
     importError.value = (err as Error).message;
@@ -215,7 +236,7 @@ onMounted(() => {
       <div class="sv-modal-body">
         <div v-if="feedback" class="sv-feedback" :class="feedback.kind" style="margin-bottom: var(--space-2-5)">{{ feedback.text }}</div>
         <p class="sv-note" style="margin-top: 0">
-          全部会话列表(按最近活动排序)。选择切换会话、新建当前角色会话、删除会话，或对单个会话导出 / 导入 JSON(导入将替换该会话全部内容)。
+          全部会话列表(按最近活动排序)。选择切换会话、新建当前角色会话、删除会话，或对单个会话导出 / 导入酒馆 .jsonl 与 JSON(导入将替换该会话全部内容)。
         </p>
 
         <!-- UIP-15:骨架只在无内容时占位;有列表时刷新保持可见(删除后由 sv-list 播放退场/重排) -->
@@ -247,14 +268,15 @@ onMounted(() => {
             <div class="sv-wb-ops">
               <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="openSession(s)">打开</button>
               <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="renameSessionRow(s)">重命名</button>
-              <button class="sv-btn ghost sv-btn-sm" @click="exportSession(s)">导出</button>
+              <button class="sv-btn ghost sv-btn-sm" @click="exportSessionJsonl(s)">导出 .jsonl</button>
+              <button class="sv-btn ghost sv-btn-sm" @click="exportSession(s)">导出 JSON</button>
               <button class="sv-btn ghost sv-btn-sm" @click="importTarget = s; importInput?.click()">导入</button>
               <button class="sv-btn danger sv-btn-sm" :disabled="busy" @click="removeSession(s)">删除</button>
             </div>
           </div>
         </TransitionGroup>
         <div v-if="importError" class="sv-feedback err" style="margin-top: var(--space-2-5)">{{ importError }}</div>
-        <input ref="importInput" type="file" accept=".json,application/json" class="hidden" @change="onImportFile" />
+        <input ref="importInput" type="file" accept=".json,.jsonl,.ndjson,application/json" class="hidden" @change="onImportFile" />
       </div>
 
       <div class="sv-modal-foot">
