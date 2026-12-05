@@ -130,10 +130,83 @@ fn enumerate_os_interfaces() -> Vec<LanInterface> {
     out
 }
 
+#[cfg(unix)]
+fn is_ignored_unix_iface_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "lo"
+        || lower.starts_with("tun")
+        || lower.starts_with("tap")
+        || lower.starts_with("utun")
+        || lower.starts_with("wg")
+        || lower.starts_with("tailscale")
+        || lower.starts_with("rmnet")
+        || lower.starts_with("ccmni")
+        || lower.starts_with("pdp")
+        || lower.starts_with("dummy")
+        || lower.starts_with("v4-rmnet")
+}
+
+#[cfg(unix)]
+fn enumerate_unix_getifaddrs() -> Vec<LanInterface> {
+    use std::ffi::CStr;
+    let mut out = Vec::new();
+    let mut ptr: *mut libc::ifaddrs = std::ptr::null_mut();
+    let rc = unsafe { libc::getifaddrs(&mut ptr) };
+    if rc != 0 || ptr.is_null() {
+        return out;
+    }
+    let mut cur = ptr;
+    while !cur.is_null() {
+        let ifa = unsafe { &*cur };
+        cur = ifa.ifa_next;
+        if ifa.ifa_addr.is_null() {
+            continue;
+        }
+        let family = unsafe { (*ifa.ifa_addr).sa_family as i32 };
+        if family != libc::AF_INET {
+            continue;
+        }
+        if !ifa.ifa_name.is_null() {
+            if let Ok(name) = unsafe { CStr::from_ptr(ifa.ifa_name) }.to_str() {
+                if is_ignored_unix_iface_name(name) {
+                    continue;
+                }
+            }
+        }
+        let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
+        let ip = Ipv4Addr::from(sin.sin_addr.s_addr.to_ne_bytes());
+        if is_unusable_lan_ipv4(ip) {
+            continue;
+        }
+        let broadcast = if !ifa.ifa_netmask.is_null() {
+            let msin = unsafe { &*(ifa.ifa_netmask as *const libc::sockaddr_in) };
+            let mask = Ipv4Addr::from(msin.sin_addr.s_addr.to_ne_bytes());
+            let mask_u32 = u32::from(mask);
+            if mask_u32 == 0 || mask_u32 == u32::MAX {
+                default_slash24_broadcast(ip)
+            } else {
+                Ipv4Addr::from(u32::from(ip) | !mask_u32)
+            }
+        } else {
+            default_slash24_broadcast(ip)
+        };
+        out.push(LanInterface { ip, broadcast });
+    }
+    unsafe { libc::freeifaddrs(ptr) };
+    out
+}
+
 #[cfg(not(windows))]
 fn enumerate_os_interfaces() -> Vec<LanInterface> {
+    #[cfg(unix)]
+    {
+        let from_ifaddrs = enumerate_unix_getifaddrs();
+        if !from_ifaddrs.is_empty() {
+            return from_ifaddrs;
+        }
+    }
     let mut ips = BTreeSet::new();
-    // 1. Linux / Android：从 /proc/net/fib_trie 解析 LOCAL 接口 IPv4
+    // 1. Linux / Android：从 /proc/net/fib_trie 解析 LOCAL 接口 IPv4（兜底）
     if let Ok(text) = std::fs::read_to_string("/proc/net/fib_trie") {
         let mut last_ip: Option<Ipv4Addr> = None;
         for line in text.lines() {
@@ -157,6 +230,7 @@ fn enumerate_os_interfaces() -> Vec<LanInterface> {
     for target in [
         "192.168.1.1:80",
         "192.168.0.1:80",
+        "192.168.3.1:80",
         "192.168.31.1:80",
         "192.168.50.1:80",
         "10.0.0.1:80",
@@ -267,16 +341,67 @@ pub fn normalize_http_url(raw: &str) -> Result<String, String> {
     Ok(with_scheme)
 }
 
-/// 启动局域网 UDP 发现应答器（与同步主机同生命周期，关闭或超时自动退出；绝不发送配对码）。
+/// 启动局域网 UDP 发现应答器 + 主动出站广播信标（双通道）：
+/// 1. 被动监听 0.0.0.0:57089 回答 probe 请求；
+/// 2. 每 700ms 通过每张真实局域网网卡主动向子网广播 announce（绝不发配对码），
+///    彻底绕过 Windows 防火墙拦截入站 UDP 与 Android VPN 劫持出站广播的问题！
 pub fn spawn_lan_discovery_responder(
     host_id: String,
     device_name: String,
     sync_port: u16,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) {
+    // 通道 A：周期性主动出站广播信标（Windows 防火墙绝不拦截出站 UDP）
+    {
+        let host_id_b = host_id.clone();
+        let device_name_b = device_name.clone();
+        let mut shutdown_b = shutdown_rx.clone();
+        tokio::spawn(async move {
+            let deadline = tokio::time::sleep(Duration::from_secs(600));
+            tokio::pin!(deadline);
+            let mut ticker = tokio::time::interval(Duration::from_millis(700));
+            loop {
+                tokio::select! {
+                    _ = &mut deadline => break,
+                    changed = shutdown_b.changed() => {
+                        if changed.is_err() || *shutdown_b.borrow() {
+                            break;
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        let ifaces = detect_lan_interfaces();
+                        let ips: Vec<String> = ifaces.iter().map(|i| i.ip.to_string()).collect();
+                        let announce = DiscoveryPacket {
+                            magic: DISCOVERY_MAGIC.to_string(),
+                            kind: "announce".to_string(),
+                            nonce: String::new(),
+                            host_id: host_id_b.clone(),
+                            device_name: device_name_b.clone(),
+                            port: sync_port,
+                            ips,
+                        };
+                        let Ok(payload) = serde_json::to_vec(&announce) else { continue };
+                        for iface in &ifaces {
+                            if let Ok(sock) = UdpSocket::bind(SocketAddrV4::new(iface.ip, 0)).await {
+                                let _ = sock.set_broadcast(true);
+                                let _ = sock
+                                    .send_to(&payload, SocketAddrV4::new(iface.broadcast, LAN_DISCOVERY_PORT))
+                                    .await;
+                                let _ = sock
+                                    .send_to(&payload, SocketAddrV4::new(Ipv4Addr::BROADCAST, LAN_DISCOVERY_PORT))
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // 通道 B：被动监听 0.0.0.0:57089 实时应答 probe 请求
     tokio::spawn(async move {
         let Ok(sock) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, LAN_DISCOVERY_PORT)).await else {
-            tracing::warn!(port = LAN_DISCOVERY_PORT, "局域网自动发现 UDP 端口被占用，将仅提供手动地址连接");
+            tracing::warn!(port = LAN_DISCOVERY_PORT, "局域网自动发现 UDP 端口被占用，将通过主动广播信标通知对端");
             return;
         };
         let _ = sock.set_broadcast(true);
@@ -369,7 +494,15 @@ pub async fn discover_lan_peers(
         sockets.push((sock, targets));
     }
 
-    if sockets.is_empty() {
+    // 关键：同步尝试被动监听 0.0.0.0:57089，接收对端主机（尤其是开了 Windows 防火墙的电脑）每 700ms 主动出站广播的 announce 信标！
+    let passive_sock = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, LAN_DISCOVERY_PORT))
+        .await
+        .ok();
+    if let Some(ref ps) = passive_sock {
+        let _ = ps.set_broadcast(true);
+    }
+
+    if sockets.is_empty() && passive_sock.is_none() {
         return Vec::new();
     }
 
@@ -381,7 +514,35 @@ pub async fn discover_lan_peers(
     }
 
     let listen_dur = Duration::from_millis(timeout_ms.clamp(300, 3000));
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(DiscoveryPacket, SocketAddr)>(32);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(DiscoveryPacket, SocketAddr)>(64);
+
+    if let Some(ps) = passive_sock {
+        let tx_p = tx.clone();
+        let nonce_p = nonce.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            let end = tokio::time::sleep(listen_dur);
+            tokio::pin!(end);
+            loop {
+                tokio::select! {
+                    _ = &mut end => break,
+                    res = ps.recv_from(&mut buf) => {
+                        let Ok((n, src)) = res else { break };
+                        let Ok(pkt) = serde_json::from_slice::<DiscoveryPacket>(&buf[..n]) else {
+                            continue;
+                        };
+                        if pkt.magic == DISCOVERY_MAGIC
+                            && pkt.kind == "announce"
+                            && pkt.port > 0
+                            && (pkt.nonce.is_empty() || pkt.nonce == nonce_p)
+                        {
+                            let _ = tx_p.send((pkt, src)).await;
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     for (sock, targets) in sockets {
         let tx_c = tx.clone();

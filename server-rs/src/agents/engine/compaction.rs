@@ -271,8 +271,8 @@ fn looks_like_error(content: &str) -> bool {
 // 可见范围与拆分前一致;clear_compaction/compact_session 本就 pub,未变。
 impl AgentEngine {
     pub(super) fn compaction_data_dir(&self) -> std::path::PathBuf {
-        self.images
-            .dir()
+        self.runtime_prompt
+            .path()
             .parent()
             .map(std::path::Path::to_path_buf)
             .unwrap_or_else(|| self.images.dir().to_path_buf())

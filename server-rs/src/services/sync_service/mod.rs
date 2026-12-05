@@ -10,11 +10,15 @@
 //!    `DATA_DIR/backups/pre-sync-latest.db`；新会话双向保留，同 ID 会话仅当远端更新更全时才覆盖；
 //! 4. **媒体按 SHA-256 增量传输**：`avatars/` 与 `images/` 仅传对端缺失或哈希不同的文件。
 pub mod lan_net;
+pub mod media;
 pub mod webdav;
 
 pub use lan_net::{
     detect_lan_ipv4, detect_lan_ipv4_candidates, discover_lan_peers, normalize_http_url,
     spawn_lan_discovery_responder, DiscoveredLanPeer,
+};
+pub use media::{
+    merge_message_extra_json, resolve_existing_media_path, resolve_media_path, scan_media_manifest,
 };
 
 use crate::models::db::Db;
@@ -25,7 +29,6 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -398,69 +401,7 @@ pub struct SyncReport {
     pub summary: String,
 }
 
-/// 校验并解析媒体相对路径（严格仅允许 `avatars/<单段文件名>` 或 `images/<单段文件名>`，严防路径穿越）。
-pub fn resolve_media_path(data_dir: &Path, rel: &str) -> Result<PathBuf, String> {
-    let cleaned = rel.trim().replace('\\', "/");
-    let mut parts = cleaned.split('/');
-    let dir = parts.next().unwrap_or("");
-    let file = parts.next().unwrap_or("");
-    if parts.next().is_some()
-        || !matches!(dir, "avatars" | "images")
-        || file.is_empty()
-        || file == "."
-        || file == ".."
-        || file.contains("..")
-        || file.contains('\0')
-    {
-        return Err(format!("非法媒体路径: {rel}"));
-    }
-    Ok(data_dir.join(dir).join(file))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
-}
-
-/// 扫描本地 `avatars/` 与 `images/` 构建按内容哈希索引的增量媒体清单。
-pub fn scan_media_manifest(data_dir: &Path, device_name: &str) -> SyncManifest {
-    let mut media = BTreeMap::new();
-    for folder in ["avatars", "images"] {
-        let dir = data_dir.join(folder);
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if let Ok(bytes) = std::fs::read(&path) {
-                let rel = format!("{folder}/{name}");
-                media.insert(
-                    rel,
-                    MediaEntry {
-                        sha256: sha256_hex(&bytes),
-                        size: bytes.len() as u64,
-                    },
-                );
-            }
-        }
-    }
-    SyncManifest {
-        schema_version: 1,
-        device_name: device_name.to_string(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
-        media,
-    }
-}
+// 媒体路径解析与清单扫描位于 media.rs（兼容根模式 outputs/images 与旧模式 data/images）
 
 /// 从本地 SQLite 与便携配置文件导出完整同步快照包。
 pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result<SyncBundle, String> {
@@ -736,6 +677,16 @@ pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Resul
             }
         };
 
+        let local_msgs: Vec<(i64, String, String, String)> = {
+            let mut lstmt = tx
+                .prepare("SELECT id, role, content, extra FROM messages WHERE session_id = ?1 ORDER BY id ASC")
+                .map_err(|e| e.to_string())?;
+            let rows = lstmt
+                .query_map(params![&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+
         if should_apply {
             tx.execute(
                 "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -745,10 +696,18 @@ pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Resul
             .map_err(|e| format!("合并会话失败: {e}"))?;
             tx.execute("DELETE FROM messages WHERE session_id = ?1", params![&s.id])
                 .map_err(|e| e.to_string())?;
-            for m in &s.messages {
+            for (idx, m) in s.messages.iter().enumerate() {
+                // 保留本地已有画廊图/附件引用（按同角色同正文或同位置匹配并做无损并集）
+                let local_extra = local_msgs
+                    .get(idx)
+                    .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
+                    .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content))
+                    .map(|(_, _, _, e)| e.as_str())
+                    .unwrap_or("{}");
+                let (merged_extra, _) = merge_message_extra_json(local_extra, &m.extra, true);
                 tx.execute(
                     "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![&s.id, &m.role, &m.content, &m.extra, &m.created_at],
+                    params![&s.id, &m.role, &m.content, &merged_extra, &m.created_at],
                 )
                 .map_err(|e| format!("合并消息失败: {e}"))?;
                 report.messages_merged += 1;
@@ -770,6 +729,32 @@ pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Resul
                 .map_err(|e| e.to_string())?;
             }
             report.sessions_merged += 1;
+        } else if !local_msgs.is_empty() {
+            // 即使本地会话时间戳不旧于远端，也要把远端新增的画廊插图/附件/表格快照并回本地消息 extra
+            let mut extra_updated = false;
+            for (idx, m) in s.messages.iter().enumerate() {
+                if m.extra.trim().is_empty() || m.extra.trim() == "{}" {
+                    continue;
+                }
+                let matched = local_msgs
+                    .get(idx)
+                    .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
+                    .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content));
+                if let Some((lid, _, _, lextra)) = matched {
+                    let (merged_extra, changed) = merge_message_extra_json(lextra, &m.extra, false);
+                    if changed {
+                        let _ = tx.execute(
+                            "UPDATE messages SET extra = ?1 WHERE id = ?2",
+                            params![&merged_extra, lid],
+                        );
+                        extra_updated = true;
+                        report.messages_merged += 1;
+                    }
+                }
+            }
+            if extra_updated {
+                report.sessions_merged += 1;
+            }
         }
     }
 
@@ -917,10 +902,11 @@ mod tests {
     #[test]
     fn media_path_rejects_traversal() {
         let dir = TempDataDir::new("sync-media");
-        assert!(resolve_media_path(dir.path(), "avatars/a.png").is_ok());
-        assert!(resolve_media_path(dir.path(), "images/b.webp").is_ok());
-        assert!(resolve_media_path(dir.path(), "../settings.json").is_err());
-        assert!(resolve_media_path(dir.path(), "avatars/sub/a.png").is_err());
-        assert!(resolve_media_path(dir.path(), "secrets/a.txt").is_err());
+        let imgs = dir.path().join("images");
+        assert!(resolve_media_path(dir.path(), &imgs, "avatars/a.png").is_ok());
+        assert!(resolve_media_path(dir.path(), &imgs, "images/b.webp").is_ok());
+        assert!(resolve_media_path(dir.path(), &imgs, "../settings.json").is_err());
+        assert!(resolve_media_path(dir.path(), &imgs, "avatars/sub/a.png").is_err());
+        assert!(resolve_media_path(dir.path(), &imgs, "secrets/a.txt").is_err());
     }
 }

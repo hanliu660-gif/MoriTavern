@@ -1,7 +1,8 @@
 //! 标准 WebDAV 客户端（兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud）。
 use super::{
     apply_sync_bundle, decode_bundle_bytes, encode_bundle_gz, export_sync_bundle,
-    resolve_media_path, scan_media_manifest, SyncConfig, SyncManifest, SyncReport,
+    resolve_existing_media_path, resolve_media_path, scan_media_manifest, SyncConfig, SyncManifest,
+    SyncReport,
 };
 use crate::models::db::Db;
 use reqwest::{Client, Method, StatusCode};
@@ -116,6 +117,7 @@ pub async fn test_webdav(cfg: &SyncConfig) -> Result<String, String> {
 pub async fn run_webdav_sync(
     db: &Db,
     data_dir: &Path,
+    images_dir: &Path,
     cfg: &SyncConfig,
     direction: &str,
 ) -> Result<SyncReport, String> {
@@ -159,7 +161,7 @@ pub async fn run_webdav_sync(
             report.backup_created = merged.backup_created;
         }
         if cfg.sync_media {
-            let local_manifest = scan_media_manifest(data_dir, &cfg.device_name);
+            let local_manifest = scan_media_manifest(data_dir, images_dir, &cfg.device_name);
             for (rel, r_entry) in &remote_manifest.media {
                 let need = local_manifest
                     .media
@@ -168,7 +170,7 @@ pub async fn run_webdav_sync(
                 if !need {
                     continue;
                 }
-                let Ok(dest) = resolve_media_path(data_dir, rel) else {
+                let Ok(dest) = resolve_media_path(data_dir, images_dir, rel) else {
                     continue;
                 };
                 if let Some(bytes) = get_bytes(&client, &format!("{base}/media/{rel}"), &cfg.webdav_username, &pass).await? {
@@ -189,7 +191,7 @@ pub async fn run_webdav_sync(
         let gz = encode_bundle_gz(&local_bundle)?;
         put_bytes(&client, &bundle_url, &cfg.webdav_username, &pass, gz, "application/gzip").await?;
 
-        let local_manifest = scan_media_manifest(data_dir, &cfg.device_name);
+        let local_manifest = scan_media_manifest(data_dir, images_dir, &cfg.device_name);
         if cfg.sync_media {
             for (rel, l_entry) in &local_manifest.media {
                 let need = remote_manifest
@@ -199,7 +201,7 @@ pub async fn run_webdav_sync(
                 if !need {
                     continue;
                 }
-                let Ok(src) = resolve_media_path(data_dir, rel) else {
+                let Ok(src) = resolve_existing_media_path(data_dir, images_dir, rel) else {
                     continue;
                 };
                 if let Ok(bytes) = std::fs::read(&src) {

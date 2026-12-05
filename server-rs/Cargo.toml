@@ -102,6 +102,9 @@ windows-sys = { version = "0.61", features = [
 #   rquickjs 无 aarch64-linux-android 预生成绑定(0.12.2 与 0.13.0 均无),
 #   必须走 bindgen;上游 build.rs 在 target==host 时复用内置绑定,
 #   故桌面构建不会真正调用 libclang,行为不变。
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
 

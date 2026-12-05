@@ -2145,6 +2145,7 @@ dependencies = [
  "kedai-scripts",
  "kedai-slash",
  "kedai-test-support",
+ "libc",
  "r2d2",
  "r2d2_sqlite",
  "regex",

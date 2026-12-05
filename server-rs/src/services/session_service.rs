@@ -618,6 +618,11 @@ impl SessionService {
             if n == 0 {
                 return None;
             }
+            // 生图/记忆表格等写入 message.extra 时同步刷新会话更新时间，确保多端同步能感知图库增量
+            let _ = conn.execute(
+                "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
+                params![now_iso(), session_id],
+            );
         }
         self.get_message(session_id, id)
     }

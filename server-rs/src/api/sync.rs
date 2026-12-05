@@ -4,8 +4,9 @@ use crate::api::json_body::JsonBody;
 use crate::api::{err_with_code, validation, ErrorCode};
 use crate::services::sync_service::{
     self, decode_bundle_bytes, detect_lan_ipv4_candidates, discover_lan_peers, encode_bundle_gz,
-    export_sync_bundle, normalize_http_url, resolve_media_path, scan_media_manifest,
-    spawn_lan_discovery_responder, LanHostHandle, SyncManifest, SyncReport, UpdateSyncConfigInput,
+    export_sync_bundle, normalize_http_url, resolve_existing_media_path, resolve_media_path,
+    scan_media_manifest, spawn_lan_discovery_responder, LanHostHandle, SyncManifest, SyncReport,
+    UpdateSyncConfigInput,
 };
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
@@ -101,7 +102,8 @@ pub async fn run_webdav(
     };
     let db = state.db.clone();
     let dir = state.config.data_dir.clone();
-    match sync_service::webdav::run_webdav_sync(&db, &dir, &cfg, &body.direction).await {
+    let images_dir = state.config.images_dir.clone();
+    match sync_service::webdav::run_webdav_sync(&db, &dir, &images_dir, &cfg, &body.direction).await {
         Ok(report) => {
             if report.configs_updated > 0 {
                 reload_memory_configs(&state);
@@ -148,7 +150,11 @@ async fn lan_manifest(State(st): State<LanPeerState>, headers: HeaderMap) -> Res
         .lock()
         .map(|s| s.config().device_name.clone())
         .unwrap_or_else(|_| "Kedai".into());
-    let manifest = scan_media_manifest(&st.app.config.data_dir, &device_name);
+    let manifest = scan_media_manifest(
+        &st.app.config.data_dir,
+        &st.app.config.images_dir,
+        &device_name,
+    );
     Json(manifest).into_response()
 }
 
@@ -208,7 +214,7 @@ async fn lan_get_media(
         return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
     }
     let rel = format!("{folder}/{file}");
-    let Ok(path) = resolve_media_path(&st.app.config.data_dir, &rel) else {
+    let Ok(path) = resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel) else {
         return (StatusCode::BAD_REQUEST, "非法路径").into_response();
     };
     match tokio::fs::read(&path).await {
@@ -227,7 +233,7 @@ async fn lan_put_media(
         return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
     }
     let rel = format!("{folder}/{file}");
-    let Ok(path) = resolve_media_path(&st.app.config.data_dir, &rel) else {
+    let Ok(path) = resolve_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel) else {
         return (StatusCode::BAD_REQUEST, "非法路径").into_response();
     };
     if let Some(parent) = path.parent() {
@@ -334,7 +340,7 @@ pub async fn discover_lan(State(state): State<Arc<AppState>>) -> Response {
         .lock()
         .ok()
         .and_then(|s| s.active_lan_host_id());
-    let peers = discover_lan_peers(self_id.as_deref(), 950).await;
+    let peers = discover_lan_peers(self_id.as_deref(), 1550).await;
     Json(json!({ "ok": true, "peers": peers })).into_response()
 }
 
@@ -403,7 +409,7 @@ pub async fn run_lan_sync(
         Err(e) => {
             return err_with_code(
                 ErrorCode::Upstream,
-                format!("无法连接局域网主机（请确认两台设备在同一 Wi-Fi 且防火墙放行）: {e}"),
+                format!("无法连接局域网主机（若电脑端被 Windows 防火墙拦截，可在手机端开启同步主机并改由电脑一键双向同步，或在防火墙放行 Kedai.exe）: {e}"),
                 StatusCode::BAD_GATEWAY,
             );
         }
@@ -415,6 +421,7 @@ pub async fn run_lan_sync(
         .map(|s| s.config().device_name.clone())
         .unwrap_or_else(|_| "Kedai".into());
     let data_dir = state.config.data_dir.clone();
+    let images_dir = state.config.images_dir.clone();
     let mut report = SyncReport {
         direction: dir_mode.to_string(),
         ..Default::default()
@@ -461,7 +468,7 @@ pub async fn run_lan_sync(
         }
 
         if body.sync_media {
-            let local_manifest = scan_media_manifest(&data_dir, &device_name);
+            let local_manifest = scan_media_manifest(&data_dir, &images_dir, &device_name);
             for (rel, r_entry) in &remote_manifest.media {
                 let need = local_manifest
                     .media
@@ -470,7 +477,7 @@ pub async fn run_lan_sync(
                 if !need {
                     continue;
                 }
-                let Ok(dest) = resolve_media_path(&data_dir, rel) else {
+                let Ok(dest) = resolve_media_path(&data_dir, &images_dir, rel) else {
                     continue;
                 };
                 if let Ok(resp) = client
@@ -522,7 +529,7 @@ pub async fn run_lan_sync(
         }
 
         if body.sync_media {
-            let local_manifest = scan_media_manifest(&data_dir, &device_name);
+            let local_manifest = scan_media_manifest(&data_dir, &images_dir, &device_name);
             for (rel, l_entry) in &local_manifest.media {
                 let need = remote_manifest
                     .media
@@ -531,7 +538,7 @@ pub async fn run_lan_sync(
                 if !need {
                     continue;
                 }
-                let Ok(src) = resolve_media_path(&data_dir, rel) else {
+                let Ok(src) = resolve_existing_media_path(&data_dir, &images_dir, rel) else {
                     continue;
                 };
                 if let Ok(bytes) = tokio::fs::read(&src).await {

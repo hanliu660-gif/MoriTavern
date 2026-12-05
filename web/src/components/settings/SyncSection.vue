@@ -165,6 +165,9 @@ async function onStopLanHost(): Promise<void> {
 async function afterPullRefresh(direction: SyncDirection): Promise<void> {
   if (direction === 'pull' || direction === 'both') {
     await Promise.allSettled([store.loadCharacters(), userPersona.load()]);
+    if (store.currentCharacterId) {
+      await store.selectCharacter(store.currentCharacterId).catch(() => {});
+    }
   }
   await refresh();
 }
