@@ -231,32 +231,33 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     memStorage.clear();
   });
 
-  /** panel 键 → 独立面板开关(store 门面键) */
-  const PANEL_FLAG: Record<TutorialPanelKey, string> = {
-    importBundle: 'importBundleOpen',
-    assets: 'assetsOpen',
-    memory: 'memoryOpen',
-  };
-
-  it('openSettingsPanel 执行同名 action:打开独立面板并关掉 Hub', async () => {
-    const { store } = mountHub();
+  it('openSettingsPanel 在综合设置内原地内嵌展示目标面板（不关 Hub、不二次弹窗）', async () => {
+    const { store, wrapper } = mountHub();
+    store.settingsOpen = true;
     store.openSettingsPanel('importBundle');
     await nextTick();
 
-    expect(store.importBundleOpen).toBe(true);
-    expect(store.settingsOpen).toBe(false); // openPanel 的既有语义:不叠两层弹窗
-    expect(store.settingsNav).toBeNull(); // 请求已被消费
+    expect(store.settingsOpen).toBe(true);
+    expect(store.importBundleOpen).toBe(false);
+    expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(true);
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('数据与记忆 · 综合导入 / 导出');
+    expect(store.settingsNav).toBeNull();
   });
 
-  it('三种 panel 键都能落到各自的独立面板', async () => {
+  it('三种 panel 键都能在综合设置右侧原地内嵌展开', async () => {
+    const expectedTitle: Record<TutorialPanelKey, string> = {
+      importBundle: '数据与记忆 · 综合导入 / 导出',
+      assets: '数据与记忆 · 附件管理',
+      memory: '数据与记忆 · 记忆库',
+    };
     for (const panel of ['importBundle', 'assets', 'memory'] as const) {
       setActivePinia(createPinia());
       const store = useAppStore();
       store.openSettingsPanel(panel);
       const wrapper = mount(SettingsHub);
       await nextTick();
-      const flag = PANEL_FLAG[panel] as keyof ReturnType<typeof useAppStore>;
-      expect(store[flag], `${panel} 没有对应的 action 项`).toBe(true);
+      expect(wrapper.find('.sv-hub-inline-panel').exists(), `${panel} 应原地内嵌展示`).toBe(true);
+      expect(wrapper.find('.sv-hub-content-title').text()).toBe(expectedTitle[panel]);
       wrapper.unmount();
     }
   });
@@ -297,13 +298,12 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
           `${id} 的 navLabel 与真实标题不符`,
         ).toBe(label);
       } else {
-        // panel 型:能置起开关 = Hub 里存在同名 action 项(它被删掉时这里会红,
-        // 因为 watch 找不到 item 就什么都不做)。navLabel 与 action 标签的逐字比对
-        // 归 tools/check-tutorial.mjs(它读得到 SettingsHub 的 domains 字面量)。
+        // panel 型:在 Hub 右侧原地内嵌对应工具面板，标题包含项标签且不二次弹窗
         expect(
-          store[PANEL_FLAG[nav.panel] as keyof ReturnType<typeof useAppStore>],
-          `${id} 指向的独立面板不存在(action 项被删或改名?)`,
+          wrapper.find('.sv-hub-inline-panel').exists(),
+          `${id} 指向的内嵌面板不存在(action 项被删或改名?)`,
         ).toBe(true);
+        expect(wrapper.find('.sv-hub-content-title').text()).toContain(label);
       }
       wrapper.unmount();
     }
@@ -358,7 +358,7 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(aboutLabels.some((l) => l.includes('仓库索引'))).toBe(true);
   });
 
-  it('P1-2:任务模式点击纯工具域「酒馆与创作」展示动作引导，不再图文错位显示 API 设置', async () => {
+  it('P1-2:任务模式点击纯工具域「酒馆与创作」自动原地内嵌展示世界书，不再图文错位显示 API 设置', async () => {
     const { store, wrapper } = mountHub();
     store.appMode = 'task';
     await nextTick();
@@ -368,9 +368,8 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
       .find((b) => b.text().includes('酒馆与创作'));
     await dialogDomain?.trigger('click');
 
-    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作');
-    expect(wrapper.find('.sv-hub-action-stage').exists()).toBe(true);
-    expect(wrapper.find('.sv-hub-action-stage').text()).toContain('世界书');
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 世界书');
+    expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(true);
     const embedded = wrapper.find('.sv-settings-embedded');
     expect(embedded.attributes('style')).toContain('display: none');
   });
@@ -398,33 +397,50 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
   });
 });
 
-describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', () => {
+describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
   beforeEach(() => {
     memStorage.clear();
   });
 
-  it('从「酒馆与创作」点开子面板再关闭时,自动重开综合设置并还原原功能域与分区', async () => {
+  it('在「酒馆与创作」点击世界书/提示词管理等工具项，原地切换右侧内容区且左侧导航常驻', async () => {
     setActivePinia(createPinia());
     const store = useAppStore();
     store.settingsOpen = true;
-    const first = mount(SettingsHub);
+    const wrapper = mount(SettingsHub);
 
-    const dialogDomain = first
+    const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
       .find((b) => b.text().includes('酒馆与创作'));
     await dialogDomain?.trigger('click');
-    expect(first.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
 
-    const wbBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
+    const wbBtn = wrapper.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
     await wbBtn?.trigger('click');
     await nextTick();
 
-    // 打开子面板时先收起 Hub(不双层叠放)
+    // 不关 Hub、不二次弹窗，右侧直接内嵌世界书
+    expect(store.settingsOpen).toBe(true);
+    expect(store.worldBooksOpen).toBe(false);
+    expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(true);
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 世界书');
+
+    // 再切回普通分区「用户设定」平滑退出内嵌态
+    const personaBtn = wrapper.findAll('.hub-sub-item').find((b) => b.text().includes('用户设定'));
+    await personaBtn?.trigger('click');
+    await nextTick();
+    expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(false);
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 用户设定');
+    wrapper.unmount();
+  });
+
+  it('通过 store.openPanelFromSettings 独立打开子面板再关闭时，仍正确还原设置位置', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.openPanelFromSettings('worldBooksOpen', 'dialog', 'prompt', true);
+    await nextTick();
     expect(store.worldBooksOpen).toBe(true);
     expect(store.settingsOpen).toBe(false);
-    first.unmount();
 
-    // 关闭子面板 → 自动回到综合设置并还原到「酒馆与创作 · 提示词注入」
     store.worldBooksOpen = false;
     await nextTick();
     expect(store.settingsOpen).toBe(true);
@@ -434,105 +450,34 @@ describe('SettingsHub · 子面板关闭后自动返回综合设置原位置', (
     expect(restored.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
     expect(store.settingsRestore).toBeNull();
     restored.unmount();
-
-    // 之后手动关闭再重新打开综合设置,不应被上一次还原状态劫持
-    store.settingsOpen = false;
-    await nextTick();
-    store.settingsOpen = true;
-    const manual = mount(SettingsHub);
-    await nextTick();
-    expect(manual.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
-    manual.unmount();
   });
 
-  it('任务模式纯动作域(酒馆与创作)点开子面板关闭后,还原回动作引导页', async () => {
+  it('独立子面板跳往另一个子面板时顺延返回锚点，cancelSettingsReturn / openSettingsAt 均不误弹回', async () => {
     setActivePinia(createPinia());
     const store = useAppStore();
-    store.appMode = 'task';
-    store.settingsOpen = true;
-    const first = mount(SettingsHub);
-
-    const dialogDomain = first
-      .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('酒馆与创作'));
-    await dialogDomain?.trigger('click');
-    const wbBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
-    await wbBtn?.trigger('click');
+    store.openPanelFromSettings('promptsOpen', 'dialog', 'prompt', true);
     await nextTick();
-    expect(store.worldBooksOpen).toBe(true);
-    expect(store.settingsOpen).toBe(false);
-    first.unmount();
 
-    store.worldBooksOpen = false;
-    await nextTick();
-    expect(store.settingsOpen).toBe(true);
-
-    const restored = mount(SettingsHub);
-    await nextTick();
-    expect(restored.find('.sv-hub-content-title').text()).toBe('酒馆与创作');
-    expect(restored.find('.sv-hub-action-stage').exists()).toBe(true);
-    restored.unmount();
-  });
-
-  it('子面板跳往另一个子面板(如提示词管理 → 世界书)时顺延返回锚点,不提前叠放设置', async () => {
-    setActivePinia(createPinia());
-    const store = useAppStore();
-    store.settingsOpen = true;
-    const first = mount(SettingsHub);
-
-    const dialogDomain = first
-      .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('酒馆与创作'));
-    await dialogDomain?.trigger('click');
-    const promptsBtn = first.findAll('.hub-sub-item').find((b) => b.text().includes('提示词管理'));
-    await promptsBtn?.trigger('click');
-    await nextTick();
-    expect(store.promptsOpen).toBe(true);
-    expect(store.settingsOpen).toBe(false);
-    first.unmount();
-
-    // 在提示词管理里点「去创建世界书」:同一 tick 打开世界书并关提示词管理
     store.worldBooksOpen = true;
     store.promptsOpen = false;
     await nextTick();
     expect(store.worldBooksOpen).toBe(true);
     expect(store.settingsOpen).toBe(false);
 
-    // 最终关闭世界书才回到综合设置的「酒馆与创作 · 提示词注入」
     store.worldBooksOpen = false;
     await nextTick();
     expect(store.settingsOpen).toBe(true);
-    const restored = mount(SettingsHub);
-    await nextTick();
-    expect(restored.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 提示词注入');
-    restored.unmount();
-  });
 
-  it('教程 openSettingsPanel / cancelSettingsReturn / openSettingsAt 均不误弹回旧设置页', async () => {
-    // 1) 教程跳转打开面板后关闭 → 不弹回综合设置
-    setActivePinia(createPinia());
-    const store = useAppStore();
-    store.openSettingsPanel('importBundle');
-    const tourHub = mount(SettingsHub);
-    await nextTick();
-    expect(store.importBundleOpen).toBe(true);
-    expect(store.settingsOpen).toBe(false);
-    tourHub.unmount();
-
-    store.importBundleOpen = false;
-    await nextTick();
-    expect(store.settingsOpen).toBe(false);
-
-    // 2) cancelSettingsReturn(如聊天记录切入会话)取消返回
-    store.openPanelFromSettings('chatRecordsOpen', 'tools', 'ui');
+    // cancelSettingsReturn 取消返回
+    store.openPanelFromSettings('chatRecordsOpen', 'tools', 'ui', true);
     await nextTick();
     store.cancelSettingsReturn();
     store.chatRecordsOpen = false;
     await nextTick();
     expect(store.settingsOpen).toBe(false);
 
-    // 3) 显式 openSettingsAt(如附件管理跳「执行流程」)优先于旧返回位置
-    store.openPanelFromSettings('assetsOpen', 'dialog', 'prompt');
+    // 显式 openSettingsAt 优先于旧返回位置
+    store.openPanelFromSettings('assetsOpen', 'dialog', 'prompt', true);
     await nextTick();
     store.assetsOpen = false;
     store.openSettingsAt('flow');

@@ -72,6 +72,9 @@ pub struct TtsConfig {
     /// 仅朗读引号内的角色对白（跳过旁白动作描写）
     #[serde(default)]
     pub dialogue_only: bool,
+    /// 助手回复完成后自动朗读（手机戴耳机沉浸听剧模式）
+    #[serde(default)]
+    pub auto_play: bool,
     /// 语速倍率 0.5..=2.0
     #[serde(default = "default_speed")]
     pub speed: f32,
@@ -131,6 +134,7 @@ impl Default for TtsConfig {
             narrator_voice: default_narrator_voice(),
             default_dialogue_voice: default_dialogue_voice(),
             dialogue_only: false,
+            auto_play: false,
             speed: default_speed(),
             text_lang: default_lang(),
             character_voices: Vec::new(),

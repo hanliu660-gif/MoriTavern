@@ -38,6 +38,9 @@ pub struct SaveSnapshotBody {
 pub struct ExtractBody {
     #[serde(default)]
     pub message_id: Option<i64>,
+    /// "latest"（默认，增量抽取最近 4 条对话）| "full"（全会话回扫最近 32 条对话建表）
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 /// 按记忆表配置的 connection_id / model_override 解析副 API 连接器（复用现有连接池）。
@@ -84,6 +87,15 @@ pub async fn extract_and_persist(
     session_id: String,
     target_message_id: Option<i64>,
 ) -> Result<(i64, MemoryTableSnapshot, usize), (StatusCode, String)> {
+    extract_and_persist_with_mode(state, session_id, target_message_id, false).await
+}
+
+pub async fn extract_and_persist_with_mode(
+    state: Arc<AppState>,
+    session_id: String,
+    target_message_id: Option<i64>,
+    full_scan: bool,
+) -> Result<(i64, MemoryTableSnapshot, usize), (StatusCode, String)> {
     let cfg = state
         .memory_tables
         .lock()
@@ -112,18 +124,22 @@ pub async fn extract_and_persist(
     }
     .ok_or_else(|| (StatusCode::BAD_REQUEST, "当前会话尚无消息可抽取".to_string()))?;
 
-    // 取目标消息之前的最近快照作为增量基底
-    let prev_limit = msgs
-        .iter()
-        .take_while(|m| m.id < target_msg.id)
-        .last()
-        .map(|m| m.id);
-    let base_snap = match prev_limit {
-        Some(prev_id) => resolve_session_snapshot(&msgs, Some(prev_id)).snapshot,
-        None => MemoryTableSnapshot::new(),
+    // 增量模式取目标楼层之前的最近快照作为基底；全会话回扫从空表重建（保留最近 32 条剧情）
+    let base_snap = if full_scan {
+        MemoryTableSnapshot::new()
+    } else {
+        let prev_limit = msgs
+            .iter()
+            .take_while(|m| m.id < target_msg.id)
+            .last()
+            .map(|m| m.id);
+        match prev_limit {
+            Some(prev_id) => resolve_session_snapshot(&msgs, Some(prev_id)).snapshot,
+            None => MemoryTableSnapshot::new(),
+        }
     };
 
-    // 收集目标楼层附近最近 4 条对话作为抽取上下文
+    let turn_limit = if full_scan { 32 } else { 4 };
     let upto_msgs: Vec<&crate::models::types::MessageRecord> = msgs
         .iter()
         .filter(|m| m.id <= target_msg.id && (m.role == "user" || m.role == "assistant"))
@@ -131,7 +147,7 @@ pub async fn extract_and_persist(
     let recent_turns: Vec<(String, String)> = upto_msgs
         .iter()
         .rev()
-        .take(4)
+        .take(turn_limit)
         .rev()
         .map(|m| (m.role.clone(), m.content.clone()))
         .collect();
@@ -150,7 +166,7 @@ pub async fn extract_and_persist(
     let params = GenerationParams {
         temperature: 0.2,
         top_p: 0.95,
-        max_tokens: 1024,
+        max_tokens: if full_scan { 2048 } else { 1024 },
         stop: None,
         tools: Vec::new(),
         max_tool_rounds: None,
@@ -235,6 +251,24 @@ pub async fn get_session_snapshot(
         Ok(Some(m)) => m,
     };
     let resolved = resolve_session_snapshot(&msgs, q.upto_message_id);
+    let snapshot_floors: Vec<serde_json::Value> = msgs
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.extra.get(SNAPSHOT_EXTRA_KEY).is_some())
+        .map(|(idx, m)| {
+            let preview: String = m
+                .content
+                .replace(['\r', '\n'], " ")
+                .chars()
+                .take(26)
+                .collect();
+            json!({
+                "message_id": m.id,
+                "floor_index": idx + 1,
+                "preview": preview,
+            })
+        })
+        .collect();
     Json(json!({
         "ok": true,
         "session_id": session_id,
@@ -242,6 +276,7 @@ pub async fn get_session_snapshot(
         "source_message_id": resolved.source_message_id,
         "floor_index": resolved.floor_index,
         "total_floors": msgs.len(),
+        "snapshot_floors": snapshot_floors,
     }))
     .into_response()
 }
@@ -297,7 +332,12 @@ pub async fn extract_session_snapshot(
     Path(session_id): Path<String>,
     JsonBody(body): JsonBody<ExtractBody>,
 ) -> Response {
-    match extract_and_persist(state, session_id, body.message_id).await {
+    let full_scan = body
+        .mode
+        .as_deref()
+        .map(|m| m.eq_ignore_ascii_case("full"))
+        .unwrap_or(false);
+    match extract_and_persist_with_mode(state, session_id, body.message_id, full_scan).await {
         Ok((mid, snapshot, applied)) => Json(json!({
             "ok": true,
             "message_id": mid,

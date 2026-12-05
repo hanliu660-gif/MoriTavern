@@ -11,7 +11,8 @@ import {
   type BranchTreeNode,
 } from '../api/phase3';
 import { useDialogFocus } from '../composables/useDialogFocus';
-import { askPrompt, showToast } from '../composables/useFeedback';
+import { deleteSession } from '../api/sessions';
+import { askConfirm, askPrompt, showToast } from '../composables/useFeedback';
 
 const store = useAppStore();
 const { currentCharacterId, currentCharacterName, currentSessionId } = storeToRefs(store);
@@ -119,6 +120,29 @@ async function exportClean(node: BranchTreeNode, format: 'md' | 'html'): Promise
   }
 }
 
+async function deleteBranch(node: BranchTreeNode): Promise<void> {
+  if (nodes.value.length <= 1) return;
+  const ok = await askConfirm({
+    title: '删除分支会话',
+    message: `确定删除分支「${node.title}」（共 ${node.message_count} 条消息）吗？删除后无法恢复。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await deleteSession(node.id);
+    if (node.id === currentSessionId.value && currentCharacterId.value) {
+      await store.selectCharacter(currentCharacterId.value);
+    } else if (currentCharacterId.value) {
+      await store.loadSessions(currentCharacterId.value);
+    }
+    await loadTree();
+    showToast('已删除分支', 'success');
+  } catch (e: unknown) {
+    showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
 onMounted(() => {
   void loadTree();
 });
@@ -126,7 +150,7 @@ onMounted(() => {
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal kd-bt-modal">
+    <div class="sv-modal kd-bt-modal" role="dialog" aria-modal="true" aria-label="剧情分支树">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
           <span class="sv-supreme pink" /> 剧情分支树 · {{ currentCharacterName || '未选角色' }}
@@ -157,7 +181,9 @@ onMounted(() => {
               <div class="kd-bt-meta">
                 <span>{{ node.message_count }} 条消息</span>
                 <span>{{ formatChars(node.char_count) }}</span>
-                <span v-if="node.fork_from_message_id">分叉自 #{{ node.fork_from_message_id }}</span>
+                <span v-if="node.fork_from_message_id">
+                  分叉自 #{{ node.fork_from_message_id }}{{ node.fork_excerpt ? `：「${node.fork_excerpt}…」` : '' }}
+                </span>
               </div>
             </div>
             <div class="kd-bt-ops">
@@ -182,6 +208,13 @@ onMounted(() => {
                 :disabled="exportingId === `${node.id}:html`"
                 @click="exportClean(node, 'html')"
               >HTML</button>
+              <button
+                v-if="nodes.length > 1"
+                type="button"
+                class="kd-bt-btn kd-bt-del"
+                title="删除该废弃分支"
+                @click="deleteBranch(node)"
+              >删</button>
             </div>
           </div>
         </div>
@@ -298,5 +331,8 @@ onMounted(() => {
   color: var(--sv-yellow-deep);
   border-color: var(--sv-yellow);
   background: var(--sv-pink-light);
+}
+.kd-bt-btn.kd-bt-del {
+  color: var(--sv-red);
 }
 </style>

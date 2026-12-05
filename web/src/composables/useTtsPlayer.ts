@@ -147,9 +147,11 @@ export async function toggleSpeakMessage(
 
 export function useTtsPlayer() {
   const ttsEnabled = computed(() => Boolean(config.value?.enabled));
+  const ttsAutoPlay = computed(() => Boolean(config.value?.enabled && config.value?.auto_play));
   return {
     ttsConfig: config,
     ttsEnabled,
+    ttsAutoPlay,
     playingMessageId,
     loadingMessageId,
     currentSpeaker,

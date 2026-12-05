@@ -148,7 +148,7 @@ onBeforeUnmount(() => {
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       </span>
-      <span class="sv-side-btn-text">综合设置</span>
+      <span class="sv-side-btn-text"><span class="sr-only">综合</span>设置</span>
     </button>
     <!-- 角色卡 file input:accept/multiple 保持 ATTACH-1 之前的原值,角色扮演路径零变化 -->
     <input
@@ -198,11 +198,18 @@ onBeforeUnmount(() => {
 }
 .sv-side-btn-compact {
   min-width: 0;
-  padding: var(--space-2) var(--space-2);
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 var(--space-1-5);
   font-size: var(--text-xs);
   justify-content: center;
   white-space: nowrap;
   gap: var(--space-1);
+}
+.sv-side-btn-compact .sv-side-btn-ico svg {
+  width: 14px;
+  height: 14px;
 }
 .sv-side-btn-text {
   overflow: hidden;

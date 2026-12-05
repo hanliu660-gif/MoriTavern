@@ -4,6 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MemoryTablePanel from './MemoryTablePanel.vue';
 import * as api from '../api/memoryTables';
 
+vi.mock('../api/settings', () => ({
+  getSettings: vi.fn().mockResolvedValue({ connections: [] }),
+}));
+
 vi.mock('../api/memoryTables', () => ({
   getMemoryTableConfig: vi.fn(),
   saveMemoryTableConfig: vi.fn(),

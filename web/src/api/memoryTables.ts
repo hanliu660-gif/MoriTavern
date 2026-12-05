@@ -22,10 +22,17 @@ export interface MemoryTableConfig {
   connection_id: string;
   model_override: string;
   inject_heading: string;
+  custom_extract_prompt?: string;
   tables: MemoryTableSchema[];
 }
 
 export type MemoryTableSnapshot = Record<string, string[][]>;
+
+export interface MemoryTableFloorEntry {
+  message_id: number;
+  floor_index: number;
+  preview: string;
+}
 
 export interface SessionMemoryTableState {
   session_id: string;
@@ -33,6 +40,7 @@ export interface SessionMemoryTableState {
   source_message_id: number | null;
   floor_index: number | null;
   total_floors: number;
+  snapshot_floors?: MemoryTableFloorEntry[];
 }
 
 export async function getMemoryTableConfig(): Promise<MemoryTableConfig> {
@@ -75,12 +83,13 @@ export async function saveSessionMemoryTables(
 export async function extractSessionMemoryTables(
   sessionId: string,
   messageId?: number,
+  mode: 'latest' | 'full' = 'latest',
 ): Promise<{ message_id: number; applied_ops: number; snapshot: MemoryTableSnapshot }> {
   return request<{ ok: boolean; message_id: number; applied_ops: number; snapshot: MemoryTableSnapshot }>(
     `/memory-tables/session/${encodeURIComponent(sessionId)}/extract`,
     {
       method: 'POST',
-      body: JSON.stringify({ message_id: messageId }),
+      body: JSON.stringify({ message_id: messageId, mode }),
     },
   );
 }

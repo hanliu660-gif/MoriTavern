@@ -14,7 +14,7 @@ import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useUserPersona } from './composables/useUserPersona';
-import { ensureTtsLoaded } from './composables/useTtsPlayer';
+import { ensureTtsLoaded, toggleSpeakMessage, useTtsPlayer } from './composables/useTtsPlayer';
 import { registerImageSlotsSyncHandler, useImageGenStore } from './stores/imageGen';
 import { showToast } from './composables/useFeedback';
 import Sidebar from './components/Sidebar.vue';
@@ -357,6 +357,21 @@ watch(
   () => store.settingsOpen,
   (open) => {
     if (open && narrowViewport?.matches) closeDrawers();
+  },
+);
+
+/** Phase 3.2: 开启「回复完成后自动朗读」时，主模型回复落库自动播放最新一条助手消息 */
+const { ttsAutoPlay } = useTtsPlayer();
+let lastAutoSpokenId = 0;
+watch(
+  () => store.generating,
+  (gen, prev) => {
+    if (!prev || gen || !ttsAutoPlay.value) return;
+    const last = store.messages[store.messages.length - 1];
+    if (!last || last.role !== 'assistant' || last.id <= 0 || last.id === lastAutoSpokenId) return;
+    if (!last.content.trim()) return;
+    lastAutoSpokenId = last.id;
+    void toggleSpeakMessage(last.id, last.content, store.currentCharacterName || undefined);
   },
 );
 

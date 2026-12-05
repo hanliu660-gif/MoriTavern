@@ -3,14 +3,15 @@
 // 2026-09 入口整合:侧边栏底部原 4 个工具按钮(脚本管理/宏调试/记忆库/仓库索引)全部收进
 // 「界面与工具」功能域,与既有 quickActions 去重;左栏由「9 分区 + 14 快速操作」共 23 项
 // 压平列表改为「5 功能域 → 二级项」两层结构,降低视觉密度。
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, type Component } from 'vue';
 import { useAppStore } from '../store';
 import { health, type HealthInfo } from '../api/health';
-// 独立面板 flag 的类型取弹窗注册表(web/src/modals.ts 单点定义,新增弹窗此处零改动)
-import type { ModalFlag } from '../modals';
+// 独立面板组件与 flag 均复用弹窗注册表(web/src/modals.ts 单点定义,零重复打包)
+import { MODALS, type ModalFlag } from '../modals';
 import type { SettingsSectionKey } from '../onboarding';
 import SettingsModal from './SettingsModal.vue';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 
 const store = useAppStore();
 
@@ -56,18 +57,47 @@ interface Domain {
   items: HubItem[];
 }
 
-/** 教程 `openSettingsPanel` 转发到 action 时为 true,避免关掉目标面板后弹回综合设置 */
-let suppressReturnToSettings = false;
+/** 打开面板：在综合设置内统一改为右侧原地内嵌展示，彻底消灭「关设置 → 二次弹窗 → 关窗再弹回设置」的割裂感。 */
+const INLINE_PANEL_FLAG: Record<string, ModalFlag> = {
+  imageGallery: 'imageGalleryOpen',
+  worldbooks: 'worldBooksOpen',
+  prompts: 'promptsOpen',
+  scripts: 'scriptsOpen',
+  quickReplies: 'quickRepliesOpen',
+  contracts: 'contractsOpen',
+  memory: 'memoryOpen',
+  records: 'chatRecordsOpen',
+  importBundle: 'importBundleOpen',
+  assets: 'assetsOpen',
+  macros: 'macrosOpen',
+  events: 'eventsOpen',
+  optimize: 'optimizeOpen',
+  repoIndex: 'repoIndexOpen',
+};
 
-/** 打开独立面板的统一写法:收起 Hub 避免两层遮罩叠黑;手动从设置进入时记住当前位置,关子面板自动回来 */
+const MODAL_COMPONENT_BY_FLAG: Partial<Record<ModalFlag, Component>> = Object.fromEntries(
+  MODALS.map((m) => [m.flag, m.component]),
+);
+
+const activeInlineKey = ref<string | null>(null);
+const activeInlineComponent = computed<Component | null>(() => {
+  if (!activeInlineKey.value) return null;
+  const flag = INLINE_PANEL_FLAG[activeInlineKey.value];
+  return flag ? (MODAL_COMPONENT_BY_FLAG[flag] ?? null) : null;
+});
+/** 仅保留带真实「保存」按钮的页脚（其余纯「完成/关闭」页脚在内嵌态隐藏） */
+const keepInlineFooter = computed(
+  () => activeInlineKey.value === 'prompts' || activeInlineKey.value === 'scripts',
+);
+
 function openPanel(flag: ModalFlag): () => void {
   return () => {
-    store.openPanelFromSettings(
-      flag,
-      activeDomain.value,
-      activeSection.value,
-      !suppressReturnToSettings,
-    );
+    const matched = Object.entries(INLINE_PANEL_FLAG).find(([, f]) => f === flag)?.[0] ?? null;
+    if (matched) {
+      activeInlineKey.value = matched;
+      return;
+    }
+    store.openPanelFromSettings(flag, activeDomain.value, activeSection.value, true);
   };
 }
 
@@ -189,6 +219,12 @@ const visibleDomains = computed<Domain[]>(() =>
 
 const activeDomain = ref<string>('conn');
 const activeSection = ref<SectionKey>('api');
+const modeSwitchRef = ref<HTMLElement | null>(null);
+const { thumbStyle: modeThumbStyle, hasThumb: modeHasThumb } = useSlidingIndicator(
+  modeSwitchRef,
+  () => store.appMode,
+  { selector: '.sv-btn-on' },
+);
 const activeDomainLabel = computed(() => visibleDomains.value.find((d) => d.key === activeDomain.value)?.label ?? '设置分区');
 const switchingMode = computed(
   () => store.settingsMode !== null && store.settingsMode !== store.appMode,
@@ -230,33 +266,61 @@ function switchSettingsMode(mode: 'roleplay' | 'task'): void {
   store.setAppMode(mode);
 }
 
-/** 一级切换:自动落到该域第一个 section 项,保证右侧始终有内容可显示 */
+/** 一级切换:优先落到该域第一个 section 项;若该域在当前模式下仅有工具项则直接内嵌第一项 */
 function selectDomain(key: string): void {
   activeDomain.value = key;
   const items = visibleDomains.value.find((d) => d.key === key)?.items ?? [];
   const firstSection = items.find((it) => it.type === 'section');
   if (firstSection && firstSection.type === 'section') {
     activeSection.value = firstSection.key;
+    activeInlineKey.value = null;
+    return;
   }
+  const firstAction = items.find((it) => it.type === 'action');
+  activeInlineKey.value = firstAction ? firstAction.key : null;
 }
 
-/** 二级项点击:section 切内容区;action 执行后关闭 */
+/** 二级项点击:全部在右侧内容区原地平滑切换（不再关闭设置窗或二次弹出独立弹窗） */
 function onItemClick(item: HubItem): void {
   if (item.type === 'section') {
     activeSection.value = item.key;
+    activeInlineKey.value = null;
   } else {
     item.run();
   }
 }
 
-// 切换模式后若当前激活分区被隐藏,回退到第一个可见分区的首个 section;
-// 若当前域从纯 action 域恢复了 section(如任务→角色扮演时的「对话与提示词」),落到该域首个 section
+function onInlinePanelEvent(ev: Event): void {
+  const key = (ev as CustomEvent<string>).detail;
+  if (!key || !INLINE_PANEL_FLAG[key]) return;
+  const domain = visibleDomains.value.find((d) =>
+    d.items.some((it) => it.type === 'action' && it.key === key),
+  );
+  if (domain) activeDomain.value = domain.key;
+  activeInlineKey.value = key;
+}
+
+onMounted(() => {
+  window.addEventListener('kedai:settings-inline', onInlinePanelEvent);
+});
+onUnmounted(() => {
+  window.removeEventListener('kedai:settings-inline', onInlinePanelEvent);
+});
+
+// 切换模式后若当前激活项被隐藏,回退到当前域/首个可见域的首项
 watch(
   () => store.appMode,
   () => {
     const visible = visibleDomains.value;
     if (!visible.length) return;
     const curDomain = visible.find((d) => d.key === activeDomain.value);
+    if (activeInlineKey.value) {
+      const stillInline = curDomain?.items.some(
+        (it) => it.type === 'action' && it.key === activeInlineKey.value,
+      );
+      if (stillInline) return;
+      activeInlineKey.value = null;
+    }
     const curDomainFirstSection = curDomain?.items.find((it) => it.type === 'section');
     const stillVisibleInCurDomain = curDomain?.items.some(
       (it) => it.type === 'section' && it.key === activeSection.value,
@@ -265,6 +329,13 @@ watch(
       activeSection.value = curDomainFirstSection.key;
       return;
     }
+    if (curDomain && !curDomainFirstSection) {
+      const firstAct = curDomain.items.find((it) => it.type === 'action');
+      if (firstAct) {
+        activeInlineKey.value = firstAct.key;
+        return;
+      }
+    }
     const stillVisible = visible.some((d) =>
       d.items.some((it) => it.type === 'section' && it.key === activeSection.value),
     );
@@ -272,7 +343,13 @@ watch(
       const first = visible[0];
       activeDomain.value = first.key;
       const firstSection = first.items.find((it) => it.type === 'section');
-      if (firstSection && firstSection.type === 'section') activeSection.value = firstSection.key;
+      if (firstSection && firstSection.type === 'section') {
+        activeSection.value = firstSection.key;
+        activeInlineKey.value = null;
+      } else {
+        const firstAct = first.items.find((it) => it.type === 'action');
+        activeInlineKey.value = firstAct ? firstAct.key : null;
+      }
     }
   },
 );
@@ -323,16 +400,12 @@ watch(
     const request = req.request;
     store.clearSettingsNav();
     if (request.kind === 'panel') {
-      const item = visibleDomains.value
-        .flatMap((d) => d.items)
-        .find((it) => it.type === 'action' && it.key === request.panel);
-      if (item && item.type === 'action') {
-        suppressReturnToSettings = true;
-        try {
-          item.run();
-        } finally {
-          suppressReturnToSettings = false;
-        }
+      const domain = visibleDomains.value.find((d) =>
+        d.items.some((it) => it.type === 'action' && it.key === request.panel),
+      );
+      if (domain) {
+        activeDomain.value = domain.key;
+        activeInlineKey.value = request.panel;
       }
       return;
     }
@@ -342,17 +415,24 @@ watch(
     if (!domain) return;
     activeDomain.value = domain.key;
     activeSection.value = resolveSectionKey(request.section) as SectionKey;
+    activeInlineKey.value = null;
   },
   { immediate: true },
 );
 
-/** 右侧标题:功能域 · 分区名(让用户知道自己在哪一层) */
+/** 右侧标题:功能域 · 分区/工具名(让用户清楚知道自己在哪一层) */
 const activeLabel = computed(() => {
   const domain = visibleDomains.value.find((d) => d.key === activeDomain.value);
+  if (!domain) return '';
+  if (activeInlineKey.value) {
+    const act = currentItems.value.find(
+      (it) => it.type === 'action' && it.key === activeInlineKey.value,
+    );
+    return act ? `${domain.label} · ${act.label}` : domain.label;
+  }
   const item = currentItems.value.find(
     (it) => it.type === 'section' && it.key === activeSection.value,
   );
-  if (!domain) return '';
   return item ? `${domain.label} · ${item.label}` : domain.label;
 });
 
@@ -365,7 +445,7 @@ function onContentScroll(): void {
 function scrollContentToTop(): void {
   contentEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
 }
-watch(activeSection, () => {
+watch([activeSection, activeInlineKey], () => {
   if (contentEl.value) contentEl.value.scrollTop = 0;
   showScrollTop.value = false;
 });
@@ -394,17 +474,18 @@ watch(activeSection, () => {
       <!-- 模式上下文条(P1-2):放在头部之后，既保证首个可聚焦元素仍是关闭键，又让当前编辑模式一目了然 -->
       <div class="sv-hub-context-bar" role="region" aria-label="设置编辑模式">
         <span class="sv-hub-context-label">当前配置模式</span>
-        <div class="sv-hub-mode-switch" role="group" aria-label="切换配置模式">
+        <div ref="modeSwitchRef" class="sv-hub-mode-switch" :class="{ 'has-thumb': modeHasThumb }" role="group" aria-label="切换配置模式">
+          <span class="sv-seg-thumb sv-hub-mode-thumb" :style="modeThumbStyle" aria-hidden="true" />
           <button
             type="button"
-            class="sv-btn ghost sv-btn-sm"
+            class="sv-btn ghost sv-btn-sm sv-hub-mode-btn"
             :class="{ 'sv-btn-on': store.appMode === 'roleplay' }"
             :aria-pressed="store.appMode === 'roleplay'"
             @click="switchSettingsMode('roleplay')"
           >角色扮演</button>
           <button
             type="button"
-            class="sv-btn ghost sv-btn-sm"
+            class="sv-btn ghost sv-btn-sm sv-hub-mode-btn"
             :class="{ 'sv-btn-on': store.appMode === 'task' }"
             :aria-pressed="store.appMode === 'task'"
             @click="switchSettingsMode('task')"
@@ -436,8 +517,7 @@ watch(activeSection, () => {
               :key="`${it.type}-${it.key}`"
               class="hub-sub-item"
               :class="{
-                active: it.type === 'section' && activeSection === it.key,
-                tool: it.type === 'action',
+                active: (it.type === 'section' && !activeInlineKey && activeSection === it.key) || (it.type === 'action' && activeInlineKey === it.key),
               }"
               @click="onItemClick(it)"
             >
@@ -447,7 +527,6 @@ watch(activeSection, () => {
                 v-if="store.appMode === 'task' && it.type === 'action' && it.key === 'worldbooks'"
                 class="hub-sub-badge"
               >资料库</span>
-              <span v-if="it.type === 'action'" class="hub-sub-arrow">→</span>
             </button>
           </div>
 
@@ -468,13 +547,22 @@ watch(activeSection, () => {
             {{ store.settingsError }}
           </div>
           <Transition name="sv-fade" mode="out-in">
-            <h3 :key="activeDomainHasSection ? activeSection : `domain:${activeDomain}`" class="sv-hub-content-title">{{ activeLabel }}</h3>
+            <h3 :key="activeInlineKey ? `inline:${activeInlineKey}` : (activeDomainHasSection ? activeSection : `domain:${activeDomain}`)" class="sv-hub-content-title">{{ activeLabel }}</h3>
           </Transition>
 
-          <!-- 纯动作域引导视图(P1-2):当该域在当前模式下只剩 action 时，不再误显上一个域的 SettingsModal -->
-          <div v-if="!activeDomainHasSection" class="sv-hub-action-stage">
+          <!-- 原地内嵌工具面板（原 14 个二次弹窗全部无缝融入右侧工作区，不再跳出关闭综合设置） -->
+          <div
+            v-if="activeInlineComponent"
+            class="sv-hub-inline-panel"
+            :class="{ 'keep-foot': keepInlineFooter }"
+          >
+            <component :is="activeInlineComponent" :key="activeInlineKey" />
+          </div>
+
+          <!-- 纯动作域兜底引导视图 -->
+          <div v-else-if="!activeDomainHasSection" class="sv-hub-action-stage">
             <p class="sv-note">
-              当前模式（{{ targetModeLabel }}）下本分区仅包含以下独立工具入口；如需调整角色专属的提示词注入或用户设定，可点击上方切回「角色扮演」。
+              当前模式（{{ targetModeLabel }}）下本分区包含以下工具入口；如需调整角色专属的提示词注入或用户设定，可点击上方切回「角色扮演」。
             </p>
             <div class="sv-hub-action-cards">
               <button
@@ -486,7 +574,6 @@ watch(activeSection, () => {
               >
                 <span class="sv-hub-action-card-head">
                   <b>{{ act.label }}</b>
-                  <span aria-hidden="true">打开 →</span>
                 </span>
                 <span v-if="ACTION_DESCRIPTIONS[act.key]" class="sv-hub-action-card-desc">
                   {{ ACTION_DESCRIPTIONS[act.key] }}
@@ -496,7 +583,7 @@ watch(activeSection, () => {
           </div>
 
           <!-- 嵌入原 SettingsModal 全部内容(单模式壳,按 activeSection 切换分区) -->
-          <SettingsModal v-show="activeDomainHasSection" :active-section="activeSection" />
+          <SettingsModal v-show="!activeInlineComponent && activeDomainHasSection" :active-section="activeSection" />
         </div>
       </div>
     </div>
@@ -602,9 +689,100 @@ watch(activeSection, () => {
   color: var(--sv-ink-soft);
 }
 .sv-hub-mode-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+}
+.sv-hub-mode-thumb {
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--sv-pink-deep);
+}
+.sv-hub-mode-btn {
+  position: relative;
+  z-index: 1;
+}
+.sv-hub-mode-switch.has-thumb .sv-hub-mode-btn.sv-btn-on {
+  background: transparent;
+  border-color: transparent;
+  color: var(--sv-accent-fg);
+}
+.sv-hub-inline-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sv-hub-inline-panel :deep(.sv-modal-mask) {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  display: block;
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.sv-hub-inline-panel :deep(.sv-modal),
+.sv-hub-inline-panel :deep(.sv-modal.sm),
+.sv-hub-inline-panel :deep(.sv-modal.md),
+.sv-hub-inline-panel :deep(.sv-modal.lg),
+.sv-hub-inline-panel :deep(.sv-modal.pm-edit),
+.sv-hub-inline-panel :deep(.sv-modal.macros-modal),
+.sv-hub-inline-panel :deep(.wb-modal),
+.sv-hub-inline-panel :deep(.kd-gal-shell) {
+  position: static;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
+  padding: 0;
+}
+.sv-hub-inline-panel :deep(.sv-modal-head) {
+  position: static;
+  padding: 0 0 var(--space-3);
+  border-bottom: var(--bw-thin) solid var(--sv-line);
+  margin-bottom: var(--space-3);
+  background: transparent;
+}
+.sv-hub-inline-panel :deep(.sv-modal-head > h2),
+.sv-hub-inline-panel :deep(.sv-modal-head > .sv-btn-square),
+.sv-hub-inline-panel :deep(.kd-gal-head .kd-gal-title),
+.sv-hub-inline-panel :deep(.kd-gal-head .kd-gal-close) {
+  display: none;
+}
+.sv-hub-inline-panel :deep(.sv-modal-head:not(:has(> :not(h2):not(.sv-btn-square)))) {
+  display: none;
+}
+.sv-hub-inline-panel :deep(.kd-gal-head) {
+  padding: 0 0 var(--space-3);
+  background: transparent;
+}
+.sv-hub-inline-panel :deep(.sv-modal-body) {
+  padding: 0;
+  overflow: visible;
+  max-height: none;
+}
+.sv-hub-inline-panel:not(.keep-foot) :deep(.sv-modal-foot) {
+  display: none;
+}
+.sv-hub-inline-panel.keep-foot :deep(.sv-modal-foot) {
+  padding: var(--space-3) 0 0;
+  margin-top: var(--space-3);
+  border-top: var(--bw-thin) solid var(--sv-line);
+  background: transparent;
+}
+.sv-hub-inline-panel.keep-foot :deep(.sv-modal-foot > .sv-btn.ghost) {
+  display: none;
 }
 .sv-hub-context-hint {
   font-size: var(--text-xs);

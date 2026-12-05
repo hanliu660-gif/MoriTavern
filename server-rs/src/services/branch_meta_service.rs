@@ -35,6 +35,8 @@ pub struct BranchTreeNode {
     pub updated_at: String,
     pub parent_session_id: Option<String>,
     pub fork_from_message_id: Option<i64>,
+    #[serde(default)]
+    pub fork_excerpt: String,
     pub branch_label: String,
     pub starred: bool,
     pub depth: usize,
@@ -139,6 +141,7 @@ impl BranchMetaService {
         &self,
         sessions: &[SessionRecord],
         stats: &HashMap<String, (usize, usize)>,
+        fork_excerpts: &HashMap<String, String>,
     ) -> Vec<BranchTreeNode> {
         let id_set: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
         let by_id: HashMap<&str, &SessionRecord> =
@@ -177,6 +180,7 @@ impl BranchMetaService {
             by_id: &HashMap<&'a str, &'a SessionRecord>,
             svc: &BranchMetaService,
             stats: &HashMap<String, (usize, usize)>,
+            fork_excerpts: &HashMap<String, String>,
             visited: &mut HashSet<&'a str>,
             out: &mut Vec<BranchTreeNode>,
         ) {
@@ -200,6 +204,7 @@ impl BranchMetaService {
                     updated_at: sess.updated_at.clone(),
                     parent_session_id: parent_key.map(str::to_string),
                     fork_from_message_id: meta.fork_from_message_id,
+                    fork_excerpt: fork_excerpts.get(sid).cloned().unwrap_or_default(),
                     branch_label: meta.branch_label,
                     starred: meta.starred,
                     depth,
@@ -213,13 +218,14 @@ impl BranchMetaService {
                     by_id,
                     svc,
                     stats,
+                    fork_excerpts,
                     visited,
                     out,
                 );
             }
         }
 
-        dfs(None, 0, &children, &by_id, self, stats, &mut visited, &mut out);
+        dfs(None, 0, &children, &by_id, self, stats, fork_excerpts, &mut visited, &mut out);
         // 环兜底：未访问节点全部以根层级补齐
         for s in sessions {
             if visited.insert(s.id.as_str()) {
@@ -233,6 +239,7 @@ impl BranchMetaService {
                     updated_at: s.updated_at.clone(),
                     parent_session_id: None,
                     fork_from_message_id: meta.fork_from_message_id,
+                    fork_excerpt: fork_excerpts.get(&s.id).cloned().unwrap_or_default(),
                     branch_label: meta.branch_label,
                     starred: meta.starred,
                     depth: 0,
@@ -243,6 +250,30 @@ impl BranchMetaService {
         }
         out
     }
+}
+
+/// 读取分支源楼层的干净剧情摘录（供分支树直接展示「分叉自哪句剧情」）。
+pub fn fork_excerpts_for_sessions(
+    db: &Db,
+    fork_pairs: &[(String, i64)],
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(conn) = db.read() else {
+        return out;
+    };
+    let Ok(mut stmt) = conn.prepare("SELECT content FROM messages WHERE id = ?1") else {
+        return out;
+    };
+    for (sid, msg_id) in fork_pairs {
+        if let Ok(raw) = stmt.query_row([msg_id], |r| r.get::<_, String>(0)) {
+            let clean = strip_dirty_tags_for_reading(&raw).replace(['\r', '\n'], " ");
+            let excerpt: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(42).collect();
+            if !excerpt.is_empty() {
+                out.insert(sid.clone(), excerpt);
+            }
+        }
+    }
+    out
 }
 
 /// 统计指定角色全部会话的消息条数与字数（供分支树展示）。
@@ -484,7 +515,7 @@ mod tests {
         stats.insert("s2".into(), (14, 3200));
         stats.insert("s3".into(), (18, 4500));
 
-        let tree = svc.build_tree(&sessions, &stats);
+        let tree = svc.build_tree(&sessions, &stats, &HashMap::new());
         assert_eq!(tree.len(), 3);
         assert_eq!(tree[0].id, "s1");
         assert_eq!(tree[0].depth, 0);

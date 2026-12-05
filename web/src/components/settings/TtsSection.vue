@@ -1,6 +1,10 @@
 <script setup lang="ts">
-// 多角色情感 TTS 语音朗读设置区（Phase 3.2）
-import { onMounted, ref } from 'vue';
+// 多角色情感 TTS 语音朗读设置区（Phase 3.2 深度打磨版）：
+// - 一键套用主流引擎预设（硅基流动 CosyVoice2 / 本地 Kokoro / GPT-SoVITS / IndexTTS2 / 本机系统语音）
+// - 本机系统语音自动读取设备真实已安装语音（中文优先）下拉点选
+// - 角色音色绑定直接联动角色库下拉点选，支持「回复完成后自动朗读」沉浸听剧模式
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import {
   clearTtsCache,
   getTtsConfig,
@@ -8,10 +12,72 @@ import {
   type TtsConfig,
   type TtsProviderKind,
 } from '../../api/tts';
+import { useAppStore } from '../../store';
 import { setTtsConfigCache, stopTtsPlayback, toggleSpeakMessage } from '../../composables/useTtsPlayer';
 import { showToast } from '../../composables/useFeedback';
 
 const props = defineProps<{ show: boolean }>();
+
+const store = useAppStore();
+const { characters } = storeToRefs(store);
+
+interface TtsPreset {
+  id: string;
+  label: string;
+  provider: TtsProviderKind;
+  base_url: string;
+  model: string;
+  narrator_voice: string;
+  default_dialogue_voice: string;
+}
+
+const PRESETS: TtsPreset[] = [
+  {
+    id: 'siliconflow',
+    label: '硅基流动 CosyVoice2',
+    provider: 'openai_compat',
+    base_url: 'https://api.siliconflow.cn/v1',
+    model: 'FunAudioLLM/CosyVoice2-0.5B',
+    narrator_voice: 'FunAudioLLM/CosyVoice2-0.5B:alex',
+    default_dialogue_voice: 'FunAudioLLM/CosyVoice2-0.5B:anna',
+  },
+  {
+    id: 'kokoro',
+    label: '本地 Kokoro / OpenAI',
+    provider: 'openai_compat',
+    base_url: 'http://127.0.0.1:8880/v1',
+    model: 'kokoro',
+    narrator_voice: 'zm_yunjian',
+    default_dialogue_voice: 'zf_xiaoxiao',
+  },
+  {
+    id: 'gptsovits',
+    label: 'GPT-SoVITS 本地',
+    provider: 'gpt_sovits',
+    base_url: 'http://127.0.0.1:9880',
+    model: '',
+    narrator_voice: 'default',
+    default_dialogue_voice: 'default',
+  },
+  {
+    id: 'indextts2',
+    label: 'IndexTTS2 本地',
+    provider: 'indextts2',
+    base_url: 'http://127.0.0.1:8080',
+    model: '',
+    narrator_voice: 'default',
+    default_dialogue_voice: 'default',
+  },
+  {
+    id: 'browser',
+    label: '本机系统语音（免 Key）',
+    provider: 'browser_tts',
+    base_url: '',
+    model: '',
+    narrator_voice: '',
+    default_dialogue_voice: '',
+  },
+];
 
 const loading = ref(false);
 const saving = ref(false);
@@ -19,11 +85,32 @@ const clearing = ref(false);
 const testing = ref(false);
 const draft = ref<TtsConfig | null>(null);
 const sampleText = ref('窗外落着细雨，她轻声笑道：“千夏，今天也一起慢慢聊吧。”');
+const systemVoices = ref<Array<{ name: string; lang: string }>>([]);
+
+const characterNames = computed<string[]>(() =>
+  Array.from(new Set(characters.value.map((c) => c.chara_name.trim()).filter(Boolean))),
+);
+
+function refreshSystemVoices(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const raw = window.speechSynthesis.getVoices?.() ?? [];
+    const sorted = [...raw].sort((a, b) => {
+      const aZh = a.lang.toLowerCase().startsWith('zh') ? 0 : 1;
+      const bZh = b.lang.toLowerCase().startsWith('zh') ? 0 : 1;
+      return aZh - bZh || a.name.localeCompare(b.name);
+    });
+    systemVoices.value = sorted.map((v) => ({ name: v.name, lang: v.lang }));
+  } catch {
+    systemVoices.value = [];
+  }
+}
 
 async function load(): Promise<void> {
   loading.value = true;
   try {
     const cfg = await getTtsConfig();
+    if (typeof cfg.auto_play !== 'boolean') cfg.auto_play = false;
     draft.value = JSON.parse(JSON.stringify(cfg)) as TtsConfig;
     setTtsConfigCache(cfg);
   } catch (e: unknown) {
@@ -31,6 +118,17 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+function applyPreset(preset: TtsPreset): void {
+  if (!draft.value) return;
+  draft.value.provider = preset.provider;
+  if (preset.base_url) draft.value.base_url = preset.base_url;
+  if (preset.model) draft.value.model = preset.model;
+  if (preset.narrator_voice) draft.value.narrator_voice = preset.narrator_voice;
+  if (preset.default_dialogue_voice) draft.value.default_dialogue_voice = preset.default_dialogue_voice;
+  if (preset.provider === 'browser_tts') refreshSystemVoices();
+  showToast(`已套用「${preset.label}」预设，确认后点击保存生效`, 'info');
 }
 
 function onProviderChange(kind: TtsProviderKind): void {
@@ -42,14 +140,16 @@ function onProviderChange(kind: TtsProviderKind): void {
     draft.value.base_url = 'http://127.0.0.1:9880';
   } else if (kind === 'indextts2') {
     draft.value.base_url = 'http://127.0.0.1:8080';
+  } else if (kind === 'browser_tts') {
+    refreshSystemVoices();
   }
 }
 
-function addVoiceBinding(): void {
+function addVoiceBinding(prefillName = ''): void {
   if (!draft.value) return;
   draft.value.character_voices.push({
     id: `voice-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    character_name: '',
+    character_name: prefillName,
     voice: draft.value.default_dialogue_voice || 'nova',
     ref_audio_path: '',
     prompt_text: '',
@@ -102,7 +202,17 @@ async function onClearCache(): Promise<void> {
 }
 
 onMounted(() => {
+  refreshSystemVoices();
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshSystemVoices);
+  }
   void load();
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.removeEventListener?.('voiceschanged', refreshSystemVoices);
+  }
 });
 </script>
 
@@ -112,7 +222,7 @@ onMounted(() => {
       <div>
         <h3 class="sv-section-title">多角色语音朗读（TTS）</h3>
         <p class="sv-help">
-          启用后会在角色回复底栏显示极简「朗读」按钮，自动拆离旁白与引号对白并按角色分配专属音色，音频自动本地缓存秒播。
+          开启后会在角色回复底栏显示极简「朗读」按钮，自动拆离旁白与引号对白并按角色分配专属音色，音频自动本地缓存秒播。
         </p>
       </div>
       <button
@@ -126,10 +236,26 @@ onMounted(() => {
     <div v-if="loading && !draft" class="sv-help">正在加载配置…</div>
 
     <template v-else-if="draft">
+      <!-- 一键预设条 -->
+      <div class="kd-tts-presets">
+        <span class="kd-tts-preset-label">快速预设：</span>
+        <button
+          v-for="p in PRESETS"
+          :key="p.id"
+          type="button"
+          class="kd-tts-preset-chip"
+          @click="applyPreset(p)"
+        >{{ p.label }}</button>
+      </div>
+
       <div class="kd-tts-toggles">
         <label class="kd-tts-check">
           <input v-model="draft.enabled" type="checkbox" />
           <span>启用语音朗读（关闭时聊天界面零按钮干扰）</span>
+        </label>
+        <label class="kd-tts-check">
+          <input v-model="draft.auto_play" type="checkbox" :disabled="!draft.enabled" />
+          <span>角色回复完成后自动开口朗读（戴耳机沉浸听剧）</span>
         </label>
         <label class="kd-tts-check">
           <input v-model="draft.dialogue_only" type="checkbox" />
@@ -156,14 +282,14 @@ onMounted(() => {
         <template v-if="draft.provider !== 'browser_tts'">
           <label class="kd-tts-field kd-tts-span-2">
             <span>接口地址 Base URL</span>
-            <input v-model="draft.base_url" type="text" placeholder="https://api.openai.com/v1 或 http://127.0.0.1:9880" />
+            <input v-model="draft.base_url" type="text" placeholder="https://api.siliconflow.cn/v1 或 http://127.0.0.1:9880" />
           </label>
           <label class="kd-tts-field">
             <span>API Key（本机加密存储，本地服务可留空）</span>
             <input v-model="draft.api_key" type="password" autocomplete="off" placeholder="留空沿用已保存密钥或免鉴权" />
           </label>
           <label v-if="draft.provider === 'openai_compat'" class="kd-tts-field">
-            <span>模型名（如 tts-1 / FunAudioLLM/CosyVoice2-0.5B）</span>
+            <span>模型名（如 FunAudioLLM/CosyVoice2-0.5B / kokoro）</span>
             <input v-model="draft.model" type="text" placeholder="tts-1" />
           </label>
           <label v-else-if="draft.provider === 'gpt_sovits'" class="kd-tts-field">
@@ -177,29 +303,59 @@ onMounted(() => {
           </label>
         </template>
 
+        <!-- 系统语音模式直接提供本机真实语音下拉，其余模式支持手填/预设 -->
         <label class="kd-tts-field">
           <span>旁白默认音色</span>
-          <input v-model="draft.narrator_voice" type="text" placeholder="alloy / 系统声音关键字" />
+          <select v-if="draft.provider === 'browser_tts' && systemVoices.length > 0" v-model="draft.narrator_voice">
+            <option value="">跟随系统默认中文声线</option>
+            <option v-for="v in systemVoices" :key="`n-${v.name}`" :value="v.name">
+              {{ v.name }} ({{ v.lang }})
+            </option>
+          </select>
+          <input v-else v-model="draft.narrator_voice" type="text" placeholder="alloy / 声线名" />
         </label>
         <label class="kd-tts-field">
           <span>角色对白默认音色</span>
-          <input v-model="draft.default_dialogue_voice" type="text" placeholder="nova / 角色声线名" />
+          <select v-if="draft.provider === 'browser_tts' && systemVoices.length > 0" v-model="draft.default_dialogue_voice">
+            <option value="">跟随系统默认中文声线</option>
+            <option v-for="v in systemVoices" :key="`d-${v.name}`" :value="v.name">
+              {{ v.name }} ({{ v.lang }})
+            </option>
+          </select>
+          <input v-else v-model="draft.default_dialogue_voice" type="text" placeholder="nova / 角色声线名" />
         </label>
       </div>
 
-      <!-- 按角色名绑定专属音色 -->
+      <!-- 按角色名绑定专属音色（支持角色库快捷选名） -->
       <div class="kd-tts-bindings">
         <div class="kd-tts-subhead">
           <strong>按角色绑定专属音色</strong>
-          <button type="button" class="sv-btn sv-btn-sm" @click="addVoiceBinding">+ 新增角色音色</button>
+          <div class="kd-tts-subhead-ops">
+            <select
+              v-if="characterNames.length > 0"
+              class="kd-tts-char-pick"
+              aria-label="从角色库快速添加音色绑定"
+              @change="(e) => { const v = (e.target as HTMLSelectElement).value; if (v) addVoiceBinding(v); (e.target as HTMLSelectElement).value = ''; }"
+            >
+              <option value="">+ 从角色库选角色…</option>
+              <option v-for="name in characterNames" :key="name" :value="name">{{ name }}</option>
+            </select>
+            <button type="button" class="sv-btn sv-btn-sm" @click="addVoiceBinding()">+ 新增角色音色</button>
+          </div>
         </div>
         <div v-if="draft.character_voices.length === 0" class="sv-help">
           尚未绑定特定角色音色；所有对白将自动使用上方「角色对白默认音色」。
         </div>
         <div v-else class="kd-tts-binding-list">
           <div v-for="(item, idx) in draft.character_voices" :key="item.id" class="kd-tts-binding-row">
-            <input v-model="item.character_name" type="text" placeholder="角色名（如 矢车菊）" />
-            <input v-model="item.voice" type="text" placeholder="音色名 / Voice ID" />
+            <input v-model="item.character_name" type="text" list="kd-tts-char-list" placeholder="角色名（如 矢车菊）" />
+            <select v-if="draft.provider === 'browser_tts' && systemVoices.length > 0" v-model="item.voice">
+              <option value="">跟随默认声线</option>
+              <option v-for="v in systemVoices" :key="`b-${v.name}`" :value="v.name">
+                {{ v.name }} ({{ v.lang }})
+              </option>
+            </select>
+            <input v-else v-model="item.voice" type="text" placeholder="音色名 / Voice ID" />
             <input
               v-if="draft.provider === 'gpt_sovits' || draft.provider === 'indextts2'"
               v-model="item.ref_audio_path"
@@ -208,6 +364,9 @@ onMounted(() => {
             />
             <button type="button" class="kd-tts-del" @click="removeVoiceBinding(idx)">删除</button>
           </div>
+          <datalist id="kd-tts-char-list">
+            <option v-for="name in characterNames" :key="name" :value="name" />
+          </datalist>
         </div>
       </div>
 
@@ -239,6 +398,36 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+.kd-tts-subhead-ops {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.kd-tts-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.kd-tts-preset-label {
+  font-size: var(--text-xs);
+  color: var(--sv-ink-faint);
+}
+.kd-tts-preset-chip {
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+.kd-tts-preset-chip:hover {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
 }
 .kd-tts-toggles {
   display: flex;
@@ -276,6 +465,8 @@ onMounted(() => {
 .kd-tts-field input[type='password'],
 .kd-tts-field select,
 .kd-tts-binding-row input,
+.kd-tts-binding-row select,
+.kd-tts-char-pick,
 .kd-tts-sample {
   width: 100%;
   padding: var(--space-1-5) var(--space-2-5);
@@ -284,6 +475,9 @@ onMounted(() => {
   background: var(--sv-bg);
   color: var(--sv-ink);
   font-size: var(--text-xs);
+}
+.kd-tts-char-pick {
+  width: auto;
 }
 .kd-tts-bindings {
   display: flex;
@@ -301,7 +495,8 @@ onMounted(() => {
   gap: var(--space-2);
   align-items: center;
 }
-.kd-tts-binding-row input {
+.kd-tts-binding-row input,
+.kd-tts-binding-row select {
   flex: 1 1 140px;
 }
 .kd-tts-del {

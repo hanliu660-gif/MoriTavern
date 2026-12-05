@@ -57,6 +57,9 @@ pub struct MemoryTableConfig {
     /// 注入系统提示词时的标题
     #[serde(default = "default_heading")]
     pub inject_heading: String,
+    /// 自定义抽取补充规则（空串时使用内置默认规则）
+    #[serde(default)]
+    pub custom_extract_prompt: String,
     #[serde(default = "default_tables")]
     pub tables: Vec<MemoryTableSchema>,
 }
@@ -169,6 +172,7 @@ impl Default for MemoryTableConfig {
             connection_id: String::new(),
             model_override: String::new(),
             inject_heading: default_heading(),
+            custom_extract_prompt: String::new(),
             tables: default_tables(),
         }
     }
@@ -187,6 +191,7 @@ fn sanitize_cell(raw: &str) -> String {
 fn sanitize_config(mut cfg: MemoryTableConfig) -> MemoryTableConfig {
     cfg.connection_id = cfg.connection_id.trim().to_string();
     cfg.model_override = cfg.model_override.trim().to_string();
+    cfg.custom_extract_prompt = cfg.custom_extract_prompt.trim().chars().take(1200).collect();
     let heading = cfg.inject_heading.trim().to_string();
     cfg.inject_heading = if heading.is_empty() {
         default_heading()
@@ -417,7 +422,7 @@ pub fn build_delta_prompt(
         })
         .collect();
 
-    let system = "你是角色扮演长剧状态记录员。请根据最新剧情，只输出需要新增、修改或删除的表格增量补丁，严格输出单个 JSON 对象，不要输出解释或多余文本。\n\
+    let mut system = "你是角色扮演长剧状态记录员。请根据最新剧情，只输出需要新增、修改或删除的表格增量补丁，严格输出单个 JSON 对象，不要输出解释或多余文本。\n\
 输出格式：\n\
 {\"ops\":[{\"table_id\":\"表ID\",\"op\":\"upsert\",\"key_col\":0,\"row\":[\"列1\",\"列2\",...]}]}\n\
 规则：\n\
@@ -426,6 +431,10 @@ pub fn build_delta_prompt(
 3. 若本轮无任何状态变化，返回 {\"ops\":[]}。\n\
 4. 每个单元格简明扼要（不超过 40 字）。"
         .to_string();
+    if !cfg.custom_extract_prompt.trim().is_empty() {
+        system.push_str("\n\n用户补充抽取规则：\n");
+        system.push_str(cfg.custom_extract_prompt.trim());
+    }
 
     let turns_text = recent_turns
         .iter()

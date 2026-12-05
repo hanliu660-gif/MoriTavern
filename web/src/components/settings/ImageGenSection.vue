@@ -324,7 +324,7 @@ async function runTestDraw(): Promise<void> {
 }
 
 function openGalleryNow(): void {
-  appStore.openPanelFromSettings('imageGalleryOpen', 'dialog', 'imageGen', true);
+  window.dispatchEvent(new CustomEvent('kedai:settings-inline', { detail: 'imageGallery' }));
 }
 
 const providerLabels: Record<ImageProviderKind, string> = {

@@ -22,6 +22,7 @@ export interface TtsConfig {
   narrator_voice: string;
   default_dialogue_voice: string;
   dialogue_only: boolean;
+  auto_play?: boolean;
   speed: number;
   text_lang: string;
   character_voices: TtsVoiceBinding[];

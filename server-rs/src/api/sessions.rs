@@ -338,14 +338,22 @@ pub async fn session_tree(
     let sessions_svc = state.sessions.clone();
     let db = state.db.clone();
     let cid_q = cid.clone();
+    let branch_meta_ref = state.branch_meta.clone();
     let res = state
         .db_call(move || {
             let list = sessions_svc.list_by_character(&cid_q);
             let stats = crate::services::branch_meta_service::session_stats_for_character(&db, &cid_q);
-            (list, stats)
+            let fork_pairs: Vec<(String, i64)> = {
+                let guard = branch_meta_ref.lock().unwrap_or_else(|e| e.into_inner());
+                list.iter()
+                    .filter_map(|s| guard.get(&s.id).fork_from_message_id.map(|mid| (s.id.clone(), mid)))
+                    .collect()
+            };
+            let excerpts = crate::services::branch_meta_service::fork_excerpts_for_sessions(&db, &fork_pairs);
+            (list, stats, excerpts)
         })
         .await;
-    let (sessions, stats) = match res {
+    let (sessions, stats, excerpts) = match res {
         Ok(v) => v,
         Err(e) => return db_err(&e),
     };
@@ -353,7 +361,7 @@ pub async fn session_tree(
         .branch_meta
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .build_tree(&sessions, &stats);
+        .build_tree(&sessions, &stats, &excerpts);
     Json(json!({ "ok": true, "character_id": cid, "nodes": nodes })).into_response()
 }
 

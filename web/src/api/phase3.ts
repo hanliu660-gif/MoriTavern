@@ -9,6 +9,7 @@ export interface BranchTreeNode {
   updated_at: string;
   parent_session_id: string | null;
   fork_from_message_id: number | null;
+  fork_excerpt?: string;
   branch_label: string;
   starred: boolean;
   depth: number;

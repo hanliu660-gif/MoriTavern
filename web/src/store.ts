@@ -173,6 +173,8 @@ export const useAppStore = defineStore('app', () => {
     closeImageGallery: uiPrefs.closeImageGallery,
     openBranchTree: uiPrefs.openBranchTree,
     closeBranchTree: uiPrefs.closeBranchTree,
+    openBookshelf: uiPrefs.openBookshelf,
+    closeBookshelf: uiPrefs.closeBookshelf,
     openMemory: uiPrefs.openMemory,
     openAgentPanel: uiPrefs.openAgentPanel,
     collapseAgentPanel: uiPrefs.collapseAgentPanel,

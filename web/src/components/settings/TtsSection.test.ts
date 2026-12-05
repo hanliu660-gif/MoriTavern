@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TtsSection from './TtsSection.vue';
@@ -13,6 +14,7 @@ vi.mock('../../api/tts', () => ({
 
 describe('TtsSection', () => {
   beforeEach(() => {
+    setActivePinia(createPinia());
     vi.clearAllMocks();
     const cfg: api.TtsConfig = {
       enabled: false,
