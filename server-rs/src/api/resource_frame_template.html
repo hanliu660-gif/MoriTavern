@@ -582,9 +582,11 @@ function installStGlobals(bootMsg) {
         off: function (ev, cb) { if (typeof window.eventOff === 'function') window.eventOff(ev, cb); },
         emit: function (ev, payload) { return typeof window.eventEmit === 'function' ? window.eventEmit(ev, payload) : Promise.resolve(true); },
       },
+      generate: function () { return __kdSendVirtualComposer(); },
+      saveSettingsDebounced: function () {},
       getContext: function () { return stCtx; },
     };
-    var stApi = { getContext: function () { return stCtx; } };
+    var stApi = { getContext: function () { return stCtx; }, saveSettingsDebounced: function () {} };
     try {
       Object.defineProperty(window, 'SillyTavern', { configurable: true, enumerable: true, get: function () { return stApi; } });
     } catch (e) { window.SillyTavern = stApi; }
@@ -1062,6 +1064,55 @@ function handleTavernResult(m) {
 //   - postMessage → 转发真实父窗口:宿主消息桥(ready/store-sync)不受影响。
 //   - 其余成员(尺寸/事件等)优先取自身:跨源本就不可读,作者页的 try/catch 回退
 //     读取的也是自身值,语义一致。
+// ---- 虚拟酒馆输入框/发送钮桥接（兼容小猫之神等选项面板） ----
+// 酒馆社区选项面板（如 Cat Oracle）点击选项时会往 window.parent.document.getElementById('send_textarea')
+// 填内容，并在「直接发送」模式下调用 SillyTavern.getContext().generate() 或 #send_but.click()。
+// 沙箱内通过 window.parent 代理把 document 指向自身，这里挂一对隐藏的 #send_textarea / #send_but，
+// 收到点击/generate 时走 createChatMessages + triggerSlash('/trigger') 立刻发给宿主，
+// 仅填入/增量填入时走 fillInput 回填到底部输入框。
+var __kdFillTimer = 0;
+function __kdSendVirtualComposer() {
+  if (__kdFillTimer) { clearTimeout(__kdFillTimer); __kdFillTimer = 0; }
+  var ta = document.getElementById('send_textarea');
+  var text = ta && typeof ta.value === 'string' ? ta.value.trim() : '';
+  if (!text) return Promise.resolve(null);
+  ta.value = '';
+  return Promise.resolve(window.createChatMessages([{ role: 'user', message: text }]))
+    .then(function () { return window.triggerSlash('/trigger'); });
+}
+function installVirtualComposerBridge() {
+  var ta = document.getElementById('send_textarea');
+  if (!ta) {
+    ta = document.createElement('textarea');
+    ta.id = 'send_textarea';
+    ta.style.display = 'none';
+    ta.setAttribute('aria-hidden', 'true');
+    ta.addEventListener('input', function () {
+      if (__kdFillTimer) clearTimeout(__kdFillTimer);
+      var val = ta.value;
+      __kdFillTimer = setTimeout(function () {
+        __kdFillTimer = 0;
+        if (ta.value === val && val.trim()) {
+          tavernCall('fillInput', val).catch(function () {});
+        }
+      }, 40);
+    });
+    document.body.appendChild(ta);
+  }
+  var btn = document.getElementById('send_but');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.id = 'send_but';
+    btn.type = 'button';
+    btn.style.display = 'none';
+    btn.setAttribute('aria-hidden', 'true');
+    btn.addEventListener('click', function () {
+      __kdSendVirtualComposer().catch(function (e) { recordError('send_but', e); });
+    });
+    document.body.appendChild(btn);
+  }
+}
+
 function installParentShim() {
   var real = REAL_PARENT;
   var proxy = new Proxy({}, {
@@ -1215,6 +1266,8 @@ addEventListener('message', function (event) {
     if (child.nodeType === 1) body.appendChild(document.importNode(child, true));
     else if (child.nodeType === 3 && child.textContent.trim()) body.appendChild(child.cloneNode(true));
   }
+  // 虚拟酒馆输入框/发送钮桥接（供小猫之神等选项面板通过 parent.document.getElementById('send_textarea'/'send_but') 填入或发送）
+  try { installVirtualComposerBridge(); } catch (e) { /* 不阻断 boot */ }
   // 重建 head:非脚本节点(style/base/link/meta)importNode 保留;脚本与 body 一样收集延后,
   // 因为「整页卡」的 head 脚本依赖 Vue 全局运行时,而该运行时是异步加载的(见 loadVueGlobal)。
   const head = document.head;

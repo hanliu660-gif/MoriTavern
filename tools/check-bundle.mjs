@@ -147,7 +147,9 @@ const CHUNK_BUDGETS_GZ = {
   //   已顺手将 GreetingPickerModal 改为懒加载对冲约 1KB gz,ChatWindow 不进首屏(首屏 199KB / 317KB)。
   //   2026-12-04 0.4.5+st.1 对齐重测:实测 81,803 gz(融合本机七模块沙箱/整页卡宿主 + 上游 C1-C3/C9 兼容垫片),
   //   ChatWindow 为懒加载 chunk 不进首屏(首屏 205KB / 317KB),按协议上调至实测 + 10% ≈ 90,000。
-  'ChatWindow.js': 90000,
+  //   2026-12-06:补齐酒馆前端面板 `<template id="raw-data">` 惰性数据保留 + 选项面板 `fillInput` 桥接 + `.jsonl` 导出,
+  //   实测 90,263 gz(不进首屏,首屏 216.7KB / 317KB),按协议上调至实测 + 10% ≈ 99,300。
+  'ChatWindow.js': 99300,
   //   TMSHOW-2(2026-11-01)首调:实测 16,805 → 18,500。增长来自任务执行三档
   //   显示(TaskTranscript + TaskTraceItem 两个组件 + utils/taskTranscript 纯函数);
   //   TaskBoard 是任务台的懒加载 chunk,不进首屏。

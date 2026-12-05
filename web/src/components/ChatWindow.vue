@@ -12,6 +12,7 @@ import { cleanupCardScriptSandbox, ensureCardScriptSandbox, makeCardScriptRpcExt
 import { useVirtualMessages } from '../composables/useVirtualMessages';
 import { useResourceFrames } from '../composables/useResourceFrames';
 import { useUserPersona } from '../composables/useUserPersona';
+import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { showToast } from '../composables/useFeedback';
 import { useChatImageGen } from '../composables/useChatImageGen';
 import { createScriptBlocksRender } from '../scriptBlocksRender';
@@ -222,6 +223,10 @@ const frames = useResourceFrames({
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
   onCardSend: (text) => {
     void store.sendMessage(text || '开始游戏');
+  },
+  onCardFill: (text) => {
+    const drafts = useComposerDraftsStore();
+    drafts.setChatText(drafts.chatDraft(currentCharacterId.value, currentSessionId.value), text);
   },
 });
 

@@ -27,6 +27,7 @@ import {
   registerInlineCard,
   isScriptedPageDocument,
   stripDocumentFence,
+  restoreInlineCardCaptures,
   buildInlineCardHtml,
   inlineCardNonce,
 } from './inlineCardRegistry';
@@ -789,7 +790,7 @@ export function renderScopedScripts(
       const shellSeed = `${seed}-${i}`;
       registerInlineCard(
         inlineCardNonce(shellSeed),
-        restoreIsolatedCaptures(stripDocumentFence(p.template), p.captures),
+        restoreInlineCardCaptures(stripDocumentFence(p.template), p.captures, escapeHtml),
       );
       const frameHtml = buildInlineCardHtml(shellSeed);
       resolvedHtmlByIndex.set(i, frameHtml);

@@ -1041,4 +1041,42 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     expect(payload.html).toContain('喵呜——检查');
     expect(payload.html).not.toContain('KDAI_PH');
   });
+
+  it('小猫之神前端综合面板(<template id="raw-data">$1</template>)保留 <options>/<summary>/<comment> 标签并剥除危险脚本', () => {
+    resetInlineCards();
+    const panelScripts = [
+      {
+        id: 'oracle',
+        script_name: '前端综合面板',
+        find_regex: '/((?:<options\\b[^>]*>[\\s\\S]*?<\\/options>|<summary\\b[^>]*>[\\s\\S]*?<\\/summary>|<comment\\b[^>]*>[\\s\\S]*?<\\/comment>)(?:\\s*(?:<options\\b[^>]*>[\\s\\S]*?<\\/options>|<summary\\b[^>]*>[\\s\\S]*?<\\/summary>|<comment\\b[^>]*>[\\s\\S]*?<\\/comment>))*)/gi',
+        replace_string: '```html\n<!DOCTYPE html>\n<html lang="zh-CN"><head></head><body><template id="raw-data">$1</template><script>const s=document.getElementById("raw-data").innerHTML;</script></body></html>\n```',
+        trim_strings: [],
+        placement: [2],
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        min_depth: null,
+        max_depth: null,
+        substitute_regex: 0,
+      },
+    ];
+    const msg =
+      '正文对话。\n\n<options>\n<option>🥰 选项一</option>\n<option onclick="evil()">🚿 选项二</option>\n</options>\n' +
+      '<summary>【定格】：总结内容<script>alert(1)</script></summary>\n' +
+      '<comment>喵呜点评</template>逃逸尝试</comment>';
+    const r = renderScopedScripts(msg, panelScripts, 'm10', 0, { charName: '矢车菊', userName: '千夏', placement: 2 }, true);
+    if (!r) throw new Error('应命中前端综合面板脚本');
+    expect(r.html).toContain('sv-inline-card');
+    expect(r.html).toContain('正文对话。');
+    const payload = inlineCardPayload(inlineCardNonce('m10-0'));
+    if (!payload) throw new Error('应登记隔离文档载荷');
+    // <template id="raw-data"> 内的结构数据标签必须原样保留（不能被转义成 &lt;options&gt;）
+    expect(payload.html).toContain('<options>');
+    expect(payload.html).toContain('<option>🥰 选项一</option>');
+    expect(payload.html).toContain('<summary>【定格】：总结内容</summary>');
+    expect(payload.html).toContain('<comment>喵呜点评&lt;/template>逃逸尝试</comment>');
+    // 危险脚本与内联事件必须被剥除
+    expect(payload.html).not.toContain('alert(1)');
+    expect(payload.html).not.toContain('onclick="evil()"');
+  });
 });

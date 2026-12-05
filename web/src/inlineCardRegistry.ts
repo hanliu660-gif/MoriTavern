@@ -89,6 +89,48 @@ export function stripDocumentFence(replaceString: string): string {
   return s.trim();
 }
 
+/**
+ * 惰性 `<template>` 数据容器内的捕获清洗（对齐酒馆前端面板 `<template id="raw-data">$1</template>`）：
+ * 保留 `<options>`/`<option>`/`<summary>`/`<comment>` 等自定义数据标签供作者脚本读取 `rawData.innerHTML`，
+ * 同时剥除可执行标签与内联事件、转义 `</template` 防止 LLM 文本逃逸出惰性模板块。
+ */
+export function sanitizeInertTemplateCapture(raw: string): string {
+  return raw
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<\/?script\b[^>]*>/gi, '')
+    .replace(/<(?:iframe|object|embed|base|meta|link)\b[\s\S]*?(?:<\/(?:iframe|object)\s*>|>)/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/<\/template/gi, '&lt;/template');
+}
+
+/**
+ * 整页隔离文档捕获组还原：
+ * - `<template>...</template>` 惰性数据容器内保留安全数据标签（让前端面板正常解析 `<options>`/`<summary>`/`<comment>`）；
+ * - 其余区域一律严格 HTML 转义（守住 F-P0-4 安全边界）。
+ */
+export function restoreInlineCardCaptures(
+  docHtml: string,
+  captures: Array<{ token: string; raw: string }>,
+  escapeFn: (s: string) => string,
+): string {
+  if (captures.length === 0) return docHtml;
+  const map = new Map(captures.map((c) => [c.token, c.raw]));
+  let out = docHtml.replace(/<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, (block) => {
+    let inner = block;
+    for (const [token, raw] of map) {
+      if (inner.includes(token)) {
+        inner = inner.split(token).join(sanitizeInertTemplateCapture(raw));
+      }
+    }
+    return inner;
+  });
+  for (const { token, raw } of captures) {
+    if (out.includes(token)) out = out.split(token).join(escapeFn(raw));
+  }
+  return out;
+}
+
 /** 检出「整页脚本卡」:替换串是一份完整 HTML 文档(<html>/<!DOCTYPE>/<head>)且自带 <script> */
 export function isScriptedPageDocument(replaceString: string): boolean {
   if (!replaceString) return false;

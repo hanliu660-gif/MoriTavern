@@ -75,6 +75,8 @@ export interface UseResourceFramesOptions {
    * 避免作者页以为已经发出去了)。
    */
   onCardSend?: (text: string) => void;
+  /** 框架内选项面板写入酒馆输入框（仅填入 / 增量填入模式）时回填宿主输入框 */
+  onCardFill?: (text: string) => void;
 }
 
 /** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层) */
@@ -515,6 +517,16 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       }
       entry.pendingCardTexts = staged;
       reply(true, null);
+      return;
+    }
+    if (m.method === 'fillInput') {
+      const text = typeof m.args === 'string' ? m.args : '';
+      if (opts.onCardFill) {
+        opts.onCardFill(text);
+        reply(true, null);
+      } else {
+        reply(false, undefined, '当前界面不支持回填输入框');
+      }
       return;
     }
     if (m.method === 'triggerSlash') {
