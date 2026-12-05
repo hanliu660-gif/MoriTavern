@@ -99,6 +99,7 @@ async function applyRecommended(): Promise<void> {
         enabled: true,
         route_triggered_wb_to_tail: true,
         depth_regex_bucket_stride: 12,
+        hoist_static_post_rules: true,
       });
       cacheGuardEnabled.value = saved.enabled;
     }

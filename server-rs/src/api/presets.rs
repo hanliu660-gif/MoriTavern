@@ -598,7 +598,15 @@ pub async fn preview_assembled_messages(
         },
         control_prompts: &[],
     };
-    let (_msgs, previews) = assemble_st_preset(&input, &mut mctx);
+    let (mut msgs, mut previews) = assemble_st_preset(&input, &mut mctx);
+    let cg = crate::services::cache_guard::load(&state.config.data_dir);
+    if cg.enabled && cg.hoist_static_post_rules {
+        crate::agents::engine::messages::st_assemble::apply_static_post_hoist(
+            &mut msgs,
+            &mut previews,
+            &doc,
+        );
+    }
     Json(json!({
         "ok": true,
         "preset_name": doc.name,

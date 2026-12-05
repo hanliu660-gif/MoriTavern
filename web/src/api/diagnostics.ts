@@ -50,6 +50,7 @@ export interface CacheGuardConfig {
   enabled: boolean;
   route_triggered_wb_to_tail: boolean;
   depth_regex_bucket_stride: number;
+  hoist_static_post_rules?: boolean;
 }
 
 /** 单轮真实字节级前缀缓存差异诊断（由后端 finalize_messages 实时记录） */

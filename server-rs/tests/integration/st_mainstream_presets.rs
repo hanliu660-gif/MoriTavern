@@ -269,9 +269,10 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
         app,
         "PUT",
         "/api/diagnostics/cache-guard",
-        json!({"enabled": true, "route_triggered_wb_to_tail": true, "depth_regex_bucket_stride": 16}),
+        json!({"enabled": true, "route_triggered_wb_to_tail": true, "depth_regex_bucket_stride": 16, "hoist_static_post_rules": true}),
     )
     .await;
     assert_eq!(st_cg1, StatusCode::OK);
     assert_eq!(cg1["config"]["depth_regex_bucket_stride"], json!(16));
+    assert_eq!(cg1["config"]["hoist_static_post_rules"], json!(true));
 }

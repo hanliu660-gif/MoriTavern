@@ -49,6 +49,7 @@ async function updateGuard(patch: Partial<api.CacheGuardConfig>): Promise<void> 
     enabled: true,
     route_triggered_wb_to_tail: true,
     depth_regex_bucket_stride: 12,
+    hoist_static_post_rules: true,
   };
   const next: api.CacheGuardConfig = { ...cur, ...patch };
   guardSaving.value = true;
@@ -138,6 +139,15 @@ const entryRows = computed(() =>
           </span>
         </div>
         <div v-if="data.cache_guard.enabled" class="cache-guard-opts">
+          <label class="cache-guard-sub">
+            <input
+              type="checkbox"
+              :checked="data.cache_guard.hoist_static_post_rules !== false"
+              :disabled="guardSaving"
+              @change="updateGuard({ hoist_static_post_rules: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>后置静态规则前置保缓存（保留尾部破限与预填，显著拉高命中率）</span>
+          </label>
           <label class="cache-guard-sub">
             <input
               type="checkbox"

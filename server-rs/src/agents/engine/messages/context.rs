@@ -662,12 +662,13 @@ impl AgentEngine {
             == crate::services::prompt_inject_service::InjectMode::StPreset
             && ctx.inject_snapshot.st_preset.is_some();
         let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
-        let (messages, mut protected_tail) = if let Some(doc) = ctx
+        let (messages, mut protected_tail, post_history_start) = if let Some(doc) = ctx
             .inject_snapshot
             .st_preset
             .as_ref()
             .filter(|_| is_st_preset_mode)
         {
+            let cg = crate::services::cache_guard::load(&self.compaction_data_dir());
             super::st_assemble::assemble_for_engine(
                 doc,
                 ctx,
@@ -677,9 +678,10 @@ impl AgentEngine {
                 rctx.session_vars,
                 rctx.assistant_vars,
                 &mut scopes_guard,
+                cg.enabled && cg.hoist_static_post_rules,
             )
         } else {
-            build_llm_messages_with_card(
+            let (m, pt) = build_llm_messages_with_card(
                 &ctx.chara_name,
                 CardTexts {
                     description: &ctx.chara_desc,
@@ -713,7 +715,8 @@ impl AgentEngine {
                     note: ctx.literary_note,
                     style: ctx.literary_style,
                 },
-            )
+            );
+            (m, pt, None)
         };
         drop(scopes_guard);
         // 会话变量(session_vars 表):宏 {{setvar}}/{{addvar}} 写入、{{getvar}} 读取;
@@ -731,19 +734,8 @@ impl AgentEngine {
                 .save_session_vars(session_id, rctx.session_vars);
         });
         let mut llm_messages = messages;
-        // 运行时主 Agent 提示词(AGENTS_RUNTIME.md)注入到 system 消息开头,
-        // 作为最高层约定(角色定位/创作原则/工具使用原则/输出纪律),其余内容随其后。
-        // 宏 {{char}} 等已由 build 阶段对 system 展开,此处为外层拼接,不再二次展开。
-        // 读取已按指纹缓存(P-4),命中时只剩 metadata();未命中仍会读盘,故一并让出。
-        //
-        // 工具面判据(2026-10-09 冲突修复):其中的「工具使用原则」段只在**可能带工具**的
-        // 模式注入——快速 / 深度无工具循环(params.tools 恒空,也不追加【可用工具】段),
-        // 保留该段等于每轮宣告一批不存在的工具,且与状态块的「必须输出 <UpdateVariable>」
-        // 互斥。按**模式**判断而非本轮工具列表:custom 的工具逐步下发(step_params_for),
-        // 请求级列表恒空,按列表判断会把有工具的流程误判成无工具。
-        // 原生 ST 预设纯净模式（2026-12）：开启原生 ST 预设且为纯角色扮演（FAST/DEEP，无工具调用）时，
-        // 不向 ST 预设最前面硬插 Kedai 自己的 runtime_prompt（728 token），100% 原汁原味按 ST 预设下发；
-        // 仅在 AGENT/CUSTOM（工具模式）或非 ST 预设模式下注入 runtime_prompt。
+        // 运行时主 Agent 提示词(AGENTS_RUNTIME.md)：仅在非 ST 预设或工具模式（AGENT/CUSTOM）下注入 system 开头；
+        // 纯净 ST 预设角色扮演（FAST/DEEP，无工具）跳过注入以保持 100% 原生 ST 预设。
         let has_tools = matches!(req.mode.as_str(), "agent" | "custom");
         if !is_st_preset_mode || has_tools {
             let runtime_prompt = crate::utils::blocking::park_worker(|| {
@@ -990,7 +982,9 @@ impl AgentEngine {
             send_chars,
             session_id,
         );
-        crate::services::cache_guard::record_sent_messages(session_id, &llm_messages);
+        crate::services::cache_guard::record_sent_messages_with_boundary(
+            session_id, &llm_messages, post_history_start,
+        );
         *rctx.llm_messages = llm_messages;
         memory_touched
     }

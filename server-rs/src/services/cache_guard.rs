@@ -36,6 +36,9 @@ pub struct CacheGuardConfig {
     /// 滑动深度 prompt_only 正则分桶步长（条数，默认 12 ≈ 6 轮；0 = 关闭分桶）
     #[serde(default = "default_stride")]
     pub depth_regex_bucket_stride: u32,
+    /// 将位于 chatHistory 之后的静态规则（文风/格式/思考等，不含破限与动态宏）前置到历史前，大幅提升前缀缓存命中率
+    #[serde(default = "default_true")]
+    pub hoist_static_post_rules: bool,
 }
 
 impl Default for CacheGuardConfig {
@@ -44,6 +47,7 @@ impl Default for CacheGuardConfig {
             enabled: true,
             route_triggered_wb_to_tail: true,
             depth_regex_bucket_stride: default_stride(),
+            hoist_static_post_rules: true,
         }
     }
 }
@@ -179,8 +183,17 @@ fn estimate_msg_tokens(content: &str) -> u64 {
     ((ascii_bytes / 4) + ((non_ascii_chars * 4) / 5) + 4).max(1)
 }
 
-/// 计算消息数组与上一轮的真实字节级前缀稳定率，并给出精准归因。
+/// 计算消息数组与上一轮的真实字节级前缀稳定率，并给出精准归因（兼容旧签名）。
 pub fn record_sent_messages(session_id: &str, messages: &[LlmMessage]) -> PrefixDiffReport {
+    record_sent_messages_with_boundary(session_id, messages, None)
+}
+
+/// 带真实 `post_history_start` 边界的前缀差异诊断（避免 Ny-Gemini 等历史后含 user/assistant 预填的预设误判）。
+pub fn record_sent_messages_with_boundary(
+    session_id: &str,
+    messages: &[LlmMessage],
+    post_history_start: Option<usize>,
+) -> PrefixDiffReport {
     let cur: Vec<MsgFingerprint> = messages
         .iter()
         .map(|m| MsgFingerprint {
@@ -190,9 +203,12 @@ pub fn record_sent_messages(session_id: &str, messages: &[LlmMessage]) -> Prefix
         })
         .collect();
     let total_tokens: u64 = cur.iter().map(|m| m.est_tokens).sum();
-    let last_dialog_idx = cur
-        .iter()
-        .rposition(|m| m.role == "user" || m.role == "assistant");
+    let last_dialog_idx = match post_history_start {
+        Some(start) if start > 0 && start <= cur.len() => Some(start - 1),
+        _ => cur
+            .iter()
+            .rposition(|m| m.role == "user" || m.role == "assistant"),
+    };
     let post_history_tokens: u64 = match last_dialog_idx {
         Some(idx) if idx + 1 < cur.len() => cur[idx + 1..].iter().map(|m| m.est_tokens).sum(),
         _ => 0,
@@ -350,6 +366,7 @@ mod tests {
             enabled: true,
             route_triggered_wb_to_tail: true,
             depth_regex_bucket_stride: 12,
+            hoist_static_post_rules: true,
         };
         // min_depth=1 不分桶，立即生效
         assert_eq!(effective_regex_depth(24, 26, Some(1), None, &cfg), 1);
