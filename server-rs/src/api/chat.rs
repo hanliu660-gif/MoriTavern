@@ -7,7 +7,7 @@ use crate::api::{db_err, err_status};
 use crate::models::types::{GenerationParams, ImageRef, PlanStep, SseEvent};
 use crate::services::image_service::{ImageService, MAX_IMAGES_PER_MESSAGE, MAX_TOTAL_IMAGE_BYTES};
 use crate::services::prompt_inject_service::{output_budget_for_word_count, InjectMode};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
@@ -93,6 +93,20 @@ pub struct StopBody {
 pub struct CompactBody {
     #[serde(default)]
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub keep_recent: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct CompactStatusQuery {
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateCompactBody {
+    pub session_id: String,
+    pub summary: String,
 }
 
 pub async fn send(
@@ -541,8 +555,122 @@ pub async fn stop(
     Json(json!({ "ok": true })).into_response()
 }
 
-/// POST /api/chat/compact:手动压缩会话历史(阶段借鉴 harness)。
-/// 模式为 off 时拒绝;历史不足时返回 compacted=false。压缩结果落库,原文消息保留(可逆)。
+/// GET /api/chat/compact/status:查看会话压缩状态、可视摘要正文、历史快照与副 API 配置。
+pub async fn compact_status(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<CompactStatusQuery>,
+) -> Response {
+    let prefs = state.engine.load_compaction_prefs();
+    let (mode, threshold, keep_recent, snip_bytes) = {
+        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            s.compaction_mode.clone(),
+            s.compaction_threshold,
+            s.compaction_keep_recent,
+            s.compaction_snip_bytes,
+        )
+    };
+    let sid = q.session_id.unwrap_or_default().trim().to_string();
+    if sid.is_empty() {
+        return Json(json!({
+            "ok": true,
+            "mode": mode,
+            "threshold": threshold,
+            "keep_recent": keep_recent,
+            "snip_bytes": snip_bytes,
+            "prefs": prefs,
+            "total_messages": 0,
+            "compacted_messages": 0,
+            "kept_messages": 0,
+            "pending_compactable": 0,
+            "latest": null,
+            "history": [],
+        }))
+        .into_response();
+    }
+    let sessions = state.sessions.clone();
+    let sid_q = sid.clone();
+    let (msgs, latest, history) = match state
+        .db_call(move || {
+            (
+                sessions.get_messages(&sid_q),
+                sessions.get_compaction_detail(&sid_q),
+                sessions.list_compactions(&sid_q),
+            )
+        })
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return db_err(&e),
+    };
+
+    let total_messages = msgs.len();
+    let upto_id = latest.as_ref().map(|r| r.upto_message_id).unwrap_or(0);
+    let compacted_messages = if upto_id > 0 {
+        msgs.iter().filter(|m| m.id <= upto_id).count()
+    } else {
+        0
+    };
+    let kept_messages = total_messages.saturating_sub(compacted_messages);
+    let keep = (keep_recent as usize).max(2);
+    let pending_compactable = kept_messages.saturating_sub(keep);
+
+    let latest_json = latest.map(|r| {
+        let segs = crate::services::compaction_prefs::count_summary_segments(&r.summary);
+        let chars = r.summary.chars().count();
+        json!({
+            "upto_message_id": r.upto_message_id,
+            "summary": r.summary,
+            "model": r.model,
+            "created_at": r.created_at,
+            "segment_count": segs,
+            "char_count": chars,
+        })
+    });
+    let history_json: Vec<_> = history
+        .into_iter()
+        .map(|r| {
+            let segs = crate::services::compaction_prefs::count_summary_segments(&r.summary);
+            let chars = r.summary.chars().count();
+            json!({
+                "upto_message_id": r.upto_message_id,
+                "model": r.model,
+                "created_at": r.created_at,
+                "segment_count": segs,
+                "char_count": chars,
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "ok": true,
+        "mode": mode,
+        "threshold": threshold,
+        "keep_recent": keep_recent,
+        "snip_bytes": snip_bytes,
+        "prefs": prefs,
+        "total_messages": total_messages,
+        "compacted_messages": compacted_messages,
+        "kept_messages": kept_messages,
+        "pending_compactable": pending_compactable,
+        "latest": latest_json,
+        "history": history_json,
+    }))
+    .into_response()
+}
+
+/// PUT /api/chat/compact/prefs:保存会话压缩副 API / 提示词 / RP 保护偏好。
+pub async fn update_compact_prefs(
+    State(state): State<Arc<AppState>>,
+    JsonBody(prefs): JsonBody<crate::services::compaction_prefs::CompactionPrefs>,
+) -> Response {
+    match prefs.save(&state.config.data_dir) {
+        Ok(()) => Json(json!({ "ok": true, "prefs": state.engine.load_compaction_prefs() })).into_response(),
+        Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// POST /api/chat/compact:手动压缩会话历史(支持副 API 与保留条数覆盖，off 模式也可显式触发)。
 pub async fn compact(
     State(state): State<Arc<AppState>>,
     JsonBody(body): JsonBody<CompactBody>,
@@ -553,13 +681,79 @@ pub async fn compact(
     if sid.trim().is_empty() {
         return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
     }
-    // 会话正在生成时拒绝(避免与生成流程的 auto 压缩/历史读取并发)
     if state.engine.is_active(&sid) {
         return err_status("该会话正在生成中,暂不能压缩", StatusCode::CONFLICT);
     }
-    match state.engine.compact_session(&sid).await {
-        Ok(compacted) => Json(json!({ "ok": true, "compacted": compacted })).into_response(),
+    match state
+        .engine
+        .compact_session_with_keep(&sid, body.keep_recent)
+        .await
+    {
+        Ok(compacted) => {
+            let detail = state.sessions.get_compaction_detail(&sid);
+            Json(json!({ "ok": true, "compacted": compacted, "latest": detail })).into_response()
+        }
         Err(e) => err_status(&e, StatusCode::BAD_REQUEST),
+    }
+}
+
+/// PUT /api/chat/compact:手动编辑并保存当前会话的压缩摘要正文（纠偏防幻觉）。
+pub async fn update_compact(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<UpdateCompactBody>,
+) -> Response {
+    if body.session_id.trim().is_empty() {
+        return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
+    }
+    if state.engine.is_active(&body.session_id) {
+        return err_status("该会话正在生成中,暂不能修改摘要", StatusCode::CONFLICT);
+    }
+    match state
+        .engine
+        .update_compaction_summary(&body.session_id, &body.summary)
+    {
+        Ok(record) => Json(json!({ "ok": true, "latest": record })).into_response(),
+        Err(e) => err_status(&e, StatusCode::BAD_REQUEST),
+    }
+}
+
+/// POST /api/chat/compact/consolidate:大总结归档（将多段累积小总结精炼为紧凑章节档案）。
+pub async fn consolidate_compact(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<CompactBody>,
+) -> Response {
+    let Some(sid) = body.session_id else {
+        return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
+    };
+    if sid.trim().is_empty() {
+        return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
+    }
+    if state.engine.is_active(&sid) {
+        return err_status("该会话正在生成中,暂不能归档", StatusCode::CONFLICT);
+    }
+    match state.engine.consolidate_compaction(&sid).await {
+        Ok(record) => Json(json!({ "ok": true, "latest": record })).into_response(),
+        Err(e) => err_status(&e, StatusCode::BAD_REQUEST),
+    }
+}
+
+/// POST /api/chat/compact/rollback:仅回退最近一次压缩快照（保留更早摘要）。
+pub async fn rollback_compact(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<CompactBody>,
+) -> Response {
+    let Some(sid) = body.session_id else {
+        return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
+    };
+    if sid.trim().is_empty() {
+        return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
+    }
+    if state.engine.is_active(&sid) {
+        return err_status("该会话正在生成中,暂不能回退", StatusCode::CONFLICT);
+    }
+    match state.engine.rollback_compaction(&sid) {
+        Ok(rolled_back) => Json(json!({ "ok": true, "rolled_back": rolled_back })).into_response(),
+        Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 

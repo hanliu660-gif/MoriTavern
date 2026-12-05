@@ -14,8 +14,18 @@ export interface SyncConfigView {
 export interface LanHostStatus {
   active: boolean;
   lan_url: string;
+  lan_urls?: string[];
   pair_code: string;
   expires_at: string;
+}
+
+export interface DiscoveredLanPeer {
+  host_id: string;
+  device_name: string;
+  ip: string;
+  port: number;
+  url: string;
+  same_machine: boolean;
 }
 
 export interface SyncReport {
@@ -85,6 +95,11 @@ export async function stopLanSyncHost(): Promise<LanHostStatus> {
     body: JSON.stringify({}),
   });
   return res.lan;
+}
+
+export async function discoverLanSyncPeers(): Promise<DiscoveredLanPeer[]> {
+  const res = await request<{ ok: boolean; peers: DiscoveredLanPeer[] }>('/sync/lan/discover');
+  return res.peers ?? [];
 }
 
 export async function runLanSync(payload: {

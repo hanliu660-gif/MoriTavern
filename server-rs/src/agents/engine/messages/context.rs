@@ -144,7 +144,9 @@ impl AgentEngine {
                 s.max_context_tokens,
             )
         };
-        let mut tuples = if snip_mode == "auto" && snip_bytes > 0 && !projected.tuples.is_empty() {
+        let disable_rp_snip = self.load_compaction_prefs().disable_rp_snip;
+        let mut tuples =
+            if !disable_rp_snip && snip_mode == "auto" && snip_bytes > 0 && !projected.tuples.is_empty() {
             let history_tokens = {
                 let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
                 crate::agents::engine::compaction::count_projected_tokens(

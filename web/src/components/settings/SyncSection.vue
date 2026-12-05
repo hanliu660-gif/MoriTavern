@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 设置区：多端增量同步（Phase 2.2 · 05 数据与记忆 → 多端同步）。
-// 双模式清爽收口：Tab 1 局域网直连（同 Wi-Fi 电脑↔手机 6 位配对码秒同步）；
+// 双模式清爽收口：Tab 1 局域网直连（同 Wi-Fi 自动发现附近设备 + 6 位配对码秒同步，免手输协议）；
 // Tab 2 标准 WebDAV（兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud）。
-import { onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import {
+  discoverLanSyncPeers,
   getSyncConfig,
   runLanSync,
   runWebdavSync,
@@ -12,6 +13,7 @@ import {
   startLanSyncHost,
   stopLanSyncHost,
   testWebdavSync,
+  type DiscoveredLanPeer,
   type LanHostStatus,
   type SyncConfigView,
   type SyncDirection,
@@ -43,9 +45,21 @@ const config = ref<SyncConfigView>({
   last_sync_summary: '',
 });
 const passwordInput = ref('');
-const lan = ref<LanHostStatus>({ active: false, lan_url: '', pair_code: '', expires_at: '' });
+const lan = ref<LanHostStatus>({
+  active: false,
+  lan_url: '',
+  lan_urls: [],
+  pair_code: '',
+  expires_at: '',
+});
+const selectedHostIdx = ref(0);
 const peerUrl = ref('');
 const peerCode = ref('');
+const pairCodeInputRef = ref<HTMLInputElement | null>(null);
+
+const discoveredPeers = ref<DiscoveredLanPeer[]>([]);
+const scanning = ref(false);
+const hasScanned = ref(false);
 
 const loading = ref(false);
 const busy = ref(false);
@@ -53,17 +67,59 @@ const feedback = ref('');
 const feedbackErr = ref(false);
 const lastReport = ref<SyncReport | null>(null);
 
+function stripHttpScheme(url: string): string {
+  return url.replace(/^http:\/\//i, '');
+}
+
+const hostUrls = computed<string[]>(() => {
+  const list = lan.value.lan_urls?.filter(Boolean) ?? [];
+  if (list.length > 0) return list;
+  return lan.value.lan_url ? [lan.value.lan_url] : [];
+});
+
+const currentHostDisplay = computed<string>(() => {
+  const list = hostUrls.value;
+  if (list.length === 0) return '';
+  const idx = Math.min(selectedHostIdx.value, list.length - 1);
+  return stripHttpScheme(list[idx]);
+});
+
+const remotePeers = computed<DiscoveredLanPeer[]>(() =>
+  discoveredPeers.value.filter((p) => !p.same_machine),
+);
+
 async function refresh(): Promise<void> {
   loading.value = true;
   try {
     const res = await getSyncConfig();
     config.value = res.config;
     lan.value = res.lan;
+    selectedHostIdx.value = 0;
   } catch (e) {
     setFeedback(`读取同步配置失败：${(e as Error).message}`, true);
   } finally {
     loading.value = false;
   }
+}
+
+async function onScanLanPeers(): Promise<void> {
+  if (scanning.value) return;
+  scanning.value = true;
+  try {
+    discoveredPeers.value = await discoverLanSyncPeers();
+    hasScanned.value = true;
+  } catch (e) {
+    setFeedback(`扫描局域网设备失败：${(e as Error).message}`, true);
+  } finally {
+    scanning.value = false;
+  }
+}
+
+async function selectPeer(peer: DiscoveredLanPeer): Promise<void> {
+  peerUrl.value = `${peer.ip}:${peer.port}`;
+  setFeedback(`已选中「${peer.device_name}」（${peer.ip}:${peer.port}），请输入 6 位配对码`);
+  await nextTick();
+  pairCodeInputRef.value?.focus();
 }
 
 function setFeedback(msg: string, isErr = false): void {
@@ -85,7 +141,8 @@ async function onStartLanHost(): Promise<void> {
   setFeedback('');
   try {
     lan.value = await startLanSyncHost();
-    setFeedback('局域网同步主机已启动（10 分钟后自动关闭）');
+    selectedHostIdx.value = 0;
+    setFeedback('局域网同步主机已启动（10 分钟后自动关闭，同 Wi-Fi 设备可直接搜到本机）');
   } catch (e) {
     setFeedback(`启动主机失败：${(e as Error).message}`, true);
   } finally {
@@ -114,7 +171,7 @@ async function afterPullRefresh(direction: SyncDirection): Promise<void> {
 
 async function onRunLanSync(direction: SyncDirection): Promise<void> {
   if (!peerUrl.value.trim() || peerCode.value.trim().length !== 6) {
-    setFeedback('请先填写对方局域网地址和 6 位配对码', true);
+    setFeedback('请先点选附近设备（或填写主机地址）并输入 6 位配对码', true);
     return;
   }
   busy.value = true;
@@ -198,7 +255,19 @@ async function onRunWebdav(direction: SyncDirection): Promise<void> {
 
 onMounted(() => {
   void refresh();
+  if (props.show && activeTab.value === 'lan') {
+    void onScanLanPeers();
+  }
 });
+
+watch(
+  () => props.show,
+  (visible) => {
+    if (visible && activeTab.value === 'lan' && !hasScanned.value) {
+      void onScanLanPeers();
+    }
+  },
+);
 </script>
 
 <template>
@@ -234,14 +303,29 @@ onMounted(() => {
         <section class="kd-sync-card">
           <div class="kd-sync-card-head">
             <strong>1. 作为同步主机（通常在电脑端开启）</strong>
-            <span v-if="lan.active" class="kd-sync-pill on">等待连接</span>
+            <span v-if="lan.active" class="kd-sync-pill on">等待连接 · 已广播</span>
           </div>
-          <p class="sv-note">无需云账号；开启后把下方地址和 6 位配对码填到另一台设备即可同步。</p>
+          <p class="sv-note">
+            无需云账号；开启后已自动跳过代理虚拟网卡，手机端可直接自动搜索到本机，仅需核对 6 位配对码。
+          </p>
           <div v-if="lan.active" class="kd-lan-box">
             <div class="kd-lan-row">
               <span class="kd-lan-k">局域网地址</span>
-              <code class="kd-lan-v">{{ lan.lan_url }}</code>
-              <button type="button" class="sv-btn ghost sv-btn-sm" @click="copyText(lan.lan_url, '地址')">复制</button>
+              <code class="kd-lan-v">{{ currentHostDisplay }}</code>
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="copyText(currentHostDisplay, '地址')">复制</button>
+            </div>
+            <div v-if="hostUrls.length > 1" class="kd-lan-alts">
+              <span class="kd-lan-k">多网卡切换</span>
+              <div class="kd-lan-chips">
+                <button
+                  v-for="(u, idx) in hostUrls"
+                  :key="u"
+                  type="button"
+                  class="kd-lan-chip"
+                  :class="{ active: selectedHostIdx === idx }"
+                  @click="selectedHostIdx = idx"
+                >{{ stripHttpScheme(u) }}</button>
+              </div>
             </div>
             <div class="kd-lan-row">
               <span class="kd-lan-k">一次性配对码</span>
@@ -269,21 +353,57 @@ onMounted(() => {
 
         <section class="kd-sync-card">
           <div class="kd-sync-card-head">
-            <strong>2. 连接到主机设备（通常在手机端填写）</strong>
+            <strong>2. 连接到主机设备（通常在手机端操作）</strong>
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :disabled="scanning || busy"
+              @click="onScanLanPeers"
+            >{{ scanning ? '扫描中…' : '扫描附近设备' }}</button>
           </div>
+
+          <!-- 自动发现设备列表 -->
+          <div class="kd-peer-box">
+            <div v-if="scanning && discoveredPeers.length === 0" class="sv-note">
+              正在搜索同 Wi-Fi 下开启了同步主机的 Kedai 设备…
+            </div>
+            <div v-else-if="remotePeers.length > 0" class="kd-peer-list">
+              <button
+                v-for="p in remotePeers"
+                :key="p.host_id || p.url"
+                type="button"
+                class="kd-peer-item"
+                :class="{ selected: peerUrl === `${p.ip}:${p.port}` || peerUrl === p.url }"
+                @click="selectPeer(p)"
+              >
+                <span class="kd-peer-main">
+                  <strong>{{ p.device_name }}</strong>
+                  <code>{{ p.ip }}:{{ p.port }}</code>
+                </span>
+                <span class="kd-peer-action">
+                  {{ peerUrl === `${p.ip}:${p.port}` || peerUrl === p.url ? '已选中' : '点击选用' }}
+                </span>
+              </button>
+            </div>
+            <div v-else-if="hasScanned" class="sv-note">
+              暂未搜到其他设备（请确认对方已点击「开启局域网同步主机」且在同一 Wi-Fi；如路由器开启 AP 隔离，可在下方手填 IP:端口）。
+            </div>
+          </div>
+
           <div class="sv-inp-row">
             <label class="sv-inp-tag">主机地址</label>
             <input
               v-model="peerUrl"
               type="text"
               class="sv-input"
-              placeholder="例如：http://192.168.1.5:54321"
+              placeholder="点选上方设备自动填入，或直填 192.168.1.5:57081（免填 http://）"
               spellcheck="false"
             />
           </div>
           <div class="sv-inp-row">
             <label class="sv-inp-tag">6 位配对码</label>
             <input
+              ref="pairCodeInputRef"
               v-model="peerCode"
               type="text"
               inputmode="numeric"
@@ -322,7 +442,7 @@ onMounted(() => {
             v-model="config.webdav_url"
             type="text"
             class="sv-input"
-            placeholder="例如：http://192.168.1.10:5005/kedai 或 https://dav.jianguoyun.com/dav/kedai"
+            placeholder="例如：192.168.1.10:5005/kedai 或 https://dav.jianguoyun.com/dav/kedai"
             spellcheck="false"
           />
         </div>
@@ -463,7 +583,8 @@ onMounted(() => {
   border: 1px dashed var(--sv-pink-medium);
   background: var(--sv-bg);
 }
-.kd-lan-row {
+.kd-lan-row,
+.kd-lan-alts {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -482,12 +603,85 @@ onMounted(() => {
   color: var(--sv-ink);
   word-break: break-all;
 }
+.kd-lan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  flex: 1;
+}
+.kd-lan-chip {
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+  color: var(--sv-ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.kd-lan-chip.active {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-weight: 700;
+}
 .kd-lan-code {
   flex: 1;
   font-family: var(--font-mono);
   font-size: var(--text-lg);
   letter-spacing: 0.2em;
   color: var(--sv-pink-deep);
+}
+.kd-peer-box {
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-bg);
+}
+.kd-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.kd-peer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: calc(var(--radius) * 0.8);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.kd-peer-item:hover,
+.kd-peer-item.selected {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
+.kd-peer-main {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space-1) / 2);
+  min-width: 0;
+}
+.kd-peer-main strong {
+  font-size: var(--text-xs);
+}
+.kd-peer-main code {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-soft);
+}
+.kd-peer-action {
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  color: var(--sv-pink-deep);
+  flex-shrink: 0;
 }
 .kd-sync-check {
   display: flex;

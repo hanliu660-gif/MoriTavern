@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 记忆库弹窗：顶部滑移胶囊切换「长期记忆」与「结构化记忆表格（Phase 3.1）」。
+// 记忆库弹窗：顶部滑移胶囊切换「长期记忆」、「记忆表格（Phase 3.1）」与「会话压缩」。
 import { defineAsyncComponent, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
@@ -8,11 +8,12 @@ import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 import MemoryPanel from './MemoryPanel.vue';
 
 const MemoryTablePanel = defineAsyncComponent(() => import('./MemoryTablePanel.vue'));
+const CompactionPanel = defineAsyncComponent(() => import('./CompactionPanel.vue'));
 
 const store = useAppStore();
 const { currentCharacterId, currentSessionId } = storeToRefs(store);
 
-const activeTab = ref<'entries' | 'tables'>('entries');
+const activeTab = ref<'entries' | 'tables' | 'compaction'>('entries');
 const tabsRef = ref<HTMLElement | null>(null);
 const { thumbStyle, hasThumb } = useSlidingIndicator(tabsRef, () => activeTab.value, { selector: '.kd-mem-tab.active' });
 
@@ -44,6 +45,12 @@ useDialogFocus(modalMask, close);
             :class="{ active: activeTab === 'tables' }"
             @click="activeTab = 'tables'"
           >记忆表格</button>
+          <button
+            type="button"
+            class="kd-mem-tab"
+            :class="{ active: activeTab === 'compaction' }"
+            @click="activeTab = 'compaction'"
+          >会话压缩</button>
         </nav>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>
@@ -53,7 +60,8 @@ useDialogFocus(modalMask, close);
           :character-id="currentCharacterId"
           :session-id="currentSessionId"
         />
-        <MemoryTablePanel v-else :session-id="currentSessionId" />
+        <MemoryTablePanel v-else-if="activeTab === 'tables'" :session-id="currentSessionId" />
+        <CompactionPanel v-else :session-id="currentSessionId" />
       </div>
     </div>
   </div>

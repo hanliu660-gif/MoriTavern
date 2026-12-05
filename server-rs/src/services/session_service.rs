@@ -12,6 +12,15 @@ pub struct SessionService {
     db: Arc<Db>,
 }
 
+/// 会话压缩摘要持久化记录（含覆盖截止楼层、摘要正文、模型名与生成时间）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CompactionRecord {
+    pub upto_message_id: i64,
+    pub summary: String,
+    pub model: String,
+    pub created_at: String,
+}
+
 fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
         id: row.get(0)?,
@@ -312,15 +321,73 @@ impl SessionService {
 
     /// 读取该会话最新一条压缩摘要(按 upto_message_id 最大),返回 (upto_message_id, summary)。
     pub fn get_compaction(&self, session_id: &str) -> Option<(i64, String)> {
+        self.get_compaction_detail(session_id)
+            .map(|r| (r.upto_message_id, r.summary))
+    }
+
+    /// 读取该会话最新一条压缩摘要完整元数据。
+    pub fn get_compaction_detail(&self, session_id: &str) -> Option<CompactionRecord> {
         let conn = self.db.read().ok()?;
         conn.query_row(
-            "SELECT upto_message_id, summary FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 1",
+            "SELECT upto_message_id, summary, model, created_at FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 1",
             params![session_id],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            |row| {
+                Ok(CompactionRecord {
+                    upto_message_id: row.get(0)?,
+                    summary: row.get(1)?,
+                    model: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    created_at: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                })
+            },
         )
         .optional()
         .ok()
         .flatten()
+    }
+
+    /// 列出该会话保留的全部压缩快照（按 upto_message_id 倒序，最多 20 条）。
+    pub fn list_compactions(&self, session_id: &str) -> Vec<CompactionRecord> {
+        let Ok(conn) = self.db.read() else {
+            return Vec::new();
+        };
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT upto_message_id, summary, model, created_at FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 20",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![session_id], |row| {
+            Ok(CompactionRecord {
+                upto_message_id: row.get(0)?,
+                summary: row.get(1)?,
+                model: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                created_at: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            })
+        })
+        .ok()
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// 仅回退最新一条压缩快照（恢复到上一次摘要或完整原文）。
+    pub fn rollback_latest_compaction(&self, session_id: &str) -> Result<bool, String> {
+        let conn = self.db.write();
+        let latest_upto: Option<i64> = conn
+            .query_row(
+                "SELECT upto_message_id FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("查询最新压缩快照失败: {e}"))?;
+        let Some(upto) = latest_upto else {
+            return Ok(false);
+        };
+        conn.execute(
+            "DELETE FROM session_compactions WHERE session_id = ?1 AND upto_message_id = ?2",
+            params![session_id, upto],
+        )
+        .map_err(|e| format!("回退压缩快照失败: {e}"))?;
+        Ok(true)
     }
 
     /// 删除会话的压缩摘要(可逆:删摘要即恢复完整原文历史)。

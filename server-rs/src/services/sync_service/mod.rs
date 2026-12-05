@@ -9,7 +9,13 @@
 //! 3. **非破坏性增量合并 + 拉取前自动快照**：拉取合并前自动把本地数据库备份至
 //!    `DATA_DIR/backups/pre-sync-latest.db`；新会话双向保留，同 ID 会话仅当远端更新更全时才覆盖；
 //! 4. **媒体按 SHA-256 增量传输**：`avatars/` 与 `images/` 仅传对端缺失或哈希不同的文件。
+pub mod lan_net;
 pub mod webdav;
+
+pub use lan_net::{
+    detect_lan_ipv4, detect_lan_ipv4_candidates, discover_lan_peers, normalize_http_url,
+    spawn_lan_discovery_responder, DiscoveredLanPeer,
+};
 
 use crate::models::db::Db;
 use crate::services::secret_store;
@@ -34,6 +40,7 @@ pub const SYNCABLE_CONFIG_FILES: &[&str] = &[
     "author_notes.json",
     "memory_tables.json",
     "branch_meta.json",
+    "compaction_prefs.json",
 ];
 
 /// 持久化配置（落盘至 DATA_DIR/sync.json，WebDAV 密码使用本机 secret_store 加密）。
@@ -154,16 +161,20 @@ pub struct UpdateSyncConfigInput {
 
 /// 局域网同步主机状态（由 api/sync.rs 驱动，L1 仅持元数据与关闭通道）。
 pub struct LanHostHandle {
+    pub host_id: String,
     pub lan_url: String,
+    pub lan_urls: Vec<String>,
     pub pair_code: String,
     pub expires_at: String,
-    pub shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    pub shutdown: Option<tokio::sync::watch::Sender<bool>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LanHostStatus {
     pub active: bool,
     pub lan_url: String,
+    #[serde(default)]
+    pub lan_urls: Vec<String>,
     pub pair_code: String,
     pub expires_at: String,
 }
@@ -190,7 +201,12 @@ impl SyncService {
 
     pub fn update_config(&mut self, input: UpdateSyncConfigInput) -> Result<SyncConfigView, String> {
         let mut next = self.config.clone();
-        next.webdav_url = input.webdav_url.trim().trim_end_matches('/').to_string();
+        let trimmed_dav = input.webdav_url.trim();
+        next.webdav_url = if trimmed_dav.is_empty() {
+            String::new()
+        } else {
+            normalize_http_url(trimmed_dav)?
+        };
         next.webdav_username = input.webdav_username.trim().to_string();
         next.sync_media = input.sync_media;
         let dname = input.device_name.trim();
@@ -220,6 +236,7 @@ impl SyncService {
         let status = LanHostStatus {
             active: true,
             lan_url: handle.lan_url.clone(),
+            lan_urls: handle.lan_urls.clone(),
             pair_code: handle.pair_code.clone(),
             expires_at: handle.expires_at.clone(),
         };
@@ -230,9 +247,13 @@ impl SyncService {
     pub fn stop_lan_host(&mut self) {
         if let Some(mut h) = self.lan_host.take() {
             if let Some(tx) = h.shutdown.take() {
-                let _ = tx.send(());
+                let _ = tx.send(true);
             }
         }
+    }
+
+    pub fn active_lan_host_id(&self) -> Option<String> {
+        self.lan_host.as_ref().map(|h| h.host_id.clone())
     }
 
     pub fn lan_status(&mut self) -> LanHostStatus {
@@ -247,12 +268,14 @@ impl SyncService {
             Some(h) => LanHostStatus {
                 active: true,
                 lan_url: h.lan_url.clone(),
+                lan_urls: h.lan_urls.clone(),
                 pair_code: h.pair_code.clone(),
                 expires_at: h.expires_at.clone(),
             },
             None => LanHostStatus {
                 active: false,
                 lan_url: String::new(),
+                lan_urls: Vec::new(),
                 pair_code: String::new(),
                 expires_at: String::new(),
             },
@@ -841,16 +864,7 @@ pub fn decode_bundle_bytes(bytes: &[u8]) -> Result<SyncBundle, String> {
     }
 }
 
-/// 探测本机局域网 IPv4（不发任何外网包，利用 UDP connect 获取路由出口本机地址）。
-pub fn detect_lan_ipv4() -> String {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|sock| {
-            sock.connect("8.8.8.8:80")?;
-            sock.local_addr()
-        })
-        .map(|addr| addr.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".to_string())
-}
+// 真实局域网 IPv4 探测逻辑位于 lan_net.rs（已过滤 Clash TUN 198.18.0.0/15）
 
 #[cfg(test)]
 mod tests {

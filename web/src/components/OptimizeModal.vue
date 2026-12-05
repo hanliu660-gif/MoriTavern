@@ -15,6 +15,7 @@ import { promptWarningText } from '../utils/promptWarnings';
 import { computeHitRate, computeCompactionNeed, RECOMMENDED_SETTINGS, buildRecommendedPatch, type RecommendedSetting } from '../contextStats';
 import CacheHealthPanel from './CacheHealthPanel.vue';
 import MemoryPanel from './MemoryPanel.vue';
+import CompactionPanel from './CompactionPanel.vue';
 
 const store = useAppStore();
 const { lastUsage } = storeToRefs(store);
@@ -96,45 +97,9 @@ const usageRows = computed(() => {
 });
 
 // ===== 上下文压缩(阶段借鉴 harness) =====
-const compacting = ref(false);
-const compactMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 const compactionNeed = computed(() =>
   computeCompactionNeed(store.contextTokens, store.maxContextTokens, store.compactionThreshold),
 );
-
-async function compactNow(): Promise<void> {
-  if (compacting.value) return;
-  compacting.value = true;
-  compactMsg.value = null;
-  try {
-    const res = await store.compactCurrentChat();
-    compactMsg.value = res.compacted
-      ? { kind: 'ok', text: '已压缩:较早对话已生成摘要并注入,原文仍保留可恢复' }
-      : { kind: 'ok', text: '历史较短,暂无需要压缩的内容' };
-    setTimeout(() => (compactMsg.value = null), 4000);
-  } catch (e) {
-    compactMsg.value = { kind: 'err', text: `压缩失败:${(e as Error).message}` };
-  } finally {
-    compacting.value = false;
-  }
-}
-
-async function clearCompactionNow(): Promise<void> {
-  if (compacting.value) return;
-  compacting.value = true;
-  compactMsg.value = null;
-  try {
-    const res = await store.clearCurrentCompaction();
-    compactMsg.value = res.cleared
-      ? { kind: 'ok', text: '已恢复完整原文历史(摘要已清除)' }
-      : { kind: 'ok', text: '当前无压缩摘要,无需恢复' };
-    setTimeout(() => (compactMsg.value = null), 4000);
-  } catch (e) {
-    compactMsg.value = { kind: 'err', text: `恢复失败:${(e as Error).message}` };
-  } finally {
-    compacting.value = false;
-  }
-}
 
 const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
@@ -249,24 +214,16 @@ useDialogFocus(modalMask, close);
         <!-- 记忆库(当前角色跨会话记忆:蒸馏 / 补录 / 注入开关,数据来自 /api/memory) -->
         <MemoryPanel :character-id="currentCharacterId" :session-id="currentSessionId" />
 
-        <!-- 上下文压缩 -->
+        <!-- 上下文压缩（可视可编辑摘要 + 副 API + 大总结归档） -->
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme purple" /> 上下文压缩</div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-            把较早对话压成一条摘要注入给模型，原文不删除、可随时恢复。当前占比
+            当前上下文占比
             <b v-if="compactionNeed.ratio !== null" class="sv-tag">{{ Math.round(compactionNeed.ratio * 100) }}%</b>
             <span v-else>暂无数据</span>
-            (模式 {{ store.compactionMode }},阈值 {{ Math.round(store.compactionThreshold * 100) }}%)。
+            （模式 {{ store.compactionMode }}，阈值 {{ Math.round(store.compactionThreshold * 100) }}%）。
           </p>
-          <div class="sv-wb-edit-foot">
-            <button class="sv-btn primary sv-btn-sm" :disabled="compacting" @click="compactNow">
-              {{ compacting ? '压缩中…' : '立即压缩当前会话' }}
-            </button>
-            <button class="sv-btn ghost sv-btn-sm" :disabled="compacting" @click="clearCompactionNow">
-              恢复完整历史
-            </button>
-          </div>
-          <div v-if="compactMsg" class="sv-feedback" :class="compactMsg.kind" style="margin-top: var(--space-1-5)">{{ compactMsg.text }}</div>
+          <CompactionPanel :session-id="currentSessionId" />
         </div>
       </div>
 

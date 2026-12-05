@@ -20,6 +20,7 @@ pub mod cache_diagnostics;
 // characters.data_raw 读改写单一入口(防丢更新):世界书/脚本/契约三处共用
 pub(crate) mod character_data;
 pub mod character_service;
+pub mod compaction_prefs;
 pub mod contract_changelog_service;
 // 数据位置(盘符选择,2026-11):状态汇总/目录创建/旧数据迁移/指针写入
 pub mod data_location_service;

@@ -3,9 +3,9 @@ use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{err_with_code, validation, ErrorCode};
 use crate::services::sync_service::{
-    self, decode_bundle_bytes, detect_lan_ipv4, encode_bundle_gz, export_sync_bundle,
-    resolve_media_path, scan_media_manifest, LanHostHandle, SyncManifest, SyncReport,
-    UpdateSyncConfigInput,
+    self, decode_bundle_bytes, detect_lan_ipv4_candidates, discover_lan_peers, encode_bundle_gz,
+    export_sync_bundle, normalize_http_url, resolve_media_path, scan_media_manifest,
+    spawn_lan_discovery_responder, LanHostHandle, SyncManifest, SyncReport, UpdateSyncConfigInput,
 };
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
@@ -245,7 +245,7 @@ fn generate_pair_code() -> String {
     format!("{num:06}")
 }
 
-/// POST /api/sync/lan/start：在本机启动临时局域网同步主机（10 分钟自动关闭，6 位一次性配对码）。
+/// POST /api/sync/lan/start：在本机启动临时局域网同步主机（10 分钟自动关闭，6 位一次性配对码，并开启 UDP 局域网自动发现）。
 pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
     let listener = match tokio::net::TcpListener::bind("0.0.0.0:0").await {
         Ok(l) => l,
@@ -258,11 +258,24 @@ pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
         }
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-    let ip = detect_lan_ipv4();
-    let lan_url = format!("http://{ip}:{port}");
+    let ips = detect_lan_ipv4_candidates();
+    let lan_urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}")).collect();
+    let lan_url = lan_urls
+        .first()
+        .cloned()
+        .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
+    let host_id = uuid::Uuid::new_v4().to_string();
+    let device_name = state
+        .sync
+        .lock()
+        .map(|s| s.config().device_name.clone())
+        .unwrap_or_else(|_| "Kedai".into());
     let pair_code = generate_pair_code();
     let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+
+    // 同步开启局域网 UDP 自动发现应答（不广播配对码），让手机/另一台电脑免输 IP 直接搜到本机
+    spawn_lan_discovery_responder(host_id.clone(), device_name, port, shutdown_tx.subscribe());
 
     let peer_state = LanPeerState {
         app: state.clone(),
@@ -278,7 +291,13 @@ pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
     tokio::spawn(async move {
         let server = axum::serve(listener, router).with_graceful_shutdown(async move {
             tokio::select! {
-                _ = shutdown_rx => {}
+                _ = async {
+                    while shutdown_rx.changed().await.is_ok() {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                } => {}
                 _ = tokio::time::sleep(Duration::from_secs(600)) => {}
             }
         });
@@ -288,7 +307,9 @@ pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
     let status = {
         let mut svc = state.sync.lock().unwrap_or_else(|e| e.into_inner());
         svc.set_lan_host(LanHostHandle {
+            host_id,
             lan_url,
+            lan_urls,
             pair_code,
             expires_at,
             shutdown: Some(shutdown_tx),
@@ -304,6 +325,17 @@ pub async fn stop_lan_host(State(state): State<Arc<AppState>>) -> Response {
         svc.lan_status()
     };
     Json(json!({ "ok": true, "lan": status })).into_response()
+}
+
+/// GET /api/sync/lan/discover：扫描同一局域网内已开启同步主机的 Kedai 设备。
+pub async fn discover_lan(State(state): State<Arc<AppState>>) -> Response {
+    let self_id = state
+        .sync
+        .lock()
+        .ok()
+        .and_then(|s| s.active_lan_host_id());
+    let peers = discover_lan_peers(self_id.as_deref(), 950).await;
+    Json(json!({ "ok": true, "peers": peers })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,11 +357,11 @@ pub async fn run_lan_sync(
     State(state): State<Arc<AppState>>,
     JsonBody(body): JsonBody<LanSyncRequest>,
 ) -> Response {
-    let base = body.lan_url.trim().trim_end_matches('/').to_string();
+    let base = match normalize_http_url(&body.lan_url) {
+        Ok(u) => u,
+        Err(msg) => return validation(msg),
+    };
     let code = body.pair_code.trim().to_string();
-    if !base.starts_with("http://") && !base.starts_with("https://") {
-        return validation("请填写正确的局域网地址（例如 http://192.168.1.5:12345）");
-    }
     if code.len() != 6 {
         return validation("请填写 6 位数字配对码");
     }

@@ -157,16 +157,34 @@ pub(super) fn compaction_system_prompt() -> &'static str {
 }
 
 /// 待压缩历史文本(供 LLM 摘要):按「角色: 内容」逐条拼接,role 映射为可读称呼。
+#[cfg(test)]
 pub(super) fn compaction_user_text(history_segment: &[MessageRecord]) -> String {
+    compaction_user_text_named(history_segment, "用户", "角色", false)
+}
+
+/// 带真实面具名/角色卡名与脏标签清洗的待压缩文本构建。
+pub(super) fn compaction_user_text_named(
+    history_segment: &[MessageRecord],
+    user_name: &str,
+    chara_name: &str,
+    strip_tags: bool,
+) -> String {
+    let u = if user_name.trim().is_empty() { "用户" } else { user_name.trim() };
+    let c = if chara_name.trim().is_empty() { "角色" } else { chara_name.trim() };
     history_segment
         .iter()
         .map(|m| {
             let speaker = match m.role.as_str() {
-                "user" => "用户",
-                "assistant" => "角色",
+                "user" => u,
+                "assistant" => c,
                 other => other,
             };
-            format!("{speaker}: {}", m.content)
+            let body = if strip_tags {
+                crate::services::compaction_prefs::clean_message_for_compaction(&m.content)
+            } else {
+                m.content.clone()
+            };
+            format!("{speaker}: {body}")
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -252,7 +270,84 @@ fn looks_like_error(content: &str) -> bool {
 // maybe_compact 原为 engine/mod.rs 私有方法,此处为 pub(super)(= 对 engine 可见),
 // 可见范围与拆分前一致;clear_compaction/compact_session 本就 pub,未变。
 impl AgentEngine {
-    /// 阶段 2「上下文收集」:装载字符卡/历史/世界书/变量树与设置快照,产出只读上下文
+    pub(super) fn compaction_data_dir(&self) -> std::path::PathBuf {
+        self.images
+            .dir()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| self.images.dir().to_path_buf())
+    }
+
+    pub fn load_compaction_prefs(&self) -> crate::services::compaction_prefs::CompactionPrefs {
+        crate::services::compaction_prefs::CompactionPrefs::load(&self.compaction_data_dir())
+    }
+
+    /// 解析会话对应的真实面具名与角色名（避免摘要里退化成模糊的「用户 / 角色」）。
+    fn resolve_compaction_names(&self, session_id: &str) -> (String, String) {
+        let char_id = self
+            .sessions
+            .get(session_id)
+            .map(|s| s.character_id)
+            .unwrap_or_default();
+        let chara_name = if char_id.is_empty() {
+            "角色".to_string()
+        } else {
+            self.characters
+                .get(&char_id)
+                .map(|c| c.chara_name)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "角色".to_string())
+        };
+        let user_name = self
+            .user_persona
+            .lock()
+            .ok()
+            .and_then(|p| {
+                let cid = if char_id.is_empty() { None } else { Some(char_id.as_str()) };
+                p.get().resolve_for_character(cid).user_name().map(str::to_string)
+            })
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "用户".to_string());
+        (user_name, chara_name)
+    }
+
+    /// 按压缩偏好解析副 API 连接器（支持独立 connection_id 与 model_override；留空回退主连接）。
+    async fn resolve_compaction_connector(
+        &self,
+        prefs: &crate::services::compaction_prefs::CompactionPrefs,
+    ) -> (Connector, String) {
+        let cid = prefs.connection_id.trim();
+        let m_ov = prefs.model_override.trim();
+        let profile = {
+            let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            if !cid.is_empty() {
+                s.connections.iter().find(|c| c.id == cid).cloned()
+            } else if !m_ov.is_empty() {
+                let active_id = s.active_connection_id.as_deref().unwrap_or("");
+                s.connections
+                    .iter()
+                    .find(|c| c.id == active_id)
+                    .or_else(|| s.connections.iter().find(|c| c.enabled))
+                    .or_else(|| s.connections.first())
+                    .cloned()
+            } else {
+                None
+            }
+        };
+        if let Some(mut p) = profile {
+            if !m_ov.is_empty() {
+                p.id = format!("{}::compact::{}", p.id, m_ov);
+                p.model = m_ov.to_string();
+            }
+            let model_name = p.model.clone();
+            let conn = self.connector_pool.connector_for(&p);
+            return (conn, model_name);
+        }
+        let conn = self.connector.read().await.clone();
+        let model_name = self.model();
+        (conn, model_name)
+    }
+
     /// 清除会话的压缩摘要(撤销压缩,恢复完整原文历史)。返回是否确有摘要被清除。
     pub fn clear_compaction(&self, session_id: &str) -> Result<bool, String> {
         let had = self.sessions.get_compaction(session_id).is_some();
@@ -260,34 +355,64 @@ impl AgentEngine {
         Ok(had)
     }
 
-    /// 手动压缩(独立端点 /api/chat/compact 调用):对会话较早历史做一次摘要压缩。
-    /// 原文消息不删、摘要 upsert 到 session_compactions(可逆);返回是否实际压缩。
-    /// mode=off 时拒绝;历史不足 KEEP_RECENT_MESSAGES 条时返回 Ok(false) 无需压缩。
-    /// 增量摘要(缓存感知管线·改造 B):旧摘要冻结,只摘要上次截止点之后的新段,
-    /// 新行 = 旧摘要(原字节)+ 增量拼接;旧行保留在表中以便回溯。
-    pub async fn compact_session(&self, session_id: &str) -> Result<bool, String> {
-        // 保留尾部条数:设置项 compaction_keep_recent(load 已钳制 2..=200),
-        // 此处再兜底 >= 2,防止异常配置导致压缩后无上下文
-        // (设置快照:不留锁跨 await)
-        let (mode, keep_recent) = {
-            let s = self.settings_snapshot();
-            (
-                s.compaction_mode.clone(),
-                (s.compaction_keep_recent as usize).max(2),
-            )
-        };
-        if mode == "off" {
-            return Err("上下文压缩模式为 off,请先在设置中改为 manual 或 auto".into());
+    /// 回退最近一次压缩快照（保留此前更早的摘要，避免写歪一段就全盘重来）。
+    pub fn rollback_compaction(&self, session_id: &str) -> Result<bool, String> {
+        self.sessions.rollback_latest_compaction(session_id)
+    }
+
+    /// 手动编辑保存当前压缩摘要正文（用于玩家校正幻觉或补关键约定）。
+    pub fn update_compaction_summary(
+        &self,
+        session_id: &str,
+        summary: &str,
+    ) -> Result<crate::services::session_service::CompactionRecord, String> {
+        let cleaned = summary.trim();
+        if cleaned.is_empty() {
+            return Err("摘要正文不能为空；若要清除请点击「恢复完整历史」".into());
         }
-        // 同步 SQLite 读取挪进阻塞线程池(DB 并发改造),避免占用 tokio worker
-        let (history, compaction) = {
+        let Some(cur) = self.sessions.get_compaction_detail(session_id) else {
+            return Err("当前会话尚未生成压缩摘要".into());
+        };
+        let tag = if cur.model.ends_with("(已编辑)") {
+            cur.model
+        } else if cur.model.is_empty() {
+            "手动编辑".to_string()
+        } else {
+            format!("{} (已编辑)", cur.model)
+        };
+        self.sessions
+            .save_compaction(session_id, cur.upto_message_id, cleaned, &tag)?;
+        self.sessions
+            .get_compaction_detail(session_id)
+            .ok_or_else(|| "保存摘要后读取失败".to_string())
+    }
+
+    /// 手动压缩(独立端点 /api/chat/compact 调用):对会话较早历史做一次增量摘要压缩。
+    /// 即使 compaction_mode 为 off 也允许玩家显式手动触发；支持副 API 与保留条数覆盖。
+    pub async fn compact_session(&self, session_id: &str) -> Result<bool, String> {
+        self.compact_session_with_keep(session_id, None).await
+    }
+
+    pub async fn compact_session_with_keep(
+        &self,
+        session_id: &str,
+        keep_recent_override: Option<usize>,
+    ) -> Result<bool, String> {
+        let keep_recent = match keep_recent_override {
+            Some(k) => k.clamp(2, 200),
+            None => (self.settings_snapshot().compaction_keep_recent as usize).max(2),
+        };
+        let prefs = self.load_compaction_prefs();
+        let (history, compaction, (user_name, chara_name)) = {
             let sessions = self.sessions.clone();
             let sid = session_id.to_string();
-            crate::models::data_activity::spawn_blocking(move || {
+            let names = self.resolve_compaction_names(session_id);
+            let (h, c) = crate::models::data_activity::spawn_blocking(move || {
                 (sessions.get_messages(&sid), sessions.get_compaction(&sid))
             })
             .await
-            .map_err(|e| format!("读取会话历史失败: {e}"))?
+            .map_err(|e| format!("读取会话历史失败: {e}"))?;
+            (h, c, names)
         };
         let Some(to_compact) = compaction_split(&history, keep_recent) else {
             return Ok(false);
@@ -295,7 +420,6 @@ impl AgentEngine {
         let Some(upto) = upto_message_id(&history, to_compact) else {
             return Ok(false);
         };
-        // 增量边界:已有摘要时只压缩 (upto_old, upto] 新段;无新内容跳过
         let (upto_old, old_summary) = compaction.unwrap_or((0, String::new()));
         if upto_old >= upto {
             return Ok(false);
@@ -304,13 +428,21 @@ impl AgentEngine {
         if segment.is_empty() {
             return Ok(false);
         }
+        let sys_prompt = if prefs.custom_prompt.trim().is_empty() {
+            compaction_system_prompt()
+        } else {
+            prefs.custom_prompt.trim()
+        };
         let (abort, abort_rx) = AbortFlag::new();
         let messages = vec![
-            LlmMessage::plain("system", compaction_system_prompt()),
-            LlmMessage::plain("user", &compaction_user_text(segment)),
+            LlmMessage::plain("system", sys_prompt),
+            LlmMessage::plain(
+                "user",
+                &compaction_user_text_named(segment, &user_name, &chara_name, prefs.strip_tags),
+            ),
         ];
-        let (increment, usage) = self
-            .generate_compaction_summary(&messages, abort_rx)
+        let (increment, usage, used_model) = self
+            .generate_compaction_summary(&messages, &prefs, abort_rx)
             .await?;
         self.record_usage(session_id, &usage).await;
         if increment.is_empty() {
@@ -318,49 +450,109 @@ impl AgentEngine {
         }
         let merged = merge_incremental_summary(&old_summary, &increment);
         self.sessions
-            .save_compaction(session_id, upto, &merged, &self.model())?;
+            .save_compaction(session_id, upto, &merged, &used_model)?;
         drop(abort);
         Ok(true)
     }
 
-    /// 摘要生成专用调用:默认放宽 max_tokens 至 COMPACTION_MAX_TOKENS 兼顾思考模型;
-    /// 若返回空正文但已消耗 completion_tokens(推理吃光预算),翻倍提额重试一次并汇总两轮用量。
+    /// 大总结归档（Summaryception 风格）：把已累积的多段小总结合并提炼成更紧凑的章节档案。
+    pub async fn consolidate_compaction(
+        &self,
+        session_id: &str,
+    ) -> Result<crate::services::session_service::CompactionRecord, String> {
+        let Some(cur) = self.sessions.get_compaction_detail(session_id) else {
+            return Err("当前会话尚无压缩摘要，无法执行大总结归档".into());
+        };
+        let prefs = self.load_compaction_prefs();
+        let sys_prompt = if prefs.consolidate_prompt.trim().is_empty() {
+            crate::services::compaction_prefs::default_consolidate_prompt()
+        } else {
+            prefs.consolidate_prompt.trim()
+        };
+        let (abort, abort_rx) = AbortFlag::new();
+        let messages = vec![
+            LlmMessage::plain("system", sys_prompt),
+            LlmMessage::plain("user", &cur.summary),
+        ];
+        let (archived, usage, used_model) = self
+            .generate_compaction_summary(&messages, &prefs, abort_rx)
+            .await?;
+        self.record_usage(session_id, &usage).await;
+        drop(abort);
+        if archived.is_empty() {
+            return Err("大总结归档返回空内容".into());
+        }
+        let label = format!("{used_model} (归档)");
+        self.sessions
+            .save_compaction(session_id, cur.upto_message_id, &archived, &label)?;
+        self.sessions
+            .get_compaction_detail(session_id)
+            .ok_or_else(|| "归档摘要读取失败".to_string())
+    }
+
+    /// 摘要生成专用调用:支持独立副 API 与模型覆盖;若思考模型耗尽预算返回空正文则翻倍重试一次。
     async fn generate_compaction_summary(
         &self,
         messages: &[LlmMessage],
+        prefs: &crate::services::compaction_prefs::CompactionPrefs,
         abort: watch::Receiver<bool>,
-    ) -> Result<(String, TokenUsage), String> {
-        let mut params = GenerationParams {
-            temperature: 0.3,
-            top_p: 1.0,
-            max_tokens: COMPACTION_MAX_TOKENS,
-            stop: None,
-            tools: Vec::new(),
-            max_tool_rounds: None,
-            tool_choice: crate::models::types::ToolChoice::Auto,
-            connection_id: None,
-            parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
-            response_format: None,
-            focused_action: false,
+    ) -> Result<(String, TokenUsage, String), String> {
+        let (conn, used_model) = self.resolve_compaction_connector(prefs).await;
+        let run_once = |max_toks: u32, ab: watch::Receiver<bool>| {
+            let c = conn.clone();
+            let msgs = messages.to_vec();
+            async move {
+                let params = GenerationParams {
+                    temperature: 0.3,
+                    top_p: 1.0,
+                    max_tokens: max_toks,
+                    stop: None,
+                    tools: Vec::new(),
+                    max_tool_rounds: None,
+                    tool_choice: crate::models::types::ToolChoice::Auto,
+                    connection_id: None,
+                    parallel_tool_calls: None,
+                    step_budget: None,
+                    semantic_guard: None,
+                    response_format: None,
+                    focused_action: false,
+                };
+                let chunks = c.generate(&msgs, params, ab).await.map_err(|e| e.to_string())?;
+                let mut text = String::new();
+                let mut usage = TokenUsage::default();
+                for ch in chunks {
+                    match ch {
+                        LlmStreamChunk::Token(t) => text.push_str(&t),
+                        LlmStreamChunk::Usage {
+                            prompt_tokens,
+                            completion_tokens,
+                            total_tokens,
+                            prompt_cache_hit_tokens,
+                            prompt_cache_miss_tokens,
+                            ..
+                        } => {
+                            usage.prompt_tokens += prompt_tokens;
+                            usage.completion_tokens += completion_tokens;
+                            usage.total_tokens += total_tokens;
+                            usage.prompt_cache_hit_tokens += prompt_cache_hit_tokens;
+                            usage.prompt_cache_miss_tokens += prompt_cache_miss_tokens;
+                        }
+                        _ => {}
+                    }
+                }
+                Ok::<_, String>((text.trim().to_string(), usage))
+            }
         };
-        let (text, mut usage) = self
-            .generate_text(messages, params.clone(), abort.clone())
-            .await?;
-        let trimmed = text.trim().to_string();
+        let (trimmed, mut usage) = run_once(COMPACTION_MAX_TOKENS, abort.clone()).await?;
         if !trimmed.is_empty() || usage.completion_tokens <= 0 {
-            return Ok((trimmed, usage));
+            return Ok((trimmed, usage, used_model));
         }
-        params.max_tokens = COMPACTION_HEAL_MAX_TOKENS;
-        let (retry_text, retry_usage) = self.generate_text(messages, params, abort).await?;
+        let (retry_text, retry_usage) = run_once(COMPACTION_HEAL_MAX_TOKENS, abort).await?;
         add_usage(&mut usage, &retry_usage);
-        Ok((retry_text.trim().to_string(), usage))
+        Ok((retry_text, usage, used_model))
     }
 
     /// auto 压缩决策(生成主流程内):mode=auto 且投影后历史 token 达到阈值时触发摘要。
-    /// mode=manual 由前端独立端点 /api/chat/compact 触发,不经本方法。
-    /// 摘要经 generate_compaction_summary 非流式生成,usage 累加入 total_usage;失败仅告警跳过。
     pub(super) async fn maybe_compact(
         &self,
         session_id: &str,
@@ -370,7 +562,6 @@ impl AgentEngine {
         total_usage: &mut TokenUsage,
     ) {
         let (mode, threshold, max_context, keep_recent) = {
-            // 设置快照:不留锁跨 await
             let s = self.settings_snapshot();
             (
                 s.compaction_mode.clone(),
@@ -382,7 +573,7 @@ impl AgentEngine {
         if mode != "auto" {
             return;
         }
-        // 同步 SQLite 读取挪进阻塞线程池(DB 并发改造)
+        let prefs = self.load_compaction_prefs();
         let (mut history, mut compaction) = {
             let sessions = self.sessions.clone();
             let sid = session_id.to_string();
@@ -395,7 +586,6 @@ impl AgentEngine {
                 Err(_) => return,
             }
         };
-        // 重生成隔离(P0-1):截除锚点及之后消息,防止旧回复被纳入自动压缩摘要
         if let Some(regen_id) = regenerate_assistant_id {
             history.retain(|m| m.id < regen_id);
             compaction = compaction.filter(|(upto, _)| *upto < regen_id);
@@ -417,7 +607,6 @@ impl AgentEngine {
         let Some(upto) = upto_message_id(&history, to_compact) else {
             return;
         };
-        // 增量边界(改造 B):已有摘要时只压缩 (upto_old, upto] 新段,无新内容跳过
         let (upto_old, old_summary) = compaction.unwrap_or((0, String::new()));
         if upto_old >= upto {
             return;
@@ -426,6 +615,12 @@ impl AgentEngine {
         if segment.is_empty() {
             return;
         }
+        let (user_name, chara_name) = self.resolve_compaction_names(session_id);
+        let sys_prompt = if prefs.custom_prompt.trim().is_empty() {
+            compaction_system_prompt()
+        } else {
+            prefs.custom_prompt.trim()
+        };
         let _ = tx
             .send(step_evt(
                 "压缩历史中…",
@@ -435,20 +630,23 @@ impl AgentEngine {
             ))
             .await;
         let messages = vec![
-            LlmMessage::plain("system", compaction_system_prompt()),
-            LlmMessage::plain("user", &compaction_user_text(segment)),
+            LlmMessage::plain("system", sys_prompt),
+            LlmMessage::plain(
+                "user",
+                &compaction_user_text_named(segment, &user_name, &chara_name, prefs.strip_tags),
+            ),
         ];
         match self
-            .generate_compaction_summary(&messages, abort.clone())
+            .generate_compaction_summary(&messages, &prefs, abort.clone())
             .await
         {
-            Ok((increment, usage)) => {
+            Ok((increment, usage, used_model)) => {
                 add_usage(total_usage, &usage);
                 if !increment.is_empty() {
                     let merged = merge_incremental_summary(&old_summary, &increment);
-                    if let Err(e) =
-                        self.sessions
-                            .save_compaction(session_id, upto, &merged, &self.model())
+                    if let Err(e) = self
+                        .sessions
+                        .save_compaction(session_id, upto, &merged, &used_model)
                     {
                         tracing::warn!(error = e, "压缩摘要落库失败");
                     }
