@@ -16,6 +16,7 @@ import {
 } from '../../api/imageGen';
 import { getSettings, refreshModels, testConnect, type ConnectionProbeParams } from '../../api/settings';
 import { showToast } from '../../composables/useFeedback';
+import { useSlidingIndicator } from '../../composables/useSlidingIndicator';
 const ImageGenStyleTab = defineAsyncComponent(() => import('./ImageGenStyleTab.vue'));
 const ImageGenGeekTab = defineAsyncComponent(() => import('./ImageGenGeekTab.vue'));
 
@@ -26,6 +27,11 @@ const imgStore = useImageGenStore();
 
 type WorkbenchTab = 'engine' | 'director' | 'style' | 'geek';
 const activeTab = ref<WorkbenchTab>('engine');
+const igTabsRef = ref<HTMLElement | null>(null);
+const { hasThumb: igTabsHasThumb, thumbStyle: igTabsThumbStyle } = useSlidingIndicator(
+  igTabsRef,
+  () => `${activeTab.value}:${props.show ? 1 : 0}`,
+);
 const draft = ref<ImageGenConfig | null>(null);
 const dirty = ref(false);
 const selectedProfileId = ref('');
@@ -355,8 +361,9 @@ const providerLabels: Record<ImageProviderKind, string> = {
         </div>
       </header>
 
-      <!-- 4 枚精简胶囊分页 -->
-      <nav class="kd-ig-tabs" role="tablist">
+      <!-- 4 枚精简胶囊分页（带滑移指示药丸） -->
+      <nav ref="igTabsRef" class="kd-ig-tabs" :class="{ 'has-thumb': igTabsHasThumb }" role="tablist">
+        <span class="sv-seg-thumb kd-ig-tab-thumb" :style="igTabsThumbStyle" aria-hidden="true" />
         <button type="button" class="kd-ig-tab" :class="{ active: activeTab === 'engine' }" @click="activeTab = 'engine'">1. 引擎与试画</button>
         <button type="button" class="kd-ig-tab" :class="{ active: activeTab === 'director' }" @click="activeTab = 'director'">2. 提词与标签</button>
         <button type="button" class="kd-ig-tab" :class="{ active: activeTab === 'style' }" @click="activeTab = 'style'">3. 画风与角色库</button>
@@ -768,9 +775,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-master-label { font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); }
 .kd-ig-hero-sub { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-hero-actions, .kd-ig-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.kd-ig-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.kd-ig-tab { padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard); }
+.kd-ig-tabs { position: relative; display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
+.kd-ig-tab-thumb { border-radius: 999px; background: var(--sv-pink-dark); }
+.kd-ig-tab { position: relative; z-index: 1; padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard); }
 .kd-ig-tab.active { background: var(--sv-pink-dark); border-color: var(--sv-pink-dark); color: var(--sv-white); }
+.kd-ig-tabs.has-thumb .kd-ig-tab.active { background: transparent; border-color: transparent; }
 .kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-3); align-items: start; animation: sv-list-in var(--dur-fast) var(--ease-out); }
 .kd-ig-col-main, .kd-ig-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .kd-ig-stack { animation: sv-list-in var(--dur-fast) var(--ease-out); }

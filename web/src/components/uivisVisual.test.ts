@@ -52,9 +52,9 @@ describe('UIVIS-2 一致性', () => {
     expect(shellCss).toMatch(
       /\.sv-input-toolbar \.sv-auth-mode,\s*\n\s*\.sv-input-toolbar \.sv-btn-attach \{ flex-shrink: 0; \}/,
     );
-    // 模型选择器是唯一可让位项:flex:1 1 180px + min-width:0
-    const chatInput = readText('ChatInput.vue');
-    const modelRule = chatInput.match(/\.sv-model-select \{[\s\S]*?\n\}/)?.[0] ?? '';
+    // 模型选择器是唯一可让位项:flex:1 1 180px + min-width:0（已独立为 ModelPicker.vue）
+    const modelPicker = readText('ModelPicker.vue');
+    const modelRule = modelPicker.match(/\.sv-model-select \{[\s\S]*?\n\}/)?.[0] ?? '';
     expect(modelRule).toContain('flex: 1 1 180px;');
     expect(modelRule).toContain('min-width: 0;');
     expect(modelRule).not.toContain('flex: none;');

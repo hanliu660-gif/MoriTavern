@@ -911,6 +911,14 @@
 .sv-pop-leave-active { transition: opacity var(--dur-leave) var(--ease-standard), transform var(--dur-leave) var(--ease-standard); }
 .sv-pop-enter-from, .sv-pop-leave-to { opacity: 0; transform: translateY(4px) scale(0.96); }
 
+/* 移动端底部抽屉(Vue <Transition name="sv-sheet">):平滑上升阻尼停靠 */
+.sv-sheet-enter-active { transition: transform var(--dur-slow) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.sv-sheet-leave-active { transition: transform var(--dur-leave) var(--ease-standard), opacity var(--dur-leave) var(--ease-standard); }
+.sv-sheet-enter-from, .sv-sheet-leave-to { transform: translateY(100%); opacity: 0.6; }
+
+/* 分段切换器滑块指示器(iOS/macOS 滑移药丸，纯 transform+width 合成层过渡) */
+.sv-seg-thumb { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 0; border-radius: 4px; background: var(--sv-pink-deep); box-shadow: var(--shadow-sm); transition: transform var(--dur-normal) var(--ease-out), width var(--dur-normal) var(--ease-out), height var(--dur-normal) var(--ease-out), opacity var(--dur-fast) var(--ease-standard); }
+
 /* 列表增删/重排过渡(UIP-15,TransitionGroup name="sv-list"):入场沿纵向 4px 语言,
    退场原地淡出,剩余项重排走 move(FLIP);reduced-motion 由文末兜底即时完成。
    试点仅记忆行与会话行两处;消息流(虚拟滚动)不试点。 */

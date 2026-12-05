@@ -19,6 +19,7 @@ import type { TaskSubtaskStatus } from '../api';
 import { taskStatusClass, taskStatusLabel } from '../taskStatus';
 import CallTracePanel from './CallTracePanel.vue';
 import ToolIoPane from './ToolIoPane.vue';
+import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 
 const store = useAppStore();
 const { agent, generating, agentPanelOpen, callTraceOpen, currentSessionId, agentMode, lastUsage, appMode, currentTask, undoEnabled } = storeToRefs(store);
@@ -33,6 +34,11 @@ const activeTab = computed<'agent' | 'trace'>({
   get: () => (callTraceOpen.value ? 'trace' : 'agent'),
   set: (v) => { store.callTraceOpen = v === 'trace'; },
 });
+const agentTabsRef = ref<HTMLElement | null>(null);
+const { hasThumb: agentTabsHasThumb, thumbStyle: agentTabsThumbStyle } = useSlidingIndicator(
+  agentTabsRef,
+  () => `${activeTab.value}:${agentPanelOpen.value ? 1 : 0}`,
+);
 const authorizing = ref<string | null>(null);
 /** 隐藏草稿折叠区展开态(RPFLOW):默认收起,点击标题才展示草稿正文 */
 const draftOpen = ref(false);
@@ -410,8 +416,9 @@ watch(currentSessionId, () => {
       {{ cuMsg }}
     </p>
 
-    <!-- 分区标签页(面板合并:Agent 状态 / 调用情况;选择经 uiPrefs.callTraceOpen 持久化记忆) -->
-    <div class="sv-agent-tabs" role="tablist">
+    <!-- 分区标签页(面板合并:Agent 状态 / 调用情况;带滑块指示器) -->
+    <div ref="agentTabsRef" class="sv-agent-tabs" :class="{ 'has-thumb': agentTabsHasThumb }" role="tablist">
+      <span class="sv-seg-thumb sv-agent-tab-thumb" :style="agentTabsThumbStyle" aria-hidden="true" />
       <button
         type="button"
         role="tab"
@@ -707,3 +714,17 @@ watch(currentSessionId, () => {
     </div>
   </aside>
 </template>
+
+<style scoped>
+.sv-agent-tabs { position: relative; }
+.sv-agent-tab-btn { position: relative; z-index: 1; }
+.sv-agent-tab-thumb {
+  border-radius: 0;
+  background: var(--sv-pink-light);
+  box-shadow: inset 0 -2px 0 0 var(--sv-pink-deep);
+}
+.sv-agent-tabs.has-thumb .sv-agent-tab-btn.active {
+  background: transparent;
+  box-shadow: none;
+}
+</style>

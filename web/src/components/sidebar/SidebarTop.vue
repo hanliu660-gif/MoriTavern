@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { useTaskToolAuth } from '../../composables/useTaskToolAuth';
+import { useSlidingIndicator } from '../../composables/useSlidingIndicator';
 
 /** 将大额累计 token 转为易读的中文单位（万 / 亿 / 万亿），避免窄卡片截断。 */
 function formatCompactTokens(raw: number): string {
@@ -79,6 +80,12 @@ const globalTaskTotalTokens = computed(() => {
   const u = globalTaskUsage.value;
   return u ? u.prompt_tokens + u.completion_tokens : 0;
 });
+
+const appModeRef = ref<HTMLElement | null>(null);
+const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingIndicator(
+  appModeRef,
+  () => `${appMode.value}:${activeTaskBadgeCount.value}`,
+);
 
 </script>
 
@@ -169,8 +176,9 @@ const globalTaskTotalTokens = computed(() => {
     </div>
   </div>
 
-  <!-- 顶层模式切换:角色扮演 / 任务 -->
-  <div class="sv-appmode">
+  <!-- 顶层模式切换:角色扮演 / 任务（带平滑滑移指示块） -->
+  <div ref="appModeRef" class="sv-appmode" :class="{ 'has-thumb': appModeHasThumb }">
+    <span class="sv-seg-thumb" :style="appModeThumbStyle" aria-hidden="true" />
     <button
       :class="{ active: appMode === 'roleplay' }"
       title="角色扮演模式:与角色进行沉浸式对话与文学创作"
@@ -194,6 +202,9 @@ const globalTaskTotalTokens = computed(() => {
 </template>
 
 <style scoped>
+.sv-appmode { position: relative; }
+.sv-appmode button { position: relative; z-index: 1; }
+.sv-appmode.has-thumb button.active { background: transparent; box-shadow: none; }
 .sv-conn-action {
   border: 0;
   background: transparent;

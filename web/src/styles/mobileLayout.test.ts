@@ -11,6 +11,7 @@ import contractsSource from '../components/ContractsModal.vue?raw';
 import appSource from '../App.vue?raw';
 import chatMessageSource from '../components/ChatMessageItem.vue?raw';
 import chatInputSource from '../components/ChatInput.vue?raw';
+import modelPickerSource from '../components/ModelPicker.vue?raw';
 import chatWindowSource from '../components/ChatWindow.vue?raw';
 import chatTopbarSource from '../components/ChatTopbar.vue?raw';
 import taskBoardSource from '../components/TaskBoard.vue?raw';
@@ -120,9 +121,9 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(chatWindowSource).toMatch(/\.sv-chat-masthead \{[^}]*?grid-template-columns: minmax\(0, 1fr\) auto;/);
     expect(chatWindowSource).toMatch(/padding-inline-start: calc\(var\(--chat-avatar-size\) \+ var\(--chat-avatar-gap\)\);/);
     expect(chatWindowSource).toMatch(/\.sv-chat-masthead-title \{[^}]*?overflow-wrap: anywhere;/);
-    // 初始两行空高改为窄屏一行;模型下拉的全局 height:40px 必须显式覆盖。
+    // 初始两行空高改为窄屏一行;自定义模型选择器保持紧凑 30px
     expect(chatInputSource).toContain(':rows="narrowViewport ? 1 : 2"');
-    expect(chatInputSource).toMatch(/\.sv-model-select \{[^}]*?height: 30px;[^}]*?min-height: 30px;/);
+    expect(modelPickerSource).toMatch(/\.sv-model-select \{[^}]*?height: 30px;[^}]*?min-height: 30px;/);
   });
 
   it('2026-11-06 移动端呼吸感:元信息一行、双列主动作、工具条去框、顶栏只留一个 ⋯', () => {
@@ -136,7 +137,7 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(chatInputSource).toMatch(
       /\.sv-mode button \{[^}]*?background: transparent;[^}]*?color: var\(--sv-ink-faint\);/,
     );
-    expect(chatInputSource).toMatch(
+    expect(modelPickerSource).toMatch(
       /\.sv-model-select \{[^}]*?border: 0;[^}]*?background-color: transparent;/,
     );
     // 顶栏:蓝方块收起、会话下拉与图标按钮去框。

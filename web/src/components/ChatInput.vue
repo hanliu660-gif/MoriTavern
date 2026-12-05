@@ -2,7 +2,7 @@
 // 底部输入区:多行文本域,Enter 发送 / Shift+Enter 换行;
 // slash 联想(输入 / 开头时下拉补全命令)+ 快速回复(快捷填入常用消息);
 // 最底部工具栏:模式切换 + 授权模式 + 模型选择 + 文件上传
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import * as api from '../api';
@@ -12,6 +12,8 @@ import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { showToast } from '../composables/useFeedback';
 import { useImageGenStore } from '../stores/imageGen';
 import { parseImgSlashCommand } from '../utils/imageTags';
+import { useSlidingIndicator } from '../composables/useSlidingIndicator';
+const ModelPicker = defineAsyncComponent(() => import('./ModelPicker.vue'));
 
 const store = useAppStore();
 const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models } = storeToRefs(store);
@@ -69,6 +71,16 @@ const MODES: Array<{ key: AgentMode; label: string; shortDesc: string; title: st
 ];
 const modeMenuOpen = ref(false);
 const modeWrapRef = ref<HTMLElement | null>(null);
+const modeSegRef = ref<HTMLElement | null>(null);
+const authSegRef = ref<HTMLElement | null>(null);
+const { hasThumb: modeHasThumb, thumbStyle: modeThumbStyle } = useSlidingIndicator(
+  modeSegRef,
+  () => `${agentMode.value}:${narrowViewport.value ? 1 : 0}`,
+);
+const { hasThumb: authHasThumb, thumbStyle: authThumbStyle } = useSlidingIndicator(
+  authSegRef,
+  () => `${authorizationMode.value}:${agentMode.value}`,
+);
 const currentModeMeta = computed(() => MODES.find((m) => m.key === agentMode.value) ?? MODES[0]);
 function selectMobileMode(key: AgentMode): void {
   store.setAgentMode(key);
@@ -386,8 +398,7 @@ function onToggleDesktopAudio(): void {
 
 /** 模型切换 */
 const switchingModel = ref(false);
-async function onModelChange(e: Event): Promise<void> {
-  const value = (e.target as HTMLSelectElement).value;
+async function onModelSelect(value: string): Promise<void> {
   if (!value || value === model.value) return;
   switchingModel.value = true;
   try {
@@ -482,7 +493,8 @@ async function onModelChange(e: Event): Promise<void> {
           </div>
         </Transition>
       </div>
-      <div v-else class="sv-mode">
+      <div v-else ref="modeSegRef" class="sv-mode" :class="{ 'has-thumb': modeHasThumb }">
+        <span class="sv-seg-thumb" :style="modeThumbStyle" aria-hidden="true" />
         <button
           v-for="(m, i) in MODES"
           :key="m.key"
@@ -497,7 +509,8 @@ async function onModelChange(e: Event): Promise<void> {
       <!-- 文件工具权限(三档;P1-4 仅 AGENT/CUSTOM 模式展示，与顶栏「JS 授权」去歧义) -->
       <div v-if="agentMode === 'agent' || agentMode === 'custom'" class="sv-auth-mode">
         <span class="sv-auth-mode-label">工具权限</span>
-        <div class="sv-auth-toggle">
+        <div ref="authSegRef" class="sv-auth-toggle" :class="{ 'has-thumb': authHasThumb }">
+          <span class="sv-seg-thumb" :style="authThumbStyle" aria-hidden="true" />
           <button
             v-for="m in AUTH_MODES"
             :key="m.key"
@@ -510,16 +523,14 @@ async function onModelChange(e: Event): Promise<void> {
         </div>
       </div>
 
-      <!-- 模型选择 -->
-      <select
-        class="sv-select sv-model-select"
-        :value="model"
+      <!-- 自定义模型选择（桌面向上平滑弹层 + 搜索，移动端现代底部 Sheet） -->
+      <ModelPicker
+        :model-value="model"
+        :models="models"
         :disabled="switchingModel"
-        @change="onModelChange"
-      >
-        <option value="" disabled>— 模型 —</option>
-        <option v-for="m in [...new Set([model, ...models])].filter(Boolean)" :key="m" :value="m">{{ m }}</option>
-      </select>
+        :narrow="narrowViewport"
+        @select="onModelSelect"
+      />
 
       <!-- 快捷操作 + 音频 + 发送/停止键 -->
       <div class="sv-composer-actions">
@@ -623,6 +634,10 @@ async function onModelChange(e: Event): Promise<void> {
 
 <style scoped>
 .sv-composer-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: none; margin-left: auto; }
+.sv-mode, .sv-auth-toggle { position: relative; }
+.sv-mode button, .sv-auth-toggle button { position: relative; z-index: 1; }
+.sv-mode.has-thumb button.active,
+.sv-auth-toggle.has-thumb button.active { background: transparent; box-shadow: none; }
 /* 桌面工具栏：统一控件高度，框线退后，只有选中态承担强调。 */
 @media (min-width: 768px) {
   .sv-mode, .sv-auth-toggle { border-width: var(--bw-thin); box-shadow: none; }
@@ -701,36 +716,7 @@ async function onModelChange(e: Event): Promise<void> {
   transform: translate(2px, 2px);
 }
 
-/* 模型选择:去原生外观 + 自绘直角黑三角下拉箭头。
-   2026-09-27 UIFIX-2:本节 3 条规则原在 styles/task.css(含末尾的 flex/width 工具规则)与
-   styles/mobile.css(窄屏限宽),按 MAINTENANCE D-5「改到谁拆谁」随本次修复一并搬进 scoped
-   —— 该类全仓只此一处使用。
-   background-size 必须显式给像素对:三角是只有 viewBox、没有 width/height 的 SVG,
-   `auto` 会按定位区高度渲染(实测 35×35px,而右侧只预留 22px → 三角压住模型名)。 */
-.sv-model-select {
-  height: calc(var(--control-h-sm) + 2px);
-  -webkit-appearance: none;
-  appearance: none;
-  border: 1px solid var(--sv-line-strong);
-  background: var(--sv-white);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpolygon points='0,0 8,0 4,8' fill='%2378756f'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 7px center;
-  background-size: 10px 10px;
-  padding: 5px 22px 5px var(--space-2);
-  font-size: 12px;
-  color: var(--sv-ink);
-  cursor: pointer;
-  /* UIVIS-2/UI-B1:工具栏里唯一可让位的控件——吃掉剩余宽,最小 180px。
-     改前 `flex: none` 使它在窄主区下也被钉在原宽,只能整块掉行,把工具栏拆成三行。
-     180px 是模型名的可读下限(少于它就只能看到几个字符,等于没有选择器)。 */
-  flex: 1 1 180px;
-  min-width: 0;
-  width: auto;
-}
-.sv-model-select:focus-visible {
-  border-color: var(--sv-red);
-}
+/* 模型选择样式已随自定义 ModelPicker.vue 独立封装（彻底移除原生 <select>） */
 
 /* 窄屏(<768px)一体化紧凑输入卡：
    1) 单层干净圆角卡（去掉内部 textarea 重复边框），释放正文阅读高度；
@@ -816,16 +802,7 @@ async function onModelChange(e: Event): Promise<void> {
   .sv-auth-toggle { border: 0; box-shadow: none; }
   .sv-auth-toggle button { min-height: 28px; padding: 0 var(--space-2); background: transparent; color: var(--sv-ink-faint); }
   .sv-auth-toggle button.active { background: var(--sv-pink-dark); color: var(--sv-white); }
-  .sv-model-select {
-    height: 30px;
-    min-height: 30px;
-    max-width: none;
-    padding: 0 var(--space-5) 0 var(--space-1);
-    border: 0;
-    background-color: transparent;
-    font-size: var(--text-xs);
-    color: var(--sv-ink-soft);
-  }
+  .sv-auth-toggle.has-thumb button.active { background: transparent; }
   .sv-input-toolbar .sv-btn-attach {
     min-width: 34px;
     min-height: 34px;
