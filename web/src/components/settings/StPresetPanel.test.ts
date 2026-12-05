@@ -143,4 +143,54 @@ describe('StPresetPanel', () => {
     await expandBtn.trigger('click');
     expect(wrapper.findAll('.floor-row')).toHaveLength(80);
   });
+
+  it('imports preset with attached regex scripts by default and refreshes global regex store', async () => {
+    vi.spyOn(api, 'listPresets').mockResolvedValue({
+      ok: true,
+      active_id: null,
+      presets: [],
+    });
+    const importSpy = vi.spyOn(api, 'importPresetFile').mockResolvedValue({
+      ok: true,
+      preset: {
+        id: 'p-cat',
+        name: '小猫之神',
+        updated_at: 2,
+        document: { name: '小猫之神', prompts: [], prompt_order: [], sampling: {} },
+      },
+      active_id: 'p-cat',
+      presets: [{ id: 'p-cat', name: '小猫之神', updated_at: 2, prompt_count: 56, has_sampling: true, is_active: true }],
+      imported_regex: 8,
+      config: null,
+    });
+    const getRegexSpy = vi.spyOn(api, 'getRegexScripts').mockResolvedValue([]);
+
+    const draft: api.PromptInjectConfig = {
+      mode: 'st_preset',
+      simple: {
+        word_count_enabled: false,
+        word_count: 200,
+        paraphrase_enabled: false,
+        dialogue_enabled: false,
+        perspective_enabled: false,
+        perspective: '第三人称',
+      },
+      floors: [],
+      active_preset_id: null,
+      st_preset: null,
+    };
+
+    const wrapper = mount(StPresetPanel, { props: { draft } });
+    await flushPromises();
+
+    const fileInput = wrapper.find('input[type="file"]');
+    const file = new File(['{}'], 'meowssiah.json', { type: 'application/json' });
+    Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true });
+    await fileInput.trigger('change');
+    await flushPromises();
+
+    expect(importSpy).toHaveBeenCalledWith(file, { activate: true, importRegex: 'append' });
+    expect(getRegexSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('同步导入 8 条预设正则');
+  });
 });

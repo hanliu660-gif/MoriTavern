@@ -9,6 +9,7 @@ import { computeHitRate } from '../contextStats';
 import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
 import { askConfirm as confirmDialog } from '../composables/useFeedback';
 import { useUserPersona } from '../composables/useUserPersona';
+import { mergedRegexScripts } from '../utils/regexMerge';
 const AuthorNoteModal = defineAsyncComponent(() => import('./AuthorNoteModal.vue'));
 
 const emit = defineEmits<{
@@ -48,11 +49,13 @@ async function onPickCharacterMask(personaId: string | null): Promise<void> {
 }
 const {
   currentSessionId, currentCharacterId, sessions, currentCharacter, currentCharacterName,
-  currentGreetings, renderHtml, currentScriptAuthorized,
+  currentGreetings, renderHtml, currentScriptAuthorized, regexScripts,
 } = storeToRefs(store);
 
-/** 当前角色正则脚本(渲染引导条的可渲染判定) */
-const currentScripts = computed(() => currentCharacter.value?.regex_scripts ?? []);
+/** 当前角色正则脚本 + 全局预设正则库(渲染引导条的可渲染判定) */
+const currentScripts = computed(() =>
+  mergedRegexScripts(regexScripts.value, currentCharacter.value?.regex_scripts ?? []),
+);
 
 /**
  * 渲染引导条(bug:wuwa 卡「只有文字没有界面」的主要成因是用户不知道要开渲染):
@@ -586,7 +589,8 @@ onBeforeUnmount(() => {
   font-size: var(--text-2xs);
   font-weight: 700;
 }
-.sv-topbar-sub { max-width: 160px; }
+.sv-topbar-sub { max-width: 160px; white-space: nowrap; flex-shrink: 0; }
+.sv-session-select { max-width: 240px; }
 
 /* UIPOL-1/A1:顶栏三个渲染开关统一为「裸开关」规格。
    JS 授权原本是带 2px 黑框白底的 .sv-btn(高 34px),与左右两个 22px 的 HTML/AGENT

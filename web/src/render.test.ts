@@ -994,4 +994,51 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     expect(r.blocks[0].scripts.length).toBeGreaterThan(0);
     expect(inlineCardPayload(inlineCardNonce('m7-0'))).toBeUndefined();
   });
+
+  it('小猫之神预设正则链(思维链标签转义 + 思维链折叠 2.5)把 <think_nya> 折叠进隔离文档壳且不泄露原始标签', () => {
+    resetInlineCards();
+    const meowScripts = [
+      {
+        id: 'esc',
+        script_name: '思维链标签转义',
+        find_regex: '/<(?<tag>(?!\\/?(?:think_nya|report_nya)~?>)[^<>]+)>(?=(?:(?!<\\/?(?:think_nya|report_nya)~?>)[\\s\\S])*<\\/(?:think_nya|report_nya)~?>)/g',
+        replace_string: '&lt;&#8203;$<tag>&gt;',
+        trim_strings: [],
+        placement: [2],
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        min_depth: null,
+        max_depth: null,
+        substitute_regex: 0,
+      },
+      {
+        id: 'fold',
+        script_name: '思维链折叠 2.5 by To: mato',
+        find_regex: '/<(?:think_nya|report_nya)~?>([\\s\\S]*?)<\\/(?:think_nya|report_nya)~?>(?:\\s*<!--\\s*<\\/think>\\s*-->)?/g',
+        replace_string: '```\n<!DOCTYPE html>\n<html lang="zh-CN"><head><style>.cat-content{max-height:0;overflow:hidden}</style></head><body><div class="cat-collapsible"><div class="cat-content-inner">$1</div></div><script>function toggleCollapsible(){}</script></body></html>\n```',
+        trim_strings: [],
+        placement: [2],
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        min_depth: null,
+        max_depth: null,
+        substitute_regex: 0,
+      },
+    ];
+    const msg = '<think_nya>\n喵呜——检查 <inner> 细节\n</think_nya>\n\n正文开始：千夏抬起头。';
+    const r = renderScopedScripts(msg, meowScripts, 'm9', 0, { charName: '矢车菊', userName: '千夏', placement: 2 }, true);
+    if (!r) throw new Error('应命中思维链折叠脚本');
+    expect(r.html).toContain('sv-inline-card');
+    expect(r.html).toContain('正文开始：千夏抬起头。');
+    expect(r.html).not.toContain('think_nya');
+    expect(r.html).not.toContain('KDAI_PH');
+    // 占位符索引 1 为外层折叠脚本(索引 0 为内层转义脚本)
+    const payload = inlineCardPayload(inlineCardNonce('m9-1'));
+    if (!payload) throw new Error('折叠脚本应登记为隔离文档载荷');
+    expect(payload.html).toContain('cat-collapsible');
+    expect(payload.html).toContain('喵呜——检查');
+    expect(payload.html).not.toContain('KDAI_PH');
+  });
 });

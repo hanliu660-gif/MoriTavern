@@ -42,6 +42,7 @@ const previewOpen = ref(false);
 const previewLoading = ref(false);
 const previewList = ref<api.AssembledMessagePreview[]>([]);
 const fileInput = ref<HTMLInputElement | null>(null);
+const importPresetRegex = ref(true);
 const filterQuery = ref('');
 const onlyEnabled = ref(false);
 const visibleLimit = ref(PAGE_SIZE);
@@ -123,13 +124,20 @@ async function onFilePicked(e: Event): Promise<void> {
   if (!file) return;
   busy.value = true;
   try {
-    const res = await api.importPresetFile(file, { activate: true });
+    const res = await api.importPresetFile(file, {
+      activate: true,
+      importRegex: importPresetRegex.value ? 'append' : undefined,
+    });
     presets.value = res.presets;
     selectedId.value = res.preset.id;
     if (res.config) {
       emit('synced', res.config);
     }
-    setMsg(`已导入并激活预设「${res.preset.name}」（采样参数未自动覆盖）`);
+    if (res.imported_regex > 0) {
+      await store.loadRegexScripts().catch(() => {});
+    }
+    const regexNote = res.imported_regex > 0 ? `，同步导入 ${res.imported_regex} 条预设正则` : '';
+    setMsg(`已导入并激活预设「${res.preset.name}」（采样参数未自动覆盖${regexNote}）`);
   } catch (err) {
     setMsg(`导入失败：${(err as Error).message}`, true);
   } finally {
@@ -298,6 +306,11 @@ onMounted(() => {
         切换激活
       </button>
     </div>
+
+    <label class="st-regex-toggle">
+      <input v-model="importPresetRegex" type="checkbox" :disabled="busy" />
+      <span>导入预设时同步导入附带正则（思维链折叠、面板渲染、对 AI 隐藏等，按名称去重）</span>
+    </label>
 
     <div class="sv-btn-row">
       <button
@@ -470,6 +483,14 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.st-regex-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--sv-ink-soft);
+  cursor: pointer;
 }
 .st-count-note {
   font-size: var(--text-xs);

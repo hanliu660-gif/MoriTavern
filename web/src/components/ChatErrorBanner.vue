@@ -100,6 +100,16 @@ function runDiagnosisAction(): void {
   width: 100%;
   min-width: 0;
 }
+.sv-chat-error-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sv-chat-error-row > .sv-btn,
+.sv-chat-error-close {
+  flex: none;
+  white-space: nowrap;
+}
 .sv-chat-diag {
   display: flex;
   flex-wrap: wrap;
