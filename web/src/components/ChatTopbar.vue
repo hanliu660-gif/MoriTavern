@@ -655,6 +655,8 @@ onBeforeUnmount(() => {
   top: calc(100% + var(--space-2));
   z-index: var(--z-popover);
   width: 248px;
+  max-height: calc(100dvh - 110px);
+  overflow-y: auto;
   padding: var(--space-2);
   border: 1px solid var(--sv-line-strong);
   border-radius: var(--radius);
@@ -700,9 +702,9 @@ onBeforeUnmount(() => {
 }
 .sv-topbar-stats-menu .sv-topbar-stat:nth-child(2n) { border-right: none; }
 
-/* <1280:统计与渲染开关收进菜单,顶栏只留身份/会话/Agent */
+/* <1280:统计与渲染开关收进菜单,顶栏只留身份/会话/Agent（不得误隐藏菜单内的 .sv-topbar-stats-menu） */
 @media (max-width: 1279px) {
-  .sv-topbar-stats,
+  .sv-topbar-stats:not(.sv-topbar-stats-menu),
   .sv-topbar-render { display: none; }
   .sv-topbar-more { display: block; }
 }

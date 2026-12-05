@@ -766,7 +766,7 @@ impl ImageGenService {
         rating: Option<&str>,
         limit: usize,
     ) -> Vec<GalleryEntry> {
-        gallery::list_gallery(&self.sessions, session_id, character_id, rating, limit)
+        gallery::list_gallery(&self.sessions, &self.images, session_id, character_id, rating, limit)
     }
 
     /// Milestone B：将当前会话的正文与当前激活插画打包为纸质书页式自包含 HTML 图文纪念集。

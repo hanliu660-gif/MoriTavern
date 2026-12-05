@@ -1,5 +1,6 @@
 // 全会话艺术画廊聚合检索 + 纸质书页式自包含 HTML 图文纪念集导出（从 image_gen/mod.rs 拆出）。
 use serde::Serialize;
+use std::collections::HashSet;
 
 use crate::services::image_service::ImageService;
 use crate::services::session_service::SessionService;
@@ -20,16 +21,41 @@ pub struct GalleryEntry {
     pub item: GeneratedImageItem,
 }
 
+fn is_gallery_image_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".gif")
+}
+
+fn mime_from_ext(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "image/png"
+    }
+}
+
 pub fn list_gallery(
     sessions: &SessionService,
+    images: &ImageService,
     session_id: Option<&str>,
     character_id: Option<&str>,
     rating: Option<&str>,
     limit: usize,
 ) -> Vec<GalleryEntry> {
     let mut entries = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
     let all_sessions = sessions.list_all();
     let cap = limit.clamp(1, 500);
+    let rating_filter = rating.filter(|v| !v.is_empty() && *v != "all");
 
     for s in all_sessions {
         if let Some(sid) = session_id.filter(|v| !v.is_empty()) {
@@ -46,10 +72,23 @@ pub fn list_gallery(
         for m in msgs.into_iter().rev() {
             let slots = read_slots_from_extra(&m.extra);
             for slot in slots {
-                if let Some(item) = slot.items.get(slot.active_index).or_else(|| slot.items.last()) {
-                    if let Some(r_filter) = rating.filter(|v| !v.is_empty() && *v != "all") {
+                // 优先排入当前激活版本，再补入同槽位其余重绘/历史版本（按 id 去重）
+                let mut ordered: Vec<&GeneratedImageItem> = Vec::with_capacity(slot.items.len());
+                if let Some(active) = slot.items.get(slot.active_index) {
+                    ordered.push(active);
+                }
+                for (idx, it) in slot.items.iter().enumerate().rev() {
+                    if idx != slot.active_index {
+                        ordered.push(it);
+                    }
+                }
+                for item in ordered {
+                    if !seen_ids.insert(item.id.clone()) {
+                        continue;
+                    }
+                    if let Some(rf) = rating_filter {
                         let actual = item.rating.as_deref().unwrap_or("sfw");
-                        if actual != r_filter {
+                        if actual != rf {
                             continue;
                         }
                     }
@@ -62,7 +101,7 @@ pub fn list_gallery(
                             .clone()
                             .unwrap_or_else(|| "未知角色".to_string()),
                         message_id: m.id,
-                        slot_id: slot.slot_id,
+                        slot_id: slot.slot_id.clone(),
                         swipe_index: slot.swipe_index,
                         item: item.clone(),
                     });
@@ -73,6 +112,71 @@ pub fn list_gallery(
             }
         }
     }
+
+    // 「全部作品」视图下补充扫描 outputs/images 目录中的自由生图、同步图与历史归档图，
+    // 避免已落盘/已同步的作品因未绑定当前消息槽而隐身。
+    let is_all_scope = session_id.is_none_or(|v| v.is_empty())
+        && character_id.is_none_or(|v| v.is_empty())
+        && rating_filter.is_none();
+    if is_all_scope && entries.len() < cap {
+        if let Ok(rd) = std::fs::read_dir(images.dir()) {
+            let mut disk_files: Vec<(std::time::SystemTime, String)> = Vec::new();
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let Some(name) = p.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
+                    continue;
+                };
+                if !is_gallery_image_file(&name) || seen_ids.contains(&name) {
+                    continue;
+                }
+                let mtime = ent
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                disk_files.push((mtime, name));
+            }
+            disk_files.sort_by(|a, b| b.0.cmp(&a.0));
+            for (mtime, name) in disk_files {
+                if !seen_ids.insert(name.clone()) {
+                    continue;
+                }
+                let created_at = chrono::DateTime::<chrono::Utc>::from(mtime).to_rfc3339();
+                entries.push(GalleryEntry {
+                    session_id: String::new(),
+                    session_title: "图库归档".to_string(),
+                    character_id: String::new(),
+                    character_name: "本地作品".to_string(),
+                    message_id: 0,
+                    slot_id: String::new(),
+                    swipe_index: 0,
+                    item: GeneratedImageItem {
+                        id: name.clone(),
+                        mime: mime_from_ext(&name).to_string(),
+                        width: 0,
+                        height: 0,
+                        aspect: String::new(),
+                        prompt: String::new(),
+                        negative_prompt: String::new(),
+                        raw_scene: None,
+                        caption: Some("画廊作品".to_string()),
+                        provider: "local".to_string(),
+                        model: String::new(),
+                        seed: 0,
+                        rating: None,
+                        elapsed_ms: 0,
+                        created_at,
+                    },
+                });
+                if entries.len() >= cap {
+                    break;
+                }
+            }
+        }
+    }
+
     entries
 }
 

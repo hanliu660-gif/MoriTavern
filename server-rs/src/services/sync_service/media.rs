@@ -172,10 +172,19 @@ pub fn merge_message_extra_json(local_raw: &str, remote_raw: &str, base_is_remot
                     ) {
                         let mut seen: HashSet<String> = b_items
                             .iter()
-                            .filter_map(|it| it.get("image_id").and_then(|v| v.as_str()).map(str::to_string))
+                            .filter_map(|it| {
+                                it.get("id")
+                                    .or_else(|| it.get("image_id"))
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string)
+                            })
                             .collect();
                         for it in o_items {
-                            let img_id = it.get("image_id").and_then(|v| v.as_str()).unwrap_or("");
+                            let img_id = it
+                                .get("id")
+                                .or_else(|| it.get("image_id"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
                             if !img_id.is_empty() && seen.insert(img_id.to_string()) {
                                 b_items.push(it.clone());
                                 changed = true;
@@ -262,8 +271,8 @@ mod tests {
 
     #[test]
     fn merges_generated_images_slots_bidirectionally_without_loss() {
-        let local = r#"{"generated_images":[{"slot_id":"s1","swipe_index":0,"active_index":0,"items":[{"image_id":"pc-1.png"}]}]}"#;
-        let remote = r#"{"generated_images":[{"slot_id":"s1","swipe_index":0,"active_index":0,"items":[{"image_id":"phone-1.png"}]},{"slot_id":"s2","swipe_index":0,"active_index":0,"items":[{"image_id":"phone-2.png"}]}]}"#;
+        let local = r#"{"generated_images":[{"slot_id":"s1","swipe_index":0,"active_index":0,"items":[{"id":"pc-1.png"}]}]}"#;
+        let remote = r#"{"generated_images":[{"slot_id":"s1","swipe_index":0,"active_index":0,"items":[{"id":"phone-1.png"}]},{"slot_id":"s2","swipe_index":0,"active_index":0,"items":[{"id":"phone-2.png"}]}]}"#;
         let (merged, changed) = merge_message_extra_json(local, remote, false);
         assert!(changed);
         assert!(merged.contains("pc-1.png"));

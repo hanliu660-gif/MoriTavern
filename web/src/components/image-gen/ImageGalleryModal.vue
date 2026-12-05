@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Milestone B：全会话艺术画廊（瀑布流陈列、一键跳回原楼层、隐私高斯模糊、导出纸质书页图文集）。
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { useImageGenStore } from '../../stores/imageGen';
 import {
@@ -27,6 +27,7 @@ const loading = ref(false);
 const exporting = ref(false);
 const entries = ref<GalleryEntry[]>([]);
 const peekedIds = ref<Record<string, boolean>>({});
+const previewImageId = ref<string | null>(null);
 
 const activeSessionId = computed(() => appStore.currentSessionId || '');
 const activeCharId = computed(() => appStore.currentCharacterId || '');
@@ -56,10 +57,21 @@ watch([scope, ratingFilter], () => {
   void loadGallery();
 });
 
+function onAndroidBack(e: Event): void {
+  if (!previewImageId.value) return;
+  e.preventDefault();
+  previewImageId.value = null;
+}
+
 onMounted(() => {
   void imgStore.ensureLoaded();
   if (!activeSessionId.value) scope.value = 'all';
   void loadGallery();
+  window.addEventListener('kedai:back', onAndroidBack);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kedai:back', onAndroidBack);
 });
 
 function isCardBlurred(id: string): boolean {
@@ -69,6 +81,10 @@ function isCardBlurred(id: string): boolean {
 function onCardClick(entry: GalleryEntry): void {
   if (isCardBlurred(entry.item.id)) {
     peekedIds.value = { ...peekedIds.value, [entry.item.id]: true };
+    return;
+  }
+  if (!entry.message_id || !entry.session_id) {
+    previewImageId.value = entry.item.id;
     return;
   }
   if (entry.session_id === activeSessionId.value) {
@@ -209,6 +225,7 @@ async function exportBook(): Promise<void> {
                 <div class="kd-gal-sub">{{ entry.character_name }} · {{ entry.session_title }}</div>
               </div>
               <button
+                v-if="entry.message_id > 0 && entry.session_id"
                 type="button"
                 class="kd-gal-jump"
                 title="定位回聊天原楼层"
@@ -217,6 +234,28 @@ async function exportBook(): Promise<void> {
             </div>
           </article>
         </div>
+      </div>
+
+      <!-- 本地归档图原图预览浮层 -->
+      <div
+        v-if="previewImageId"
+        class="kd-gal-preview"
+        role="dialog"
+        aria-modal="true"
+        aria-label="原图预览"
+        @click.self="previewImageId = null"
+      >
+        <button
+          type="button"
+          class="kd-gal-preview-close"
+          aria-label="关闭预览"
+          @click="previewImageId = null"
+        >✕ 关闭</button>
+        <img
+          :src="`/api/images/${encodeURIComponent(previewImageId)}`"
+          alt="画廊原图"
+          class="kd-gal-preview-img"
+        />
       </div>
     </div>
   </div>
@@ -421,5 +460,51 @@ async function exportBook(): Promise<void> {
 
 .kd-gal-jump:hover {
   background: var(--sv-pink-light);
+}
+
+.kd-gal-preview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--space-4) + var(--safe-top)) var(--space-3) calc(var(--space-4) + var(--safe-bottom));
+  background: color-mix(in srgb, var(--sv-ink) 86%, transparent);
+}
+.kd-gal-preview-close {
+  position: fixed;
+  top: calc(var(--space-3) + var(--safe-top));
+  right: var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+.kd-gal-preview-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+}
+
+@media (max-width: 767px) {
+  .kd-gal-modal {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+  }
+  .kd-gal-head {
+    padding: calc(var(--space-3) + var(--safe-top)) var(--space-3) var(--space-2-5);
+  }
+  .kd-gal-body {
+    padding: var(--space-3) var(--space-3) calc(var(--space-4) + var(--safe-bottom));
+  }
 }
 </style>
