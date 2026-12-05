@@ -41,7 +41,10 @@ use nai_advanced::{estimate_anlas, AnlasEstimate};
 use prompt_director::{ComfyBindingProposal, DirectedScene};
 use providers::{dimensions_for_profile, dispatch_generate, random_seed, GenerateRequest};
 use route_policy::decide_profile;
-use tags::{compose_final_prompt, extract_inline_tags, strip_image_tags_for_context};
+use tags::{
+    compose_final_prompt, extract_inline_tags, strip_image_tags_for_context,
+    summarize_dna_for_director,
+};
 
 pub struct ImageGenService {
     data_dir: PathBuf,
@@ -798,7 +801,7 @@ impl ImageGenService {
         Ok((raw_json, proposal))
     }
 
-    /// Milestone B：从角色卡描述与世界书提炼角色外貌 DNA。
+    /// Milestone B：从角色卡描述、世界书与可选角色立绘（图文双读）提炼角色外貌 DNA。
     pub async fn extract_dna(
         &self,
         connector: &Connector,
@@ -806,6 +809,7 @@ impl ImageGenService {
         character_name: &str,
         card_description: &str,
         worldbook_excerpt: &str,
+        avatar_ref: Option<crate::models::types::ImageRef>,
     ) -> Result<CharacterDnaEntry, String> {
         let (_tx, rx) = watch::channel(false);
         prompt_director::extract_character_dna(
@@ -814,6 +818,7 @@ impl ImageGenService {
             character_name,
             card_description,
             worldbook_excerpt,
+            avatar_ref,
             rx,
         )
         .await
@@ -845,7 +850,9 @@ impl ImageGenService {
         let want_refs = !ignore_references
             && (profile.provider == ImageProviderKind::Novelai
                 || (profile.provider == ImageProviderKind::OpenaiCompat
-                    && profile.openai_use_edits_with_refs));
+                    && profile.openai_use_edits_with_refs)
+                || (profile.provider == ImageProviderKind::GeminiNative
+                    && profile.gemini_use_refs));
         if want_refs {
             for item in cfg.nai_references.iter().filter(|r| r.enabled && !r.image_id.is_empty()) {
                 if let Some(path) = self.images.file_path(&item.image_id) {
@@ -953,31 +960,6 @@ fn active_vibe_items(cfg: &ImageGenConfig) -> Vec<NaiVibeItem> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn summarize_dna_for_director(dna: &[CharacterDnaEntry], char_id: Option<&str>) -> String {
-    let mut lines = Vec::new();
-    for d in dna {
-        if !d.character_id.is_empty() {
-            if let Some(cid) = char_id {
-                if d.character_id != cid {
-                    continue;
-                }
-            }
-        }
-        let outfit_names: Vec<&str> = d.outfits.iter().map(|o| o.name.as_str()).collect();
-        lines.push(format!(
-            "- @{} (outfits: {}): {}",
-            d.name,
-            if outfit_names.is_empty() {
-                "default".to_string()
-            } else {
-                outfit_names.join("/")
-            },
-            d.permanent_tags.chars().take(120).collect::<String>()
-        ));
-    }
-    lines.join("\n")
 }
 
 fn current_swipe_index(extra: &Value) -> usize {

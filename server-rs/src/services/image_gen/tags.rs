@@ -306,3 +306,44 @@ fn split_pipe_pair(raw: &str) -> (String, String) {
         (raw.trim().to_string(), String::new())
     }
 }
+
+/// 生成供副 API 导演阅读的完整角色外貌 DNA 摘要（自动跳过空条，保留 600 字完整体征与服装标签）。
+pub fn summarize_dna_for_director(dna: &[CharacterDnaEntry], char_id: Option<&str>) -> String {
+    let mut lines = Vec::new();
+    for d in dna {
+        if !d.character_id.is_empty() {
+            if let Some(cid) = char_id {
+                if d.character_id != cid {
+                    continue;
+                }
+            }
+        }
+        let perm = d.permanent_tags.trim();
+        let valid_outfits: Vec<&super::config::CharacterOutfit> = d
+            .outfits
+            .iter()
+            .filter(|o| !o.name.trim().is_empty() && !o.tags.trim().is_empty())
+            .collect();
+        if perm.is_empty() && valid_outfits.is_empty() {
+            continue;
+        }
+        let mut entry = format!("- @{}", d.name.trim());
+        if !perm.is_empty() {
+            let perm_clip: String = perm.chars().take(600).collect();
+            entry.push_str(&format!(": {perm_clip}"));
+        }
+        if !valid_outfits.is_empty() {
+            let outfit_desc: Vec<String> = valid_outfits
+                .iter()
+                .take(4)
+                .map(|o| {
+                    let tags_clip: String = o.tags.trim().chars().take(240).collect();
+                    format!("{}({})", o.name.trim(), tags_clip)
+                })
+                .collect();
+            entry.push_str(&format!(" | outfits: {}", outfit_desc.join("; ")));
+        }
+        lines.push(entry);
+    }
+    lines.join("\n")
+}

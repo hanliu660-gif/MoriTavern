@@ -112,9 +112,9 @@ pub async fn direct_scene(
         _ => model_prefers_danbooru(provider_kind, model_name),
     };
     let dialect_instruction = if want_tags {
-        "Output `prompt` as clean comma-separated English Danbooru/Booru tags ONLY (no prose sentences). Order: subject count (e.g. `1girl, solo`), camera framing (`medium shot` / `upper body` / `full body`), character hair/eyes/face from character sheet & DNA, exact outfit & accessories from text, pose & expression (strictly match closed/open eyes), lighting & background."
+        "Output `prompt` as rich, clean comma-separated English Danbooru/Booru tags ONLY (no prose sentences, NO Chinese/Japanese characters or proper character names). Order: subject count (e.g. `1girl, solo` or `2girls`), camera framing (`medium shot` / `upper body` / `full body`), detailed per-character visual traits (exact hair color/gradient/length/bangs/hairstyle/hair ornaments, eye color/shape/gaze, age/build/skin tone from character sheet & DNA), exact layered outfit & accessories matching the scene, pose & expression (strictly match closed/open eyes), ambient lighting & background."
     } else {
-        "Output `prompt` as vivid, focused English visual description: lead with camera framing and the primary character(s), then exact face/hair/eyes from character sheet, exact clothing/accessories/pose/expression from text, and ambient lighting & background."
+        "Output `prompt` as a rich, vivid, concrete English visual description ONLY (strictly NO Chinese/Japanese text or raw character proper names). Lead with camera framing and the exact character(s) visible in this moment; for EACH visible character, explicitly detail their hair (exact color/gradient, length, bangs, hairstyle, ornaments), eyes (color, shape, gaze, open vs. closed), facial vibe/age/build, exact layered clothing/fabrics/accessories/footwear matching the scene, pose/interaction, and lighting & background."
     };
 
     let sys = if !director_cfg.system_prompt_override.trim().is_empty() {
@@ -126,9 +126,10 @@ pub async fn direct_scene(
              {dialect_instruction}\n\
              CRITICAL ART DIRECTION RULES:\n\
              1. Focus on the visual/emotional CLIMAX and main character(s) of the excerpt (typically the key encounter or closest view). NEVER let earlier transition props (such as TVs, door frames, window bars, or walls) obstruct or dominate the foreground.\n\
-             2. Faithfully combine the character sheet's core appearance (age/build, hair color/style/ornaments, eye color, art style) with EVERY concrete visual detail in the excerpt (exact pose, closed vs. open eyes, facial expression, outfit colors/layers, accessories like hairpins/tassels/ribbons/bells, barefoot vs. shoes, and lighting).\n\
-             3. Framing & aspect ratio: prefer vertical portrait (`\"2:3\"` or `\"3:4\"`) with clear unobstructed framing of the character(s) for 1–2 character scenes; ONLY use `\"16:9\"` or `\"3:2\"` for sweeping landscapes or wide panoramic multi-character scenes.\n\
-             4. If known DNA entries exist, you may reference them with `@角色名` or `@角色名#服装名`.\n\
+             2. Detailed visual fidelity: For EVERY character who visibly appears in the scene, translate their concrete appearance from the character sheet / DNA into explicit English visual details (hair color/gradient/length/bangs/ornaments, eye color/shape, age/build, signature accessories) combined with EVERY scene-specific detail (exact pose, closed vs. open eyes, expression, layered outfit colors/fabrics, ribbons/bells/hairpins, barefoot vs. shoes, lighting). NEVER collapse a character into a vague phrase like 'a girl' or 'a blue-haired girl'.\n\
+             3. Never force absent characters or outdated outfits: Only depict characters who actually appear in the focus scene (do NOT force the user/protagonist or side characters into solo scenes). If the story explicitly states someone changed clothes or removed accessories, follow the story while preserving their immutable face/hair/eye traits.\n\
+             4. Strictly English in `prompt`: NEVER output raw Chinese/non-English character names (e.g., never write '矢车菊's ankle') inside `prompt`; either describe them visually in English or use an exact `@角色名` / `@角色名#服装名` macro ONLY when that entry exists in known DNA.\n\
+             5. Framing & aspect ratio: prefer vertical portrait (`\"2:3\"` or `\"3:4\"`) with clear unobstructed framing of the character(s) for 1–2 character scenes; ONLY use `\"16:9\"` or `\"3:2\"` for sweeping landscapes or wide panoramic multi-character scenes.\n\
              Return ONLY a JSON object with keys:\n\
              - should_illustrate (boolean)\n\
              - caption (short poetic Chinese title, <= 18 chars)\n\
@@ -172,7 +173,7 @@ pub async fn direct_scene(
         s
     };
 
-    let raw = call_connector_text(connector, &sys, &user_payload, 0.4, 900, cancel).await?;
+    let raw = call_connector_text(connector, &sys, &user_payload, 0.4, 2048, cancel).await?;
     parse_json_object::<DirectedScene>(&raw).or_else(|_| {
         // 兜底：若模型返回非 JSON 纯英文提示词，直接采纳为 prompt
         let cleaned = raw.trim().to_string();
@@ -223,27 +224,67 @@ pub async fn rewrite_prompt(
     })
 }
 
-/// Milestone B：从角色卡描述与绑定世界书一键提炼结构化角色外貌 DNA（永久体征 + 多套服装）。
+/// Milestone B：从角色卡描述、绑定世界书与可选角色立绘（图文双读，不支持视觉时自动回退纯文本）一键提炼结构化角色外貌 DNA。
 pub async fn extract_character_dna(
     connector: &Connector,
     character_id: &str,
     character_name: &str,
     card_description: &str,
     worldbook_excerpt: &str,
+    avatar_ref: Option<ImageRef>,
     cancel: watch::Receiver<bool>,
 ) -> Result<CharacterDnaEntry, String> {
-    let sys = "Extract a structured character visual DNA sheet for consistent AI illustration.\n\
-               Separate immutable body/facial features (`permanent_tags`) from changeable outfits (`outfits`).\n\
-               Use clean English visual tags (hair color/style, eye color, build, distinctive accessories).\n\
+    let sys = "Extract a rich, high-precision character visual DNA sheet for consistent AI illustration.\n\
+               Separate immutable appearance traits (`permanent_tags`) from changeable outfits (`outfits`).\n\
+               If a character portrait image is attached, carefully observe BOTH the portrait and the text (hair exact color/gradient/length/bangs/braids/hair ornaments, eye exact color/shape/highlights, facial proportions, age impression, build, skin tone, signature accessories like bells/ribbons/moles/ears/wings) and synthesize them.\n\
+               Output clean, concrete English visual descriptors ONLY (no Chinese text inside tags, no temporary poses/backgrounds/emotions like crying or smiling).\n\
+               Make `permanent_tags` detailed and specific (15–30 concrete descriptors) so even text-only image generators closely reproduce the character.\n\
                Return ONLY strict JSON:\n\
                {\"name\":\"...\",\"aliases\":[],\"permanent_tags\":\"...\",\"outfits\":[{\"name\":\"日常\",\"tags\":\"...\"}]}";
-    let mut user = format!("Character Name: {character_name}\n\nCard Description:\n{card_description}");
+    let mut user = String::new();
+    if !character_name.trim().is_empty() {
+        user.push_str(&format!("Character Name: {}\n", character_name.trim()));
+    }
+    if !card_description.trim().is_empty() {
+        user.push_str("\nCard Description:\n");
+        user.push_str(card_description.trim());
+    }
     if !worldbook_excerpt.trim().is_empty() {
         user.push_str("\n\nRelated Worldbook Excerpts:\n");
-        user.push_str(worldbook_excerpt);
+        user.push_str(worldbook_excerpt.trim());
+    }
+    if avatar_ref.is_some() {
+        user.push_str("\n\n[Attached: Official character card portrait — use it together with the text to capture fine visual features accurately.]");
+    }
+    if user.trim().is_empty() {
+        user.push_str("Extract visual DNA from the attached portrait.");
     }
 
-    let raw = call_connector_text(connector, sys, &user, 0.25, 1000, cancel).await?;
+    let raw = if let Some(img) = avatar_ref {
+        match call_connector_with_images(
+            connector,
+            sys,
+            &user,
+            vec![img],
+            0.25,
+            1800,
+            cancel.clone(),
+        )
+        .await
+        {
+            Ok(text) => text,
+            Err(vision_err) => {
+                // 不锁死：若当前副 API 模型不支持视觉多模态输入，自动回退纯文本提炼
+                tracing::warn!(
+                    error = %vision_err,
+                    "图文双读提炼 DNA 失败，自动回退纯文本提炼"
+                );
+                call_connector_text(connector, sys, &user, 0.25, 1800, cancel).await?
+            }
+        }
+    } else {
+        call_connector_text(connector, sys, &user, 0.25, 1800, cancel).await?
+    };
     #[derive(Deserialize)]
     struct DnaDraft {
         #[serde(default)]

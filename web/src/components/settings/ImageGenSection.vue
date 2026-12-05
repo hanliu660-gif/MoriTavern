@@ -65,7 +65,9 @@ const activeRefCountForProfile = computed<number>(() => {
   if (!draft.value || !selectedProfile.value) return 0;
   const p = selectedProfile.value;
   const usesRefs =
-    p.provider === 'novelai' || (p.provider === 'openai_compat' && p.openai_use_edits_with_refs);
+    p.provider === 'novelai' ||
+    (p.provider === 'openai_compat' && p.openai_use_edits_with_refs) ||
+    (p.provider === 'gemini_native' && p.gemini_use_refs !== false);
   if (!usesRefs) return 0;
   return draft.value.nai_references.filter((r) => r.enabled && !!r.image_id).length;
 });
@@ -91,6 +93,7 @@ async function loadAll(): Promise<void> {
     draft.value = JSON.parse(JSON.stringify(cfg)) as ImageGenConfig;
     for (const p of draft.value.profiles) {
       if (!p.resolution_preset) p.resolution_preset = 'standard';
+      if (p.gemini_use_refs === undefined) p.gemini_use_refs = true;
     }
     selectedProfileId.value = cfg.active_profile_id || cfg.profiles[0]?.id || '';
     dirty.value = false;
@@ -234,6 +237,7 @@ function addProfile(provider: ImageProviderKind): void {
     openai_use_edits_with_refs: false,
     timeout_secs: 660,
     gemini_image_size: '1K',
+    gemini_use_refs: true,
     nai_version: 'v4.5',
     nai_smea: false,
     nai_smea_dyn: false,
@@ -576,6 +580,12 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 <label>
                   <input v-model="selectedProfile.openai_fallback_chat" type="checkbox" @change="markDirty" />
                   仅当端点返回 404/405 时自动回退 /chat/completions（超时与 429 限流不重复占队）
+                </label>
+              </template>
+              <template v-if="selectedProfile.provider === 'gemini_native'">
+                <label>
+                  <input v-model="selectedProfile.gemini_use_refs" type="checkbox" @change="markDirty" />
+                  启用参考图锁脸（将「4. 展示与极客」已启用参考图通过 inlineData 发给 Gemini）
                 </label>
               </template>
               <template v-if="selectedProfile.provider === 'novelai'">

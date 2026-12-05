@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -178,8 +179,129 @@ pub async fn generate_direct(
     }
 }
 
-/// 从会话关联的角色卡与绑定世界书提取简洁外观设定，自动喂给副 API 导演防止人物跑偏。
-fn build_character_context(state: &AppState, session_id: &str) -> Option<String> {
+const APPEARANCE_KEYWORDS: &[&str] = &[
+    "外貌", "外观", "长相", "容貌", "发型", "发色", "长发", "短发", "刘海", "双马尾", "马尾",
+    "瞳", "眼睛", "眸", "身高", "体型", "身材", "肤色", "服装", "衣着", "穿着", "服饰",
+    "配饰", "发饰", "耳饰", "项链", "脚踝", "铃铛", "特征", "立绘", "appearance", "hair",
+    "eye", "outfit", "dress", "wear", "body", "face", "skin", "accessory",
+];
+
+/// 按「当前剧情命中关键词 > 外貌描述关键词 > 常态条目」智能筛选世界书词条，避免盲截前几条丢掉人物外貌；
+/// 若无有效词条返回空串（绝不注入空标题）。
+fn select_relevant_worldbook_excerpt(
+    entries: &[crate::parsing::world_book::WorldEntry],
+    scene_hint: &str,
+    max_chars: usize,
+) -> String {
+    let scene_lower = scene_hint.to_ascii_lowercase();
+    let mut scored: Vec<(i32, usize, &crate::parsing::world_book::WorldEntry)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.enabled && !e.content.trim().is_empty())
+        .map(|(idx, e)| {
+            let mut score = 0i32;
+            if !scene_lower.is_empty() {
+                let key_hit = e.keys.iter().any(|k| {
+                    let kt = k.trim();
+                    !kt.is_empty() && scene_lower.contains(&kt.to_ascii_lowercase())
+                });
+                let comment_t = e.comment.trim();
+                let comment_hit =
+                    !comment_t.is_empty() && scene_lower.contains(&comment_t.to_ascii_lowercase());
+                if key_hit || comment_hit {
+                    score += 100;
+                }
+            }
+            let combined_lower = format!("{} {}", e.comment, e.content).to_ascii_lowercase();
+            if APPEARANCE_KEYWORDS
+                .iter()
+                .any(|kw| combined_lower.contains(kw))
+            {
+                score += 40;
+            }
+            if e.constant {
+                score += 10;
+            }
+            (score, idx, e)
+        })
+        .collect();
+
+    if scored.is_empty() {
+        return String::new();
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out = String::new();
+    let mut used = 0usize;
+    for (_, _, e) in scored {
+        let title = e.comment.trim();
+        let body = e.content.trim();
+        let line = if title.is_empty() {
+            body.to_string()
+        } else {
+            format!("{title}: {body}")
+        };
+        let remaining = max_chars.saturating_sub(used);
+        if remaining < 40 {
+            break;
+        }
+        let piece: String = line.chars().take(remaining).collect();
+        if !out.is_empty() {
+            out.push('\n');
+            used += 1;
+        }
+        used += piece.chars().count();
+        out.push_str(&piece);
+    }
+    out
+}
+
+fn extract_card_extra_field(data_raw: Option<&Value>, key: &str, max_chars: usize) -> String {
+    let Some(raw) = data_raw else {
+        return String::new();
+    };
+    let s = raw
+        .get(key)
+        .and_then(|v| v.as_str())
+        .or_else(|| raw.pointer(&format!("/data/{key}")).and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim();
+    if s.is_empty() {
+        String::new()
+    } else {
+        s.chars().take(max_chars).collect()
+    }
+}
+
+fn load_character_avatar_ref(
+    avatar_path: Option<&str>,
+    name_hint: &str,
+) -> Option<crate::models::types::ImageRef> {
+    let path_str = avatar_path?.trim();
+    if path_str.is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(path_str).ok()?;
+    if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
+        return None;
+    }
+    let mime = crate::utils::image_sniff::sniff_image_mime(&bytes)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Some(crate::models::types::ImageRef {
+        id: "chara-avatar-dna".to_string(),
+        mime: mime.to_string(),
+        name: name_hint.to_string(),
+        data_url: format!("data:{mime};base64,{b64}"),
+        label: None,
+    })
+}
+
+/// 从会话关联的角色卡、智能筛选世界书与（仅当启用且非空时）用户人设提取外观设定，自动喂给副 API 导演防止人物跑偏。
+fn build_character_context(
+    state: &AppState,
+    session_id: &str,
+    scene_hint: &str,
+) -> Option<String> {
     let session = state.sessions.get(session_id)?;
     let ch = state.characters.get(&session.character_id)?;
     let mut parts = Vec::new();
@@ -191,31 +313,51 @@ fn build_character_context(state: &AppState, session_id: &str) -> Option<String>
     if !name.is_empty() {
         parts.push(format!("角色名：{name}"));
     }
-    let desc: String = ch.description.trim().chars().take(1200).collect();
+    let desc: String = ch.description.trim().chars().take(3500).collect();
     if !desc.is_empty() {
         parts.push(format!("角色设定：{desc}"));
     }
+    let personality = extract_card_extra_field(ch.data_raw.as_ref(), "personality", 600);
+    if !personality.is_empty() && !desc.contains(&personality) {
+        parts.push(format!("气质与补充：{personality}"));
+    }
+    let scenario = extract_card_extra_field(ch.data_raw.as_ref(), "scenario", 400);
+    if !scenario.is_empty() && !desc.contains(&scenario) {
+        parts.push(format!("世界背景：{scenario}"));
+    }
+
     let wb_entries = state
         .world_books
         .collect_entries_for_character(&ch.id);
-    if !wb_entries.is_empty() {
-        let wb: String = wb_entries
-            .iter()
-            .take(6)
-            .map(|e| format!("{}: {}", e.comment, e.content))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .chars()
-            .take(800)
-            .collect();
-        if !wb.trim().is_empty() {
-            parts.push(format!("世界书补充：\n{wb}"));
-        }
+    let wb = select_relevant_worldbook_excerpt(&wb_entries, scene_hint, 3000);
+    if !wb.trim().is_empty() {
+        parts.push(format!("世界书外观与相关设定：\n{wb}"));
     }
+
+    // 用户人设：严格不锁死——仅当启用且设定内容真正非空时才注入，绝不传空值
+    let persona_opt = state
+        .user_persona
+        .lock()
+        .ok()
+        .map(|svc| svc.get().clone())
+        .filter(|p| p.enabled && !p.description.trim().is_empty());
+    if let Some(persona) = persona_opt {
+        let mut p_block = String::from(
+            "用户角色人设（仅当本次画面实际包含用户/主角本人时参考其外貌，单人场景切勿强行画入）：\n",
+        );
+        let p_name = persona.name.trim();
+        if !p_name.is_empty() {
+            p_block.push_str(&format!("称呼：{p_name}\n"));
+        }
+        let p_desc: String = persona.description.trim().chars().take(1200).collect();
+        p_block.push_str(&p_desc);
+        parts.push(p_block);
+    }
+
     if parts.is_empty() {
         None
     } else {
-        Some(parts.join("\n"))
+        Some(parts.join("\n\n"))
     }
 }
 
@@ -226,7 +368,19 @@ pub async fn generate_for_message(
 ) -> ApiResult {
     let cfg = state.image_gen.get_config();
     let director_conn = if cfg.director.enabled && input.prompt_override.is_none() {
-        input.character_context = build_character_context(&state, &input.session_id);
+        let scene_hint = input
+            .anchor_text
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                state
+                    .sessions
+                    .get_message(&input.session_id, input.message_id)
+                    .map(|m| m.content)
+            })
+            .unwrap_or_default();
+        input.character_context = build_character_context(&state, &input.session_id, &scene_hint);
         match resolve_director_connector(
             &state,
             &cfg.director.connection_id,
@@ -381,7 +535,7 @@ pub struct ExtractDnaBody {
     pub character_id: String,
 }
 
-/// POST /api/image-gen/extract-dna — Milestone B：从角色卡与绑定世界书一键提炼外貌 DNA。
+/// POST /api/image-gen/extract-dna — Milestone B：从角色卡、世界书与可选立绘（图文双读）一键提炼外貌 DNA。
 pub async fn extract_dna(
     State(state): State<Arc<AppState>>,
     JsonBody(body): JsonBody<ExtractDnaBody>,
@@ -389,24 +543,33 @@ pub async fn extract_dna(
     let Some(ch) = state.characters.get(&body.character_id) else {
         return validation("未找到指定角色卡");
     };
+    let display_name = if ch.chara_name.trim().is_empty() {
+        ch.name.trim()
+    } else {
+        ch.chara_name.trim()
+    };
     let wb_entries = state
         .world_books
         .collect_entries_for_character(&body.character_id);
-    let wb_excerpt: String = wb_entries
-        .iter()
-        .take(12)
-        .map(|e| format!("{}: {}", e.comment, e.content))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .chars()
-        .take(2400)
-        .collect();
+    let wb_excerpt = select_relevant_worldbook_excerpt(&wb_entries, display_name, 3000);
+
+    let mut card_desc: String = ch.description.trim().chars().take(3500).collect();
+    let personality = extract_card_extra_field(ch.data_raw.as_ref(), "personality", 600);
+    if !personality.is_empty() && !card_desc.contains(&personality) {
+        if !card_desc.is_empty() {
+            card_desc.push_str("\n\n");
+        }
+        card_desc.push_str(&personality);
+    }
+
+    let avatar_ref = load_character_avatar_ref(ch.avatar_path.as_deref(), display_name);
 
     let cfg = state.image_gen.get_config();
-    let conn = match resolve_director_connector(
+    let conn = match resolve_director_connector_ex(
         &state,
         &cfg.director.connection_id,
         &cfg.director.model_override,
+        avatar_ref.is_some(),
     )
     .await
     {
@@ -415,7 +578,7 @@ pub async fn extract_dna(
     };
     match state
         .image_gen
-        .extract_dna(&conn, &ch.id, &ch.chara_name, &ch.description, &wb_excerpt)
+        .extract_dna(&conn, &ch.id, display_name, &card_desc, &wb_excerpt, avatar_ref)
         .await
     {
         Ok(dna) => ok_json(json!({ "ok": true, "dna": dna })),
@@ -647,5 +810,39 @@ pub async fn inpaint(
     match state.image_gen.inpaint_slot(input).await {
         Ok(res) => ok_json(json!({ "ok": true, "result": res })),
         Err(e) => image_gen_error(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parsing::world_book::WorldEntry;
+
+    fn mk_wb(comment: &str, keys: &[&str], content: &str, enabled: bool) -> WorldEntry {
+        serde_json::from_value(json!({
+            "id": 1,
+            "comment": comment,
+            "keys": keys,
+            "content": content,
+            "constant": false,
+            "enabled": enabled,
+            "position": 0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn worldbook_selector_prioritizes_scene_and_appearance_and_skips_empty() {
+        assert!(select_relevant_worldbook_excerpt(&[], "any", 500).is_empty());
+        let entries = vec![
+            mk_wb("历史年表", &["纪元"], "三百年前建立的古代帝国历史。", true),
+            mk_wb("停用设定", &["矢车菊"], "不应出现", false),
+            mk_wb("矢车菊外貌", &["矢车菊"], "银白色长发配矢车菊花饰，天蓝色眼眸。", true),
+            mk_wb("苏天晴特征", &["苏天晴"], "粉红高马尾，血色竖瞳。", true),
+        ];
+        let out = select_relevant_worldbook_excerpt(&entries, "苏天晴托着腮看前辈", 120);
+        assert!(out.starts_with("苏天晴特征:"));
+        assert!(out.contains("矢车菊外貌:"));
+        assert!(!out.contains("停用设定"));
     }
 }

@@ -89,6 +89,9 @@ pub struct ImageGenProfile {
     /// Gemini 原生生图尺寸档位（1K / 2K / 4K）
     #[serde(default = "default_gemini_size")]
     pub gemini_image_size: String,
+    /// Gemini 原生生图启用参考图锁脸（携带 Tab 4 已启用参考图走 inlineData）
+    #[serde(default = "default_true")]
+    pub gemini_use_refs: bool,
     /// NovelAI 模型代际（v3 / v4 / v4.5 / v5）
     #[serde(default = "default_nai_version")]
     pub nai_version: String,
@@ -140,6 +143,7 @@ impl Default for ImageGenProfile {
             openai_use_edits_with_refs: false,
             timeout_secs: default_timeout_secs(),
             gemini_image_size: default_gemini_size(),
+            gemini_use_refs: true,
             nai_version: default_nai_version(),
             nai_smea: false,
             nai_smea_dyn: false,

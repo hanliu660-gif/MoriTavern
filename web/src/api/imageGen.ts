@@ -27,6 +27,7 @@ export interface ImageGenProfile {
   openai_use_edits_with_refs: boolean;
   timeout_secs: number;
   gemini_image_size: string;
+  gemini_use_refs?: boolean;
   nai_version: string;
   nai_smea: boolean;
   nai_smea_dyn: boolean;
