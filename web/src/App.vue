@@ -290,6 +290,18 @@ onMounted(() => {
       console.warn('[kedai] 数据目录分叉检测不可用', e);
     });
   if (shouldOpenSettings()) store.settingsOpen = true;
+  // Android 真全面屏安全区兜底同步（与 theme-boot.js 双保险）
+  try {
+    const bars = (window as { KedaiSystemBars?: { getInsetsJson?: () => string } }).KedaiSystemBars;
+    if (bars?.getInsetsJson) {
+      const ins = JSON.parse(bars.getInsetsJson()) as { top?: number; bottom?: number; imeOpen?: boolean };
+      if (typeof ins.top === 'number' && typeof ins.bottom === 'number') {
+        document.documentElement.style.setProperty('--kd-safe-top', `${ins.top}px`);
+        document.documentElement.style.setProperty('--kd-safe-bottom', `${ins.bottom}px`);
+        document.documentElement.classList.toggle('kd-ime-open', Boolean(ins.imeOpen));
+      }
+    }
+  } catch { /* 非 Android 静默跳过 */ }
   window.addEventListener('hashchange', onHashChange);
   window.addEventListener('kedai:toggle-audio', toggleAudio);
   void registerBackButton();
@@ -392,7 +404,7 @@ watch(
       <!-- 中间消息区(固定,不可关闭):角色扮演模式 = 聊天,任务模式 = 任务工作台。
            用 <Transition mode="out-in"> 让两模式切换先淡出旧视图再淡入新视图。 -->
       <div class="sv-main">
-        <Transition name="sv-mode" mode="out-in">
+        <Transition :name="store.appMode === 'task' ? 'sv-mode-forward' : 'sv-mode-back'" mode="out-in">
           <ChatWindow v-if="store.appMode === 'roleplay'" key="roleplay" />
           <TaskBoard v-else key="task" />
         </Transition>
@@ -486,11 +498,19 @@ watch(
     </Transition>
 
     <!-- 音频播放器浮层（桌面由输入卡底栏音符按钮呼出，手机由底栏「音频」呼出，不再常驻悬浮挡路） -->
-    <AudioPlayer v-if="store.audioOpen" class="sv-audio-float" />
+    <Transition name="sv-pop">
+      <AudioPlayer v-if="store.audioOpen" class="sv-audio-float" />
+    </Transition>
     <!-- 全栈生图浮层：划词浮标 / 全屏摄影展灯箱 / 局部涂抹重绘画板 -->
-    <SelectionIllustPill v-if="imgStore.enabled" />
-    <ImageLightbox v-if="imgStore.lightbox" />
-    <ImageInpaintModal v-if="imgStore.inpaintTarget" />
+    <Transition name="sv-pop">
+      <SelectionIllustPill v-if="imgStore.enabled" />
+    </Transition>
+    <Transition name="sv-modal">
+      <ImageLightbox v-if="imgStore.lightbox" />
+    </Transition>
+    <Transition name="sv-modal">
+      <ImageInpaintModal v-if="imgStore.inpaintTarget" />
+    </Transition>
 
     <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
          放在所有模态之后,保证遮罩在最上层(不可关闭,必须选择)。 -->

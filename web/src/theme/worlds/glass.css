@@ -156,8 +156,29 @@ html[data-palette='glass'] .sv-char-item.active {
   box-shadow: 0 6px 18px rgba(var(--sv-pink-deep-rgb), 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
-/* 移动端收敛模糊半径以保 60/120fps */
+/* 移动端收敛模糊半径以保 60/120fps，且真全面屏通栏零边框零圆角 */
 @media (max-width: 767px) {
+  html:not([data-palette]) .sv-main,
+  html[data-palette='glass'] .sv-main {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  html:not([data-palette]) .sv-topbar,
+  html[data-palette='glass'] .sv-topbar {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  html:not([data-palette]):not([data-theme='dark']) .sv-mobile-nav,
+  html[data-palette='glass']:not([data-theme='dark']) .sv-mobile-nav {
+    background: rgba(255, 255, 255, 0.78);
+    border-top: 1px solid rgba(255, 255, 255, 0.82);
+  }
+  html:not([data-palette])[data-theme='dark'] .sv-mobile-nav,
+  html[data-palette='glass'][data-theme='dark'] .sv-mobile-nav {
+    background: rgba(15, 23, 42, 0.82);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
   html:not([data-palette]) .sv-sidebar,
   html[data-palette='glass'] .sv-sidebar,
   html:not([data-palette]) .sv-main,

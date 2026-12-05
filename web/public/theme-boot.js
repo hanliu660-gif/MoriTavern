@@ -41,6 +41,24 @@
   }
   if (dark) document.documentElement.setAttribute('data-theme', 'dark');
 
+  /* Android 真全面屏首帧安全区与状态栏明暗同步（零竞态直读原生桥） */
+  try {
+    var bars = window.KedaiSystemBars;
+    if (bars) {
+      if (typeof bars.setDarkTheme === 'function') bars.setDarkTheme(!!dark);
+      if (typeof bars.getInsetsJson === 'function') {
+        var ins = JSON.parse(bars.getInsetsJson());
+        if (ins && typeof ins.top === 'number' && typeof ins.bottom === 'number') {
+          document.documentElement.style.setProperty('--kd-safe-top', ins.top + 'px');
+          document.documentElement.style.setProperty('--kd-safe-bottom', ins.bottom + 'px');
+          document.documentElement.classList.toggle('kd-ime-open', !!ins.imeOpen);
+        }
+      }
+    }
+  } catch (e) {
+    /* 非 Android 或旧壳静默跳过 */
+  }
+
   /* 六大跨次元世界观首帧引导(默认 glass 不挂属性,走 tokens.css 基底):与 palettes.ts 逐字一致 */
   var PALETTE_KEY = 'kedai.palette.v1';
   var PALETTE_IDS = ['proun', 'cathedral', 'clay', 'book', 'zen'];

@@ -89,7 +89,7 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(markdownBlockSource).toMatch(/\.sv-task-result \{[^}]*?overflow-wrap: anywhere;/);
   });
 
-  it('移动端普通台词不套框，HTML 内容仍有独立容器，发送键保持内嵌', () => {
+  it('移动端普通台词不套框，HTML 内容仍有独立容器，发送键保持内联不压图标且顶栏穿透状态栏', () => {
     expect(chatMessageSource).toMatch(/\.sv-msg\.assistant \.sv-chat-prose \{[^}]*?border: 0;/);
     expect(chatMessageSource).toMatch(
       /@media \(max-width: 767px\) \{[\s\S]*?\.sv-msg\.assistant \.sv-msg-html \{[^}]*?border-width: var\(--bw-thin\);/,
@@ -97,11 +97,13 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(chatInputSource).toMatch(
       /@media \(max-width: 767px\) \{[\s\S]*?\.sv-inputbox \{ display: block; position: relative; \}/,
     );
-    expect(chatInputSource).toMatch(
-      /\.sv-btn-send \{[^}]*?position: absolute;[^}]*?right: 4px;[^}]*?bottom: 4px;/,
-    );
-    // 文本域必须块级:inline-block 的基线缝隙会让绝对定位的发送键低 5.73px
+    // Phase 1 沉浸排布：发送键改回工具行自然内联流（彻底根除压住附件图标的 Bug），并折叠模式胶囊
+    expect(chatInputSource).toMatch(/\.sv-btn-send \{[^}]*?position: static;/);
+    expect(chatInputSource).toContain('sv-mode-pill');
     expect(chatInputSource).toMatch(/\.sv-inputbox textarea \{[^}]*?display: block;/);
+    // Android 真全面屏：顶栏吸收 --safe-top，根容器不再顶出死色条
+    expect(mobileCss).toMatch(/\.sv-frame-col \{[^}]*?padding-top: 0;/);
+    expect(mobileCss).toMatch(/\.sv-topbar \{[^}]*?padding: calc\(var\(--space-2\) \+ var\(--safe-top\)\)/);
   });
 
   it('2026-11-06 触屏操作行不挤气泡:用户消息换行 + 按钮 44px 横向命中区', () => {

@@ -112,5 +112,11 @@ watch(
     <UiSection v-if="visitedSections.has('ui')" :state="dataManager" :show="props.activeSection === 'ui'" />
     <AboutSection v-if="visitedSections.has('about')" :show="props.activeSection === 'about'" />
   </div>
-
 </template>
+
+<style scoped>
+/* 各设置分区经 v-show 显隐切换时自动触发轻柔入场，与左侧导航切换质感一致 */
+.sv-settings-embedded > :deep(*) {
+  animation: sv-list-in var(--dur-fast) var(--ease-out);
+}
+</style>

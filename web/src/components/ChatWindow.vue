@@ -623,12 +623,12 @@ function bindRowRef(id: number, target: unknown): void {
         </div>
       </RenderPanelHost>
 
-      <button v-if="showScrollTopButton && messages.length" type="button" class="sv-scroll-bottom sv-scroll-top" aria-label="回到顶部" title="回到顶部" @click="scrollToTop">
-        <span aria-hidden="true">↑</span><span>顶部</span>
-      </button>
-      <button v-if="showScrollButton && messages.length" type="button" class="sv-scroll-bottom" aria-label="回到最新消息" title="回到最新消息" @click="scrollToLatest">
-        <span aria-hidden="true">↓</span><span>最新</span>
-      </button>
+      <Transition name="sv-pop"><button v-if="showScrollTopButton && messages.length" type="button" class="sv-scroll-bottom sv-scroll-top" aria-label="回到顶部" title="回到顶部" @click="scrollToTop">
+        <span aria-hidden="true">↑</span><span class="sv-scroll-label">顶部</span>
+      </button></Transition>
+      <Transition name="sv-pop"><button v-if="showScrollButton && messages.length" type="button" class="sv-scroll-bottom" aria-label="回到最新消息" title="回到最新消息" @click="scrollToLatest">
+        <span aria-hidden="true">↓</span><span class="sv-scroll-label">最新</span>
+      </button></Transition>
     </div>
 
     <!-- 发送/生成失败条(SENDFIX-1):错误必须可见——旧版错误只写进 Agent 面板且随即被
@@ -1030,7 +1030,7 @@ function bindRowRef(id: number, target: unknown): void {
     letter-spacing: 0;
   }
   .sv-start-cast-note { display: none; }
-  .sv-chat-masthead { margin-bottom: var(--space-4); padding-block-end: var(--space-2); }
+  .sv-chat-masthead { margin-bottom: var(--space-4); padding-inline-start: 0; padding-block-end: var(--space-2); }
   .sv-chat-masthead-title { font-size: var(--text-xl); }
   .sv-chat-masthead-meta { font-size: var(--text-xs); }
 }

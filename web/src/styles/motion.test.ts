@@ -44,8 +44,9 @@ describe('UIP-9 动效词汇源码契约', () => {
     expect(memoryPanelSource).not.toContain('@keyframes memory-row-in');
   });
 
-  it('UIP-9a:六类消费者都改挂唯一 sv-list-in(消息/回执条/面板 tab/任务列表/设置二级项/记忆行)', () => {
-    expect(shellCss).toMatch(/\.sv-msg \{[^}]*animation: sv-list-in /);
+  it('UIP-9a:六类消费者都改挂唯一 sv-list-in(最新消息/回执条/面板 tab/任务列表/设置二级项/记忆行)', () => {
+    // 仅最新楼层(.sv-msg-enter)播入场动画，消除虚拟滚动高速滑动时的老消息重播闪烁
+    expect(shellCss).toMatch(/\.sv-msg\.sv-msg-enter \{[^}]*animation: sv-list-in /);
     expect(panelsCss).toMatch(/\.sv-feedback \{[^}]*animation: sv-list-in /);
     expect(panelsCss).toMatch(
       /\.sv-agent-tab,\s*\n\.sv-calltrace-tab \{[^}]*animation: sv-list-in /,
@@ -96,8 +97,14 @@ describe('UIP-9 动效词汇源码契约', () => {
     );
   });
 
-  it('UIP-9e:移动端抽屉遮罩经 sv-fade 过渡(与抽屉本体同步淡入)', () => {
+  it('UIP-9e:移动端抽屉遮罩经 sv-fade 过渡 + 方向模式切换与浮层 sv-pop 统一收口', () => {
     expect(appSource).toMatch(/<Transition name="sv-fade">[\s\S]*sv-drawer-backdrop/);
+    expect(contentCss).toContain('.sv-mode-forward-enter-from');
+    expect(contentCss).toContain('.sv-mode-back-enter-from');
+    expect(contentCss).toContain('.sv-pop-enter-active');
+    expect(appSource).toContain('sv-mode-forward');
+    expect(appSource).toContain('sv-mode-back');
+    expect(appSource).toContain('name="sv-pop"');
   });
 
   it('UIP-13:骨架脉冲唯一名与令牌化,且不引渐变(构成主义约束)', () => {

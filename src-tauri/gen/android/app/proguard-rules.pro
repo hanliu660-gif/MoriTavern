@@ -64,6 +64,10 @@
 # 系统找不到服务;release 下 R8 改名不在编译期报错,只在运行期静默失效)
 -keep class com.kedai.app.KedaiAccessibilityService { *; }
 
+# 真全面屏 Edge-to-Edge WebView JavascriptInterface 桥（R8 不得裁剪 @JavascriptInterface 方法）
+-keep class com.kedai.app.MainActivity$SystemBarsBridge { *; }
+-keepattributes *Annotation*
+
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface
 # class:

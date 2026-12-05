@@ -112,17 +112,17 @@
   --z-tour: 80;
   --z-splash: 100;
 
-  /* 动效令牌(--dur-* / --ease-*) */
-  --dur-fast: 0.1s;
-  --dur-normal: 0.15s;
-  --dur-slow: 0.22s;
-  --dur-slower: 0.32s;
+  /* 动效令牌(--dur-* / --ease-*):快出慢进非对称节奏 + 物理阻尼减速 */
+  --dur-fast: 0.14s; --dur-leave: 0.15s;
+  --dur-normal: 0.22s;
+  --dur-slow: 0.28s;
+  --dur-slower: 0.34s;
   --dur-splash: 0.5s;
   --dur-pulse: 1.2s;
   --dur-pulse-slow: 1.5s;
   --stagger-step: 40ms;
-  --ease-standard: ease;
-  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: ease-in-out;
 
   /* 间距档位(4px 步进 + 半步档) */

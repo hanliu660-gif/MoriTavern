@@ -331,6 +331,7 @@ onBeforeUnmount(() => {
           title="更多会话与渲染设置"
           @click="moreOpen = !moreOpen"
         >⋯</button>
+        <Transition name="sv-pop">
         <div v-if="moreOpen" class="sv-topbar-more-menu" role="menu">
           <div class="sv-topbar-more-title">渲染与脚本</div>
           <button
@@ -404,6 +405,7 @@ onBeforeUnmount(() => {
             </div>
           </dl>
         </div>
+        </Transition>
       </div>
     </span>
   </header>
@@ -593,14 +595,13 @@ onBeforeUnmount(() => {
   .sv-session-select { max-width: 38vw; }
 }
 @media (max-width: 767px) {
-  /* 手机顶栏:只保留「品牌方块 + 角色名 + 会话 + 一个 ⋯」。
-     会话下拉、新建、开场全部去框,变成一条安静的文字行;2px 黑杠+4px 粉影
-     收到 1px/2px,让顶栏从「四个盒子」变成一条标题栏。 */
+  /* 手机顶栏:无缝顶到状态栏上沿（padding-top 吸收 --safe-top），去圆角与粉投影，对标微信/QQ 沉浸顶栏 */
   .sv-topbar {
-    padding: var(--space-2-5) var(--space-4) var(--space-2-5) var(--space-8);
+    padding: calc(var(--space-2) + var(--safe-top)) var(--space-3-5) var(--space-2);
     gap: var(--space-2);
-    border-bottom-width: 1px;
-    box-shadow: 0 2px 0 0 var(--sv-pink);
+    border-bottom: 1px solid var(--sv-line);
+    border-radius: 0;
+    box-shadow: none;
   }
   .sv-topbar-title { max-width: 42vw; font-size: var(--text-md); font-weight: 800; letter-spacing: 0; }
   /* 蓝方块与左侧红方块叠在一起像两个坏掉的徽标;手机只留红方块作品牌记号 */

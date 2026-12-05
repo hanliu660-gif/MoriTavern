@@ -884,48 +884,32 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 模态开合:遮罩淡入淡出,面板上浮 + 轻缩放(Vue <Transition name="sv-modal">) */
-.sv-modal-enter-active,
-.sv-modal-leave-active {
-  transition: opacity var(--dur-normal) var(--ease-standard);
-}
-.sv-modal-enter-active .sv-modal,
-.sv-modal-leave-active .sv-modal {
-  transition: transform var(--dur-normal) var(--ease-out);
-}
-.sv-modal-enter-from,
-.sv-modal-leave-to {
-  opacity: 0;
-}
-.sv-modal-enter-from .sv-modal,
-.sv-modal-leave-to .sv-modal {
-  transform: translateY(8px) scale(0.98);
-}
+/* 模态开合:快出慢进，遮罩淡入淡出，面板阻尼轻浮(Vue <Transition name="sv-modal">) */
+.sv-modal-enter-active { transition: opacity var(--dur-normal) var(--ease-out); }
+.sv-modal-leave-active { transition: opacity var(--dur-leave) var(--ease-standard); }
+.sv-modal-enter-active .sv-modal { transition: transform var(--dur-normal) var(--ease-out); }
+.sv-modal-leave-active .sv-modal { transition: transform var(--dur-leave) var(--ease-standard); }
+.sv-modal-enter-from, .sv-modal-leave-to { opacity: 0; }
+.sv-modal-enter-from .sv-modal, .sv-modal-leave-to .sv-modal { transform: translateY(10px) scale(0.97); }
 
-/* 顶层模式切换(角色扮演 ↔ 任务):中间区整体淡入淡出 + 水平位移。
-   只动 transform / opacity,符合克制档动效规范,自动被 prefers-reduced-motion 降级。 */
-.sv-mode-enter-active,
-.sv-mode-leave-active {
-  transition: opacity var(--dur-slow) var(--ease-standard), transform var(--dur-slow) var(--ease-out);
-}
-.sv-mode-enter-from {
-  opacity: 0;
-  transform: translateX(-18px);
-}
-.sv-mode-leave-to {
-  opacity: 0;
-  transform: translateX(18px);
-}
+/* 顶层模式切换(01 角色扮演 ↔ 02 任务):按切换方向对称滑入滑出 + 快出慢进 */
+.sv-mode-enter-active, .sv-mode-forward-enter-active, .sv-mode-back-enter-active { transition: opacity var(--dur-normal) var(--ease-out), transform var(--dur-normal) var(--ease-out); }
+.sv-mode-leave-active, .sv-mode-forward-leave-active, .sv-mode-back-leave-active { transition: opacity var(--dur-leave) var(--ease-standard), transform var(--dur-leave) var(--ease-standard); }
+.sv-mode-enter-from, .sv-mode-forward-enter-from { opacity: 0; transform: translateX(14px); }
+.sv-mode-leave-to, .sv-mode-forward-leave-to { opacity: 0; transform: translateX(-14px); }
+.sv-mode-back-enter-from { opacity: 0; transform: translateX(-14px); }
+.sv-mode-back-leave-to { opacity: 0; transform: translateX(14px); }
 
-/* 侧栏角色列表 ↔ 任务导航的淡入淡出 */
-.sv-fade-enter-active,
-.sv-fade-leave-active {
-  transition: opacity var(--dur-normal) var(--ease-standard);
-}
-.sv-fade-enter-from,
-.sv-fade-leave-to {
-  opacity: 0;
-}
+/* 轻量淡入淡出(遮罩/标题/侧栏内容切换):快出慢进 + 极轻纵移，消除空档闪白 */
+.sv-fade-enter-active { transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.sv-fade-leave-active { transition: opacity var(--dur-leave) var(--ease-standard); }
+.sv-fade-enter-from { opacity: 0; transform: translateY(3px); }
+.sv-fade-leave-to { opacity: 0; }
+
+/* 浮层/菜单/胶囊弹出(Vue <Transition name="sv-pop">):阻尼微弹 */
+.sv-pop-enter-active { transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.sv-pop-leave-active { transition: opacity var(--dur-leave) var(--ease-standard), transform var(--dur-leave) var(--ease-standard); }
+.sv-pop-enter-from, .sv-pop-leave-to { opacity: 0; transform: translateY(4px) scale(0.96); }
 
 /* 列表增删/重排过渡(UIP-15,TransitionGroup name="sv-list"):入场沿纵向 4px 语言,
    退场原地淡出,剩余项重排走 move(FLIP);reduced-motion 由文末兜底即时完成。

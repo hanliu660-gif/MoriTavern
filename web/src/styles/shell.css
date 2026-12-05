@@ -7,34 +7,13 @@
 .sv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 /* 左栏 */
-.sv-sidebar {
-  width: 268px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--sv-surface);
-  border-right: 1px solid var(--sv-line-strong);
-  transition: width var(--dur-normal) var(--ease-standard);
-}
+.sv-sidebar { width: 268px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--sv-surface); border-right: 1px solid var(--sv-line-strong); contain: layout style; transition: width var(--dur-normal) var(--ease-out); }
 /* 任务模式加宽:给「下达目标」输入区留出更多空间 */
-.sv-sidebar.wide {
-  width: 320px;
-}
+.sv-sidebar.wide { width: 320px; }
 
 /* 右侧 Agent 面板 */
-.sv-agent-panel {
-  width: 0;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--sv-surface);
-  border-left: 1px solid var(--sv-line-strong);
-  overflow: hidden;
-  transition: width var(--dur-normal) var(--ease-standard);
-}
-.sv-agent-panel.open {
-  width: 340px;
-}
+.sv-agent-panel { width: 0; flex-shrink: 0; display: flex; flex-direction: column; background: var(--sv-surface); border-left: 1px solid var(--sv-line-strong); overflow: hidden; contain: layout style; transition: width var(--dur-normal) var(--ease-out); }
+.sv-agent-panel.open { width: 340px; }
 .sv-agent-panel:not(.open) > * { width: 340px; }
 
 /* 右侧边缘抽屉标识 */
@@ -173,7 +152,9 @@
 
 /* ===== 气泡(编辑室信笺卡:柔和微倒角 + 左侧朱砂书脊线) ===== */
 
-.sv-msg { display: flex; margin-bottom: var(--space-6); gap: var(--space-3); animation: sv-list-in var(--dur-normal) var(--ease-out) backwards; }
+/* 仅对最新楼层(.sv-msg-enter)播入场动画，避免虚拟滚动高速滑动时老消息重播闪烁 */
+.sv-msg { display: flex; margin-bottom: var(--space-6); gap: var(--space-3); }
+.sv-msg.sv-msg-enter { animation: sv-list-in var(--dur-normal) var(--ease-out) backwards; }
 .sv-msg.user { justify-content: flex-end; }
 
 .sv-msg-bubble {

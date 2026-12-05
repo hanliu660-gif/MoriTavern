@@ -13,7 +13,7 @@
 // 事件而非自定义命令:remote origin 下 Tauri IPC 会对 #[tauri::command] 做 ACL 校验并拒绝,
 // 而 core:event:allow-emit 已在 core:default 中(与 App.vue 的返回键退出同一模式)。
 import { onMounted, onUnmounted } from 'vue';
-import { inTauri, isAndroidTauri } from '../platform';
+import { inTauri } from '../platform';
 
 const OPEN_EXTERNAL_EVENT = 'kedai://open-external';
 
@@ -71,8 +71,6 @@ export function useExternalLinks(): void {
     if (installed) return;
     document.addEventListener('click', onDocumentClick, true);
     installed = true;
-    // Android 原生壳已消费系统栏 insets,Web 侧归零 safe-area 兜底避免双重留白
-    if (isAndroidTauri) document.documentElement.classList.add('kd-native-insets');
   });
   onUnmounted(() => {
     if (!installed) return;

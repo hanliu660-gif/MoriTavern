@@ -660,7 +660,7 @@ defineExpose({ rootEl });
             title="更多操作（分支 / 删除）"
             @click.stop="toggleMore"
           >⋯</button>
-          <div v-if="moreOpen" class="sv-msg-more-menu" role="menu">
+          <Transition name="sv-pop"><div v-if="moreOpen" class="sv-msg-more-menu" role="menu">
             <button
               v-if="canFork"
               type="button"
@@ -676,7 +676,7 @@ defineExpose({ rootEl });
               :disabled="store.generating"
               @click="moreOpen = false; onRemove()"
             >删除</button>
-          </div>
+          </div></Transition>
         </span>
       </div>
     </template>
@@ -784,7 +784,7 @@ defineExpose({ rootEl });
               title="更多操作（继续生成 / 分支 / 删除）"
               @click.stop="toggleMore"
             >⋯</button>
-            <div v-if="moreOpen" class="sv-msg-more-menu" role="menu">
+            <Transition name="sv-pop"><div v-if="moreOpen" class="sv-msg-more-menu" role="menu">
               <button
                 v-if="canContinue"
                 type="button"
@@ -808,7 +808,7 @@ defineExpose({ rootEl });
                 :disabled="store.generating"
                 @click="moreOpen = false; onRemove()"
               >删除</button>
-            </div>
+            </div></Transition>
           </span>
           <RouteHealthPill
             v-if="routeHealth"

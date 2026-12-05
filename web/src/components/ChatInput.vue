@@ -55,17 +55,36 @@ watch(text, () => void nextTick(autoGrow));
 watch(narrowViewport, () => void nextTick(autoGrow));
 
 /** 四档模式按钮(自定义模式需先在设置中启用执行流程) */
-const MODES: Array<{ key: AgentMode; label: string; title: string }> = [
-  { key: 'fast', label: 'FAST', title: '快速模式:单步直接生成' },
-  { key: 'deep', label: 'DEEP', title: '深度模式:草稿(隐藏)→ 正文 → 批判与修改 → 归档与词条同步' },
+const MODES: Array<{ key: AgentMode; label: string; shortDesc: string; title: string }> = [
+  { key: 'fast', label: 'FAST', shortDesc: '单步极速直出', title: '快速模式:单步直接生成' },
+  { key: 'deep', label: 'DEEP', shortDesc: '草稿思考与润色', title: '深度模式:草稿(隐藏)→ 正文 → 批判与修改 → 归档与词条同步' },
   {
     key: 'agent',
     label: 'AGENT',
+    shortDesc: '多轮工具自主调用',
     title:
       'Agent 模式:草稿(隐藏)→ 正文(完整工具调用 read/write/replace/agentgo/search 等,可多轮自主调用)→ 批判与修改 → 归档与词条同步',
   },
-  { key: 'custom', label: 'CUSTOM', title: '自定义流程:按设置中的步骤序列执行(含步骤提示词/参数/工具)' },
+  { key: 'custom', label: 'CUSTOM', shortDesc: '按自定义流程执行', title: '自定义流程:按设置中的步骤序列执行(含步骤提示词/参数/工具)' },
 ];
+const modeMenuOpen = ref(false);
+const modeWrapRef = ref<HTMLElement | null>(null);
+const currentModeMeta = computed(() => MODES.find((m) => m.key === agentMode.value) ?? MODES[0]);
+function selectMobileMode(key: AgentMode): void {
+  store.setAgentMode(key);
+  modeMenuOpen.value = false;
+}
+function onDocPointerDown(e: PointerEvent): void {
+  const target = e.target as Node | null;
+  if (modeMenuOpen.value && target && !modeWrapRef.value?.contains(target)) modeMenuOpen.value = false;
+  if (quickMenuOpen.value && target && !quickWrapRef.value?.contains(target)) quickMenuOpen.value = false;
+}
+function onDocKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    modeMenuOpen.value = false;
+    quickMenuOpen.value = false;
+  }
+}
 
 /** 附件 */
 const attachments = computed(() => draft.value.attachments);
@@ -273,6 +292,7 @@ function onKeydown(e: KeyboardEvent): void {
 
 // ===== 快速回复(阶段四 4b):快捷填入常用消息 =====
 const quickMenuOpen = ref(false);
+const quickWrapRef = ref<HTMLElement | null>(null);
 const quickReplies = ref<api.QuickReplyRecord[]>([]);
 /** 快捷列表:仅启用且内容非空的条目 */
 const enabledQuickReplies = computed(() => quickReplies.value.filter((r) => r.enabled && r.content.trim()));
@@ -343,6 +363,10 @@ onMounted(() => {
     syncNarrow();
     narrowMq.addEventListener('change', syncNarrow);
   }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('pointerdown', onDocPointerDown);
+    document.addEventListener('keydown', onDocKeydown);
+  }
 });
 
 onUnmounted(() => {
@@ -350,6 +374,10 @@ onUnmounted(() => {
   releasePreviews([...previewUrls.keys()]);
   narrowMq?.removeEventListener('change', syncNarrow);
   narrowMq = null;
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('pointerdown', onDocPointerDown);
+    document.removeEventListener('keydown', onDocKeydown);
+  }
 });
 
 function onToggleDesktopAudio(): void {
@@ -401,6 +429,7 @@ async function onModelChange(e: Event): Promise<void> {
       />
 
       <!-- slash 命令联想下拉(向上弹出) -->
+      <Transition name="sv-pop">
       <div
         v-if="slashMenuOpen && slashFiltered.length"
         class="sv-slash-menu sv-popover"
@@ -417,12 +446,43 @@ async function onModelChange(e: Event): Promise<void> {
           <span class="sv-slash-desc">{{ c.description }}</span>
         </button>
       </div>
+      </Transition>
     </div>
 
     <!-- 最底部工具栏（含内嵌发送/停止键与桌面音频入口） -->
     <div class="sv-input-toolbar">
-      <!-- 模式选择(最左) -->
-      <div class="sv-mode">
+      <!-- 模式选择：手机折叠为 1 枚紧凑模式胶囊向上弹出选单，桌面维持四段切换 -->
+      <div v-if="narrowViewport" ref="modeWrapRef" class="sv-rel sv-mode-compact-wrap">
+        <button
+          type="button"
+          class="sv-mode-pill"
+          :aria-expanded="modeMenuOpen"
+          aria-haspopup="menu"
+          :title="currentModeMeta.title"
+          @click="modeMenuOpen = !modeMenuOpen"
+        >
+          <span>{{ currentModeMeta.label }}</span>
+          <span class="sv-mode-pill-caret" aria-hidden="true">▾</span>
+        </button>
+        <Transition name="sv-pop">
+          <div v-if="modeMenuOpen" class="sv-slash-menu sv-popover sv-mode-popover" role="menu">
+            <button
+              v-for="m in MODES"
+              :key="m.key"
+              type="button"
+              class="sv-slash-item"
+              :class="{ active: agentMode === m.key }"
+              role="menuitemradio"
+              :aria-checked="agentMode === m.key"
+              @click="selectMobileMode(m.key)"
+            >
+              <b>{{ m.label }}</b>
+              <span class="sv-slash-desc">{{ m.shortDesc }}</span>
+            </button>
+          </div>
+        </Transition>
+      </div>
+      <div v-else class="sv-mode">
         <button
           v-for="(m, i) in MODES"
           :key="m.key"
@@ -463,7 +523,7 @@ async function onModelChange(e: Event): Promise<void> {
 
       <!-- 快捷操作 + 音频 + 发送/停止键 -->
       <div class="sv-composer-actions">
-        <div class="sv-rel">
+        <div ref="quickWrapRef" class="sv-rel">
           <button class="sv-btn-attach" aria-label="快速回复" title="快速回复:选择常用回复填入输入框(不自动发送)" @click="toggleQuickMenu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -471,6 +531,7 @@ async function onModelChange(e: Event): Promise<void> {
             <span class="sv-btn-label">回复</span>
           </button>
           <!-- 快速回复下拉(向上弹出) -->
+          <Transition name="sv-pop">
           <div
             v-if="quickMenuOpen"
             class="sv-slash-menu sv-popover sv-popover-right"
@@ -490,6 +551,7 @@ async function onModelChange(e: Event): Promise<void> {
               <span>暂无启用的快速回复(可在「快速回复」管理中创建)</span>
             </div>
           </div>
+          </Transition>
         </div>
 
         <!-- 选择文件按钮 -->
@@ -670,80 +732,94 @@ async function onModelChange(e: Event): Promise<void> {
   border-color: var(--sv-red);
 }
 
-/* 窄屏(<768px):工具栏拥挤,模型名限宽 */
-@media (max-width: 767px) {
-  .sv-model-select {
-    max-width: 132px;
-  }
-}
-
-/* 移动端输入区观感复排(2026-11-06):实机反馈「输入框与发送键各占一块硬框、
-   工具条三层黑边叠在一起」。只改窄屏:
-   ① 输入卡是唯一的主表面(1px 墨线);发送键压在卡内右下,不再单独长一个框;
-      窄屏初始只留一行高度,输入后再由 autoGrow 撑开;
-   ② 工具条只留一条发丝顶线:模式/授权/模型/附件都去边框,选中态才落墨块/粉块;
-      这样第二行不再是「仪表盘」,而是一条安静的设置行;
-   ③ 模型下拉的 40px 来自全局 .sv-select 的 height,必须显式覆盖。
-   放在组件 scoped 块:输入区 DOM 全部由本组件渲染,不占全局域行数。 */
+/* 窄屏(<768px)一体化紧凑输入卡：
+   1) 单层干净圆角卡（去掉内部 textarea 重复边框），释放正文阅读高度；
+   2) 发送键在工具行最右自然内联流排布（彻底根除旧 position:absolute 压住附件图标的 Bug）；
+   3) 4 档模式折叠为 1 枚 sv-mode-pill 胶囊向上弹出选单，工具栏稳守单行。 */
 @media (max-width: 767px) {
   .sv-inputbar {
-    padding: var(--space-2-5) var(--space-4) var(--space-3);
+    padding: var(--space-1-5) var(--space-3) var(--space-2);
     border: 0;
-    border-top: 1px solid var(--sv-line-strong);
-    background: var(--sv-paper);
+    border-top: 1px solid var(--sv-line);
+    background: var(--sv-surface);
   }
   .sv-inputbox { display: block; position: relative; }
   .sv-inputbox textarea {
-    /* inline-block 会在基线下方留 4~6px 缝隙,绝对定位的发送键按更高的 inputbox
-       算 bottom,实测中心比输入框低 5.73px;改块级后两者同高同心。 */
     display: block;
     width: 100%;
-    min-height: 52px;
-    padding: var(--space-3) calc(var(--space-6) * 2) var(--space-3) var(--space-3-5);
-    border: 1px solid var(--sv-line-strong);
+    min-height: 40px;
+    padding: var(--space-2-5) var(--space-3) var(--space-1-5);
+    border: 0;
+    background: transparent;
     font-size: 16px;
-    line-height: 1.5;
+    line-height: 1.45;
   }
   .sv-inputbox textarea:focus,
   .sv-inputbox textarea:focus-visible {
-    border: 1px solid var(--sv-line-strong);
-    box-shadow: 0 0 0 2px var(--sv-pink-light);
-  }
-  .sv-btn-send {
-    position: absolute;
-    right: 4px;
-    bottom: 4px;
-    width: 44px;
-    height: 44px;
-    min-height: 44px; /* 触摸目标下限(原 36px 只有视觉尺寸达标) */
-    padding: 0;
-    border: 1px solid var(--sv-line-strong);
-    background: var(--sv-ink);
-    color: var(--sv-white);
+    border: 0;
     box-shadow: none;
+    outline: none;
   }
-  .sv-btn-send:disabled {
-    background: transparent;
-    border-color: var(--sv-line-strong);
-    color: var(--sv-ink-faint);
-  }
-  .sv-input-toolbar {
-    padding: var(--space-2-5) 0 0;
+  .sv-composer-card .sv-input-toolbar {
+    padding: var(--space-1-5) var(--space-2) var(--space-1-5);
+    margin-top: 0;
     gap: var(--space-1-5);
     border-top: 1px solid var(--sv-line);
     background: transparent;
   }
-  /* 选中态保留墨块/粉块(content.css 用 !important 固定白字),其余段落下沉为文本 */
+  .sv-mode-compact-wrap { flex: none; }
+  .sv-mode-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    height: 30px;
+    padding: 0 var(--space-2-5);
+    border: 1px solid var(--sv-line-strong);
+    border-radius: 999px;
+    background: var(--sv-surface);
+    color: var(--sv-ink);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sv-mode-pill:active { background: var(--sv-pink-light); }
+  .sv-mode-pill-caret { font-size: 10px; opacity: 0.7; }
+  .sv-mode-popover {
+    left: 0;
+    right: auto;
+    min-width: 176px;
+  }
+  .sv-btn-send {
+    position: static;
+    flex: none;
+    width: 36px;
+    min-width: 36px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: 1px solid var(--sv-pink-deep);
+    border-radius: 999px;
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+    box-shadow: none;
+  }
+  .sv-btn-send:disabled {
+    background: var(--sv-surface);
+    border-color: var(--sv-line-strong);
+    color: var(--sv-ink-faint);
+  }
   .sv-mode { border: 0; box-shadow: none; }
   .sv-mode button { min-height: 30px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--sv-ink-faint); font-size: var(--text-xs); letter-spacing: 0.04em; }
   .sv-mode button.active { background: var(--sv-ink); color: var(--sv-white); }
   .sv-auth-toggle { border: 0; box-shadow: none; }
-  .sv-auth-toggle button { min-height: 30px; padding: 0 var(--space-2); background: transparent; color: var(--sv-ink-faint); }
+  .sv-auth-toggle button { min-height: 28px; padding: 0 var(--space-2); background: transparent; color: var(--sv-ink-faint); }
   .sv-auth-toggle button.active { background: var(--sv-pink-dark); color: var(--sv-white); }
-  /* 全局 .sv-select 固定 height:40px,只写 min-height 压不住(实测第二行比第一行高 9px) */
   .sv-model-select {
     height: 30px;
     min-height: 30px;
+    max-width: none;
     padding: 0 var(--space-5) 0 var(--space-1);
     border: 0;
     background-color: transparent;
@@ -751,9 +827,9 @@ async function onModelChange(e: Event): Promise<void> {
     color: var(--sv-ink-soft);
   }
   .sv-input-toolbar .sv-btn-attach {
-    min-width: 32px;
-    min-height: 32px;
-    height: 32px;
+    min-width: 34px;
+    min-height: 34px;
+    height: 34px;
     border: 0;
     background: transparent;
     color: var(--sv-ink-soft);

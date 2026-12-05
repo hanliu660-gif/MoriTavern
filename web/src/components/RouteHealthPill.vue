@@ -99,6 +99,7 @@ onUnmounted(() => {
       <span>{{ badgeLabel }}</span>
     </button>
 
+    <Transition name="sv-pop">
     <div v-if="open" class="kd-rh-pop" role="dialog" aria-label="路由体检详情" @click.stop>
       <div class="kd-rh-head">
         <strong>路由体检（{{ badgeLabel }}）</strong>
@@ -132,6 +133,7 @@ onUnmounted(() => {
         >重新生成</button>
       </div>
     </div>
+    </Transition>
   </span>
 </template>
 

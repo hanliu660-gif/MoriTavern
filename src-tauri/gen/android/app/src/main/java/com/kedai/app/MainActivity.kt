@@ -2,67 +2,129 @@ package com.kedai.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.annotation.Keep
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import java.lang.ref.WeakReference
+import java.util.Locale
 
 /**
- * Kedai 主 Activity(修改自 Tauri 模板)。
+ * Kedai 主 Activity（真全面屏 Edge-to-Edge 沉浸式适配）。
  *
- * ## 为什么要在原生侧处理 insets
- *
- * targetSdk 36 起,Android 15+ 对应用**强制 edge-to-edge**:内容必然延伸到状态栏与
- * 导航栏之下,`fitsSystemWindows` / `windowOptOutEdgeToEdgeEnforcement` 都不再恢复旧行为。
- * 而 WebView 的 `env(safe-area-inset-*)` 只反映**刘海(display cutout)**,在无刘海设备上
- * 恒为 0 —— 于是顶栏被状态栏的时间/信号压住、底部导航被手势条盖住(真机确认)。
- *
- * 因此这里主动消费 insets:把 systemBars 与 IME(软键盘)的 insets 作为 padding
- * 施加到窗口内容根视图上。一次解决三个问题:
- *   1) 顶部让开状态栏(顶栏不再被压);
- *   2) 底部让开导航栏/手势条(底部导航完整可见);
- *   3) 软键盘弹出时用 IME 高度顶起布局,输入框不被遮挡(配合清单 adjustResize)。
- *
- * 前端侧的 `env(safe-area-inset-*)` 兜底仍保留,但原生已让位,故 Web 侧在 Android
- * Tauri 环境把 --safe-top/--safe-bottom 置 0 避免重复留白(见 App.vue / style.css)。
- * insets 在此被标记为 CONSUMED,不向下传递,避免 WebView 再算一遍。
+ * 内容直接铺满物理屏幕（穿透状态栏与底部手势条，对标微信/QQ 观感）：
+ *   1) 系统状态栏与导航栏全部设为全透明并关闭系统半透明遮罩；
+ *   2) 不再对 android.R.id.content 施加顶部/底部系统栏 padding（根除上下死色条），
+ *      仅在软键盘（IME）弹出时将 ime.bottom 作为底部 padding 顶起输入区；
+ *   3) 实时把系统测得的精确安全区（按屏幕 density 换算为 CSS px）注入 WebView CSS 变量
+ *      `--kd-safe-top` / `--kd-safe-bottom` 及 `kd-ime-open` 类，同时暴露同步 JS 桥
+ *      `window.KedaiSystemBars` 供首帧无竞态读取与同步状态栏深浅图标色。
  */
 class MainActivity : TauriActivity() {
+  @Volatile private var safeTopCss: Float = 0f
+  @Volatile private var safeBottomCss: Float = 0f
+  @Volatile private var imeOpen: Boolean = false
+  @Volatile private var webViewRef: WeakReference<WebView>? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
     // 注入应用上下文,供 KedaiNative(jni_bridge 反射调用)启动服务/发起 Intent
     KedaiNative.attach(this)
-
-    // 长任务前台服务需要通知渠道可见;Android 13+ 需运行时 POST_NOTIFICATIONS。
-    // 被拒绝也不影响功能(前台服务仍可运行,只是通知不可见),故仅在启动时静默申请一次。
     requestNotificationPermissionIfNeeded()
 
-    // 显式声明由本 Activity 处理 insets 适配(Android 15+ 本就强制 edge-to-edge,
-    // 这里统一为同一套逻辑,低版本也走一致路径)。
+    // 真 Edge-to-Edge：WebView 完整穿透到状态栏与底部手势条之下
     WindowCompat.setDecorFitsSystemWindows(window, false)
+    @Suppress("DEPRECATION")
+    window.statusBarColor = Color.TRANSPARENT
+    @Suppress("DEPRECATION")
+    window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+      window.isStatusBarContrastEnforced = false
+    }
+    // 默认先按浅底深图标初始化，前端首帧(theme-boot.js / theme.ts)会立即按用户主题精确校正
+    applySystemBarAppearance(isDark = false)
 
     val content = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-      // 状态栏/导航栏(含手势条)
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-      // 刘海屏切口:无刘海时为 0;与状态栏取较大值避免重复叠加
       val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-      // 软键盘:弹出时顶起底部,收起时回落为 0
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
 
-      view.setPadding(
-        maxOf(bars.left, cutout.left),
-        maxOf(bars.top, cutout.top),
-        maxOf(bars.right, cutout.right),
-        maxOf(bars.bottom, cutout.bottom, ime.bottom),
-      )
+      val topPx = maxOf(bars.top, cutout.top)
+      val bottomBarPx = maxOf(bars.bottom, cutout.bottom)
+      val keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > (80 * density).toInt()
+
+      // 仅软键盘弹出时垫高底部，保证系统栏永远无缝融合；收起键盘后立即恢复 0 padding
+      view.setPadding(0, 0, 0, if (keyboardVisible) ime.bottom else 0)
+
+      safeTopCss = topPx / density
+      safeBottomCss = if (keyboardVisible) 0f else bottomBarPx / density
+      imeOpen = keyboardVisible
+
+      pushInsetsToWebView()
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(content)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webViewRef = WeakReference(webView)
+    webView.addJavascriptInterface(SystemBarsBridge(), "KedaiSystemBars")
+    pushInsetsToWebView()
+  }
+
+  private fun applySystemBarAppearance(isDark: Boolean) {
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.isAppearanceLightStatusBars = !isDark
+    controller.isAppearanceLightNavigationBars = !isDark
+  }
+
+  private fun pushInsetsToWebView() {
+    val wv = webViewRef?.get() ?: return
+    val top = String.format(Locale.US, "%.2f", safeTopCss)
+    val bottom = String.format(Locale.US, "%.2f", safeBottomCss)
+    val imeFlag = if (imeOpen) "true" else "false"
+    val js = "(function(){var r=document.documentElement;if(!r)return;" +
+      "r.style.setProperty('--kd-safe-top','${top}px');" +
+      "r.style.setProperty('--kd-safe-bottom','${bottom}px');" +
+      "r.classList.toggle('kd-ime-open',$imeFlag);})();"
+    wv.post {
+      try {
+        wv.evaluateJavascript(js, null)
+      } catch (_: Throwable) {
+        // WebView 销毁或未就绪时静默忽略
+      }
+    }
+  }
+
+  /** 前端首帧同步读取安全区 & 动态切换状态栏/导航栏图标明暗 */
+  @Keep
+  inner class SystemBarsBridge {
+    @JavascriptInterface
+    fun getInsetsJson(): String {
+      val top = String.format(Locale.US, "%.2f", safeTopCss)
+      val bottom = String.format(Locale.US, "%.2f", safeBottomCss)
+      return "{\"top\":$top,\"bottom\":$bottom,\"imeOpen\":$imeOpen}"
+    }
+
+    @JavascriptInterface
+    fun setDarkTheme(isDark: Boolean) {
+      runOnUiThread {
+        applySystemBarAppearance(isDark)
+      }
+    }
   }
 
   /** Android 13+ 申请通知权限(前台服务通知可见所需);拒绝不影响保活功能本身 */

@@ -128,6 +128,17 @@ export function resolveDark(mode: ThemeMode): boolean {
   return mode === 'dark' || (mode === 'system' && systemPrefersDark());
 }
 
+/** 同步 Android 原生状态栏/导航栏图标明暗色（仅 Android Tauri WebView 存在该桥） */
+function syncAndroidSystemBars(dark: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const bars = (window as { KedaiSystemBars?: { setDarkTheme?: (d: boolean) => void } }).KedaiSystemBars;
+    bars?.setDarkTheme?.(dark);
+  } catch {
+    /* 忽略非 Android 环境异常 */
+  }
+}
+
 /** 最新一次 applyTheme 的递增序列号，用于在异步结算后丢弃过期的竞态更新 */
 let currentApplyToken = 0;
 
@@ -142,6 +153,7 @@ export function applyTheme(): Promise<boolean> {
   const token = ++currentApplyToken;
   const dark = resolveDark(themeMode.value);
   isDark.value = dark;
+  syncAndroidSystemBars(dark);
   const targetTheme = dark ? 'dark' : 'default';
 
   // 同步两份存储键

@@ -769,10 +769,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-hero-sub { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-hero-actions, .kd-ig-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.kd-ig-tab { padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; }
+.kd-ig-tab { padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard); }
 .kd-ig-tab.active { background: var(--sv-pink-dark); border-color: var(--sv-pink-dark); color: var(--sv-white); }
-.kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-3); align-items: start; }
+.kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-3); align-items: start; animation: sv-list-in var(--dur-fast) var(--ease-out); }
 .kd-ig-col-main, .kd-ig-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.kd-ig-stack { animation: sv-list-in var(--dur-fast) var(--ease-out); }
 .kd-ig-card, .kd-ig-test-panel { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface-elevated); }
 .kd-ig-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-card-title { margin: 0; font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); }
