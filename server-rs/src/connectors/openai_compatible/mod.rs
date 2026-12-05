@@ -68,7 +68,7 @@ pub fn normalize_api_style(s: &str) -> &'static str {
 }
 
 /// 响应头阶段超时(SSE 流开始前):放宽至 180s 以兼容 100k+ 长上下文、思考模型及
-/// 假流式/抗截断中转站(旧值 30s 会提前断开健康请求导致上游 499 cancelled 并触发重复重试)。
+/// 假流式/抗截断公益站(旧值 30s 会提前断开健康请求导致上游 499 cancelled 并触发重复重试)。
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 /// 建连超时(死机/不通端口仍在 10s 内快速失败)
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -80,7 +80,7 @@ fn make_client() -> Client {
     Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         // reqwest 默认不发 User-Agent;部分上游 CDN/WAF 会对空 UA 拦 412
-        // (2026-10-03 实测某中转站如此,表现为模型列表/生成全部不可用)
+        // (2026-10-03 实测某公益站如此,表现为模型列表/生成全部不可用)
         .user_agent(concat!("kedai-server/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_else(|_| Client::new())

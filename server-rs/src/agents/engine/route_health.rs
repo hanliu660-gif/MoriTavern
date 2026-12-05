@@ -164,8 +164,8 @@ pub struct RouteHealthObservation {
     pub finish_reason: Option<String>,
 }
 
-/// 宽松归一模型名，剥离常见中转站前缀/日期后缀（如 `抗截断-pg-gemini-4-argon` → `gemini-4-argon`），
-/// 仅在真正跨模型/跨档位不匹配时才判 V4，避免给正常中转渠道误报。
+/// 宽松归一模型名，剥离常见公益站前缀/日期后缀（如 `抗截断-pg-gemini-4-argon` → `gemini-4-argon`），
+/// 仅在真正跨模型/跨档位不匹配时才判 V4，避免给正常公益站渠道误报。
 fn normalize_model_core(raw: &str) -> String {
     let lower = raw.trim().to_ascii_lowercase();
     let stripped = lower.rsplit('/').next().unwrap_or(&lower);
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn classifies_v1_v2_v3_and_v4_accurately() {
-        // V1: 带中转前缀的请求名与裸模型名宽松匹配 + 硬签名
+        // V1: 带公益站前缀的请求名与裸模型名宽松匹配 + 硬签名
         let v1 = evaluate_route_health(base_obs());
         assert_eq!(v1.level, "v1_verified");
         assert!(!v1.non_stream_dump);

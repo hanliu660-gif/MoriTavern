@@ -71,16 +71,28 @@ function onDocPointerDown(e: PointerEvent): void {
   if (target && !rootEl.value?.contains(target)) open.value = false;
 }
 
+function onAndroidBack(e: Event): void {
+  if (!open.value) return;
+  e.preventDefault();
+  open.value = false;
+}
+
 onMounted(() => {
   void ensureRouteGuardLoaded();
   if (typeof document !== 'undefined') {
     document.addEventListener('pointerdown', onDocPointerDown);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('kedai:back', onAndroidBack);
   }
 });
 
 onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('pointerdown', onDocPointerDown);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('kedai:back', onAndroidBack);
   }
 });
 </script>

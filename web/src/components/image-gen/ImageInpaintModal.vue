@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Milestone C：纯原生 HTML5 双层 Canvas 局部涂抹重绘（Inpaint）画板（零第三方库）。
 // 底层展示原图，上层绘制半透明红色蒙版；提交时合成为标准白底黑背（重绘区纯白、保留区纯黑）PNG。
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useImageGenStore } from '../../stores/imageGen';
 import { showToast } from '../../composables/useFeedback';
 
@@ -169,6 +169,13 @@ async function submitInpaint(): Promise<void> {
     busy.value = false;
   }
 }
+
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && target.value) imgStore.closeInpaint();
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
@@ -237,7 +244,7 @@ async function submitInpaint(): Promise<void> {
 .kd-inp-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
+  z-index: var(--z-resource-wide);
   background: color-mix(in srgb, var(--sv-ink) 78%, transparent);
   display: flex;
   align-items: center;
@@ -380,12 +387,25 @@ async function submitInpaint(): Promise<void> {
 }
 
 @media (max-width: 820px) {
+  .kd-inp-backdrop {
+    padding: 0;
+    height: 100dvh;
+  }
+  .kd-inp-shell {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  .kd-inp-head {
+    padding: calc(var(--safe-top, var(--kd-safe-top, env(safe-area-inset-top, 0px))) + var(--space-2)) var(--space-3) var(--space-2);
+  }
   .kd-inp-body {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr auto;
   }
   .kd-inp-side {
-    max-height: 40vh;
+    max-height: 44dvh;
+    padding: var(--space-3) var(--space-3-5) calc(var(--space-5) + var(--safe-bottom, var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px))));
     border-left: 0;
     border-top: var(--bw-thin) solid var(--sv-line);
   }

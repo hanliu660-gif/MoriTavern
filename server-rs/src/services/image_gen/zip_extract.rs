@@ -35,7 +35,7 @@ fn read_u32_be(b: &[u8], off: usize) -> Option<u32> {
 }
 
 /// 从 ZIP 字节流中提取第一张有效图像（PNG/JPEG/WebP/GIF）。
-/// 若输入本身就是图像字节（某些中转站直接返回 PNG 而非 ZIP），直接透传返回。
+/// 若输入本身就是图像字节（某些公益站直接返回 PNG 而非 ZIP），直接透传返回。
 pub fn extract_first_image_from_zip_or_raw(bytes: &[u8]) -> Result<Vec<u8>, String> {
     if sniff_image_mime(bytes).is_some() {
         return Ok(bytes.to_vec());

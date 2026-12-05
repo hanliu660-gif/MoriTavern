@@ -66,7 +66,7 @@ fn default_sfw() -> String {
     "sfw".to_string()
 }
 
-/// 按模型名与引擎类型智能判断是否偏好 Danbooru Tag（覆盖中转站承载的二次元 SDXL/Illustrious/Anima 系模型）。
+/// 按模型名与引擎类型智能判断是否偏好 Danbooru Tag（覆盖公益站承载的二次元 SDXL/Illustrious/Anima 系模型）。
 fn model_prefers_danbooru(provider_kind: &ImageProviderKind, model_name: &str) -> bool {
     if provider_kind.prefers_danbooru_tags() {
         return true;

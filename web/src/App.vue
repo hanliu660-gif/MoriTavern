@@ -137,6 +137,21 @@ async function handleAndroidBack(): Promise<void> {
     void requestExit();
     return;
   }
+  // 0.5) 顶层全屏生图浮层(局部涂抹重绘 > 摄影展灯箱),优先于底部弹窗关闭
+  if (imgStore.inpaintTarget) {
+    imgStore.closeInpaint();
+    return;
+  }
+  if (imgStore.lightbox) {
+    imgStore.closeLightbox();
+    return;
+  }
+  // 0.6) 局部弹出菜单/底板(模型选择底板、路由体检浮层等),谁展开谁拦截
+  if (typeof window !== 'undefined') {
+    const ev = new CustomEvent('kedai:back', { cancelable: true });
+    window.dispatchEvent(ev);
+    if (ev.defaultPrevented) return;
+  }
   // 弹窗 flag 集合单点定义在 web/src/modals.ts;逆序即「后声明者在上层」
   for (let i = MODAL_FLAGS.length - 1; i >= 0; i--) {
     const key = MODAL_FLAGS[i];
@@ -145,7 +160,7 @@ async function handleAndroidBack(): Promise<void> {
       return;
     }
   }
-  if (store.sidebarOpen || store.agentPanelOpen) {
+  if (toolboxOpen.value || store.sidebarOpen || store.agentPanelOpen) {
     closeDrawers();
     return;
   }

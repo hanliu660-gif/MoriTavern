@@ -1,7 +1,7 @@
 // OpenAI 兼容生图适配器：
 //   主路径 1：POST {base}/images/generations（支持 b64_json 与 url 二次拉取，支持可调长超时最高 900s）
 //   主路径 2：当启用参考图模式 (openai_use_edits_with_refs) 且存在激活参考图时，走 POST {base}/images/edits
-//             携带标准 JSON images[] data URL 与 <image1>/<image2> 标记（适配支持图生图编辑的 OpenAI 兼容中转）
+//             携带标准 JSON images[] data URL 与 <image1>/<image2> 标记（适配支持图生图编辑的 OpenAI 兼容公益站）
 //   智能熔断回退：仅当 /images/generations 明确不支持该端点（404/405/501 或结构不兼容）时，
 //                 才可选回退 /chat/completions；遇到超时、429 限流、401/403 鉴权或 5xx 队列错误时绝不重复提交。
 use base64::Engine as _;

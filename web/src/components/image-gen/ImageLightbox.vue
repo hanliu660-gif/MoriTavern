@@ -31,6 +31,11 @@ const activeIdx = computed(() => {
 });
 const currentItem = computed<GeneratedImageItem | null>(() => items.value[activeIdx.value] ?? null);
 
+const providerLabel = computed(() => {
+  const raw = currentItem.value?.provider || '';
+  return raw.replace(/中转站/g, '公益站').replace(/中转/g, '公益站');
+});
+
 // 缩放与平移状态
 const scale = ref(1);
 const panX = ref(0);
@@ -41,8 +46,8 @@ let dragStartY = 0;
 let startPanX = 0;
 let startPanY = 0;
 
-// EXIF / 编辑面板状态
-const drawerOpen = ref(true);
+// EXIF / 编辑面板状态（窄屏默认收起，点开图片先沉浸式全屏看原图，点「参数」随时展开）
+const drawerOpen = ref(typeof window === 'undefined' ? true : window.innerWidth > 860);
 const editPrompt = ref('');
 const editNegative = ref('');
 const editAspect = ref('2:3');
@@ -219,54 +224,68 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
     >
       <div class="kd-lb-shell" :class="{ 'drawer-collapsed': !drawerOpen }">
         <!-- 主画布舞台 -->
-        <div
-          class="kd-lb-stage"
-          @wheel="onWheel"
-          @pointerdown="onPointerDown"
-          @pointermove="onPointerMove"
-          @pointerup="onPointerUp"
-          @pointercancel="onPointerUp"
-          @dblclick="scale > 1 ? resetView() : zoomBy(0.8)"
-        >
+        <div class="kd-lb-stage">
           <div class="kd-lb-topbar">
             <div class="kd-lb-title">
-              <span class="kd-lb-badge">{{ currentItem.provider }}</span>
+              <button
+                type="button"
+                class="kd-lb-chip kd-lb-back"
+                aria-label="返回"
+                @click="imgStore.closeLightbox()"
+              >← 返回</button>
+              <span class="kd-lb-badge">{{ providerLabel }}</span>
               <span v-if="currentItem.caption" class="kd-lb-caption">{{ currentItem.caption }}</span>
               <span v-if="items.length > 1" class="kd-lb-counter">{{ activeIdx + 1 }} / {{ items.length }}</span>
             </div>
             <div class="kd-lb-tools">
-              <button type="button" class="kd-lb-chip" @click="zoomBy(-0.25)">−</button>
-              <button type="button" class="kd-lb-chip" @click="resetView">{{ Math.round(scale * 100) }}%</button>
-              <button type="button" class="kd-lb-chip" @click="zoomBy(0.25)">+</button>
-              <button type="button" class="kd-lb-chip" @click="drawerOpen = !drawerOpen">
-                {{ drawerOpen ? '隐藏参数' : 'EXIF 参数' }}
+              <button type="button" class="kd-lb-chip kd-lb-desktop-only" @click="zoomBy(-0.25)">−</button>
+              <button
+                type="button"
+                class="kd-lb-chip"
+                :class="{ 'kd-lb-desktop-only': scale === 1 }"
+                @click="resetView"
+              >{{ Math.round(scale * 100) }}%</button>
+              <button type="button" class="kd-lb-chip kd-lb-desktop-only" @click="zoomBy(0.25)">+</button>
+              <button type="button" class="kd-lb-chip kd-lb-drawer-btn" :class="{ active: drawerOpen }" @click="drawerOpen = !drawerOpen">
+                <span class="kd-lb-desktop-only">{{ drawerOpen ? '隐藏参数' : 'EXIF 参数' }}</span>
+                <span class="kd-lb-mobile-only">{{ drawerOpen ? '收起参数' : '参数' }}</span>
               </button>
-              <button type="button" class="kd-lb-chip" @click="imgStore.closeLightbox()">关闭</button>
+              <button type="button" class="kd-lb-chip kd-lb-desktop-only" @click="imgStore.closeLightbox()">关闭</button>
             </div>
           </div>
 
-          <button
-            v-if="items.length > 1"
-            type="button"
-            class="kd-lb-nav kd-lb-prev"
-            aria-label="上一版本"
-            @click="step(-1)"
-          >‹</button>
-          <button
-            v-if="items.length > 1"
-            type="button"
-            class="kd-lb-nav kd-lb-next"
-            aria-label="下一版本"
-            @click="step(1)"
-          >›</button>
+          <div
+            class="kd-lb-canvas"
+            @wheel="onWheel"
+            @pointerdown="onPointerDown"
+            @pointermove="onPointerMove"
+            @pointerup="onPointerUp"
+            @pointercancel="onPointerUp"
+            @dblclick="scale > 1 ? resetView() : zoomBy(0.8)"
+          >
+            <button
+              v-if="items.length > 1"
+              type="button"
+              class="kd-lb-nav kd-lb-prev"
+              aria-label="上一版本"
+              @click="step(-1)"
+            >‹</button>
+            <button
+              v-if="items.length > 1"
+              type="button"
+              class="kd-lb-nav kd-lb-next"
+              aria-label="下一版本"
+              @click="step(1)"
+            >›</button>
 
-          <img
-            :src="`/api/images/${encodeURIComponent(currentItem.id)}`"
-            :alt="currentItem.caption || '插画原图'"
-            class="kd-lb-img"
-            :style="{ transform: `translate(${panX}px, ${panY}px) scale(${scale})` }"
-            draggable="false"
-          />
+            <img
+              :src="`/api/images/${encodeURIComponent(currentItem.id)}`"
+              :alt="currentItem.caption || '插画原图'"
+              class="kd-lb-img"
+              :style="{ transform: `translate(${panX}px, ${panY}px) scale(${scale})` }"
+              draggable="false"
+            />
+          </div>
         </div>
 
         <!-- 右侧摄影 EXIF 与原地改词/AI 改图抽屉 -->
@@ -366,7 +385,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .kd-lb-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
+  z-index: var(--z-resource-wide);
   background: color-mix(in srgb, var(--sv-ink) 78%, transparent);
   display: flex;
   align-items: center;
@@ -393,11 +412,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .kd-lb-stage {
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
   background: color-mix(in srgb, var(--sv-bg) 88%, var(--sv-ink));
   user-select: none;
+}
+
+.kd-lb-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
 }
 
 .kd-lb-topbar {
@@ -411,6 +442,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   justify-content: space-between;
   gap: var(--space-2);
   pointer-events: none;
+}
+
+.kd-lb-back,
+.kd-lb-mobile-only {
+  display: none;
 }
 
 .kd-lb-title,
@@ -436,6 +472,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   flex-shrink: 0;
 }
 
+.kd-lb-badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+
 .kd-lb-caption {
   flex-shrink: 1;
   max-width: 240px;
@@ -449,6 +492,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
 .kd-lb-chip:hover {
   background: var(--sv-pink-light);
+}
+
+.kd-lb-drawer-btn.active {
+  background: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
 }
 
 .kd-lb-img {
@@ -632,15 +681,55 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 }
 
 @media (max-width: 860px) {
-  .kd-lb-backdrop { padding: 0; }
+  .kd-lb-backdrop {
+    padding: 0;
+    height: 100dvh;
+  }
   .kd-lb-shell {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr auto;
     height: 100%;
+    border: 0;
     border-radius: 0;
   }
+  .kd-lb-topbar {
+    position: static;
+    width: 100%;
+    padding: calc(var(--safe-top, var(--kd-safe-top, env(safe-area-inset-top, 0px))) + var(--space-2)) var(--space-3) var(--space-2);
+    background: color-mix(in srgb, var(--sv-surface-elevated) 94%, transparent);
+    border-bottom: var(--bw-thin) solid var(--sv-line);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    pointer-events: auto;
+  }
+  .kd-lb-desktop-only,
+  .kd-lb-caption {
+    display: none;
+  }
+  .kd-lb-back,
+  .kd-lb-mobile-only {
+    display: inline-flex;
+    align-items: center;
+  }
+  .kd-lb-back {
+    font-weight: 700;
+    padding: var(--space-1-5) var(--space-2-5);
+  }
+  .kd-lb-drawer-btn {
+    padding: var(--space-1-5) var(--space-2-5);
+    font-weight: 600;
+  }
+  .kd-lb-img {
+    max-width: 100%;
+    max-height: 100%;
+    padding: var(--space-2);
+  }
+  .kd-lb-shell.drawer-collapsed .kd-lb-canvas {
+    padding-bottom: var(--safe-bottom, var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
   .kd-lb-drawer {
-    max-height: 46vh;
+    max-height: 52dvh;
+    padding: var(--space-3) var(--space-3-5) calc(var(--space-5) + var(--safe-bottom, var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px))));
     border-left: 0;
     border-top: var(--bw-thin) solid var(--sv-line);
   }

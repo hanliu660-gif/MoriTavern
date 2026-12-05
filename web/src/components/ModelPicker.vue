@@ -109,10 +109,19 @@ function onDocPointerDown(e: PointerEvent): void {
   if (target && !wrapRef.value?.contains(target)) close();
 }
 
+function onAndroidBack(e: Event): void {
+  if (!open.value) return;
+  e.preventDefault();
+  close();
+}
+
 onMounted(() => {
   if (typeof document !== 'undefined') {
     document.addEventListener('pointerdown', onDocPointerDown);
     document.addEventListener('keydown', onKeydown);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('kedai:back', onAndroidBack);
   }
 });
 
@@ -120,6 +129,9 @@ onBeforeUnmount(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('pointerdown', onDocPointerDown);
     document.removeEventListener('keydown', onKeydown);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('kedai:back', onAndroidBack);
   }
 });
 </script>

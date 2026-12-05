@@ -83,7 +83,7 @@ pub struct ImageGenProfile {
     /// OpenAI 兼容端点启用参考图时自动走 /images/edits（携带 images[] 与 <image1> 标记）
     #[serde(default)]
     pub openai_use_edits_with_refs: bool,
-    /// 单次生图请求超时秒数（30..=900；排队型中转站推荐 660 秒防高峰期误掐断）
+    /// 单次生图请求超时秒数（30..=900；排队型公益站推荐 660 秒防高峰期误掐断）
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
     /// Gemini 原生生图尺寸档位（1K / 2K / 4K）
@@ -126,7 +126,7 @@ impl Default for ImageGenProfile {
     fn default() -> Self {
         Self {
             id: "default-openai".to_string(),
-            name: "OpenAI / 中转站生图".to_string(),
+            name: "OpenAI / 公益站生图".to_string(),
             provider: ImageProviderKind::OpenaiCompat,
             base_url: "https://api.openai.com/v1".to_string(),
             api_key: String::new(),
@@ -546,6 +546,13 @@ impl ImageGenConfig {
         };
         let mut needs_migrate = false;
         for p in &mut cfg.profiles {
+            if p.name == "OpenAI / 中转站生图" {
+                p.name = "OpenAI / 公益站生图".to_string();
+                needs_migrate = true;
+            } else if p.name == "新 OpenAI / 中转" {
+                p.name = "新 OpenAI / 公益站".to_string();
+                needs_migrate = true;
+            }
             if !p.api_key.is_empty() {
                 if !p.api_key.starts_with("enc:v1:") && !p.api_key.starts_with("plain:v1:") {
                     needs_migrate = true;

@@ -216,7 +216,7 @@ async function saveAll(): Promise<void> {
 function addProfile(provider: ImageProviderKind): void {
   if (!draft.value) return;
   const defaults: Record<ImageProviderKind, { name: string; base_url: string; model: string }> = {
-    openai_compat: { name: '新 OpenAI / 中转', base_url: 'https://api.openai.com/v1', model: 'gpt-image-1' },
+    openai_compat: { name: '新 OpenAI / 公益站', base_url: 'https://api.openai.com/v1', model: 'gpt-image-1' },
     gemini_native: { name: '新 Gemini 原生', base_url: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash-image-preview' },
     novelai: { name: '新 NovelAI V4.5', base_url: 'https://image.novelai.net', model: 'nai-diffusion-4-5-full' },
     sd_webui: { name: '新 SD WebUI / NPU', base_url: 'http://127.0.0.1:7860', model: '' },
@@ -328,7 +328,7 @@ function openGalleryNow(): void {
 }
 
 const providerLabels: Record<ImageProviderKind, string> = {
-  openai_compat: 'OpenAI / 中转',
+  openai_compat: 'OpenAI / 公益站',
   gemini_native: 'Gemini 原生',
   novelai: 'NovelAI',
   sd_webui: 'SD WebUI / NPU',
@@ -380,7 +380,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <div class="kd-ig-inline">
                 <select class="kd-ig-mini-sel" aria-label="新增引擎" @change="(e) => { const v = (e.target as HTMLSelectElement).value as ImageProviderKind; if (v) addProfile(v); (e.target as HTMLSelectElement).value = ''; }">
                   <option value="">+ 新增引擎…</option>
-                  <option value="openai_compat">OpenAI / 中转站</option>
+                  <option value="openai_compat">OpenAI / 公益站</option>
                   <option value="gemini_native">Gemini 原生生图</option>
                   <option value="novelai">NovelAI V3–V5</option>
                   <option value="sd_webui">SD WebUI / Forge / NPU</option>
@@ -438,7 +438,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <label class="kd-ig-field">
                 <span>引擎类型</span>
                 <select v-model="selectedProfile.provider" @change="markDirty">
-                  <option value="openai_compat">OpenAI 兼容 / 中转站</option>
+                  <option value="openai_compat">OpenAI 兼容 / 公益站</option>
                   <option value="gemini_native">Gemini 原生生图</option>
                   <option value="novelai">NovelAI (V3 / V4 / V4.5 / V5)</option>
                   <option value="sd_webui">SD WebUI / Forge / 手机 NPU</option>
@@ -482,7 +482,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               </div>
 
               <label class="kd-ig-field">
-                <span>单次超时上限（秒，排队型中转建议 660）</span>
+                <span>单次超时上限（秒，排队型公益站建议 660）</span>
                 <input v-model.number="selectedProfile.timeout_secs" type="number" min="30" max="900" @input="markDirty" />
               </label>
 

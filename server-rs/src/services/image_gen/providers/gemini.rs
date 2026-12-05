@@ -1,5 +1,5 @@
 // Gemini 原生生图适配器（generateContent + responseModalities: ["IMAGE", "TEXT"]）。
-// 兼容官方 https://generativelanguage.googleapis.com 与各类反代中转地址，
+// 兼容官方 https://generativelanguage.googleapis.com 与各类反代公益站地址，
 // 支持 aspectRatio 与 imageSize (1K / 2K / 4K)。
 use base64::Engine as _;
 use serde_json::{json, Value};

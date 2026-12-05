@@ -945,7 +945,7 @@ async fn non_retryable_status_fails_without_retry_notice() {
 }
 
 /// 缺陷修复(2026-10-03):上游 CDN/WAF 会拦截无 User-Agent 的请求(实测某
-/// OpenAI 中转站对空 UA 返回 412 Precondition Failed,用户侧表现为「无法拉取
+/// OpenAI 公益站对空 UA 返回 412 Precondition Failed,用户侧表现为「无法拉取
 /// 模型列表」)——make_client 构建的客户端必须自带默认 UA。
 #[tokio::test]
 async fn client_sends_default_user_agent() {
