@@ -5,11 +5,13 @@ export interface AuxApiConfig {
   connection_id: string;
   model_override: string;
   apply_preset_framing?: boolean;
+  /** "" = 跟随当前激活 ST 预设，"__none__" = 不套用，其余 = 预设库 ID */
+  preset_id?: string;
 }
 
 export async function getAuxApiConfig(): Promise<AuxApiConfig> {
   const res = await request<{ ok: boolean; config: AuxApiConfig }>('/settings/aux-api');
-  return res.config ?? { connection_id: '', model_override: '', apply_preset_framing: true };
+  return res.config ?? { connection_id: '', model_override: '', apply_preset_framing: true, preset_id: '' };
 }
 
 export async function saveAuxApiConfig(config: AuxApiConfig): Promise<AuxApiConfig> {

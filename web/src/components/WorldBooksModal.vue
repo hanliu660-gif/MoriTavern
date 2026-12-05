@@ -437,6 +437,35 @@ onMounted(() => {
 });
 
 /** 加载独立世界书列表并捕获失败(避免误显示「暂无独立世界书」) */
+const charExpandSignal = ref<{ expanded: boolean; tick: number }>({ expanded: false, tick: 0 });
+const bookExpandSignal = ref<{ expanded: boolean; tick: number }>({ expanded: false, tick: 0 });
+function toggleAllEntries(isChar: boolean): void {
+  const sig = isChar ? charExpandSignal : bookExpandSignal;
+  sig.value = { expanded: !sig.value.expanded, tick: sig.value.tick + 1 };
+}
+function summarizeEntries(list: api.WorldBookEntry[]) {
+  let enabled = 0;
+  let constant = 0;
+  let triggered = 0;
+  let frontTriggered = 0;
+  let constTokens = 0;
+  for (const e of list) {
+    if (!e.enabled) continue;
+    enabled++;
+    if (e.constant) {
+      constant++;
+      const s = e.content ?? '';
+      constTokens += Math.max(1, Math.round(s.length * 0.7));
+    } else {
+      triggered++;
+      if (e.position === 0 || e.position === 1) frontTriggered++;
+    }
+  }
+  return { total: list.length, enabled, constant, triggered, frontTriggered, constTokens };
+}
+const charStats = computed(() => summarizeEntries(charEntries.value));
+const bookStats = computed(() => summarizeEntries(editingEntries.value));
+
 async function loadWorldBooksChecked(): Promise<void> {
   listLoadError.value = '';
   await store.loadWorldBooks();
@@ -458,49 +487,7 @@ async function loadWorldBooksChecked(): Promise<void> {
       </div>
 
       <div class="sv-modal-body">
-        <!-- 说明 -->
-        <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme blue" /> 说明</div>
-          <p class="sv-note" style="margin: 0; line-height: 1.8">
-            世界书(World Info)在对话时按关键词命中注入设定。<br />
-            <b>内嵌世界书</b>:角色卡内
-            <code>character_book</code>
-            条目随角色卡自动生效(常驻条目始终注入，其余按关键词匹配),可在此直接编辑。<br />
-            <b>独立世界书</b>:上传 SillyTavern 世界书 JSON 后，默认全局启用，也可绑定到指定角色；<br />
-            条目编辑完整支持酒馆惯例：<code>位置</code>/<code>注入顺序</code>(排序)、
-            <code>关键词</code>/<code>副关键词</code>(子串匹配)、<code>正则</code>、
-            <code>插入深度</code>/<code>扫描窗口</code>(酒馆 depth 与 scanDepth,语义分离)、<code>常驻</code>(始终注入)、
-            <code>命中概率</code>、<code>大小写敏感</code>与<code>激活状态</code>(总开关)。<br />
-            <b>状态定义</b>:<code>激活</code> = 该条目参与注入的总开关(停用 = 完全不注入);
-            <code>触发</code> = 激活且非常驻的条目，按关键词/正则命中最近对话才注入；
-            <code>常驻</code> = 始终注入，无需关键词命中。
-          </p>
-        </div>
-
-        <!-- 自动分配机制自检 -->
-        <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme green" /> 自动分配机制</div>
-          <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-            条目「注入角色」选<code>自动</code>时按 常驻→系统提示词、激发→用户 自动分配；
-            上传时自动转换关键词拆分、常态/激发判定与属性默认自动。可一键自检链路是否可用。
-          </p>
-          <div class="sv-stack">
-            <button class="sv-btn ghost sv-btn-sm" :disabled="autoCheck.running" @click="runAutoAssignCheck">
-              {{ autoCheck.running ? '检查中…' : '检查自动分配机制' }}
-            </button>
-            <div v-if="autoCheck.error" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ autoCheck.error }}</div>
-            <div v-else-if="autoCheck.result" class="sv-wb-check">
-              <div class="sv-feedback" :class="autoCheck.result.ok ? 'ok' : 'err'" style="margin: var(--space-1-5) 0">{{ autoCheck.result.summary }}</div>
-              <div v-for="c in autoCheck.result.checks" :key="c.name" class="sv-wb-check-item">
-                <span class="sv-tag" :class="c.status === 'ok' ? 'sv-tag-on' : ''">{{ c.status === 'ok' ? '正常' : '异常' }}</span>
-                <span class="sv-wb-check-name">{{ c.label }}</span>
-                <span class="sv-wb-check-detail">{{ c.detail }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 角色卡内嵌世界书(当前角色) -->
+        <!-- 角色卡内嵌世界书(当前角色 — 打开弹窗直接进入主编辑区) -->
         <div class="sv-field">
           <div class="sv-field-label">
             <span class="sv-supreme red" /> 角色卡内嵌世界书
@@ -521,7 +508,7 @@ async function loadWorldBooksChecked(): Promise<void> {
               <span class="sq black" />
               <span class="sq pink" />
               <span class="sq deep" />
-            <i class="diag" />
+              <i class="diag" />
             </div>
             <p style="font-size: 12px">该角色卡未内嵌世界书</p>
             <p style="font-size: 11px">在角色卡 JSON 中提供 character_book 后即可在此编辑</p>
@@ -538,7 +525,7 @@ async function loadWorldBooksChecked(): Promise<void> {
           </div>
           <template v-else>
             <div class="sv-wb-edit">
-              <div v-if="charEntries.length > 5" class="sv-inp-row" style="margin-bottom: var(--space-2)">
+              <div class="sv-inp-row" style="margin-bottom: var(--space-2); align-items: center">
                 <input
                   v-model="charQuery"
                   type="search"
@@ -547,17 +534,25 @@ async function loadWorldBooksChecked(): Promise<void> {
                   spellcheck="false"
                 />
                 <span class="sv-note" style="white-space: nowrap">
-                  显示 {{ visibleCharEntries.length }} / {{ filteredCharEntries.length }}（共 {{ charEntries.length }} 条）
+                  已启 {{ charStats.enabled }}/{{ charStats.total }} · 蓝灯常驻 {{ charStats.constant }} · 绿灯触发 {{ charStats.triggered }} · 常驻≈{{ charStats.constTokens }}t
                 </span>
+                <button type="button" class="sv-btn ghost sv-btn-sm shrink-0" @click="toggleAllEntries(true)">
+                  {{ charExpandSignal.expanded ? '全部折叠' : '全部展开' }}
+                </button>
               </div>
+              <p v-if="charStats.frontTriggered > 0" class="sv-note" style="margin: 0 0 var(--space-2)">
+                缓存提示：含 {{ charStats.frontTriggered }} 条位于「角色前/角色后」的动态触发条目；开启缓存护盾时会自动尾置以保护聊天历史前缀缓存。
+              </p>
               <WorldBookEntryEditor
                 v-for="item in visibleCharEntries"
                 :key="`c-${item.entry.id}-${item.rawIndex}`"
                 :entry="item.entry"
                 :index="item.rawIndex"
                 :total="charEntries.length"
-                keys-placeholder="逗号分隔;命中最近对话中的任意词即注入"
-                regex-placeholder="可选;填写并勾选正则后优先于关键词匹配"
+                :initial-expanded="false"
+                :expand-all-signal="charExpandSignal"
+                keys-placeholder="逗号分隔，命中最近对话中的任意词即注入"
+                regex-placeholder="可选，填写并勾选正则后优先于关键词匹配"
                 @patch="(k, v) => applyEntryPatch(item.entry, k, v, true)"
                 @toggle-constant="toggleConstant(item.entry, true)"
                 @move="(d) => moveEntryRow(charEntries, item.rawIndex, d, true)"
@@ -674,7 +669,7 @@ async function loadWorldBooksChecked(): Promise<void> {
             命中概率：按百分比随机决定是否注入；粘性/冷却：按会话回合自动生效（并支持前瞻正则、selectiveLogic、有界递归与 @D 深度注入）。
           </p>
           <div class="sv-wb-edit">
-              <div v-if="editingEntries.length > 5" class="sv-inp-row" style="margin-bottom: var(--space-2)">
+              <div class="sv-inp-row" style="margin-bottom: var(--space-2); align-items: center">
                 <input
                   v-model="bookQuery"
                   type="search"
@@ -683,8 +678,11 @@ async function loadWorldBooksChecked(): Promise<void> {
                   spellcheck="false"
                 />
                 <span class="sv-note" style="white-space: nowrap">
-                  显示 {{ visibleEditingEntries.length }} / {{ filteredEditingEntries.length }}（共 {{ editingEntries.length }} 条）
+                  已启 {{ bookStats.enabled }}/{{ bookStats.total }} · 蓝灯常驻 {{ bookStats.constant }} · 绿灯触发 {{ bookStats.triggered }}
                 </span>
+                <button type="button" class="sv-btn ghost sv-btn-sm shrink-0" @click="toggleAllEntries(false)">
+                  {{ bookExpandSignal.expanded ? '全部折叠' : '全部展开' }}
+                </button>
               </div>
               <WorldBookEntryEditor
                 v-for="item in visibleEditingEntries"
@@ -692,8 +690,10 @@ async function loadWorldBooksChecked(): Promise<void> {
                 :entry="item.entry"
                 :index="item.rawIndex"
                 :total="editingEntries.length"
-                keys-placeholder="逗号分隔;留空且非常驻则需正则命中"
-                regex-placeholder="可选;填写并开启后优先于关键词"
+                :initial-expanded="false"
+                :expand-all-signal="bookExpandSignal"
+                keys-placeholder="逗号分隔，留空且非常驻则需正则命中"
+                regex-placeholder="可选，填写并开启后优先于关键词"
                 @patch="(k, v) => applyEntryPatch(item.entry, k, v, false)"
                 @toggle-constant="toggleConstant(item.entry, false)"
                 @move="(d) => moveEntryRow(editingEntries, item.rawIndex, d, false)"
@@ -717,6 +717,31 @@ async function loadWorldBooksChecked(): Promise<void> {
           </div>
           <div v-if="entryMsg" class="sv-feedback" :class="entryMsg.kind">{{ entryMsg.text }}</div>
         </div>
+
+        <!-- 折叠说明与自动分配自检（放到底部，不再遮挡正文列表） -->
+        <details class="sv-field">
+          <summary class="sv-field-label" style="cursor: pointer">
+            <span class="sv-supreme blue" /> 世界书使用说明与自动分配自检 ▾
+          </summary>
+          <p class="sv-note" style="margin: var(--space-2) 0; line-height: 1.8">
+            <b>蓝灯（常驻）</b>：每轮始终注入，无需关键词；<b>绿灯（触发）</b>：命中关键词或正则才注入；<b>激活</b>：单条总开关。
+            支持 SillyTavern 全套位置（角色前/后、AN前/后、@D 深度、示例前/后、Outlet）以及副关键词、正则、扫描窗口、概率、粘性/冷却。
+          </p>
+          <div class="sv-stack">
+            <button class="sv-btn ghost sv-btn-sm" :disabled="autoCheck.running" @click="runAutoAssignCheck">
+              {{ autoCheck.running ? '检查中…' : '检查自动分配机制' }}
+            </button>
+            <div v-if="autoCheck.error" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ autoCheck.error }}</div>
+            <div v-else-if="autoCheck.result" class="sv-wb-check">
+              <div class="sv-feedback" :class="autoCheck.result.ok ? 'ok' : 'err'" style="margin: var(--space-1-5) 0">{{ autoCheck.result.summary }}</div>
+              <div v-for="c in autoCheck.result.checks" :key="c.name" class="sv-wb-check-item">
+                <span class="sv-tag" :class="c.status === 'ok' ? 'sv-tag-on' : ''">{{ c.status === 'ok' ? '正常' : '异常' }}</span>
+                <span class="sv-wb-check-name">{{ c.label }}</span>
+                <span class="sv-wb-check-detail">{{ c.detail }}</span>
+              </div>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div class="sv-modal-foot">

@@ -21,9 +21,12 @@ pub struct AuxApiConfig {
     /// 可选：覆写该连接的默认模型（如指定 Flash / Mini 等快模型）
     #[serde(default)]
     pub model_override: String,
-    /// 后台任务（会话压缩 / 记忆表 / 小手机）是否自动套用当前 ST 预设的破限框架与 prompt_only 正则（默认开启）
+    /// 后台任务（会话压缩 / 记忆表 / 小手机）是否自动套用 ST 预设破限框架与 prompt_only 正则（默认开启）
     #[serde(default = "default_true")]
     pub apply_preset_framing: bool,
+    /// 可选：后台任务专用预设 ID（"" = 跟随当前激活 ST 预设，"__none__" = 不套用，其余 = 指定预设库 ID）
+    #[serde(default)]
+    pub preset_id: String,
 }
 
 impl Default for AuxApiConfig {
@@ -32,6 +35,7 @@ impl Default for AuxApiConfig {
             connection_id: String::new(),
             model_override: String::new(),
             apply_preset_framing: true,
+            preset_id: String::new(),
         }
     }
 }
@@ -40,6 +44,10 @@ impl AuxApiConfig {
     pub fn sanitized(mut self) -> Self {
         self.connection_id = self.connection_id.trim().to_string();
         self.model_override = self.model_override.trim().to_string();
+        self.preset_id = self.preset_id.trim().to_string();
+        if self.preset_id == "__none__" {
+            self.apply_preset_framing = false;
+        }
         self
     }
 
@@ -96,6 +104,7 @@ mod tests {
             connection_id: " conn-fast ".into(),
             model_override: " gemini-2.5-flash ".into(),
             apply_preset_framing: true,
+            preset_id: String::new(),
         }
         .save(&dir)
         .unwrap();

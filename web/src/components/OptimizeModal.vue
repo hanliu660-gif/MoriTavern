@@ -12,7 +12,12 @@ import * as api from '../api';
 import { useAgentPromptEditor } from '../composables/useAgentPromptEditor';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { promptWarningText } from '../utils/promptWarnings';
-import { computeHitRate, computeCompactionNeed, RECOMMENDED_SETTINGS, buildRecommendedPatch, type RecommendedSetting } from '../contextStats';
+import {
+  computeHitRate,
+  computeCompactionNeed,
+  buildSmartRecommendations,
+  type SmartRecommendationItem,
+} from '../contextStats';
 import CacheHealthPanel from './CacheHealthPanel.vue';
 import MemoryPanel from './MemoryPanel.vue';
 import CompactionPanel from './CompactionPanel.vue';
@@ -53,31 +58,58 @@ watch(appMode, () => {
   if (promptPreview.value) void refreshPreview();
 });
 
-// ===== 一键推荐设置 =====
+// ===== 按模式动态上下文体检 =====
+const cacheGuardEnabled = ref(true);
 const checked = ref<Record<string, boolean>>({});
-for (const s of RECOMMENDED_SETTINGS) checked.value[s.key] = false;
 const applying = ref(false);
 const applyMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-const selectedSettings = computed<RecommendedSetting[]>(() =>
-  RECOMMENDED_SETTINGS.filter((s) => checked.value[s.key]),
+const smartItems = computed<SmartRecommendationItem[]>(() =>
+  buildSmartRecommendations(appMode.value, {
+    cacheGuardEnabled: cacheGuardEnabled.value,
+    mvuVarsPosition: store.mvuVarsPosition,
+    maxContextTokens: store.maxContextTokens,
+    authorizationMode: store.authorizationMode,
+    maxToolRounds: store.maxToolRounds,
+  }),
+);
+const pendingSmartItems = computed(() => smartItems.value.filter((s) => !s.alreadyOptimal));
+const selectedItems = computed<SmartRecommendationItem[]>(() =>
+  pendingSmartItems.value.filter((s) => checked.value[s.id]),
 );
 
 async function applyRecommended(): Promise<void> {
   if (applying.value) return;
-  const selected = selectedSettings.value;
+  const selected = selectedItems.value;
   if (selected.length === 0) {
-    applyMsg.value = { kind: 'ok', text: '未勾选任何推荐项' };
+    applyMsg.value = { kind: 'ok', text: '未勾选任何待优化项' };
     return;
   }
   applying.value = true;
   applyMsg.value = null;
   try {
-    await store.queueSettingsSave(buildRecommendedPatch(selected));
-    applyMsg.value = { kind: 'ok', text: `已应用 ${selected.length} 项推荐设置(串行保存)` };
+    const patch: Record<string, unknown> = {};
+    let enableGuard = false;
+    for (const item of selected) {
+      if (item.id === 'cache_guard') enableGuard = true;
+      else if (item.settingKey) patch[item.settingKey] = item.value;
+    }
+    if (enableGuard) {
+      const saved = await api.saveCacheGuardConfig({
+        enabled: true,
+        route_triggered_wb_to_tail: true,
+        depth_regex_bucket_stride: 12,
+      });
+      cacheGuardEnabled.value = saved.enabled;
+    }
+    if (Object.keys(patch).length > 0) {
+      await store.queueSettingsSave(patch as api.RuntimeSettingsPatch);
+    }
+    for (const item of selected) checked.value[item.id] = false;
+    applyMsg.value = { kind: 'ok', text: `已应用 ${selected.length} 项优化建议` };
     setTimeout(() => (applyMsg.value = null), 3000);
   } catch (e) {
-    applyMsg.value = { kind: 'err', text: `应用失败:${(e as Error).message}` };
+    applyMsg.value = { kind: 'err', text: `应用失败：${(e as Error).message}` };
   } finally {
     applying.value = false;
   }
@@ -86,6 +118,9 @@ async function applyRecommended(): Promise<void> {
 // ===== 上下文健康度（内存 lastUsage 优先；重启软件为空时自动兜底读取最近一轮入库记录） =====
 const dbFallbackUsage = ref<api.TokenUsage | null>(null);
 function onCacheLoaded(diag: api.CacheDiagnostics): void {
+  if (diag.cache_guard) {
+    cacheGuardEnabled.value = diag.cache_guard.enabled;
+  }
   const latest = diag.entries[diag.entries.length - 1];
   if (!latest) return;
   dbFallbackUsage.value = {
@@ -165,29 +200,46 @@ useDialogFocus(modalMask, close);
           </div>
         </div>
 
-        <!-- 一键推荐设置 -->
+        <!-- 智能上下文体检（按当前模式动态检测，不再展示过时 64K 或跨模式无关项） -->
         <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme yellow" /> 一键推荐设置</div>
+          <div class="sv-field-label">
+            <span class="sv-supreme yellow" />
+            {{ appMode === 'roleplay' ? '角色扮演 · 智能上下文体检' : '任务模式 · 智能上下文体检' }}
+          </div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-            勾选后「一键套用」:仅应用勾选项(不自动改其它配置),走既有串行保存队列。
+            {{
+              pendingSmartItems.length === 0
+                ? '当前模式全部关键缓存与上下文项均已达标，无需调整。'
+                : '以下按当前配置实时检出可优化项，勾选后一键生效（不会缩减你已设的大上下文窗口）：'
+            }}
           </p>
           <div class="sv-stack" style="gap: var(--space-1-5)">
             <label
-              v-for="s in RECOMMENDED_SETTINGS"
-              :key="s.key"
+              v-for="s in smartItems"
+              :key="s.id"
               class="sv-data-row"
-              style="display: flex; gap: var(--space-2); align-items: flex-start; justify-content: flex-start; cursor: pointer"
+              style="display: flex; gap: var(--space-2); align-items: flex-start; justify-content: flex-start"
+              :style="{ cursor: s.alreadyOptimal ? 'default' : 'pointer', opacity: s.alreadyOptimal ? 0.72 : 1 }"
             >
-              <input v-model="checked[s.key]" type="checkbox" style="margin-top: 3px; flex-shrink: 0" />
+              <input
+                v-if="!s.alreadyOptimal"
+                v-model="checked[s.id]"
+                type="checkbox"
+                style="margin-top: 3px; flex-shrink: 0"
+              />
+              <span v-else class="sv-tag sv-tag-on" style="flex-shrink: 0">✓ 已优化</span>
               <div style="flex: 1; min-width: 0">
-                <b style="font-size: 12px">{{ s.label }}</b>
+                <div style="display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap">
+                  <b style="font-size: 12px">{{ s.label }}</b>
+                  <span class="sv-script-meta" style="font-size: 11px">{{ s.currentHint }}</span>
+                </div>
                 <p class="sv-note" style="margin: 2px 0 0">{{ s.desc }}</p>
               </div>
             </label>
           </div>
-          <div class="sv-wb-edit-foot">
-            <button class="sv-btn primary sv-btn-sm" :disabled="applying" @click="applyRecommended">
-              {{ applying ? '应用中…' : `一键套用(${selectedSettings.length} 项)` }}
+          <div v-if="pendingSmartItems.length > 0" class="sv-wb-edit-foot">
+            <button class="sv-btn primary sv-btn-sm" :disabled="applying || selectedItems.length === 0" @click="applyRecommended">
+              {{ applying ? '应用中…' : `一键优化（${selectedItems.length} 项）` }}
             </button>
           </div>
           <div v-if="applyMsg" class="sv-feedback" :class="applyMsg.kind" style="margin-top: var(--space-1-5)">{{ applyMsg.text }}</div>

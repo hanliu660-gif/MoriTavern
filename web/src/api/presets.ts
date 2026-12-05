@@ -9,6 +9,8 @@ import type {
   StPresetDocument,
 } from './types';
 
+export type { PresetLibraryMeta };
+
 export interface PresetListResponse {
   ok: boolean;
   active_id: string | null;

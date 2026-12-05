@@ -121,6 +121,8 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
 
     await btn('条目').trigger('click');
     await flushPromises();
+    await btn('全部展开').trigger('click');
+    await wrapper.find('.wb-adv-toggle').trigger('click');
 
     const texts = wrapper.text();
     expect(texts).toContain('插入深度');
@@ -183,10 +185,8 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     const call = vi.mocked(saveWorldBookEntries).mock.calls[0];
     expect(call?.[2], '基线有、当前没有的 id 必须进 removed').toEqual([0]);
     expect(call?.[3], '无本地新增时 added 为空').toEqual([]);
-    const comments = wrapper
-      .findAll('input.sv-wb-comment')
-      .map((x) => (x.element as HTMLInputElement).value);
-    expect(comments).toContain('窗口期新增');
+    const titles = wrapper.findAll('.wb-title-name').map((x) => x.text().trim());
+    expect(titles).toContain('窗口期新增');
   });
 
   it('本地新增行:与基线差集作为 added 发送,响应重分配后的 id 刷新草稿', async () => {
@@ -217,6 +217,7 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     await btn('条目').trigger('click');
     await flushPromises();
     await btn('＋ 新增条目').trigger('click');
+    await btn('全部展开').trigger('click');
     const areas = wrapper.findAll('textarea.sv-wb-entry-content');
     await areas[areas.length - 1]?.setValue('本地内容');
     await btn('保存条目').trigger('click');
@@ -225,6 +226,8 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     const call = vi.mocked(saveWorldBookEntries).mock.calls[0];
     expect(call?.[3], '本地新增行 id 必须进 added').toEqual([1]);
     expect(call?.[2], '没有删除时 removed 为空').toEqual([]);
+    await btn('全部折叠').trigger('click');
+    await btn('全部展开').trigger('click');
     const values = wrapper
       .findAll('textarea.sv-wb-entry-content')
       .map((x) => (x.element as HTMLTextAreaElement).value);
@@ -273,7 +276,7 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     await btn('保存条目').trigger('click');
     await flushPromises();
 
-    expect(wrapper.findAll('textarea.sv-wb-entry-content').length).toBe(2);
+    expect(wrapper.findAll('.wb-card').length).toBe(2);
   });
 
   it('角色卡内嵌世界书:编辑器可用并保存到 saveCharacterWorldEntries(C-2A 拆分前补齐覆盖)', async () => {
@@ -296,6 +299,7 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     const wrapper = mount(WorldBooksModal);
     await flushPromises();
 
+    await wrapper.find('.wb-expand-btn').trigger('click');
     const comment = wrapper.find('input.sv-wb-comment');
     expect(comment.exists()).toBe(true);
     await comment.setValue('天气现象');

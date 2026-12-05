@@ -55,6 +55,8 @@ pub(crate) struct WorldScanOptions<'a> {
     pub global_group_scoring: bool,
     pub prompt_regex: &'a [crate::parsing::regex_script::RegexScript],
     pub regex_macros: Option<crate::parsing::regex_script::RegexMacroCtx<'a>>,
+    /// 缓存护盾：非 constant 关键词触发且原位为 before_char(0)/after_char(1) 的条目自动改挂尾部 @D1
+    pub route_triggered_wb_to_tail: bool,
 }
 
 impl Default for WorldScanOptions<'_> {
@@ -66,6 +68,7 @@ impl Default for WorldScanOptions<'_> {
             global_group_scoring: false,
             prompt_regex: &[],
             regex_macros: None,
+            route_triggered_wb_to_tail: false,
         }
     }
 }
@@ -491,6 +494,27 @@ pub(crate) fn collect_world_text_grouped_with_opts(
     let mut outlet_lists: HashMap<String, Vec<String>> = HashMap::new();
     for (idx, text) in bucket_items {
         let e = &entries[idx];
+        // 缓存护盾：动态触发型（非常驻）条目若原位在角色前/后，改挂到最新用户消息前尾部（@D1），
+        // 避免关键词每轮闪断冲毁整个 chatHistory 前缀缓存；常驻条目仍严格留在原位！
+        if opts.route_triggered_wb_to_tail && !e.constant && matches!(e.position, 0 | 1) {
+            buckets.at_depth.insert(
+                0,
+                super::messages::st_assemble::DepthInjectItem {
+                    source_id: format!("wi-tail-{}", e.id),
+                    source_name: if e.comment.trim().is_empty() {
+                        format!("世界书 #{}", e.id)
+                    } else {
+                        e.comment.clone()
+                    },
+                    role: WorldInjection::from_entry(e, "system"),
+                    content: text,
+                    depth: 1,
+                    order: e.order.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    kind: "absolute",
+                },
+            );
+            continue;
+        }
         match e.position {
             0 => buckets.before_char.insert(0, text),
             1 => buckets.after_char.insert(0, text),

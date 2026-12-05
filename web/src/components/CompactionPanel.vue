@@ -3,7 +3,10 @@
 // 挂入「记忆库 → 会话压缩」分页，与长期记忆、结构化记忆表格统一收口。
 import { computed, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../store';
-import { getSettings } from '../api/settings';
+import { getSettings, refreshModels } from '../api/settings';
+import { getAuxApiConfig, saveAuxApiConfig, type AuxApiConfig } from '../api/auxApi';
+import { listPresets, type PresetLibraryMeta } from '../api/presets';
+import { filterModelOptions, getCachedModels, setCachedModels } from '../utils/modelListCache';
 import {
   clearCompaction,
   consolidateCompaction,
@@ -21,7 +24,27 @@ const props = defineProps<{
 }>();
 
 const store = useAppStore();
-const connections = ref<Array<{ id: string; name: string; model: string }>>([]);
+interface ConnItem {
+  id: string;
+  name: string;
+  model: string;
+  base_url: string;
+  connector_type: string;
+  api_style: string;
+}
+const connections = ref<ConnItem[]>([]);
+const activeConnId = ref('');
+const auxConfig = ref<AuxApiConfig>({
+  connection_id: '',
+  model_override: '',
+  apply_preset_framing: true,
+  preset_id: '',
+});
+const presetList = ref<PresetLibraryMeta[]>([]);
+const activePresetName = ref('');
+const cachedModelsByConn = ref<Record<string, string[]>>({});
+const loadingModels = ref(false);
+const manualModelInput = ref(false);
 
 const loading = ref(false);
 const busy = ref(false);
@@ -160,6 +183,102 @@ async function onClearAll(): Promise<void> {
   }
 }
 
+/** 压缩实际生效的目标连接（压缩专属覆盖 > 全局默认副 API > 主聊天连接） */
+const effectiveConn = computed<ConnItem | null>(() => {
+  const id = prefs.value.connection_id.trim() || auxConfig.value.connection_id.trim() || activeConnId.value;
+  return connections.value.find((c) => c.id === id) ?? connections.value[0] ?? null;
+});
+
+const effectiveRouteSource = computed(() => {
+  if (prefs.value.connection_id.trim() || prefs.value.model_override.trim()) return '压缩专属覆盖';
+  if (auxConfig.value.connection_id.trim() || auxConfig.value.model_override.trim()) return '继承全局副 API';
+  return '跟随当前主连接';
+});
+
+const effectiveModelName = computed(() => {
+  const m =
+    prefs.value.model_override.trim() ||
+    (!prefs.value.connection_id.trim() ? auxConfig.value.model_override.trim() : '') ||
+    effectiveConn.value?.model ||
+    store.model ||
+    '未指定模型';
+  return m;
+});
+
+const auxPresetSelectValue = computed<string>({
+  get() {
+    if (auxConfig.value.apply_preset_framing === false || auxConfig.value.preset_id === '__none__') {
+      return '__none__';
+    }
+    return auxConfig.value.preset_id ?? '';
+  },
+  set(v: string) {
+    if (v === '__none__') {
+      auxConfig.value.apply_preset_framing = false;
+      auxConfig.value.preset_id = '__none__';
+    } else {
+      auxConfig.value.apply_preset_framing = true;
+      auxConfig.value.preset_id = v;
+    }
+  },
+});
+
+const effectivePresetLabel = computed(() => {
+  const v = auxPresetSelectValue.value;
+  if (v === '__none__') return '已关闭（不套用预设）';
+  if (!v) return activePresetName.value ? `跟随当前激活（${activePresetName.value}）` : '跟随当前激活 ST 预设';
+  const found = presetList.value.find((p) => p.id === v);
+  return found ? `指定预设：${found.name}` : `指定预设（${v}）`;
+});
+
+const inheritOptionLabel = computed(() => {
+  if (auxConfig.value.connection_id || auxConfig.value.model_override) {
+    const c = connections.value.find((x) => x.id === auxConfig.value.connection_id);
+    const cname = c?.name || '主连接';
+    const mname = auxConfig.value.model_override || c?.model || '默认模型';
+    return `继承全局默认副 API（${cname} · ${mname}）`;
+  }
+  const main = connections.value.find((x) => x.id === activeConnId.value);
+  return `继承全局默认副 API（当前跟随主连接：${main?.name || '默认'}）`;
+});
+
+const availableModels = computed<string[]>(() => {
+  const c = effectiveConn.value;
+  if (!c) return [];
+  const list = cachedModelsByConn.value[c.id] ?? getCachedModels(c.id, c.base_url);
+  return filterModelOptions(list, prefs.value.model_override, '');
+});
+const useModelSelect = computed(() => availableModels.value.length > 0 && !manualModelInput.value);
+
+async function onRefreshCompactionModels(): Promise<void> {
+  const c = effectiveConn.value;
+  if (!c || loadingModels.value) return;
+  loadingModels.value = true;
+  try {
+    const res = await refreshModels({
+      connection_id: c.id,
+      connection: {
+        connector_type: c.connector_type,
+        base_url: c.base_url,
+        api_style: c.api_style,
+        model: c.model,
+      },
+    });
+    if (res.models.length > 0) {
+      const saved = setCachedModels(c.id, c.base_url, res.models);
+      cachedModelsByConn.value = { ...cachedModelsByConn.value, [c.id]: saved };
+      manualModelInput.value = false;
+      setNotice(`已拉取并缓存 ${saved.length} 个可选副模型`);
+    } else {
+      setNotice(res.message || '该连接未返回模型列表，可直接手填模型名', true);
+    }
+  } catch (e) {
+    setNotice(`拉取模型列表失败：${(e as Error).message}`, true);
+  } finally {
+    loadingModels.value = false;
+  }
+}
+
 async function onSaveStrategy(): Promise<void> {
   busy.value = true;
   setNotice('');
@@ -170,6 +289,18 @@ async function onSaveStrategy(): Promise<void> {
     localThreshold.value = thr;
 
     await saveCompactionPrefs({ ...prefs.value });
+    // 同步后台破限预设配置到全局副 API（双向一致）
+    try {
+      const presetId = auxPresetSelectValue.value;
+      auxConfig.value = await saveAuxApiConfig({
+        connection_id: auxConfig.value.connection_id,
+        model_override: auxConfig.value.model_override,
+        apply_preset_framing: presetId !== '__none__',
+        preset_id: presetId,
+      });
+    } catch {
+      // 旧后端或单测无该端点时不阻断主流程
+    }
     // 同步基础模式/保留条数/阈值到核心设置
     await store.queueSettingsSave({
       compaction_mode: localMode.value,
@@ -177,7 +308,7 @@ async function onSaveStrategy(): Promise<void> {
       compaction_threshold: thr,
     });
     await store.loadSettings();
-    setNotice('副 API 与压缩策略已保存');
+    setNotice('副 API、破限预设与压缩策略已保存');
     await loadStatus();
   } catch (e) {
     setNotice(`保存配置失败：${(e as Error).message}`, true);
@@ -193,11 +324,38 @@ function applyKeepPreset(n: number): void {
 onMounted(() => {
   void getSettings()
     .then((s) => {
+      activeConnId.value = s.active_connection_id ?? '';
       connections.value = (s.connections ?? []).map((c) => ({
         id: c.id,
         name: c.name || c.id,
         model: c.model || '',
+        base_url: c.base_url || '',
+        connector_type: c.connector_type || 'openai-compatible',
+        api_style: c.api_style || 'chat-completions',
       }));
+      const cacheMap: Record<string, string[]> = {};
+      for (const c of connections.value) {
+        const cached = getCachedModels(c.id, c.base_url);
+        if (cached.length > 0) cacheMap[c.id] = cached;
+      }
+      cachedModelsByConn.value = cacheMap;
+    })
+    .catch(() => {});
+  void getAuxApiConfig()
+    .then((cfg) => {
+      auxConfig.value = {
+        connection_id: cfg.connection_id ?? '',
+        model_override: cfg.model_override ?? '',
+        apply_preset_framing: cfg.apply_preset_framing ?? true,
+        preset_id: cfg.preset_id ?? '',
+      };
+    })
+    .catch(() => {});
+  void listPresets()
+    .then((res) => {
+      presetList.value = res.presets ?? [];
+      const active = presetList.value.find((p) => p.id === res.active_id || p.is_active);
+      activePresetName.value = active?.name ?? '';
     })
     .catch(() => {});
 });
@@ -231,6 +389,14 @@ watch(
         <span class="kd-cmp-k">待可压缩</span>
         <strong class="sv-tnum">{{ status?.pending_compactable ?? 0 }}</strong>
       </div>
+    </div>
+
+    <!-- 当前生效执行路由条：一眼看懂压缩请求发给谁、套了什么破限 -->
+    <div class="kd-cmp-route-bar">
+      <span>
+        当前执行：<b>{{ effectiveConn?.name || '默认连接' }}</b> · <code>{{ effectiveModelName }}</code>
+        （{{ effectiveRouteSource }}）｜ 破限：<b>{{ effectivePresetLabel }}</b>
+      </span>
     </div>
 
     <div v-if="needConsolidateHint" class="sv-feedback info">
@@ -342,22 +508,59 @@ watch(
       <div class="sv-inp-row">
         <label class="sv-inp-tag">副 API 连接</label>
         <select v-model="prefs.connection_id" class="sv-select">
-          <option value="">跟随当前主连接</option>
+          <option value="">{{ inheritOptionLabel }}</option>
           <option v-for="c in connections" :key="c.id" :value="c.id">
-            {{ c.name || c.id }}（{{ c.model || '未填模型' }}）
+            单独指定：{{ c.name || c.id }}（{{ c.model || '未填模型' }}）
           </option>
         </select>
       </div>
 
       <div class="sv-inp-row">
         <label class="sv-inp-tag">副模型覆盖</label>
+        <select
+          v-if="useModelSelect"
+          v-model="prefs.model_override"
+          class="sv-select"
+        >
+          <option value="">留空（使用所选连接默认模型）</option>
+          <option v-for="m in availableModels" :key="`cmp-m-${m}`" :value="m">
+            {{ m }}
+          </option>
+        </select>
         <input
+          v-else
           v-model="prefs.model_override"
           type="text"
           class="sv-input"
-          placeholder="留空用所选连接默认模型；可填如 gemini-2.5-flash / deepseek-chat"
+          placeholder="留空用所选连接默认模型；或点右侧「拉取模型」直接点选"
           spellcheck="false"
         />
+        <button
+          v-if="availableModels.length > 0"
+          type="button"
+          class="sv-btn ghost sv-btn-sm shrink-0"
+          @click="manualModelInput = !manualModelInput"
+        >{{ useModelSelect ? '手填' : '列表' }}</button>
+        <button
+          type="button"
+          class="sv-btn ghost sv-btn-sm shrink-0"
+          :disabled="loadingModels || !effectiveConn"
+          title="拉取并缓存当前副 API 连接下的全部可选模型"
+          @click="onRefreshCompactionModels"
+        >{{ loadingModels ? '拉取中…' : '拉取模型' }}</button>
+      </div>
+
+      <div class="sv-inp-row">
+        <label class="sv-inp-tag">后台破限预设</label>
+        <select v-model="auxPresetSelectValue" class="sv-select">
+          <option value="">
+            跟随当前激活 ST 预设{{ activePresetName ? `（${activePresetName}）` : '' }}
+          </option>
+          <option value="__none__">关闭（不套用预设，适合 DeepSeek 等非审核模型）</option>
+          <option v-for="p in presetList" :key="`cmp-p-${p.id}`" :value="p.id">
+            指定预设：{{ p.name }}
+          </option>
+        </select>
       </div>
 
       <div class="sv-inp-row">
@@ -596,5 +799,14 @@ watch(
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+.kd-cmp-route-bar {
+  padding: var(--space-1-5) var(--space-2-5);
+  border: var(--bw-thin) solid var(--sv-line);
+  border-radius: calc(var(--radius) * 0.7);
+  background: var(--sv-bg);
+  font-size: var(--text-xs);
+  color: var(--sv-ink-soft);
+  line-height: 1.5;
 }
 </style>

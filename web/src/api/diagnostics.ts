@@ -45,7 +45,28 @@ export interface CacheWatermark {
   gap_tokens: number | null;
 }
 
-/** 诊断响应:命中率汇总 + 逐条明细 + 费用/节省估算(后端已算好,元)+ 水位报告 */
+/** 通用缓存护盾配置（GET/PUT /api/diagnostics/cache-guard） */
+export interface CacheGuardConfig {
+  enabled: boolean;
+  route_triggered_wb_to_tail: boolean;
+  depth_regex_bucket_stride: number;
+}
+
+/** 单轮真实字节级前缀缓存差异诊断（由后端 finalize_messages 实时记录） */
+export interface PrefixDiffReport {
+  session_id: string;
+  turn_count: number;
+  local_stable_tokens: number;
+  local_total_tokens: number;
+  local_stable_ratio: number | null;
+  post_history_tokens: number;
+  first_diff_index: number | null;
+  first_diff_role: string | null;
+  first_diff_kind: string;
+  diagnosis_zh: string;
+}
+
+/** 诊断响应:命中率汇总 + 逐条明细 + 费用/节省估算(后端已算好,元)+ 水位报告 + 实时前缀诊断 */
 export interface CacheDiagnostics {
   window: number;
   session_id: string | null;
@@ -55,6 +76,8 @@ export interface CacheDiagnostics {
   cost: number;
   saved: number;
   watermark: CacheWatermark;
+  prefix_diag?: PrefixDiffReport | null;
+  cache_guard?: CacheGuardConfig | null;
 }
 
 /**
@@ -93,6 +116,21 @@ export async function getCacheDiagnostics(
   if (opts.window !== undefined) query.set('window', String(opts.window));
   const raw = await request<unknown>(`/diagnostics/cache${query.size ? `?${query}` : ''}`);
   return assertDiagnostics(raw);
+}
+
+/** GET /api/diagnostics/cache-guard: 读取通用缓存护盾配置 */
+export async function getCacheGuardConfig(): Promise<CacheGuardConfig> {
+  const res = await request<{ ok: boolean; config: CacheGuardConfig }>('/diagnostics/cache-guard');
+  return res.config;
+}
+
+/** PUT /api/diagnostics/cache-guard: 更新并持久化通用缓存护盾配置 */
+export async function saveCacheGuardConfig(config: CacheGuardConfig): Promise<CacheGuardConfig> {
+  const res = await request<{ ok: boolean; config: CacheGuardConfig }>('/diagnostics/cache-guard', {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  });
+  return res.config;
 }
 
 /**

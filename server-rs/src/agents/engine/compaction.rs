@@ -542,15 +542,15 @@ impl AgentEngine {
                 Ok::<_, String>((text.trim().to_string(), usage))
             }
         };
+        use crate::services::background_llm as bg;
         let (trimmed, mut usage) = run_once(COMPACTION_MAX_TOKENS, abort.clone()).await?;
-        if let Some(r) = crate::services::background_llm::detect_upstream_refusal(&trimmed) { return Err(r.to_string()); }
-        if !trimmed.is_empty() || usage.completion_tokens <= 0 {
-            return Ok((trimmed, usage, used_model));
-        }
+        if let Some(r) = bg::detect_upstream_refusal(&trimmed) { return Err(r.to_string()); }
+        let clean_first = bg::sanitize_background_output(&trimmed);
+        if !clean_first.is_empty() || usage.completion_tokens <= 0 { return Ok((clean_first, usage, used_model)); }
         let (retry_text, retry_usage) = run_once(COMPACTION_HEAL_MAX_TOKENS, abort).await?;
         add_usage(&mut usage, &retry_usage);
-        if let Some(r) = crate::services::background_llm::detect_upstream_refusal(&retry_text) { return Err(r.to_string()); }
-        Ok((retry_text, usage, used_model))
+        if let Some(r) = bg::detect_upstream_refusal(&retry_text) { return Err(r.to_string()); }
+        Ok((bg::sanitize_background_output(&retry_text), usage, used_model))
     }
 
     fn apply_compaction_regex(&self, segment: &[MessageRecord], u: &str, c: &str, strip_tags: bool) -> String {
@@ -566,8 +566,8 @@ impl AgentEngine {
     }
 
     fn build_compaction_msgs(&self, sys: &str, usr: &str, c: &str, u: &str) -> Vec<LlmMessage> {
-        let framing = crate::services::background_llm::resolve_active_st_framing(&self.compaction_data_dir(), &self.prompt_inject, c, u);
-        crate::services::background_llm::build_background_messages(&framing, sys, usr, "仅输出精炼的纯文本剧情摘要，严禁输出 <think_nya>、<options>、<comment>、<game> 或对话续写。")
+        let sw = crate::services::background_llm::resolve_background_framing(&self.compaction_data_dir(), &self.prompt_inject, c, u);
+        crate::services::background_llm::build_background_sandwich(&sw, sys, usr, "仅输出精炼的纯文本剧情摘要，严禁输出思考标签、互动选项或对话续写。")
     }
 
     /// auto 压缩决策(生成主流程内):mode=auto 且投影后历史 token 达到阈值时触发摘要。

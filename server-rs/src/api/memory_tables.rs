@@ -170,14 +170,14 @@ pub async fn extract_and_persist_with_mode(
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
-    let framing = crate::services::background_llm::resolve_active_st_framing(
+    let sw = crate::services::background_llm::resolve_background_framing(
         &state.config.data_dir, &state.prompt_inject, "", "用户",
     );
-    let llm_msgs = crate::services::background_llm::build_background_messages(
-        &framing,
+    let llm_msgs = crate::services::background_llm::build_background_sandwich(
+        &sw,
         &sys_prompt,
         &user_prompt,
-        "仅输出严格合法的 JSON 对象，严禁输出 <think_nya>、<options>、<comment> 或任何非 JSON 文本。",
+        "仅输出严格合法的 JSON 对象，严禁输出任何思考标签、选项标签或非 JSON 文本。",
     );
 
     let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
@@ -210,6 +210,7 @@ pub async fn extract_and_persist_with_mode(
     if let Some(reason) = crate::services::background_llm::detect_upstream_refusal(&content) {
         return Err((StatusCode::BAD_GATEWAY, reason.to_string()));
     }
+    let content = crate::services::background_llm::sanitize_background_output(&content);
 
     let (merged, applied) = parse_and_apply_delta(&cfg, &base_snap, &content)
         .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;

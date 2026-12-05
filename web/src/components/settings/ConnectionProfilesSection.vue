@@ -20,6 +20,8 @@ import {
   saveConnectionFallbacks,
   type AuxApiConfig,
 } from '../../api/auxApi';
+import { listPresets, type PresetLibraryMeta } from '../../api/presets';
+import { filterModelOptions, getCachedModels } from '../../utils/modelListCache';
 
 const props = withDefaults(
   defineProps<{
@@ -93,13 +95,18 @@ async function requestClearKey(d: ConnectionDraft): Promise<void> {
   d.clearApiKey = true;
 }
 
-/** 该行已加载的模型列表:加载过才切换为真下拉选单,也可一键切回手填 */
+/** 该行已加载的模型列表:加载过或命中本地缓存即切换为真下拉选单,支持关键词过滤与手填切换 */
 const rowModels = (i: number): string[] => modelsByConn.value[rowKey(i)] ?? [];
 const manualModelRows = ref<Record<string, boolean>>({});
+const modelFilterByRow = ref<Record<string, string>>({});
 const useModelSelect = (i: number): boolean =>
   rowModels(i).length > 0 && !manualModelRows.value[rowKey(i)];
 const rowModelOptions = (i: number, current: string): string[] =>
-  [...new Set([current.trim(), ...rowModels(i)].filter(Boolean))];
+  filterModelOptions(rowModels(i), current, modelFilterByRow.value[rowKey(i)] ?? '');
+function setRowModelFilter(i: number, val: string): void {
+  const key = rowKey(i);
+  modelFilterByRow.value = { ...modelFilterByRow.value, [key]: val };
+}
 function toggleManualModel(i: number): void {
   const key = rowKey(i);
   manualModelRows.value = { ...manualModelRows.value, [key]: !manualModelRows.value[key] };
@@ -123,13 +130,75 @@ function onTaskDefaultChange(e: Event): void {
 }
 
 // ===== 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词统一继承） =====
-const auxConfig = ref<AuxApiConfig>({ connection_id: '', model_override: '', apply_preset_framing: true });
+const auxConfig = ref<AuxApiConfig>({
+  connection_id: '',
+  model_override: '',
+  apply_preset_framing: true,
+  preset_id: '',
+});
 const savingAux = ref(false);
+const auxManualModel = ref(false);
+const presetList = ref<PresetLibraryMeta[]>([]);
+const activePresetName = ref('');
 const auxDangling = computed(
   () =>
     !!auxConfig.value.connection_id &&
     !drafts.value.some((d) => d.id === auxConfig.value.connection_id && d.enabled),
 );
+
+/** 解析全局副 API 选定连接（或当前默认主连接）的缓存模型列表，避免手敲模型名 */
+const auxTargetConnIndex = computed<number>(() => {
+  if (auxConfig.value.connection_id) {
+    return drafts.value.findIndex((d) => d.id === auxConfig.value.connection_id);
+  }
+  return activeIndex.value ?? drafts.value.findIndex((d) => d.enabled);
+});
+const auxModelOptions = computed<string[]>(() => {
+  const idx = auxTargetConnIndex.value;
+  if (idx < 0) return [];
+  const d = drafts.value[idx];
+  const fromMem = modelsByConn.value[rowKey(idx)] ?? [];
+  const fromCache = d?.id ? getCachedModels(d.id, d.base_url) : [];
+  const list = fromMem.length > 0 ? fromMem : fromCache;
+  return filterModelOptions(list, auxConfig.value.model_override, '');
+});
+const useAuxModelSelect = computed(() => auxModelOptions.value.length > 0 && !auxManualModel.value);
+
+async function refreshAuxModels(): Promise<void> {
+  const idx = auxTargetConnIndex.value;
+  if (idx < 0) return;
+  await onRefreshModels(idx);
+  auxManualModel.value = false;
+}
+
+const auxPresetSelectValue = computed<string>({
+  get() {
+    if (auxConfig.value.apply_preset_framing === false || auxConfig.value.preset_id === '__none__') {
+      return '__none__';
+    }
+    return auxConfig.value.preset_id ?? '';
+  },
+  set(v: string) {
+    if (v === '__none__') {
+      auxConfig.value.apply_preset_framing = false;
+      auxConfig.value.preset_id = '__none__';
+    } else {
+      auxConfig.value.apply_preset_framing = true;
+      auxConfig.value.preset_id = v;
+    }
+  },
+});
+
+async function loadPresetChoices(): Promise<void> {
+  try {
+    const res = await listPresets();
+    presetList.value = res.presets ?? [];
+    const active = presetList.value.find((p) => p.id === res.active_id || p.is_active);
+    activePresetName.value = active?.name ?? '';
+  } catch {
+    // 独立单测或无预设库时忽略
+  }
+}
 
 async function loadAuxConfig(): Promise<void> {
   try {
@@ -138,6 +207,7 @@ async function loadAuxConfig(): Promise<void> {
       connection_id: loaded.connection_id ?? '',
       model_override: loaded.model_override ?? '',
       apply_preset_framing: loaded.apply_preset_framing ?? true,
+      preset_id: loaded.preset_id ?? '',
     };
   } catch {
     // 独立单测或旧后端忽略
@@ -147,10 +217,12 @@ async function loadAuxConfig(): Promise<void> {
 async function onSaveAuxConfig(): Promise<void> {
   savingAux.value = true;
   try {
+    const presetId = auxPresetSelectValue.value;
     auxConfig.value = await saveAuxApiConfig({
       connection_id: auxConfig.value.connection_id,
       model_override: auxConfig.value.model_override.trim(),
-      apply_preset_framing: auxConfig.value.apply_preset_framing ?? true,
+      apply_preset_framing: presetId !== '__none__',
+      preset_id: presetId,
     });
     showToast('已保存全局副 API，记忆表/压缩/小手机/生图将自动继承', 'success');
   } catch (e: unknown) {
@@ -207,6 +279,7 @@ onMounted(() => {
   void load();
   void loadAuxConfig();
   void loadFallbacks();
+  void loadPresetChoices();
 });
 
 watch(
@@ -329,21 +402,33 @@ watch(
             v-model="d.model"
             type="text"
             class="sv-input"
-            placeholder="模型名（可手填，或点「从 API 加载」拉取列表）"
+            placeholder="模型名（可手填，或点「刷新模型」拉取并缓存列表）"
             spellcheck="false"
           />
           <button
             v-if="rowModels(i).length > 0"
             class="sv-btn ghost"
-            :title="useModelSelect(i) ? '切换为手动输入模型名' : '切换为已拉取的下拉列表'"
+            :title="useModelSelect(i) ? '切换为手动输入模型名' : '切换为已缓存的模型下拉列表'"
             @click="toggleManualModel(i)"
           >{{ useModelSelect(i) ? '手填' : '列表' }}</button>
           <button
             class="sv-btn ghost"
             :disabled="d.connector_type === 'mock' || loadingModels[rowKey(i)]"
-            title="向该连接的 API 请求可用模型列表（mock 无真实端点）"
+            title="向该连接的 API 拉取可用模型列表并自动缓存（下次打开无需重拉）"
             @click="onRefreshModels(i)"
-          >{{ loadingModels[rowKey(i)] ? '加载中...' : '从 API 加载' }}</button>
+          >{{ loadingModels[rowKey(i)] ? '加载中…' : rowModels(i).length > 0 ? '刷新列表' : '从 API 加载' }}</button>
+        </div>
+
+        <div v-if="useModelSelect(i) && rowModels(i).length > 12" class="sv-inp-row">
+          <label class="sv-inp-tag">筛选模型</label>
+          <input
+            :value="modelFilterByRow[rowKey(i)] ?? ''"
+            type="text"
+            class="sv-input"
+            :placeholder="`在已缓存的 ${rowModels(i).length} 个模型中按关键词过滤（如 gemini / deepseek）`"
+            spellcheck="false"
+            @input="setRowModelFilter(i, ($event.target as HTMLInputElement).value)"
+          />
         </div>
 
         <!-- 模型能力位(2026-10-02 视觉能力包 D1;2026-10-03 VISION-L6 收口:
@@ -437,12 +522,49 @@ watch(
         </div>
         <div class="sv-inp-row">
           <label class="sv-inp-tag">快模型覆写</label>
+          <select
+            v-if="useAuxModelSelect"
+            v-model="auxConfig.model_override"
+            class="sv-select"
+          >
+            <option value="">留空（使用所选连接默认模型）</option>
+            <option v-for="m in auxModelOptions" :key="`aux-m-${m}`" :value="m">
+              {{ m }}
+            </option>
+          </select>
           <input
+            v-else
             v-model="auxConfig.model_override"
             type="text"
             class="sv-input"
-            placeholder="可选，如 gemini-2.5-flash / gpt-4o-mini（留空用所选连接默认模型）"
+            placeholder="可选，如 deepseek-chat / gemini-2.5-flash（留空用所选连接默认模型）"
+            spellcheck="false"
           />
+          <button
+            v-if="auxModelOptions.length > 0"
+            type="button"
+            class="sv-btn ghost sv-btn-sm shrink-0"
+            @click="auxManualModel = !auxManualModel"
+          >{{ useAuxModelSelect ? '手填' : '列表' }}</button>
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm shrink-0"
+            :disabled="auxTargetConnIndex < 0"
+            title="从当前副 API 连接拉取并缓存可选模型列表"
+            @click="refreshAuxModels"
+          >拉取模型</button>
+        </div>
+        <div class="sv-inp-row">
+          <label class="sv-inp-tag">后台破限预设</label>
+          <select v-model="auxPresetSelectValue" class="sv-select" :disabled="savingAux">
+            <option value="">
+              跟随当前激活 ST 预设{{ activePresetName ? `（${activePresetName}）` : '' }}
+            </option>
+            <option value="__none__">关闭（不套用预设，适合 DeepSeek 等非审核模型）</option>
+            <option v-for="p in presetList" :key="`aux-p-${p.id}`" :value="p.id">
+              指定预设：{{ p.name }}
+            </option>
+          </select>
           <button
             type="button"
             class="sv-btn primary sv-btn-sm shrink-0"
@@ -452,10 +574,6 @@ watch(
             {{ savingAux ? '保存中…' : '保存副 API' }}
           </button>
         </div>
-        <label class="sv-conn-check">
-          <input v-model="auxConfig.apply_preset_framing" type="checkbox" :disabled="savingAux" />
-          <span>后台任务（压缩 / 记忆表 / 小手机）自动套用当前 ST 预设破限框架与防审核正则</span>
-        </label>
         <p class="sv-note">
           配好一次后，结构化记忆表、会话压缩总结、剧情小手机、生图提词凡是留空的都会自动共用这套轻快模型（各模块内仍可单独覆盖）。
         </p>

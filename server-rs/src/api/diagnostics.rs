@@ -5,6 +5,7 @@
 use crate::api::app_state::AppState;
 use crate::config;
 use crate::services::cache_diagnostics::{summarize, watermark, CachePricing, CacheUsageRow};
+use crate::services::cache_guard::{self, CacheGuardConfig};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -135,8 +136,27 @@ pub async fn cache(State(state): State<Arc<AppState>>, Query(q): Query<CacheQuer
             "next_level": level.next_level,
             "gap_tokens": level.gap_tokens,
         },
+        "prefix_diag": cache_guard::latest_prefix_diff(q.session_id.as_deref()),
+        "cache_guard": cache_guard::load(&state.config.data_dir),
     }))
     .into_response()
+}
+
+/// GET /api/diagnostics/cache-guard：读取通用缓存护盾配置
+pub async fn get_cache_guard(State(state): State<Arc<AppState>>) -> Response {
+    let cfg = cache_guard::load(&state.config.data_dir);
+    Json(json!({ "ok": true, "config": cfg })).into_response()
+}
+
+/// PUT /api/diagnostics/cache-guard：更新并持久化通用缓存护盾配置
+pub async fn put_cache_guard(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<CacheGuardConfig>,
+) -> Response {
+    match cache_guard::save(&state.config.data_dir, payload) {
+        Ok(saved) => Json(json!({ "ok": true, "config": saved })).into_response(),
+        Err(msg) => err_with_code(ErrorCode::Internal, &msg, StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 
 /// GET /api/diagnostics/data-dirs:当前生效数据目录 + 检测到的「另一套有用户数据的库」。

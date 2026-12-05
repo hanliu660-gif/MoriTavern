@@ -19,8 +19,7 @@ use crate::parsing::assistant::{
 };
 use crate::parsing::macros::{expand_macros, MacroCtx};
 use crate::parsing::regex_script::{
-    apply_prompt_regex_scripts, extract_regex_scripts, RegexMacroCtx, RegexScript,
-    PLACEMENT_AI_OUTPUT, PLACEMENT_USER_INPUT,
+    extract_regex_scripts, RegexMacroCtx, RegexScript, PLACEMENT_AI_OUTPUT, PLACEMENT_USER_INPUT,
 };
 use crate::parsing::world_book::WorldEntry;
 use crate::services::prompt_inject_service::PromptInjectConfig;
@@ -359,6 +358,7 @@ impl AgentEngine {
             char_name: &chara_name,
         };
         // 世界书分组(C7+Phase3):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却 + placement=5 正则 + 预算裁剪
+        let cache_guard = crate::services::cache_guard::load(&self.compaction_data_dir());
         let max_triggered_chars = Some((((snip_max_context.max(4096) / 4).max(4096)) as usize) * 3);
         let mut world = {
             let mut timing_map = self.world_timing.lock().unwrap_or_else(|e| e.into_inner());
@@ -374,6 +374,8 @@ impl AgentEngine {
                     global_group_scoring: false,
                     prompt_regex: &prompt_regex,
                     regex_macros: Some(regex_macro_ctx),
+                    route_triggered_wb_to_tail: cache_guard.enabled
+                        && cache_guard.route_triggered_wb_to_tail,
                 },
             )
         };
@@ -514,18 +516,18 @@ impl AgentEngine {
                     if role == "system" {
                         return (role, content);
                     }
-                    let depth = non_sys_total.saturating_sub(1 + non_sys_idx) as u32;
+                    let idx_cur = non_sys_idx;
                     non_sys_idx += 1;
-                    let placement = if role == "user" {
-                        PLACEMENT_USER_INPUT
-                    } else {
-                        PLACEMENT_AI_OUTPUT
-                    };
-                    let cleaned = apply_prompt_regex_scripts(
+                    let placement = if role == "user" { PLACEMENT_USER_INPUT } else { PLACEMENT_AI_OUTPUT };
+                    let cleaned = crate::parsing::regex_script::apply_prompt_regex_scripts_with_depth(
                         &content,
                         &prompt_regex,
                         placement,
-                        depth,
+                        |min_d, max_d| {
+                            crate::services::cache_guard::effective_regex_depth(
+                                idx_cur, non_sys_total, min_d, max_d, &cache_guard,
+                            )
+                        },
                         Some(regex_macro_ctx),
                     );
                     (role, cleaned)
@@ -988,6 +990,7 @@ impl AgentEngine {
             send_chars,
             session_id,
         );
+        crate::services::cache_guard::record_sent_messages(session_id, &llm_messages);
         *rctx.llm_messages = llm_messages;
         memory_touched
     }

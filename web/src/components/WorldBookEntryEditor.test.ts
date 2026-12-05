@@ -43,11 +43,12 @@ function mountEditor(entry: WorldBookEntry, index = 0, total = 1) {
 }
 
 describe('WorldBookEntryEditor', () => {
-  it('渲染条目全部字段与两套占位文案', () => {
+  it('渲染条目全部字段与两套占位文案（支持高级参数展开）', async () => {
     const wrapper = mountEditor(makeEntry());
     expect((wrapper.find('.sv-wb-comment').element as HTMLInputElement).value).toBe('天气');
     const textareas = wrapper.findAll('textarea');
     expect((textareas[0].element as HTMLTextAreaElement).value).toBe('今天有雨');
+    await wrapper.find('.wb-adv-toggle').trigger('click');
     const placeholders = wrapper.findAll('input').map((i) => i.attributes('placeholder'));
     expect(placeholders).toContain('关键词占位');
     expect(placeholders).toContain('正则占位');
@@ -60,6 +61,7 @@ describe('WorldBookEntryEditor', () => {
     const keysInput = wrapper.findAll('input').find((i) => i.attributes('placeholder') === '关键词占位');
     if (!keysInput) throw new Error('关键词输入框应存在');
     await keysInput.setValue('甲, 乙');
+    await wrapper.find('.wb-adv-toggle').trigger('click');
     await wrapper.find('input[type="number"]').setValue('8');
 
     const patches = wrapper.emitted('patch');
@@ -74,8 +76,9 @@ describe('WorldBookEntryEditor', () => {
 
   it('常驻/激活/大小写/正则/概率按钮分别上抛事件或 patch', async () => {
     const wrapper = mountEditor(makeEntry({ regex: 'x' }));
+    await wrapper.find('.wb-adv-toggle').trigger('click');
     const buttons = wrapper.findAll('button');
-    const byText = (t: string) => buttons.find((b) => b.text() === t);
+    const byText = (t: string) => buttons.find((b) => b.text().trim() === t);
     const constant = byText('触发');
     const enabled = byText('激活');
     const caseBtn = byText('Aa不敏');

@@ -57,8 +57,12 @@ pub(crate) fn settings_routes() -> Router<Arc<AppState>> {
         .route("/api/token/count", post(tokens::count))
         .route("/api/token/session-total", get(tokens::session_total))
         .route("/api/token/global-total", get(tokens::global_total))
-        // 缓存诊断(缓存感知管线):命中率/费用节省/四级水位
+        // 缓存诊断(缓存感知管线):命中率/费用节省/四级水位 + 通用缓存护盾开关
         .route("/api/diagnostics/cache", get(diagnostics::cache))
+        .route(
+            "/api/diagnostics/cache-guard",
+            get(diagnostics::get_cache_guard).put(diagnostics::put_cache_guard),
+        )
         // 双库分叉检测(DB-7 的 UI 侧出口):当前数据目录 + 另一套有用户数据的库
         .route("/api/diagnostics/data-dirs", get(diagnostics::data_dirs))
         // 运行时日志级别(6.2):读当前值 / 热切换,无需重启;与其他 /api/* 同样要求 token

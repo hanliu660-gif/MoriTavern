@@ -4,6 +4,7 @@ import {
   computeCompactionNeed,
   RECOMMENDED_SETTINGS,
   buildRecommendedPatch,
+  buildSmartRecommendations,
   type RecommendedSetting,
 } from './contextStats';
 import type { TokenUsage, RuntimeSettingsPatch } from './api';
@@ -57,7 +58,7 @@ describe('推荐设置合并(6d)', () => {
   it('勾选项合并为 patch,仅含勾选键', () => {
     const selected: RecommendedSetting[] = [
       RECOMMENDED_SETTINGS[0], // mvu_vars_position
-      RECOMMENDED_SETTINGS[2], // authorization_mode
+      RECOMMENDED_SETTINGS[1], // authorization_mode
     ];
     const patch = buildRecommendedPatch(selected);
     expect(patch).toEqual({
@@ -72,16 +73,37 @@ describe('推荐设置合并(6d)', () => {
     expect(buildRecommendedPatch([])).toEqual({});
   });
 
-  it('全部勾选时覆盖全部推荐键', () => {
+  it('全部勾选时覆盖全部推荐键（不含已淘汰的 64K 缩窗项）', () => {
     const patch = buildRecommendedPatch(RECOMMENDED_SETTINGS);
-    expect(Object.keys(patch)).toHaveLength(5);
+    expect(Object.keys(patch)).toHaveLength(4);
     expect(patch).toMatchObject<RuntimeSettingsPatch>({
       mvu_vars_position: 'user_tail',
-      render_html: true,
       authorization_mode: 'loose',
       max_tool_rounds: 32,
-      max_context_tokens: 65536,
+      max_context_tokens: 131072,
     });
+  });
+
+  it('按模式动态体检：角色扮演不包含任务专属项，且 256K 窗口判定为已达标不缩窗', () => {
+    const rp = buildSmartRecommendations('roleplay', {
+      cacheGuardEnabled: true,
+      mvuVarsPosition: 'user_tail',
+      maxContextTokens: 262144,
+      authorizationMode: 'strict',
+      maxToolRounds: 8,
+    });
+    expect(rp.map((x) => x.id)).toEqual(['cache_guard', 'mvu_vars_position', 'max_context_tokens']);
+    expect(rp.every((x) => x.alreadyOptimal)).toBe(true);
+
+    const task = buildSmartRecommendations('task', {
+      cacheGuardEnabled: false,
+      mvuVarsPosition: 'system',
+      maxContextTokens: 65536,
+      authorizationMode: 'strict',
+      maxToolRounds: 10,
+    });
+    expect(task.map((x) => x.id)).toEqual(['authorization_mode', 'max_tool_rounds', 'max_context_tokens']);
+    expect(task.every((x) => !x.alreadyOptimal)).toBe(true);
   });
 });
 

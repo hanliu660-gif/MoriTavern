@@ -98,14 +98,14 @@ async fn run_phone_llm(
     max_tokens: u32,
 ) -> Result<String, String> {
     let conn = resolve_phone_connector(state, cfg).await?;
-    let framing = crate::services::background_llm::resolve_active_st_framing(
+    let sw = crate::services::background_llm::resolve_background_framing(
         &state.config.data_dir, &state.prompt_inject, "", "用户",
     );
-    let msgs = crate::services::background_llm::build_background_messages(
-        &framing,
+    let msgs = crate::services::background_llm::build_background_sandwich(
+        &sw,
         sys_prompt,
         user_prompt,
-        "严格按系统提示要求的 JSON 格式输出，严禁输出 <think_nya>、<options>、<comment> 或正文外包裹标签。",
+        "严格按系统提示要求的 JSON 格式输出，严禁输出任何思考标签、选项标签或正文外包裹标签。",
     );
     let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
     let params = GenerationParams {
@@ -133,6 +133,7 @@ async fn run_phone_llm(
     if let Some(reason) = crate::services::background_llm::detect_upstream_refusal(&text) {
         return Err(reason.to_string());
     }
+    let text = crate::services::background_llm::sanitize_background_output(&text);
     let cleaned = clean_message_for_compaction(&text);
     if cleaned.is_empty() {
         return Err("副模型返回空内容，请重试".into());

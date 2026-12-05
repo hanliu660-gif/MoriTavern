@@ -477,6 +477,20 @@ pub fn apply_prompt_regex_scripts(
     depth: u32,
     macros: Option<RegexMacroCtx<'_>>,
 ) -> String {
+    apply_prompt_regex_scripts_with_depth(text, scripts, placement, |_, _| depth, macros)
+}
+
+/// 支持按单条正则动态计算有效深度（供缓存护盾分桶稳定历史前缀，防止 minDepth>=2 每轮改写中段楼层）。
+pub fn apply_prompt_regex_scripts_with_depth<F>(
+    text: &str,
+    scripts: &[RegexScript],
+    placement: u8,
+    mut depth_for: F,
+    macros: Option<RegexMacroCtx<'_>>,
+) -> String
+where
+    F: FnMut(Option<u32>, Option<u32>) -> u32,
+{
     let mut out = text.to_string();
     for s in scripts {
         if !s.enabled || (!s.prompt_only && s.markdown_only) {
@@ -485,6 +499,7 @@ pub fn apply_prompt_regex_scripts(
         if !s.placement.contains(&placement) {
             continue;
         }
+        let depth = depth_for(s.min_depth, s.max_depth);
         if let Some(min) = s.min_depth {
             if depth < min {
                 continue;

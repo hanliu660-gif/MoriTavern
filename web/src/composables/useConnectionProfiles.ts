@@ -6,6 +6,7 @@ import { computed, ref } from 'vue';
 import { useAppStore } from '../store';
 import * as api from '../api';
 import { askConfirm } from './useFeedback';
+import { getCachedModels, removeCachedModels, setCachedModels } from '../utils/modelListCache';
 import type {
   ConnectionProfile,
   ConnectionProfilePatch,
@@ -77,12 +78,19 @@ export function useConnectionProfiles(opts: { onSaved?: () => void } = {}) {
   /** 是否任务模式(任务默认连接下拉的可见性判据;角色扮演侧无此设置) */
   const isTaskMode = computed(() => store.appMode === 'task');
 
-  /** 用服务端设置体回填草稿与默认连接选择 */
+  /** 用服务端设置体回填草稿与默认连接选择，并瞬时回填已缓存的模型下拉列表 */
   function applyServer(s: RuntimeSettings): void {
     drafts.value = (s.connections ?? []).map(toDraft);
     const i = drafts.value.findIndex((d) => d.id === s.active_connection_id);
     activeIndex.value = i >= 0 ? i : null;
     taskDefaultConnectionId.value = s.task_default_connection_id ?? '';
+    const hydrated: Record<string, string[]> = { ...modelsByConn.value };
+    for (const d of drafts.value) {
+      if (!d.id || (hydrated[d.id]?.length ?? 0) > 0) continue;
+      const cached = getCachedModels(d.id, d.base_url);
+      if (cached.length > 0) hydrated[d.id] = cached;
+    }
+    modelsByConn.value = hydrated;
   }
 
   /** 载入(组件挂载时调用) */
@@ -298,10 +306,13 @@ export function useConnectionProfiles(opts: { onSaved?: () => void } = {}) {
     loadingModels.value = { ...loadingModels.value, [key]: true };
     try {
       const res = await api.refreshModels(probePayload(index));
-      modelsByConn.value = { ...modelsByConn.value, [key]: res.models };
       const row = drafts.value[index];
-      if (row && res.models.length > 0 && !row.model.trim()) {
-        row.model = res.models[0];
+      const list = row?.id && res.models.length > 0
+        ? setCachedModels(row.id, row.base_url, res.models)
+        : res.models;
+      modelsByConn.value = { ...modelsByConn.value, [key]: list };
+      if (row && list.length > 0 && !row.model.trim()) {
+        row.model = list[0];
       }
       if (res.message) {
         // 上游的「可能不支持 /models 接口」类提示按 info 呈现,不算失败
@@ -325,6 +336,8 @@ export function useConnectionProfiles(opts: { onSaved?: () => void } = {}) {
   /** 行删除时顺手清掉该行的临时探测状态(键可能随行下标漂移,不清理也只是残留) */
   function clearRowProbeState(index: number): void {
     const key = rowKey(index);
+    const row = drafts.value[index];
+    if (row?.id) removeCachedModels(row.id);
     delete testing.value[key];
     delete loadingModels.value[key];
     delete modelsByConn.value[key];
