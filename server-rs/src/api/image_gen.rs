@@ -334,23 +334,13 @@ fn build_character_context(
         parts.push(format!("世界书外观与相关设定：\n{wb}"));
     }
 
-    // 用户人设：严格不锁死——仅当启用且设定内容真正非空时才注入，绝不传空值
-    let persona_opt = state
+    // 用户人设（按当前角色绑定面具解析，仅启用且外貌/设定非空时注入，绝不传空值）
+    if let Some(p_block) = state
         .user_persona
         .lock()
         .ok()
-        .map(|svc| svc.get().clone())
-        .filter(|p| p.enabled && !p.description.trim().is_empty());
-    if let Some(persona) = persona_opt {
-        let mut p_block = String::from(
-            "用户角色人设（仅当本次画面实际包含用户/主角本人时参考其外貌，单人场景切勿强行画入）：\n",
-        );
-        let p_name = persona.name.trim();
-        if !p_name.is_empty() {
-            p_block.push_str(&format!("称呼：{p_name}\n"));
-        }
-        let p_desc: String = persona.description.trim().chars().take(1200).collect();
-        p_block.push_str(&p_desc);
+        .and_then(|svc| svc.get().resolve_for_character(Some(&ch.id)).image_context())
+    {
         parts.push(p_block);
     }
 

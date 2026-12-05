@@ -431,16 +431,16 @@ pub async fn history(
             ),
         };
         let mut vars = session_vars;
-        // 用户设定(USERPERSONA-1):显示层 {{user}} / {{user_name}} / {{user_description}}
-        let user_persona = state
+        // 用户设定(USERPERSONA-1 / Phase 2 多面具):按角色解析 {{user}} / {{user_description}}
+        let resolved_persona = state
             .user_persona
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get()
-            .clone();
-        let user_name = user_persona.user_name().unwrap_or("用户").to_string();
-        let user_description = if user_persona.enabled {
-            user_persona.description.clone()
+            .resolve_for_character(character.as_ref().map(|c| c.id.as_str()));
+        let user_name = resolved_persona.user_name().unwrap_or("用户").to_string();
+        let user_description = if resolved_persona.enabled {
+            resolved_persona.description.clone()
         } else {
             String::new()
         };

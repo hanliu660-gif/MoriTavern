@@ -8,6 +8,7 @@ import { useAppStore } from '../store';
 import { computeHitRate } from '../contextStats';
 import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
 import { askConfirm as confirmDialog } from '../composables/useFeedback';
+import { useUserPersona } from '../composables/useUserPersona';
 import AuthorNoteModal from './AuthorNoteModal.vue';
 
 const emit = defineEmits<{
@@ -16,6 +17,28 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
+const userPersona = useUserPersona();
+const currentMaskList = computed(() =>
+  userPersona.config.value.enabled ? userPersona.personas.value : [],
+);
+const activeCharMaskId = computed(() => {
+  const cid = currentCharacterId.value;
+  if (!cid) return '';
+  return userPersona.config.value.character_bindings?.[cid] ?? '';
+});
+async function onPickCharacterMask(personaId: string | null): Promise<void> {
+  const cid = currentCharacterId.value;
+  if (!cid) return;
+  const ok = await userPersona.bindCharacter(cid, personaId);
+  if (ok) {
+    moreOpen.value = false;
+    if (currentSessionId.value) void store.loadHistory(currentSessionId.value);
+    const label = personaId
+      ? (currentMaskList.value.find((m) => m.id === personaId)?.name || '已切换面具')
+      : '全局默认面具';
+    showToast(`当前角色已切换为「${label}」`, 'success');
+  }
+}
 const {
   currentSessionId, currentCharacterId, sessions, currentCharacter, currentCharacterName,
   currentGreetings, renderHtml, currentScriptAuthorized,
@@ -369,6 +392,29 @@ onBeforeUnmount(() => {
           >
             <span>艺术画廊</span><b>查看</b>
           </button>
+          <template v-if="currentCharacterId && currentMaskList.length > 0">
+            <div class="sv-topbar-more-title">当前角色面具</div>
+            <button
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitemradio"
+              :aria-checked="!activeCharMaskId"
+              @click="onPickCharacterMask(null)"
+            >
+              <span>跟随全局默认</span><b>{{ !activeCharMaskId ? '✓' : '' }}</b>
+            </button>
+            <button
+              v-for="m in currentMaskList"
+              :key="m.id"
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitemradio"
+              :aria-checked="activeCharMaskId === m.id"
+              @click="onPickCharacterMask(m.id)"
+            >
+              <span>{{ m.name.trim() || '未命名面具' }}</span><b>{{ activeCharMaskId === m.id ? '✓' : '' }}</b>
+            </button>
+          </template>
           <div v-if="currentSessionId" class="sv-topbar-more-title">会话管理</div>
           <button
             v-if="currentSessionId"

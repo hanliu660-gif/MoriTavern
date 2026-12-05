@@ -3,7 +3,7 @@
 use crate::api::app_state::AppState;
 use crate::api::{
     audio, characters, computer_use, data_location, exec, import_export, imports, macros, mcp,
-    plugins, resource, screen, skills, slash_commands, tasks, user_scripts, workspace,
+    plugins, resource, screen, skills, slash_commands, sync, tasks, user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -16,6 +16,13 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
             "/api/data-location",
             get(data_location::get).put(data_location::put),
         )
+        // 多端增量同步(Phase 2.2: 局域网直连配对 + 标准 WebDAV)
+        .route("/api/sync/config", get(sync::get_config).put(sync::update_config))
+        .route("/api/sync/webdav/test", post(sync::test_webdav))
+        .route("/api/sync/webdav/run", post(sync::run_webdav))
+        .route("/api/sync/lan/start", post(sync::start_lan_host))
+        .route("/api/sync/lan/stop", post(sync::stop_lan_host))
+        .route("/api/sync/lan/sync", post(sync::run_lan_sync))
         // 命令执行审计与执行器状态(阶段 B/E)
         .route("/api/exec/tier", get(exec::tier))
         .route(

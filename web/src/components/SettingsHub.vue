@@ -126,6 +126,7 @@ const domains: Domain[] = [
     key: 'data', label: '数据与记忆', dot: 'yellow',
     items: [
       { type: 'section', key: 'data', label: '数据管理' },
+      { type: 'section', key: 'sync', label: '多端同步' },
       { type: 'section', key: 'embedding', label: '向量化模型' },
       { type: 'action', key: 'memory', label: '记忆库', run: openPanel('memoryOpen') },
       { type: 'action', key: 'records', label: '聊天记录', run: openPanel('chatRecordsOpen') },

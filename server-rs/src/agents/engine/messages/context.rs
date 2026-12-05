@@ -242,21 +242,20 @@ impl AgentEngine {
             .unwrap_or_else(|e| e.into_inner())
             .get()
             .clone();
-        // 用户设定快照(USERPERSONA-1):角色扮演专属;任务模式不经本函数。
-        // user_name 回退「用户」;description 仅在启用时提供给 {{user_description}}。
-        let user_persona = self
+        // 用户设定快照(USERPERSONA-1 / Phase 2 多面具):优先当前角色专属绑定，其次全局默认
+        let resolved_persona = self
             .user_persona
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get()
-            .clone();
-        let user_name = user_persona.user_name().unwrap_or("用户").to_string();
-        let user_description = if user_persona.enabled {
-            user_persona.description.clone()
+            .resolve_for_character(Some(req.character_id.as_str()));
+        let user_name = resolved_persona.user_name().unwrap_or("用户").to_string();
+        let user_description = if resolved_persona.enabled {
+            resolved_persona.description.clone()
         } else {
             String::new()
         };
-        let user_persona_block = user_persona.block();
+        let user_persona_block = resolved_persona.block();
         // getpreset/getPresetPrompt 的预设楼层数据(启用的楼层,按配置顺序)
         let preset_prompts: Vec<PresetPromptCtx> = inject_snapshot
             .floors

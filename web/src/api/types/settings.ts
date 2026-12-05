@@ -473,13 +473,27 @@ export interface PromptPresetImportResult {
   config: PromptInjectConfig;
 }
 
-/** 用户设定(USERPERSONA-1;角色扮演专属,全局一份) */
+/** 单张用户面具/人设条目(Phase 2 多面具库) */
+export interface UserPersonaItem {
+  id: string;
+  name: string;
+  description: string;
+  visual_tags?: string;
+}
+
+/** 用户设定(USERPERSONA-1 / Phase 2 多面具人设库与按角色绑定) */
 export interface UserPersonaConfig {
   enabled: boolean;
   /** 称呼/名字(空 = 宏回退「用户」;注入段称呼用「你」) */
   name: string;
   /** 用户角色设定(经 untrusted 包裹注入) */
   description: string;
+  /** 多面具列表 */
+  personas?: UserPersonaItem[];
+  /** 全局默认面具 ID */
+  default_persona_id?: string;
+  /** 角色卡专属面具绑定(character_id -> persona_id) */
+  character_bindings?: Record<string, string>;
 }
 
 /** 技能记录(提示词技能) */

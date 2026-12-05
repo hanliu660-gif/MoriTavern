@@ -54,6 +54,7 @@ pub mod quick_reply_service;
 // 全局正则库(IMPHUB ⑥,2026-10-09):跨角色的显示层正则,data/regex_scripts.json
 pub mod regex_service;
 pub mod route_guard_service;
+pub mod sync_service;
 pub mod runtime_prompt_service;
 pub mod secret_store;
 pub mod session_fork;

@@ -10,66 +10,46 @@
 //! - `description` 经 `untrusted_boundary("user_persona")` 包裹后注入;
 //! - 任务模式不读本配置(任务侧保持「用户」,USERPERSONA-L4)。
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::services::prompt_kit::untrusted_boundary;
 use crate::utils::fs_atomic::write_atomic;
 
-/// 称呼最大字符数(写入侧 400;load 侧超长截断,避免手改文件导致每轮提示词膨胀)
+/// 称呼最大字符数(写入侧 64;load 侧超长截断,避免手改文件导致每轮提示词膨胀)
 pub const MAX_NAME_CHARS: usize = 64;
 /// 用户角色设定最大字符数
 pub const MAX_DESCRIPTION_CHARS: usize = 4000;
+/// 生图外貌关键词最大字符数
+pub const MAX_VISUAL_TAGS_CHARS: usize = 500;
+/// 最多保存的面具数量
+pub const MAX_PERSONAS: usize = 64;
 
-/// 用户设定配置。缺字段一律取默认(false / 空 / 空),旧文件零迁移。
+/// 单张用户面具/人设条目。
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct UserPersonaConfig {
+pub struct UserPersonaItem {
     #[serde(default)]
-    pub enabled: bool,
+    pub id: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// 可选：提供给生图导演副 API 的外貌/服饰关键词（留空不注入）
+    #[serde(default)]
+    pub visual_tags: String,
 }
 
-impl UserPersonaConfig {
-    /// 归一化:trim;`name` 去掉换行并折叠连续空白;两字段按字符数截断(load 侧兜底)。
-    pub fn normalize(&mut self) {
-        self.normalize_whitespace();
-        self.name = truncate_chars(&self.name, MAX_NAME_CHARS);
-        self.description = truncate_chars(&self.description, MAX_DESCRIPTION_CHARS);
-    }
+/// 按角色解析后的生效面具快照（主聊天 / 历史显示 / 生图导演三处共用单一出处）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResolvedUserPersona {
+    pub enabled: bool,
+    pub persona_id: String,
+    pub name: String,
+    pub description: String,
+    pub visual_tags: String,
+}
 
-    /// 只做空白归一(`name` 去换行 + 折叠连续空白 + trim,`description` trim),**不截断**。
-    /// 写入路径必须先做这一步再 `validate`——否则截断会把「超长」变成静默丢字,
-    /// 用户看到保存成功却少了一截称呼(API 应 400 点名,不是猜用户想留多少)。
-    pub fn normalize_whitespace(&mut self) {
-        self.name = self
-            .name
-            .replace(['\r', '\n'], " ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        self.description = self.description.trim().to_string();
-    }
-
-    /// 写入侧校验(API 400 文案需含字段名,便于用户定位)。
-    pub fn validate(&self) -> Result<(), String> {
-        let name_chars = self.name.trim().chars().count();
-        if name_chars > MAX_NAME_CHARS {
-            return Err(format!(
-                "name 最多 {MAX_NAME_CHARS} 个字符(当前 {name_chars})"
-            ));
-        }
-        let desc_chars = self.description.trim().chars().count();
-        if desc_chars > MAX_DESCRIPTION_CHARS {
-            return Err(format!(
-                "description 最多 {MAX_DESCRIPTION_CHARS} 个字符(当前 {desc_chars})"
-            ));
-        }
-        Ok(())
-    }
-
-    /// 宏 `{{user}}` / `{{user_name}}` 的称呼:仅启用且称呼非空时生效。
+impl ResolvedUserPersona {
     pub fn user_name(&self) -> Option<&str> {
         if self.enabled {
             let name = self.name.trim();
@@ -80,10 +60,6 @@ impl UserPersonaConfig {
         None
     }
 
-    /// 【用户角色】注入段(单一出处):
-    /// - 未启用 / 称呼与设定都空 → None;
-    /// - 只有称呼 → 只输出称呼行;
-    /// - 有设定 → 经 `untrusted_boundary("user_persona")` 包裹(素材语气,不可提权)。
     pub fn block(&self) -> Option<String> {
         if !self.enabled {
             return None;
@@ -103,6 +79,223 @@ impl UserPersonaConfig {
             text.push_str(&untrusted_boundary("user_persona", description));
         }
         Some(text)
+    }
+
+    /// 生图导演专用外貌上下文（仅当启用且设定或视觉关键词非空时产出，绝不注入空值）。
+    pub fn image_context(&self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        let desc = self.description.trim();
+        let tags = self.visual_tags.trim();
+        if desc.is_empty() && tags.is_empty() {
+            return None;
+        }
+        let mut block = String::from(
+            "用户角色人设（仅当本次画面实际包含用户/主角本人时参考其外貌，单人场景切勿强行画入）：\n",
+        );
+        let name = self.name.trim();
+        if !name.is_empty() {
+            block.push_str(&format!("称呼：{name}\n"));
+        }
+        if !tags.is_empty() {
+            let bounded_tags: String = tags.chars().take(MAX_VISUAL_TAGS_CHARS).collect();
+            block.push_str(&format!("外貌关键词：{bounded_tags}\n"));
+        }
+        if !desc.is_empty() {
+            let bounded_desc: String = desc.chars().take(1200).collect();
+            block.push_str(&bounded_desc);
+        }
+        Some(block)
+    }
+}
+
+/// 用户设定配置（兼容单人设旧格式 + 多面具人设库与按角色绑定）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct UserPersonaConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// 多面具库；空时自动从旧单人设无损迁移
+    #[serde(default)]
+    pub personas: Vec<UserPersonaItem>,
+    /// 全局默认面具 ID
+    #[serde(default)]
+    pub default_persona_id: String,
+    /// 按角色卡 ID 绑定的专属面具（character_id -> persona_id）
+    #[serde(default)]
+    pub character_bindings: BTreeMap<String, String>,
+}
+
+fn clean_single_line(raw: &str) -> String {
+    raw.replace(['\r', '\n'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl UserPersonaConfig {
+    /// 归一化:trim;`name` 去掉换行并折叠连续空白;各字段按字符数截断(load 侧兜底)并同步旧字段。
+    pub fn normalize(&mut self) {
+        self.normalize_whitespace();
+        self.name = truncate_chars(&self.name, MAX_NAME_CHARS);
+        self.description = truncate_chars(&self.description, MAX_DESCRIPTION_CHARS);
+        if self.personas.len() > MAX_PERSONAS {
+            self.personas.truncate(MAX_PERSONAS);
+        }
+        for p in &mut self.personas {
+            p.name = truncate_chars(&p.name, MAX_NAME_CHARS);
+            p.description = truncate_chars(&p.description, MAX_DESCRIPTION_CHARS);
+            p.visual_tags = truncate_chars(&p.visual_tags, MAX_VISUAL_TAGS_CHARS);
+        }
+        self.sync_personas_and_legacy();
+    }
+
+    /// 只做空白归一(**不截断**)，供写入侧在 `validate()` 之前调用。
+    pub fn normalize_whitespace(&mut self) {
+        self.name = clean_single_line(&self.name);
+        self.description = self.description.trim().to_string();
+        self.default_persona_id = self.default_persona_id.trim().to_string();
+        let mut seen = std::collections::HashSet::new();
+        for (idx, p) in self.personas.iter_mut().enumerate() {
+            let mut id = p.id.trim().to_string();
+            if id.is_empty() || !seen.insert(id.clone()) {
+                id = format!("mask-{}", idx + 1);
+                while !seen.insert(id.clone()) {
+                    id.push('x');
+                }
+            }
+            p.id = id;
+            p.name = clean_single_line(&p.name);
+            p.description = p.description.trim().to_string();
+            p.visual_tags = clean_single_line(&p.visual_tags);
+        }
+        self.sync_personas_and_legacy();
+    }
+
+    /// 保持多面具数组与旧顶层 `name`/`description` 双向一致（旧客户端/旧文件零破坏）。
+    fn sync_personas_and_legacy(&mut self) {
+        if self.personas.is_empty() {
+            if !self.name.is_empty() || !self.description.is_empty() {
+                self.personas.push(UserPersonaItem {
+                    id: "default".to_string(),
+                    name: self.name.clone(),
+                    description: self.description.clone(),
+                    visual_tags: String::new(),
+                });
+                self.default_persona_id = "default".to_string();
+            } else {
+                self.default_persona_id.clear();
+            }
+            self.character_bindings.clear();
+            return;
+        }
+        if !self.personas.iter().any(|p| p.id == self.default_persona_id) {
+            self.default_persona_id = self.personas[0].id.clone();
+        }
+        if let Some(def) = self.personas.iter().find(|p| p.id == self.default_persona_id) {
+            self.name = def.name.clone();
+            self.description = def.description.clone();
+        }
+        let valid_ids: std::collections::HashSet<&str> =
+            self.personas.iter().map(|p| p.id.as_str()).collect();
+        self.character_bindings
+            .retain(|k, v| !k.trim().is_empty() && valid_ids.contains(v.as_str()));
+    }
+
+    /// 写入侧校验(API 400 文案需含字段名,便于用户定位)。
+    pub fn validate(&self) -> Result<(), String> {
+        let name_chars = self.name.trim().chars().count();
+        if name_chars > MAX_NAME_CHARS {
+            return Err(format!(
+                "name 最多 {MAX_NAME_CHARS} 个字符(当前 {name_chars})"
+            ));
+        }
+        let desc_chars = self.description.trim().chars().count();
+        if desc_chars > MAX_DESCRIPTION_CHARS {
+            return Err(format!(
+                "description 最多 {MAX_DESCRIPTION_CHARS} 个字符(当前 {desc_chars})"
+            ));
+        }
+        if self.personas.len() > MAX_PERSONAS {
+            return Err(format!("personas 最多 {MAX_PERSONAS} 张面具"));
+        }
+        for (i, p) in self.personas.iter().enumerate() {
+            let n = p.name.trim().chars().count();
+            if n > MAX_NAME_CHARS {
+                return Err(format!(
+                    "personas[{i}].name 最多 {MAX_NAME_CHARS} 个字符(当前 {n})"
+                ));
+            }
+            let d = p.description.trim().chars().count();
+            if d > MAX_DESCRIPTION_CHARS {
+                return Err(format!(
+                    "personas[{i}].description 最多 {MAX_DESCRIPTION_CHARS} 个字符(当前 {d})"
+                ));
+            }
+            let v = p.visual_tags.trim().chars().count();
+            if v > MAX_VISUAL_TAGS_CHARS {
+                return Err(format!(
+                    "personas[{i}].visual_tags 最多 {MAX_VISUAL_TAGS_CHARS} 个字符(当前 {v})"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 按角色解析当前生效面具：优先角色专属绑定，其次全局默认面具，最后回退旧字段。
+    pub fn resolve_for_character(&self, character_id: Option<&str>) -> ResolvedUserPersona {
+        if !self.enabled {
+            return ResolvedUserPersona::default();
+        }
+        let bound_id = character_id
+            .and_then(|cid| self.character_bindings.get(cid))
+            .map(String::as_str);
+        let picked = bound_id
+            .and_then(|pid| self.personas.iter().find(|p| p.id == pid))
+            .or_else(|| {
+                self.personas
+                    .iter()
+                    .find(|p| p.id == self.default_persona_id)
+            })
+            .or_else(|| self.personas.first());
+
+        if let Some(item) = picked {
+            ResolvedUserPersona {
+                enabled: true,
+                persona_id: item.id.clone(),
+                name: item.name.clone(),
+                description: item.description.clone(),
+                visual_tags: item.visual_tags.clone(),
+            }
+        } else {
+            ResolvedUserPersona {
+                enabled: true,
+                persona_id: String::new(),
+                name: self.name.clone(),
+                description: self.description.clone(),
+                visual_tags: String::new(),
+            }
+        }
+    }
+
+    /// 宏 `{{user}}` / `{{user_name}}` 的称呼:仅启用且称呼非空时生效。
+    pub fn user_name(&self) -> Option<&str> {
+        if self.enabled {
+            let name = self.name.trim();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+        None
+    }
+
+    /// 【用户角色】注入段(单一出处)。
+    pub fn block(&self) -> Option<String> {
+        self.resolve_for_character(None).block()
     }
 }
 
@@ -129,6 +322,34 @@ impl UserPersonaService {
         config.validate()?;
         config.save(&self.data_dir)?;
         self.config = config;
+        Ok(())
+    }
+
+    /// 快捷绑定或解绑某个角色卡的专属面具（persona_id 为空/None 表示恢复跟随全局默认）。
+    pub fn set_character_binding(
+        &mut self,
+        character_id: &str,
+        persona_id: Option<&str>,
+    ) -> Result<(), String> {
+        let cid = character_id.trim();
+        if cid.is_empty() {
+            return Err("character_id 不能为空".into());
+        }
+        let mut next = self.config.clone();
+        match persona_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pid) => {
+                if !next.personas.iter().any(|p| p.id == pid) {
+                    return Err(format!("未找到面具 ID: {pid}"));
+                }
+                next.character_bindings
+                    .insert(cid.to_string(), pid.to_string());
+            }
+            None => {
+                next.character_bindings.remove(cid);
+            }
+        }
+        next.save(&self.data_dir)?;
+        self.config = next;
         Ok(())
     }
 }
@@ -203,16 +424,16 @@ mod tests {
     #[test]
     fn save_load_roundtrip_and_atomic_write() {
         let dir = TempDataDir::new("user-persona-roundtrip");
-        let cfg = UserPersonaConfig {
+        let mut cfg = UserPersonaConfig {
             enabled: true,
             name: "林".into(),
             description: "退役侦探,怕黑。".into(),
+            ..Default::default()
         };
+        cfg.normalize();
         cfg.save(dir.path()).unwrap();
         let loaded = UserPersonaConfig::load(dir.path());
         assert_eq!(loaded, cfg);
-        // 保存失败不覆盖内存:复用服务层语义(写入不存在目录下的路径仍会创建父目录,
-        // 故这里只验证正常往返;磁盘失败分支由 API 层 500 承接)。
         let service = UserPersonaService::new(dir.path().to_path_buf());
         assert_eq!(service.get(), &cfg);
     }
@@ -223,6 +444,7 @@ mod tests {
             enabled: true,
             name: "  林 \r\n 晚  ".into(),
             description: "  设定\n第二行  ".into(),
+            ..Default::default()
         };
         cfg.normalize();
         assert_eq!(cfg.name, "林 晚");
@@ -236,6 +458,7 @@ mod tests {
             enabled: true,
             name: too_long_name.clone(),
             description: "设".repeat(MAX_DESCRIPTION_CHARS + 1),
+            ..Default::default()
         };
         let err = cfg.validate().unwrap_err();
         assert!(err.contains("name"), "{err}");
@@ -290,6 +513,7 @@ mod tests {
             enabled: true,
             name: "林".into(),
             description: "退役侦探,怕黑。".into(),
+            ..Default::default()
         };
         let block = cfg.block().unwrap();
         assert!(block.contains("称呼: 林"));
@@ -306,21 +530,23 @@ mod tests {
             enabled: true,
             name: "名".repeat(MAX_NAME_CHARS + 1),
             description: String::new(),
+            ..Default::default()
         };
         assert!(service.set(bad).is_err(), "超长 name 必须拒绝");
         let good = UserPersonaConfig {
             enabled: true,
             name: " 林 ".into(),
             description: " 侦探 ".into(),
+            ..Default::default()
         };
         service.set(good).unwrap();
         let reloaded = UserPersonaConfig::load(dir.path());
         assert_eq!(reloaded.name, "林");
         assert_eq!(reloaded.description, "侦探");
+        assert_eq!(reloaded.personas.len(), 1);
+        assert_eq!(reloaded.default_persona_id, "default");
     }
 
-    /// 写入侧「超长 = 拒绝」而非「静默截断」:截断会让用户以为保存成功,称呼却少一截。
-    /// load 侧仍截断(手改文件兜底),两者分工不同,故这里同时钉住不落盘。
     #[test]
     fn set_rejects_overlong_name_without_persisting() {
         let dir = TempDataDir::new("user-persona-reject");
@@ -329,6 +555,7 @@ mod tests {
             enabled: true,
             name: "名".repeat(MAX_NAME_CHARS + 1),
             description: "侦探".into(),
+            ..Default::default()
         };
         let err = service.set(bad).unwrap_err();
         assert!(err.contains("name"), "错误文案应点名字段: {err}");
@@ -341,6 +568,53 @@ mod tests {
             UserPersonaConfig::load(dir.path()),
             UserPersonaConfig::default(),
             "拒绝时不得落盘"
+        );
+    }
+
+    #[test]
+    fn multi_persona_binding_resolves_per_character_and_image_context() {
+        let dir = TempDataDir::new("user-persona-masks");
+        let mut service = UserPersonaService::new(dir.path().to_path_buf());
+        service
+            .set(UserPersonaConfig {
+                enabled: true,
+                default_persona_id: "m1".into(),
+                personas: vec![
+                    UserPersonaItem {
+                        id: "m1".into(),
+                        name: "千夏".into(),
+                        description: "日常学生装扮".into(),
+                        visual_tags: "long black hair, navy blazer".into(),
+                    },
+                    UserPersonaItem {
+                        id: "m2".into(),
+                        name: "骑士长".into(),
+                        description: "中世纪银甲指挥官".into(),
+                        visual_tags: "silver armor, crimson cape".into(),
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 未绑定角色走全局默认 m1
+        let def = service.get().resolve_for_character(Some("char-a"));
+        assert_eq!(def.name, "千夏");
+        assert!(def.image_context().unwrap().contains("navy blazer"));
+
+        // 绑定 char-b 到 m2 后自动切换
+        service
+            .set_character_binding("char-b", Some("m2"))
+            .unwrap();
+        let bound = service.get().resolve_for_character(Some("char-b"));
+        assert_eq!(bound.name, "骑士长");
+        assert!(bound.image_context().unwrap().contains("silver armor"));
+
+        // 解绑后恢复全局默认
+        service.set_character_binding("char-b", None).unwrap();
+        assert_eq!(
+            service.get().resolve_for_character(Some("char-b")).name,
+            "千夏"
         );
     }
 }

@@ -77,11 +77,12 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/presets/{id}/apply-sampling",
             post(presets::apply_preset_sampling),
         )
-        // 用户设定(USERPERSONA-1):角色扮演专属的全局用户角色配置
+        // 用户设定(USERPERSONA-1 / Phase 2 多面具人设库与按角色绑定)
         .route(
             "/api/user-persona",
             get(user_persona::get).put(user_persona::update),
         )
+        .route("/api/user-persona/binding", put(user_persona::update_binding))
         // 路由体检与保缓存反指纹微扰配置
         .route(
             "/api/route-guard/config",

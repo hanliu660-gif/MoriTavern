@@ -33,7 +33,7 @@ export type SettingsSectionKey =
   | 'api' | 'connections' | 'routeGuard' | 'mcp' | 'embedding'
   | 'prompt' | 'userPersona' | 'imageGen'
   | 'agent' | 'flow' | 'exec' | 'coding' | 'literary' | 'vision'
-  | 'data'
+  | 'data' | 'sync'
   | 'ui'
   | 'about'
   /**

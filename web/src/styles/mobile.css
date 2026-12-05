@@ -395,14 +395,12 @@
   /* --- 音频浮层上移到导航栏之上,避开手势条 --- */
   /* 音频浮层位置已在输入区小节统一处理(底部整宽浮层) */
 
-  /* --- 触摸目标放大(≥44px) --- */
+  /* --- 触摸目标放大(≥44px;消息操作行保持精致 30px 横向微胶囊避免 ⋯ 变巨圆) --- */
   .sv-icon-btn,
   .sv-btn-sm,
-  .sv-char-item,
-  .sv-msg-action {
-    min-height: 44px;
-  }
-  .sv-msg-actions { gap: var(--space-3-5); }
+  .sv-char-item { min-height: 44px; }
+  .sv-msg-action { min-height: 30px; height: 30px; padding: 0 var(--space-2-5); display: inline-flex; align-items: center; justify-content: center; }
+  .sv-msg-actions { gap: var(--space-1-5); }
 
   /* 滑块:加大拇指命中区便于手指拖动(音频音量/生成参数)。
      选择器需带 .sv-range 才压得住原有样式(否则被更高优先级的原规则盖过)。 */

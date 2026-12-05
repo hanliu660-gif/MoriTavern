@@ -35,6 +35,7 @@ const PromptInjectSection = lazyModal(() => import('./settings/PromptInjectSecti
 const UserPersonaSection = lazyModal(() => import('./settings/UserPersonaSection.vue'), '设置区:用户设定', 'settingsOpen');
 const ImageGenSection = lazyModal(() => import('./settings/ImageGenSection.vue'), '设置区:生图工作台', 'settingsOpen');
 const DataManagementSection = lazyModal(() => import('./settings/DataManagementSection.vue'), '设置区:数据管理', 'settingsOpen');
+const SyncSection = lazyModal(() => import('./settings/SyncSection.vue'), '设置区:多端同步', 'settingsOpen');
 // 数据位置(2026-11 盘符选择):当前根/四目录展示 + 更改(迁移后需重启)
 const DataLocationSection = lazyModal(() => import('./settings/DataLocationSection.vue'), '设置区:数据位置', 'settingsOpen');
 const McpSection = lazyModal(() => import('./settings/McpSection.vue'), '设置区:MCP 服务', 'settingsOpen');
@@ -107,6 +108,7 @@ watch(
     <ImageGenSection v-if="visitedSections.has('imageGen')" :show="props.activeSection === 'imageGen'" />
     <DataLocationSection v-if="visitedSections.has('data')" :show="props.activeSection === 'data'" />
     <DataManagementSection v-if="visitedSections.has('data')" :state="dataManager" :show="props.activeSection === 'data'" />
+    <SyncSection v-if="visitedSections.has('sync')" :show="props.activeSection === 'sync'" />
     <McpSection v-if="visitedSections.has('mcp')" :show="props.activeSection === 'mcp'" />
     <EmbeddingSection v-if="visitedSections.has('embedding')" :show="props.activeSection === 'embedding'" />
     <UiSection v-if="visitedSections.has('ui')" :state="dataManager" :show="props.activeSection === 'ui'" />

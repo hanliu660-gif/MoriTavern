@@ -163,6 +163,18 @@ export async function saveUserPersona(config: UserPersonaConfig): Promise<UserPe
   return requireObjectField<UserPersonaConfig>(data, 'config', '用户设定');
 }
 
+/** PUT /api/user-persona/binding:按角色快捷绑定或解绑面具(personaId=null 恢复跟随全局默认) */
+export async function setUserPersonaBinding(
+  characterId: string,
+  personaId: string | null,
+): Promise<UserPersonaConfig> {
+  const data = await request<unknown>('/user-persona/binding', {
+    method: 'PUT',
+    body: JSON.stringify({ character_id: characterId, persona_id: personaId }),
+  });
+  return requireObjectField<UserPersonaConfig>(data, 'config', '用户设定');
+}
+
 /** POST /api/prompt-inject/import:导入酒馆(SillyTavern)预设 JSON。
  *  `mode='append'` 追加到现有楼层之后;缺省/`replace` = 替换(后端 multipart mode 字段)。
  *  `opts.strictOrder` 启用严格 prompt_order 白名单(未列入顺序的孤立条目默认关闭)。

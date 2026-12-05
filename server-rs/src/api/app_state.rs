@@ -106,6 +106,8 @@ pub struct CoreServices {
     pub image_gen: Arc<crate::services::image_gen::ImageGenService>,
     /// 路由体检与保缓存轻量微扰配置(DATA_DIR/route_guard.json)
     pub route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>,
+    /// 多端增量同步配置与局域网临时配对主机状态(DATA_DIR/sync.json)
+    pub sync: Arc<Mutex<crate::services::sync_service::SyncService>>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
     pub data_location: Arc<crate::services::data_location_service::DataLocationService>,
 }
@@ -357,6 +359,9 @@ impl AppState {
         let route_guard = Arc::new(Mutex::new(
             crate::services::route_guard_service::RouteGuardService::new(config.data_dir.clone()),
         ));
+        let sync = Arc::new(Mutex::new(
+            crate::services::sync_service::SyncService::new(config.data_dir.clone()),
+        ));
 
         // 全局正则库(IMPHUB ⑥):跨角色的显示层正则;渲染侧消费点在前端
         // (与卡级脚本合并后应用),后端只负责整体读写与落盘
@@ -524,6 +529,7 @@ impl AppState {
                 images,
                 image_gen,
                 route_guard,
+                sync,
                 data_location,
                 tasks,
             },

@@ -146,15 +146,18 @@ onUnmounted(() => {
 .kd-rh-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
+  gap: var(--space-1-5);
+  min-height: 26px;
+  padding: calc(var(--space-1) / 2) var(--space-2-5);
   border-radius: 999px;
   border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-bg);
+  background: var(--sv-surface-elevated);
   color: var(--sv-ink-soft);
   font-size: var(--text-2xs);
   line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
 .kd-rh-dot {
   width: 6px;
@@ -223,5 +226,22 @@ onUnmounted(() => {
   margin-top: var(--space-2);
   display: flex;
   justify-content: flex-end;
+}
+@media (max-width: 767px) {
+  .kd-rh-pill {
+    min-height: 30px;
+    padding: 0 var(--space-2-5);
+  }
+  .kd-rh-pop {
+    position: fixed;
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: calc(var(--mobile-nav-h, 56px) + var(--safe-bottom, 0px) + var(--space-3));
+    width: auto;
+    max-width: 380px;
+    margin: 0 auto;
+    z-index: 62;
+    box-shadow: var(--shadow-modal);
+  }
 }
 </style>

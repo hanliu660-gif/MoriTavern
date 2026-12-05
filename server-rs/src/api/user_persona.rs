@@ -62,3 +62,38 @@ pub async fn update(
         }
     }
 }
+
+/// PUT /api/user-persona/binding 请求体：按角色绑定或解绑专属面具。
+#[derive(Debug, Deserialize)]
+pub struct UpdatePersonaBindingBody {
+    pub character_id: String,
+    #[serde(default)]
+    pub persona_id: Option<String>,
+}
+
+/// PUT /api/user-persona/binding：快捷切换指定角色卡绑定的面具。
+pub async fn update_binding(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<UpdatePersonaBindingBody>,
+) -> Response {
+    let svc = state.user_persona.clone();
+    let result = state
+        .db_call(move || {
+            let mut svc = svc.lock().unwrap_or_else(|e| e.into_inner());
+            svc.set_character_binding(&body.character_id, body.persona_id.as_deref())
+                .map(|()| svc.get().clone())
+        })
+        .await;
+    match result {
+        Ok(Ok(config)) => Json(UserPersonaResponse { ok: true, config }).into_response(),
+        Ok(Err(e)) => validation(e),
+        Err(e) => {
+            tracing::error!(error = %e, "更新角色面具绑定失败");
+            err_with_code(
+                ErrorCode::Internal,
+                "保存失败,详情见服务端日志",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    }
+}

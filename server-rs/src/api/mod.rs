@@ -44,6 +44,7 @@ pub mod sessions;
 pub mod settings;
 pub mod skills;
 pub mod slash_commands;
+pub mod sync;
 pub mod task_executors;
 pub mod tasks;
 pub mod tokens;
