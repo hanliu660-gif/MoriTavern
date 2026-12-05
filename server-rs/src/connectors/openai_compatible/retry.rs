@@ -40,6 +40,36 @@ pub(super) async fn wait_retry(
     }
 }
 
+/// 发送请求并等待响应头：同时受 `timeout` 与用户中断 `abort` 约束。
+///
+/// 相比裸 `tokio::time::timeout(req.send())`，长上下文/思考/假流式模型把响应头上限放宽到
+/// 180s 后，用户点击「停止」仍可在毫秒内立刻中止底层 HTTP 请求，不会干等超时。
+pub(super) async fn send_with_abort(
+    req: reqwest::RequestBuilder,
+    timeout: Duration,
+    abort: &mut watch::Receiver<bool>,
+) -> Result<Result<reqwest::Response, reqwest::Error>, LlmError> {
+    if *abort.borrow() {
+        return Err(LlmError::generation("生成已中断"));
+    }
+    tokio::select! {
+        res = tokio::time::timeout(timeout, req.send()) => match res {
+            Ok(inner) => Ok(inner),
+            Err(_) => Err(LlmError::timeout(format!(
+                "等待模型响应头超时({}s)，已停止重发以避免重复扣费",
+                timeout.as_secs()
+            ))),
+        },
+        changed = abort.changed() => {
+            if changed.is_err() || *abort.borrow() {
+                Err(LlmError::generation("生成已中断"))
+            } else {
+                Err(LlmError::generation("生成已中断"))
+            }
+        }
+    }
+}
+
 /// 记录重试日志(不向 SSE 流注入事件——LlmStreamChunk 无提示通道,避免协议侵入)
 pub(super) fn log_retry(msg: &str, attempt: usize) {
     tracing::info!(message = msg.to_string(), attempt = attempt, "模型请求重试");

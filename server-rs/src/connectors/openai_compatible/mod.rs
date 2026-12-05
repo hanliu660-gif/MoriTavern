@@ -22,7 +22,7 @@ use anthropic_parser::AnthropicParser;
 use futures::StreamExt;
 use reqwest::Client;
 use responses_parser::ResponsesParser;
-use retry::{log_retry, notify_retry, retry_delay, wait_retry, MAX_ATTEMPTS};
+use retry::{log_retry, notify_retry, retry_delay, send_with_abort, wait_retry, MAX_ATTEMPTS};
 use serde_json::{json, Value};
 use sse_parser::SseParser;
 use std::time::Duration;
@@ -67,16 +67,13 @@ pub fn normalize_api_style(s: &str) -> &'static str {
     ApiStyle::from_str_lossy(s).as_str()
 }
 
-/// 连接/响应头阶段超时(SSE 流开始前;流开始后读取不受此限制)
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// 建连超时
+/// 响应头阶段超时(SSE 流开始前):放宽至 180s 以兼容 100k+ 长上下文、思考模型及
+/// 假流式/抗截断中转站(旧值 30s 会提前断开健康请求导致上游 499 cancelled 并触发重复重试)。
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+/// 建连超时(死机/不通端口仍在 10s 内快速失败)
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// SSE 流空闲超时:流中超过此时长未**产出有效数据事件**则报错中止。
-/// 判定口径是「解析出合法 JSON 的 data: 或 [DONE]」,不是「收到任何字节」——
-/// 上游建流后只发 SSE 注释心跳(`: ping`)时,字节在来、正文不出,按字节判活会让
-/// 读取循环永久挂起(任务卡在 running、聊天卡在生成中)。2026-09-18 修正;
-/// 取较大值以容忍推理模型的慢速出段。
-const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// SSE 流空闲超时:流中超过此时长未产出有效数据事件则报错中止(容忍长思考出段)。
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// 构造带超时的 HTTP 客户端(连接阶段超时;整体请求超时由调用方按流式语义控制)
 fn make_client() -> Client {
@@ -403,24 +400,10 @@ impl OpenAiCompatibleConnector {
                 .post(&url)
                 .headers(self.auth_headers())
                 .json(&body);
-            // 发送 + 等待响应头;连接/整体超时由 timeout 兜底(流开始后不再受此限制)
-            let sent = tokio::time::timeout(REQUEST_TIMEOUT, req.send()).await;
+            // 发送 + 等待响应头(响应用户停止信号;180s 超时不盲目重试以防 499 风暴与重复扣费)
+            let sent = send_with_abort(req, REQUEST_TIMEOUT, &mut abort).await?;
             let resp = match sent {
-                Err(_) => {
-                    // 超时无 reqwest 错误可折算,直接判为超时分类(无字符串猜测路径)
-                    let e = LlmError::timeout(format!(
-                        "请求 OpenAI 兼容接口超时({}s)",
-                        REQUEST_TIMEOUT.as_secs()
-                    ));
-                    if attempt < MAX_ATTEMPTS {
-                        log_retry(&e, attempt);
-                        notify_retry(&tx, attempt, &e);
-                        wait_retry(retry_delay(attempt, None), &mut abort).await?;
-                        continue;
-                    }
-                    return Err(e);
-                }
-                Ok(Err(e)) => {
+                Err(e) => {
                     // reqwest 错误在边界处折算为传输形态,分类由 L1 纯映射决定
                     let e = LlmError::from_transport(
                         transport_failure_of(&e),
@@ -434,7 +417,7 @@ impl OpenAiCompatibleConnector {
                     }
                     return Err(e);
                 }
-                Ok(Ok(r)) => r,
+                Ok(r) => r,
             };
             let status = resp.status();
             if status.is_success() {
