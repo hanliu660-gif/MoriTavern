@@ -2,7 +2,7 @@
 use crate::api::app_state::AppState;
 use crate::api::{
     contract_history, contracts, image_gen, kaleido, presets, prompt_inject, quick_replies,
-    regex_scripts, user_persona, world_books,
+    regex_scripts, route_guard, user_persona, world_books,
 };
 use axum::routing::{get, patch, post, put};
 use axum::Router;
@@ -81,6 +81,11 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
         .route(
             "/api/user-persona",
             get(user_persona::get).put(user_persona::update),
+        )
+        // 路由体检与保缓存反指纹微扰配置
+        .route(
+            "/api/route-guard/config",
+            get(route_guard::get_config).put(route_guard::update_config),
         )
         // 全局正则库(IMPHUB ⑥):跨角色的显示层正则,整体读写(导入/启停/删除都走 PUT)
         .route(

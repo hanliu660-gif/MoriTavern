@@ -895,6 +895,9 @@ impl AgentEngine {
             rctx.last_thinking = result.reasoning.trim().to_string();
             rctx.last_finish_reason = result.finish_reason.clone();
             rctx.budget_stopped = result.budget_stopped;
+            if result.route_health.is_some() {
+                rctx.last_route_health = result.route_health;
+            }
             // custom 模式:每步生成后立即解析并应用 mvu <UpdateVariable> 补丁。
             // 中间步骤的内容不保留(循环内被覆盖、不在收尾解析),延迟应用会丢;
             // 即时语义与 MagVarUpdate 原版一致(反思回退时已应用的补丁不回滚)。

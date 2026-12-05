@@ -573,21 +573,12 @@ pub enum LlmStreamChunk {
         /// reasoning_tokens;无此字段的提供商为 0)。诊断「空输出 = 推理耗尽预算」的关键证据
         reasoning_tokens: i64,
     },
-    /// 流正常结束时的 finish_reason(stop/length/content_filter 等;tool_calls 不单独产出)。
-    /// 任务模式据此区分「真空响应」与「max_tokens 截断」,决定是否提高上限重试
-    Finish {
-        reason: String,
-    },
-    /// 上游请求重试中的提示(HB-4):连接器在等待重试前产出,
-    /// 由引擎翻译为 SseEvent::Retry 透出给界面
-    Retry {
-        /// 本次是第几次尝试(1 = 首次重试,即发起第 2 次请求)
-        attempt: usize,
-        /// 总尝试次数上限(与连接器 MAX_ATTEMPTS 同口径)
-        max: usize,
-        /// 重试原因(如「上游返回 429 Too Many Requests」)
-        reason: String,
-    },
+    /// 流正常结束时的 finish_reason(stop/length/content_filter 等;tool_calls 不单独产出)
+    Finish { reason: String },
+    /// 上游请求重试中的提示(HB-4):由引擎翻译为 SseEvent::Retry 透出给界面
+    Retry { attempt: usize, max: usize, reason: String },
+    /// 上游流式响应真实元数据(路由体检灯只读观测)
+    ResponseMeta { response_model: Option<String>, response_id: Option<String>, system_fingerprint: Option<String>, has_thought_signature: bool },
 }
 
 // ---------- SSE 事件 ----------

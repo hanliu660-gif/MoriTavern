@@ -266,6 +266,9 @@ impl AgentEngine {
         if rctx.budget_stopped {
             extra["budget_exceeded"] = json!(true);
         }
+        if let Some(rh) = rctx.last_route_health.as_ref() {
+            extra["route_health"] = json!(rh);
+        }
         let mut finish_content = default_finish_content;
         let stored = if let Some(continue_id) = req.continue_assistant_id {
             self.append_continued_message(

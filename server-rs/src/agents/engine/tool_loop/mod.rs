@@ -482,6 +482,7 @@ pub(crate) fn run_tool_loop<'a>(
                     self_heals: std::mem::take(self_heals),
                     budget_stopped: false,
                     stop: None,
+                    route_health: result.route_health,
                 });
             }
             round += 1;
@@ -532,6 +533,7 @@ pub(crate) fn run_tool_loop<'a>(
                     self_heals: std::mem::take(self_heals),
                     budget_stopped: false,
                     stop: None,
+                    route_health: None,
                 });
             }
 

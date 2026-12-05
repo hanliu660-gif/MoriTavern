@@ -162,14 +162,18 @@ pub(crate) async fn execute_generation(
     // 连接器按本次调用的 connection_id 解析(二维批次 5b):None = 默认连接(5b 之前
     // 的读锁快照口径不变);节点级连接由 `resolve_connector` 单点解析,两条执行路径共用。
     // (先于快照与拆分解析:大图拆分要以目标连接的 image_auto_split 能力位为准。)
-    let (connector, _model) = engine
+    let (connector, resolved_model) = engine
         .resolve_connector(params.connection_id.as_deref())
         .await?;
+
+    let rg_cfg = engine.route_guard_snapshot();
+    // 严格副请求隔离：保缓存微扰与体检仅作用于角色扮演主聊天正文流（跳过任务与草稿/归档/反思）
+    let is_main_rp_reply = !is_task_run && emit_tokens;
 
     // 大图自动拆分(视觉能力包 D3):目标连接勾了 `image_auto_split` 且本轮带图时,
     // 把超阈值图像替换为「总览 + 行/列块」(派生块走磁盘缓存)。图像解码/重编码是
     // CPU 重活,park_worker 让出 async worker;未勾选/无图时零拷贝走原引用。
-    let prepared: Option<Vec<LlmMessage>> = if connector.capabilities().image_auto_split
+    let mut prepared: Option<Vec<LlmMessage>> = if connector.capabilities().image_auto_split
         && messages.iter().any(|m| !m.images.is_empty())
     {
         let mut v = messages.to_vec();
@@ -178,6 +182,23 @@ pub(crate) async fn execute_generation(
     } else {
         None
     };
+    if is_main_rp_reply {
+        let perturb_mode =
+            crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
+                &rg_cfg.perturb_mode,
+            );
+        if perturb_mode != crate::connectors::openai_compatible::route_probe::PerturbMode::Off {
+            let base_slice = prepared.as_deref().unwrap_or(messages);
+            if let Some(perturbed) =
+                crate::connectors::openai_compatible::route_probe::apply_outgoing_perturbation(
+                    base_slice,
+                    perturb_mode,
+                )
+            {
+                prepared = Some(perturbed);
+            }
+        }
+    }
     let messages: &[LlmMessage] = prepared.as_deref().unwrap_or(messages);
 
     {
@@ -215,6 +236,13 @@ pub(crate) async fn execute_generation(
     // 上游 finish_reason(stop/length 等;可观测性问题①):聚合到 ExecutorResult,
     // 任务模式经 run_tool_loop 一路带到 task_llm_calls 落库点;聊天路径不消费本字段。
     let mut finish_reason: Option<String> = None;
+    let mut route_tracker = if is_main_rp_reply && rg_cfg.diagnostics_enabled {
+        Some(super::super::route_health::RouteHealthTracker::new(
+            resolved_model,
+        ))
+    } else {
+        None
+    };
 
     let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel();
     let generate = connector.generate_stream(messages, params.clone(), abort.clone(), chunk_tx);
@@ -228,8 +256,11 @@ pub(crate) async fn execute_generation(
             }
             chunk = chunk_rx.recv() => match chunk {
                 Some(chunk) => {
+                    if let Some(tr) = route_tracker.as_mut() {
+                        observe_route_chunk(tr, &chunk);
+                    }
                     if process_chunk(chunk, &mut content, &mut reasoning, &mut tool_calls, &mut usage, live_usage.as_deref_mut(), &mut finish_reason, &engine.tool_registry, tx, abort, flag, emit_tokens, emit_reasoning).await? {
-                        return Ok(ExecutorResult { content, usage, interrupted: true, tool_calls, reasoning, finish_reason, self_heals: Vec::new(), budget_stopped: false, stop: None });
+                        return Ok(ExecutorResult { content, usage, interrupted: true, tool_calls, reasoning, finish_reason, self_heals: Vec::new(), budget_stopped: false, stop: None, route_health: None });
                     }
                 }
                 None => {
@@ -256,6 +287,7 @@ pub(crate) async fn execute_generation(
                 self_heals: Vec::new(),
                 budget_stopped: false,
                 stop: None,
+                route_health: None,
             });
         }
         // 连接器失败:分类原样带出(不丢分类信息)
@@ -280,6 +312,7 @@ pub(crate) async fn execute_generation(
         }
     }
 
+    let route_health = route_tracker.map(|tr| tr.finalize());
     Ok(ExecutorResult {
         content,
         usage,
@@ -290,7 +323,36 @@ pub(crate) async fn execute_generation(
         self_heals: Vec::new(),
         budget_stopped: false,
         stop: None,
+        route_health,
     })
+}
+
+fn observe_route_chunk(
+    tr: &mut super::super::route_health::RouteHealthTracker,
+    chunk: &LlmStreamChunk,
+) {
+    match chunk {
+        LlmStreamChunk::ResponseMeta {
+            response_model,
+            response_id,
+            system_fingerprint,
+            has_thought_signature,
+        } => tr.on_meta(
+            response_model.clone(),
+            response_id.clone(),
+            system_fingerprint.clone(),
+            *has_thought_signature,
+        ),
+        LlmStreamChunk::Token(t) => tr.on_token(t),
+        LlmStreamChunk::Reasoning(r) => tr.on_reasoning(r),
+        LlmStreamChunk::Usage {
+            completion_tokens,
+            reasoning_tokens,
+            ..
+        } => tr.on_usage(*completion_tokens, *reasoning_tokens),
+        LlmStreamChunk::Finish { reason } => tr.on_finish(reason),
+        LlmStreamChunk::ToolCall(_) | LlmStreamChunk::Retry { .. } => {}
+    }
 }
 
 /// 把一段用量并入累计(TMR3-L1 的单一累加实现:返回体入账、失败尝试补记、
@@ -408,6 +470,7 @@ pub(crate) async fn process_chunk(
             )
             .await?;
         }
+        LlmStreamChunk::ResponseMeta { .. } => {}
     }
     Ok(false)
 }

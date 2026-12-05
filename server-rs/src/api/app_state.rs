@@ -104,6 +104,8 @@ pub struct CoreServices {
     pub images: Arc<crate::services::image_service::ImageService>,
     /// 全栈生图服务(A+B+C:5大后端/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
     pub image_gen: Arc<crate::services::image_gen::ImageGenService>,
+    /// 路由体检与保缓存轻量微扰配置(DATA_DIR/route_guard.json)
+    pub route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
     pub data_location: Arc<crate::services::data_location_service::DataLocationService>,
 }
@@ -352,6 +354,9 @@ impl AppState {
 
         // 用户设定(角色扮演专属;任务模式不消费);同样先于 engine 创建
         let user_persona = Arc::new(Mutex::new(UserPersonaService::new(config.data_dir.clone())));
+        let route_guard = Arc::new(Mutex::new(
+            crate::services::route_guard_service::RouteGuardService::new(config.data_dir.clone()),
+        ));
 
         // 全局正则库(IMPHUB ⑥):跨角色的显示层正则;渲染侧消费点在前端
         // (与卡级脚本合并后应用),后端只负责整体读写与落盘
@@ -453,7 +458,8 @@ impl AppState {
             )
             .with_regex_service(regex.clone())
             .with_preset_library(preset_library.clone())
-            .with_image_gen(image_gen.clone()),
+            .with_image_gen(image_gen.clone())
+            .with_route_guard(route_guard.clone()),
         );
         let engine_model = engine.model();
         // 批次 4.3b:引擎弱引用注入 ToolDeps(子 agent 工具化经 run_tool_loop 跑
@@ -517,6 +523,7 @@ impl AppState {
                 executors,
                 images,
                 image_gen,
+                route_guard,
                 data_location,
                 tasks,
             },

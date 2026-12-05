@@ -146,4 +146,6 @@ pub(super) struct RunContext<'a> {
     pub(super) last_thinking: String,
     /// 延迟到 Finish 后执行的后台归档作业(Phase 2 · P1-3):避免 archive 步卡住玩家阅读与输入。
     pub(super) deferred_archive: Option<super::DeferredArchive>,
+    /// 本轮主聊天生成的路由体检报告(只读观测;收尾写入 message.extra.route_health)
+    pub(super) last_route_health: Option<super::route_health::RouteHealthReport>,
 }

@@ -100,6 +100,7 @@ fn mk_result(content: &str, finish: Option<&str>, tool_calls: Vec<(&str, &str)>)
         self_heals: Vec::new(),
         budget_stopped: false,
         stop: None,
+        route_health: None,
     }
 }
 

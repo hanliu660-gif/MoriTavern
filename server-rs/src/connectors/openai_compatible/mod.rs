@@ -7,6 +7,7 @@ mod anthropic_parser;
 mod request_policy;
 mod responses_parser;
 mod retry;
+pub mod route_probe;
 mod sse_parser;
 #[cfg(test)]
 mod tests;

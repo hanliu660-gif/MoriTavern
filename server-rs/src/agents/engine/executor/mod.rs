@@ -67,6 +67,8 @@ pub(crate) struct ExecutorResult {
     /// **不要用 `stop.is_some()` 判定「守卫截断」**:预算/轮次上限同样会写入本字段,
     /// 任务侧降 partial 必须走 [`Self::guard_stopped`](它按 kind 过滤)。
     pub(crate) stop: Option<LoopStop>,
+    /// 本轮流式响应的路由体检报告（仅主聊天开启 diagnostics 时填充）
+    pub(crate) route_health: Option<super::route_health::RouteHealthReport>,
 }
 
 impl ExecutorResult {
@@ -91,6 +93,7 @@ impl ExecutorResult {
             self_heals,
             budget_stopped: stop.kind.is_budget(),
             stop: Some(stop),
+            route_health: None,
         }
     }
 

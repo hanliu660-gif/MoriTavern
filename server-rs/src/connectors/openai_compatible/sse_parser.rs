@@ -12,6 +12,9 @@ pub(super) struct SseParser {
     done: bool,
     /// 连续非 JSON data 行计数(兼容 keepalive 等;超阈值视为协议损坏)
     bad_json_count: usize,
+    /// 路由体检：是否已上报过基础响应元数据与思考签名（避免每 token 重复刷块）
+    meta_emitted: bool,
+    sig_emitted: bool,
 }
 
 /// 正文流式 `<think>...</think>` 剥离状态机(兼容把思考链内联在 `delta.content` 的推理模型):
@@ -215,6 +218,21 @@ impl SseParser {
         }
         // 合法 JSON 事件到来即重置连续计数
         self.bad_json_count = 0;
+        if let Some(meta) = super::route_probe::extract_chat_meta(&v) {
+            if let LlmStreamChunk::ResponseMeta {
+                has_thought_signature,
+                ..
+            } = &meta
+            {
+                if !self.meta_emitted || (*has_thought_signature && !self.sig_emitted) {
+                    self.meta_emitted = true;
+                    if *has_thought_signature {
+                        self.sig_emitted = true;
+                    }
+                    out.push(meta);
+                }
+            }
+        }
         if let Some(content) = v
             .pointer("/choices/0/delta/content")
             .and_then(Value::as_str)

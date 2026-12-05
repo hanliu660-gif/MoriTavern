@@ -27,6 +27,8 @@ pub(super) struct ResponsesParser {
     got_tool_call: bool,
     done: bool,
     bad_json_count: usize,
+    meta_emitted: bool,
+    sig_emitted: bool,
 }
 
 impl ResponsesParser {
@@ -103,6 +105,21 @@ impl ResponsesParser {
             return Err(self.upstream_error(err));
         }
         self.bad_json_count = 0;
+        if let Some(meta) = super::route_probe::extract_responses_meta(&v) {
+            if let LlmStreamChunk::ResponseMeta {
+                has_thought_signature,
+                ..
+            } = &meta
+            {
+                if !self.meta_emitted || (*has_thought_signature && !self.sig_emitted) {
+                    self.meta_emitted = true;
+                    if *has_thought_signature {
+                        self.sig_emitted = true;
+                    }
+                    out.push(meta);
+                }
+            }
+        }
         let event_type = v.get("type").and_then(Value::as_str).unwrap_or("");
         match event_type {
             "response.output_text.delta" => {

@@ -37,6 +37,7 @@ pub mod quick_replies;
 pub mod regex_scripts;
 pub mod repo_index;
 pub mod resource;
+pub mod route_guard;
 pub mod screen;
 pub mod security;
 pub mod sessions;

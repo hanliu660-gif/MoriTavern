@@ -394,6 +394,7 @@ fn task_context_success_counts_returned_usage_once_not_live_plus_returned() {
         self_heals: Vec::new(),
         budget_stopped: false,
         stop: None,
+        route_health: None,
     };
     account_summary_call(Ok(result), &live_usage, &mut total_usage).unwrap();
     assert_eq!(total_usage.total_tokens, 45);

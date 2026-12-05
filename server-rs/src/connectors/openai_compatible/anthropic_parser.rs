@@ -104,6 +104,9 @@ impl AnthropicParser {
             }
         };
         self.bad_json_count = 0;
+        if let Some(meta) = super::route_probe::extract_anthropic_meta(&v) {
+            out.push(meta);
+        }
         let event_type = v.get("type").and_then(Value::as_str).unwrap_or("");
         match event_type {
             "message_start" => {

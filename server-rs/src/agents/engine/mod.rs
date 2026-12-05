@@ -52,6 +52,7 @@ pub(super) mod mvu;
 pub(super) mod plan;
 pub(super) mod reflector_integration;
 pub(super) mod run_finish;
+pub(crate) mod route_health;
 #[cfg(test)]
 mod run_generation_tests;
 pub(super) mod run_loop;
@@ -199,6 +200,8 @@ pub struct AgentEngine {
         Option<Arc<Mutex<crate::services::preset_library_service::PresetLibraryService>>>,
     /// 全栈生图服务(供上下文历史剥离社区内联生图标签)
     image_gen: Option<Arc<crate::services::image_gen::ImageGenService>>,
+    /// 路由体检与保缓存轻量微扰配置服务
+    route_guard: Option<Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>>,
 }
 
 impl AgentEngine {
@@ -238,6 +241,7 @@ impl AgentEngine {
             regex_service: None,
             preset_library: None,
             image_gen: None,
+            route_guard: None,
             contract_registry: storage.contract_registry,
             kaleido_state: storage.kaleido_state,
             user_scripts: ext.user_scripts,
@@ -253,6 +257,24 @@ impl AgentEngine {
     ) -> Self {
         self.regex_service = Some(regex);
         self
+    }
+
+    /// 挂接路由体检与保缓存微扰配置服务
+    pub fn with_route_guard(
+        mut self,
+        route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>,
+    ) -> Self {
+        self.route_guard = Some(route_guard);
+        self
+    }
+
+    pub(crate) fn route_guard_snapshot(
+        &self,
+    ) -> crate::services::route_guard_service::RouteGuardConfig {
+        self.route_guard
+            .as_ref()
+            .and_then(|rg| rg.lock().ok().map(|svc| svc.get()))
+            .unwrap_or_default()
     }
 
     /// 挂接全栈生图服务(用于组装历史消息给主模型前剥离内联生图标签)
@@ -588,6 +610,7 @@ impl AgentEngine {
                 budget_stopped: false,
                 last_thinking: String::new(),
                 deferred_archive: None,
+                last_route_health: None,
             };
             let ctx_data = self.collect_context(&req, &session_id, &mut rctx).await;
             // 记忆召回查询向量(Phase 3):在 async 上下文算好,传入同步的 finalize_messages。

@@ -26,11 +26,14 @@ import { useUserPersona } from '../composables/useUserPersona';
 import { useImageGenStore } from '../stores/imageGen';
 import { stripInlineImageTagsForDisplay } from '../utils/imageTags';
 import type { GeneratedImageSlot } from '../api/imageGen';
+import { extractRouteHealth } from '../api/routeGuard';
 const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
 const MessageIllustCard = defineAsyncComponent(() => import('./image-gen/MessageIllustCard.vue'));
+const RouteHealthPill = defineAsyncComponent(() => import('./RouteHealthPill.vue'));
 
 const { userName } = useUserPersona();
 const imgStore = useImageGenStore();
+const routeHealth = computed(() => extractRouteHealth(props.m.extra));
 
 const props = defineProps<{
   /** 消息对象(store 响应式;流式期间 content 被就地追加) */
@@ -807,6 +810,13 @@ defineExpose({ rootEl });
               >删除</button>
             </div>
           </span>
+          <RouteHealthPill
+            v-if="routeHealth"
+            :report="routeHealth"
+            :can-regenerate="canRegenerate"
+            :generating="store.generating"
+            @regenerate="onRegenerate"
+          />
         </div>
       </template>
     </div>

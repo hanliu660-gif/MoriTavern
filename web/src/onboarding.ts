@@ -30,7 +30,7 @@ export type AppMode = 'roleplay' | 'task';
  * 位置名是否存在(原注释声称的反向校验断言此前确实不存在,见该脚本 R2/R3/R4 三组规则)。
  */
 export type SettingsSectionKey =
-  | 'api' | 'connections' | 'mcp' | 'embedding'
+  | 'api' | 'connections' | 'routeGuard' | 'mcp' | 'embedding'
   | 'prompt' | 'userPersona' | 'imageGen'
   | 'agent' | 'flow' | 'exec' | 'coding' | 'literary' | 'vision'
   | 'data'

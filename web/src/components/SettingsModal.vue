@@ -19,6 +19,7 @@ import ConnectionSection from './settings/ConnectionSection.vue';
 const GenParamsSection = lazyModal(() => import('./settings/GenParamsSection.vue'), '设置区:模型与生成', 'settingsOpen');
 // 多套连接配置(批次 4):与「API 连接」区同属连接域,但管理的是连接列表
 const ConnectionProfilesSection = lazyModal(() => import('./settings/ConnectionProfilesSection.vue'), '设置区:连接配置', 'settingsOpen');
+const RouteGuardSection = lazyModal(() => import('./settings/RouteGuardSection.vue'), '设置区:路由体检与防指纹', 'settingsOpen');
 const AgentSettingsSection = lazyModal(() => import('./settings/AgentSettingsSection.vue'), '设置区:Agent 设置', 'settingsOpen');
 const AgentFlowSection = lazyModal(() => import('./settings/AgentFlowSection.vue'), '设置区:执行流程', 'settingsOpen');
 // 授权与命令执行(2026-09-17 独立分区):工具三档授权 + 命令执行/设备档位
@@ -94,6 +95,7 @@ watch(
       :refresh-tick="connRefreshTick"
       @saved="apiSettings.loadApiSettings()"
     />
+    <RouteGuardSection v-if="visitedSections.has('routeGuard')" :show="props.activeSection === 'routeGuard'" />
     <AgentSettingsSection v-if="visitedSections.has('agent')" :show="props.activeSection === 'agent'" />
     <AgentFlowSection v-if="visitedSections.has('flow')" :show="props.activeSection === 'flow'" />
     <ExecAuthSection v-if="visitedSections.has('exec')" :show="props.activeSection === 'exec'" />
