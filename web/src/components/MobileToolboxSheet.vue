@@ -61,8 +61,8 @@ function openPromptInject(): void {
             <span>常用快捷语</span>
           </button>
           <button type="button" class="sv-tb-item" @click="openModal('memoryOpen')">
-            <b>记忆库 / 记忆表</b>
-            <span>长期记忆与状态表</span>
+            <b>记忆与压缩</b>
+            <span>记忆表与会话总结</span>
           </button>
           <button type="button" class="sv-tb-item" @click="openModal('imageGalleryOpen')">
             <b>艺术画廊</b>

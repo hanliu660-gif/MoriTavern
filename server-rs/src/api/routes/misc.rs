@@ -2,9 +2,9 @@
 // (自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    audio, characters, computer_use, data_location, exec, group_chat, import_export, imports,
-    macros, mcp, phone_sim, plugins, resource, screen, skills, slash_commands, sync, tasks, tts,
-    user_scripts, workspace,
+    audio, aux_api, characters, computer_use, data_location, exec, group_chat, import_export,
+    imports, macros, mcp, phone_sim, plugins, resource, screen, skills, slash_commands, sync,
+    tasks, tts, user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -188,6 +188,8 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
                 .delete(group_chat::delete_group),
         )
         .route("/api/group-chat/{session_id}/next", post(group_chat::set_next_speaker))
+        // 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词共用）
+        .route("/api/settings/aux-api", get(aux_api::get_config).put(aux_api::put_config))
         // 剧情联动小手机（Phase 4.2：朋友圈 / 角色日记 / 小剧场）
         .route("/api/phone-sim/config", get(phone_sim::get_config).put(phone_sim::update_config))
         .route("/api/phone-sim/session/{session_id}", get(phone_sim::get_session_phone))

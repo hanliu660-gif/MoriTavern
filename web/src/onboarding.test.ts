@@ -139,27 +139,26 @@ describe('教程步骤表 buildTutorialPlan', () => {
   it('只看喜欢的 = 单分支', () => {
     const p = buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false });
     expect(p.every((id) => id.startsWith('t-') || id.startsWith('s-'))).toBe(true);
-    expect(p).toContain('s-enter');
+    expect(p).toContain('s-api');
     expect(p.some((id) => id.startsWith('r-'))).toBe(false);
   });
 
   it('都需要时角色扮演分支在前(偏好 = 角色扮演)', () => {
-    expect(bothRoleplayFirst.findIndex((id) => id === 'r-intro')).toBeLessThan(
-      bothRoleplayFirst.findIndex((id) => id === 't-switch'),
+    expect(bothRoleplayFirst.findIndex((id) => id === 'r-start')).toBeLessThan(
+      bothRoleplayFirst.findIndex((id) => id === 't-start'),
     );
   });
 
   it('都需要时任务分支在前(偏好 = 任务)', () => {
     const p = buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false });
-    expect(p.findIndex((id) => id === 't-switch')).toBeLessThan(p.findIndex((id) => id === 'r-intro'));
+    expect(p.findIndex((id) => id === 't-start')).toBeLessThan(p.findIndex((id) => id === 'r-start'));
   });
 
   it('设置共同段只出现一次(第二条分支不重复讲)', () => {
-    expect(bothRoleplayFirst.filter((id) => id === 's-enter')).toHaveLength(1);
     expect(bothRoleplayFirst.filter((id) => id === 's-api')).toHaveLength(1);
-    expect(bothRoleplayFirst.filter((id) => id === 's-exec')).toHaveLength(1);
+    expect(bothRoleplayFirst.filter((id) => id === 's-sync')).toHaveLength(1);
     const taskFirst = buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false });
-    expect(taskFirst.filter((id) => id === 's-enter')).toHaveLength(1);
+    expect(taskFirst.filter((id) => id === 's-api')).toHaveLength(1);
   });
 
   it('Android 专属步骤按平台门控', () => {
@@ -170,9 +169,9 @@ describe('教程步骤表 buildTutorialPlan', () => {
   });
 
   it('两条分支各自的专属步骤不串门', () => {
-    expect(bothRoleplayFirst).toContain('r-prompt');
-    expect(bothRoleplayFirst).toContain('t-agent');
-    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false })).not.toContain('r-prompt');
+    expect(bothRoleplayFirst).toContain('r-play');
+    expect(bothRoleplayFirst).toContain('t-board');
+    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false })).not.toContain('r-play');
   });
 });
 
@@ -193,13 +192,13 @@ describe('教程步骤表完整性(TUTSYNC 不变量)', () => {
     return out;
   };
 
-  it('步数:角色扮演 14 / 任务 15 / 都需要 22(桌面),Android 各 +1', () => {
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: false })).toHaveLength(14);
-    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false })).toHaveLength(15);
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'both', isAndroid: false })).toHaveLength(22);
-    expect(buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false })).toHaveLength(22);
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: true })).toHaveLength(15);
-    expect(buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: true })).toHaveLength(23);
+  it('步数:角色扮演 6 / 任务 5 / 都需要 9(桌面),Android 各 +1', () => {
+    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: false })).toHaveLength(6);
+    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false })).toHaveLength(5);
+    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'both', isAndroid: false })).toHaveLength(9);
+    expect(buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false })).toHaveLength(9);
+    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: true })).toHaveLength(7);
+    expect(buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: true })).toHaveLength(10);
   });
 
   it('每条文案都有对应步骤、每个步骤都有文案(无孤儿、无漏写)', () => {
@@ -227,9 +226,7 @@ describe('教程步骤表完整性(TUTSYNC 不变量)', () => {
   it('共同段步骤 id 全部以 s- 开头且顺序固定(新增项按导航顺序插入)', () => {
     const p = buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: false });
     const shared = p.filter((id) => id.startsWith('s-'));
-    expect(shared).toEqual([
-      's-enter', 's-api', 's-import', 's-assets', 's-ext', 's-flow', 's-exec',
-    ]);
+    expect(shared).toEqual(['s-api', 's-sync']);
   });
 });
 

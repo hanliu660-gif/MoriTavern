@@ -52,8 +52,13 @@ async fn resolve_phone_connector(
     state: &AppState,
     cfg: &PhoneSimConfig,
 ) -> Result<Connector, String> {
-    let cid = cfg.connection_id.trim();
-    let m_ov = cfg.model_override.trim();
+    let (cid_owned, m_ov_owned) = crate::services::aux_api_service::effective_aux_target(
+        &state.config.data_dir,
+        &cfg.connection_id,
+        &cfg.model_override,
+    );
+    let cid = cid_owned.as_str();
+    let m_ov = m_ov_owned.as_str();
     let profile = {
         let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         if !cid.is_empty() {

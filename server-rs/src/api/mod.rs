@@ -13,6 +13,7 @@ pub mod agent;
 pub mod agent_flows;
 pub mod app_state;
 pub mod audio;
+pub mod aux_api;
 pub mod characters;
 pub mod chat;
 pub mod chat_raw;

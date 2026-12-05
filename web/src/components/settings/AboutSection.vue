@@ -1,20 +1,14 @@
 <script setup lang="ts">
-// 设置区:关于 + 文字教程。
-// 关于文案由项目方提供(版本/作者/协议/更新内容),原样呈现;
-// 教程速览**不在本文件手写**:逐段逐句由 `utils/tutorialCopy.ts` 的 ABOUT_SECTIONS 派生自
-// 教程步骤表,与分步弹窗共用同一份文字(2026-10-10 TUTSYNC OB-11;此前这里是平行手写文案,
-// 界面改名后就烂了)。改功能只改步骤表。
-// 与 UiSection 同级的纯展示分区,无业务状态依赖。
+// 设置区:关于 + 场景速查卡（2026-12 v2 升级：每张速查卡支持一键直达对应分区或面板）。
 import { onMounted, ref } from 'vue';
 import { useAppStore } from '../../store';
 import { health } from '../../api/health';
-import { ABOUT_SECTIONS, aboutSectionLines } from '../../utils/tutorialCopy';
+import { ABOUT_SECTIONS, aboutSectionLines, type AboutSectionCopy } from '../../utils/tutorialCopy';
 
 const store = useAppStore();
 
 const props = withDefaults(
   defineProps<{
-    /** 是否显示(embedded 模式按 activeSection 切换;standalone 恒 true) */
     show?: boolean;
   }>(),
   {
@@ -22,13 +16,6 @@ const props = withDefaults(
   },
 );
 
-/**
- * 版本号:优先取后端编译期注入的真实版本(`/api/health` 的 `version`),
- * 取不到时回退下面的常量。这样关于页显示的就是**实际运行版本**,不会再像 0.2.1 那样
- * 发版后忘记手改而写死旧号(本次 0.3.0 即为此)。
- * 常量同时是离线/后端不可达时的兜底显示值,发版时由 tools/bump-version.ps1 一并改写,
- * 并由 build.ps1 的 Assert-VersionConsistency 作为第 8 处声明校验(改漏即构建报错)。
- */
 const FALLBACK_VERSION = '0.4.5+st.1';
 const version = ref(FALLBACK_VERSION);
 onMounted(async () => {
@@ -36,37 +23,29 @@ onMounted(async () => {
     const info = await health();
     if (info.version) version.value = info.version;
   } catch {
-    // 后端不可达:保留兜底版本号,不影响关于页展示
+    // 后端不可达:保留兜底版本号
   }
 });
 
-/**
- * 更新内容:与项目方给定的文案逐条一致。
- * 本轮依据(2026-11-05 0.4.5 批次):docs/功能-变更史/ 中 2026-10-12「0.4.2 升版」之后
- * 至 2026-11-04 各章(ANDUI / REVFIX / UNDOFIX / UIQ-4 / GLASS / WBCONC / TMR / SKY /
- * TPROF / POV / CARD / USERPERSONA / DB-7 / UIPOL / UIVIS / ATTACH / TMSHOW / ATTFIX 等),
- * 逐条对应已入库的实现与修复,不写未落地项;纯内部工程改造(构建提速、CI、测试夹具、
- * 文档拆分)不列为用户可见内容。0.4.3 / 0.4.4 未发版,本列表是 0.4.2 之后的累计更新。
- */
+function jumpTo(section: AboutSectionCopy): void {
+  const nav = section.nav;
+  if (!nav) return;
+  if (nav.kind === 'panel') {
+    store.openSettingsPanel(nav.panel);
+  } else {
+    store.openSettingsAt(nav.section);
+  }
+}
+
 const changelog: string[] = [
-  '任务附件:任务模式左下角改为「导入附件」,任意文件可多选交给任务(单任务最多 10 个、单文件 25MB);附件落在任务工作目录内、目标里列出相对路径,模型按需读取;未创建任务时先进入「将随任务提交的附件」清单,可逐个移除或清空;任务详情新增「任务附件」区,可逐个删除',
-  '任务执行过程三档显示:任务详情顶栏可在「步骤 / 全消息 / 压缩」之间切换——步骤只看计划时间线,全消息逐条列出思考、工具调用与结果,压缩按阶段分组折叠并显示分类计数;设置 ›「界面」可设默认档,单个任务的覆盖互不影响;断线或丢帧后轨迹会自动补拉,不再缺一段',
-  '任务参数档位:设置 ›「API 与模型」的「任务参数档位」三档(保守 / 任务优先 / 极限),默认任务优先——任务输出上限 65536、工具预算 128K(与任务输入窗口取小,阶段压缩)、子代理 4 层 / 16 并发、步骤墙钟 3600 秒与空闲 2400 秒安全闸、团队总预算默认不限;下拉会跟随你当前的档位,老配置可用「应用档位」一键采用',
-  '设置分区合并:原「API 连接」与「模型与生成」合并为「API 与模型」——改完模型和密钥不用再切到另一个二级项找温度与输出上限,任务参数档位也在同一页;旧入口与教程落点自动落到新分区',
-  '任务可靠性:并行执行的任务按规划声明文件归属,避免主 Agent 互相覆盖;成果卡新增「交付校验」(必需 / 已生成 / 缺失 / 变更),步骤内容出现占位符或空文件会被标为「部分完成」而不是冒充成功;无文件进展会在第 8 轮提醒;上游失败可重试,团队预算按主 / 步分配',
-  '任务交付确定性:新增静态接线检查(未导出的导入、本地引用、单文件外链)与单文件内联工具,总装阶段能把分片合成一个可运行文件;运行期用无头浏览器探针检查页面是否真的能打开、场景是否为空',
-  '任务模式提示词去角色扮演化:任务侧工具描述不再出现「本角色」「正文」等角色扮演词汇;legacy 任务续跑时不会再被误告「没有读文件工具」',
-  '用户设定:设置 ›「对话与提示词」新增「用户设定」,可配置称呼与用户角色描述;启用后 {{user}} / {{user_name}} 替换为称呼,新增 {{user_description}};仅角色扮演生效,任务模式仍称「用户」',
-  '人称锚定:视角选择会真正约束叙述人称、镜头归属与台词人称,并禁止替用户角色代言;生成与反思使用同一套锚定,上文人称漂移会在本轮纠正',
-  '角色卡默认词补齐:默认提示词现在注入角色描述、性格、场景与对话示例;兜底模板同步对齐,导入的卡不会再只读到一个 description 字段',
-  '世界书并发安全:执行中修改世界书不再静默删掉窗口期新增的条目;显式删除更可靠;角色卡内嵌世界书同步修复;保存到已删除的书会报错而不是假成功',
-  '预设与插件导入修复:酒馆预设按 prompt_order 的启用位判定(此前部分预设条目的启用状态与 ST 里相反);插件导入重名会整批拒绝并如实报错,不再留下无人注册的文件',
-  '界面终稿与主题:角色扮演「编辑部」空态、任务台两栏空态与状态矩阵 / 进度轨 / 成果卡;彩窗主题真透明、启动预挂载与主题预载、按设备性能自适应档位,切主题不再卡顿;拼接玻璃按石棂 + 菱形拼片重做,双主题观感统一',
-  '界面一致性与排版:顶栏开关统一规格、表单标签列对齐、工具栏换行与折叠面板收口、用户消息按 markdown 渲染、标点与主区骨架统一',
-  'Android 窄屏修复:任务抽屉可整滚、退出键不再被底导航盖住、MCP 开关与聊天记录标题 / 标签不再溢出、模态底部不再被盖、契约编辑器窄屏竖排',
-  '双数据目录提示:检测到另一套数据目录也有用户数据时,应用顶部常驻提示条给出路径与证据,可手动关闭;检测失败不再伪装成「没有分叉」',
-  '启动器与启动检测:识别增量构建产物,一次启动最多一个弹窗(启动测试版 / 重建便携版 / 直接启动当前便携版);单实例防止重复弹窗;非英文 Windows 的端口占用解析修复',
-  '数据安全与回退:记忆快照精确绑定到真实写入行,恢复失败会保留快照;「回到所选时点」语义修正;文件快照超限前不再读正文;资源代理改为边下边限 5MB',
+  '多角色群聊与剧情联动小手机:支持挑选 2 位以上角色卡组建群聊（自然接话 / 轮流 / 点将 3 种策略、消息自动匹配头像署名与音色、输入条上方点将接话）;独立沙盒剧情小手机支持朋友圈动态/点赞/评论角色秒回、角色内心日记与番外小剧场',
+  '结构化记忆表与可视化会话压缩:100+ 楼自动维护角色/关系/服饰/背包/地点/事件结构表并随回溯回滚;会话压缩支持副 API 摘要、直接查看编辑、大总结归档与单步撤销恢复原文',
+  '局域网直连与 WebDAV 多端同步:同 Wi-Fi 自动跳过代理虚拟网卡发现附近主机，核对 6 位配对码即可双向增量同步角色卡、聊天、世界书、面具与配图（同步前自动备份，绝不覆盖本机密钥）',
+  '多面具人设库与全局副 API:支持建多套主角面具并按角色卡单独绑定;连接配置支持指定 1 套全局默认副 API，记忆表 / 会话压缩 / 小手机 / 生图提词自动复用',
+  '全栈生图工作台、艺术画廊与多角色 TTS:支持 5 大生图引擎、双轨提词、画风吸收、图文双读角色 DNA、选区精绘、图文书页导出与 Android `.nomedia` 防污染相册;气泡支持按角色专属音色一键朗读',
+  '路由体检、剧情分支树、角色书架与新版启航:内置公益站 V1–V4 路由体检与保缓存微扰;可视化剧情分支树与干净 HTML/MD 导出;宽屏角色封面书架;6 步精简新手启航与交互式场景速查卡',
+  'Android 真全面屏沉浸与全站动效精修:Edge-to-Edge 状态栏/手势条原生穿透、综合设置 14 项工具原地内嵌消除二次弹窗、顶栏菜单紧凑化与手机快捷工具箱',
+  '任务工作台与 ST 深度兼容:完整支持 ST V2/V3 角色卡、世界书、预设、正则、沙盒 HTML/JS 与 MVU 变量;任务模式支持多附件、三档过程视图、自定义流程画布、工作区 diff 回滚与三档命令权限审计',
 ];
 </script>
 
@@ -76,10 +55,6 @@ const changelog: string[] = [
 
     <div class="sv-data-row about-block">
       <div class="info">
-        <!-- 版本号由 /api/health 动态读取,其值本身已含预发布后缀(如 0.3.0-beta),
-             故此处不再硬写 "beta",否则会显示成「0.3.0-beta beta」。
-             平台后缀同理不写死:模板里硬写 "Android" 会让 Windows 端也显示成 Android
-             (2026-10-07 0.4.1 批次移除该字样),本行只显示版本号。 -->
         <b>kedai {{ version }}</b>
         <span>作者：十七凌云(Sata1949)</span>
         <span>遵循 MIT 协议</span>
@@ -87,29 +62,14 @@ const changelog: string[] = [
       </div>
     </div>
 
-    <div class="sv-field-label sub">更新内容</div>
+    <div class="sv-field-label sub">场景速查手册与新手引导</div>
+
     <div class="sv-data-row about-block">
       <div class="info">
-        <span v-for="(item, i) in changelog" :key="i" class="about-line">
-          <i class="about-num">{{ i + 1 }}.</i>{{ item }}
-        </span>
+        <b>新手启航向导</b>
+        <span>60 秒完成配色选择、主/副模型配置、局域网搬家与核心玩法速览；可随时重新走一遍。</span>
       </div>
-    </div>
-
-    <div class="sv-field-label sub">使用教程</div>
-
-    <!-- 新手引导入口(2026-09-27 教程引导批次):首启会自己弹一次,这里供随时重看。
-         下面的速览**逐句取自教程步骤表**(`utils/tutorialCopy.ts` 的 ABOUT_SECTIONS),
-         与分步弹窗同一份文字——2026-10-10 TUTSYNC 前这里是一份手写的平行文案,
-         界面改名后两处各自腐烂。改功能时只改步骤表。 -->
-    <div class="sv-data-row about-block">
-      <div class="info">
-        <b>新手引导</b>
-        <span
-          >首次启动时会依次问「偏好模式」与「要不要讲解」，再分步介绍常用功能；讲解里的「带我去设置」会打开综合设置并定位到对应分区或独立面板。</span
-        >
-      </div>
-      <button class="sv-btn ghost shrink-0 whitespace-nowrap" @click="store.onboardingOpen = true">
+      <button class="sv-btn primary shrink-0 whitespace-nowrap" @click="store.onboardingOpen = true">
         重新打开新手引导
       </button>
     </div>
@@ -121,19 +81,31 @@ const changelog: string[] = [
           line
         }}</span>
       </div>
+      <button
+        v-if="section.nav"
+        type="button"
+        class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
+        @click="jumpTo(section)"
+      >
+        {{ section.navLabel || '直达' }} →
+      </button>
+    </div>
+
+    <div class="sv-field-label sub">更新亮点</div>
+    <div class="sv-data-row about-block">
+      <div class="info">
+        <span v-for="(item, i) in changelog" :key="i" class="about-line">
+          <i class="about-num">{{ i + 1 }}.</i>{{ item }}
+        </span>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* 关于页排版修复(2026-09-13):
-   全局 `.sv-data-row .info span` 只设了颜色与字号,**没有 display:block**——其它设置区的
-   `.info` 每个只放一个 span 所以看不出问题,而本页每段有多行说明,行内元素会全部挤成
-   一行(`<b>` 因全局有 display:block 才独占一行,更显错乱)。
-   同时全局 `.sv-data-row` 是 `align-items:center`,多行文本会垂直居中显得上不齐。
-   这里用 scoped 局部修正:块级堆叠 + 顶部对齐 + 行距/间距,不改全局样式避免影响其它分区。 */
 .about-block {
   align-items: flex-start;
+  gap: var(--space-3);
 }
 .about-block .info {
   display: flex;
@@ -142,9 +114,8 @@ const changelog: string[] = [
   line-height: 1.55;
 }
 .about-block .info b {
-  margin-bottom: 2px;
+  margin-bottom: calc(var(--space-1) / 2);
 }
-/* 更新内容每行带序号:序号固定宽度对齐,正文可换行 */
 .about-line {
   display: flex;
   gap: var(--space-1-5);

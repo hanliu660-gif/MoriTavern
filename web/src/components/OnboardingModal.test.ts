@@ -150,19 +150,18 @@ const BOTH_TASK_PLAN = buildTutorialPlan({ preference: 'task', scope: 'both', is
 const titleAt = (plan: TutorialStepId[], n: number): string => STEP_COPY[plan[n - 1]].title;
 
 describe('首启教程 · 步骤推进', () => {
-  it('只看喜欢的(角色扮演)= 14 步,首步是「导入角色卡」且没有跳转按钮', async () => {
+  it('只看选定模式(角色扮演)= 6 步,首步是「导入角色卡与开场」且没有跳转按钮', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '2. 我只需要看我喜欢的');
+    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
     expect(wrapper.text()).toContain(`第 1 / ${RP_PLAN.length} 步`);
     expect(wrapper.text()).toContain(titleAt(RP_PLAN, 1));
-    expect(titleAt(RP_PLAN, 1)).toBe('第一步：导入角色卡');
-    // 首步没有设置跳转按钮
+    expect(titleAt(RP_PLAN, 1)).toBe('第一步：导入角色卡与开场');
     expect(wrapper.findAll('button').some((b) => b.text().includes('带我去设置'))).toBe(false);
   });
 
   it('「下一步」推进到第二步,「上一步」在首步禁用', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '2. 我只需要看我喜欢的');
+    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
     const prev = wrapper.findAll('button').find((b) => b.text().includes('上一步'));
     expect(prev?.attributes('disabled')).toBeDefined();
     await clickText(wrapper, '下一步');
@@ -172,58 +171,54 @@ describe('首启教程 · 步骤推进', () => {
 
   it('都需要 = 两条分支都讲(任务偏好时任务在前),共同设置段只出现一次', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '2. 任务', '1. 都需要');
-    expect(BOTH_TASK_PLAN[0]).toBe('t-switch');
+    await answerQuestions(wrapper, '2. 任务', '2. 都需要');
+    expect(BOTH_TASK_PLAN[0]).toBe('t-start');
     expect(wrapper.text()).toContain(`第 1 / ${BOTH_TASK_PLAN.length} 步`);
-    expect(wrapper.text()).toContain('切到任务模式');
-    // 共同段在双分支计划里各只出现一次(步骤表层面的不变量,渲染层按它编号)
-    expect(BOTH_TASK_PLAN.filter((id) => id === 's-enter')).toHaveLength(1);
-    expect(BOTH_TASK_PLAN.filter((id) => id === 's-import')).toHaveLength(1);
+    expect(wrapper.text()).toContain('任务模式：下达目标与导入附件');
+    expect(BOTH_TASK_PLAN.filter((id) => id === 's-api')).toHaveLength(1);
+    expect(BOTH_TASK_PLAN.filter((id) => id === 's-sync')).toHaveLength(1);
   });
 
   it('非 Android 环境不出现执行器等级那一步(Android 由平台门控释放)', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '2. 我只需要看我喜欢的');
+    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
     for (let i = 0; i < RP_PLAN.length; i++) {
       await clickText(wrapper, i === RP_PLAN.length - 1 ? '完成教程' : '下一步');
     }
     expect(wrapper.text()).toContain('教程已结束');
-    // 结束屏与全程都不含 Android 专属步骤
     expect(wrapper.text()).not.toContain('执行器等级（Android）');
     expect(RP_PLAN).not.toContain('s-android-exec');
   });
 });
 
 describe('首启教程 · 带我去设置(浮条形态)', () => {
-  /** 走到第一个带 nav 的步骤(角色扮演分支的第 4 步 = 综合设置入口) */
   async function gotoNavStep(wrapper: VueWrapper): Promise<void> {
-    await answerQuestions(wrapper, '1. 角色扮演', '2. 我只需要看我喜欢的');
+    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
     const navIdx = RP_PLAN.findIndex((id) => STEP_COPY[id].nav);
     for (let i = 0; i < navIdx; i++) await clickText(wrapper, '下一步');
-    expect(RP_PLAN[navIdx]).toBe('s-enter');
+    expect(RP_PLAN[navIdx]).toBe('s-api');
   }
 
   it('点「带我去设置」:打开并定位设置、教程变浮条、浮条形态不渲染遮罩', async () => {
     const { wrapper, store } = mountTour();
     await gotoNavStep(wrapper);
-    const n = RP_PLAN.findIndex((id) => id === 's-enter') + 1;
+    const n = RP_PLAN.findIndex((id) => id === 's-api') + 1;
     expect(wrapper.text()).toContain(`第 ${n} / ${RP_PLAN.length} 步`);
     await clickText(wrapper, '带我去设置');
 
     expect(store.settingsOpen).toBe(true);
     expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'api' });
-    // 浮条形态:只有浮条,没有遮罩(否则点不到下面的综合设置)
     expect(wrapper.find('.ob-bar').exists()).toBe(true);
     expect(wrapper.find('.sv-modal-mask').exists()).toBe(false);
     expect(wrapper.text()).toContain(
-      `新手教程 · 第 ${n} / ${RP_PLAN.length} 步 · ${STEP_COPY['s-enter'].navLabel}`,
+      `新手教程 · 第 ${n} / ${RP_PLAN.length} 步 · ${STEP_COPY['s-api'].navLabel}`,
     );
   });
 
   it('浮条「继续教程」回到展开态且进度不变', async () => {
     const { wrapper } = mountTour();
     await gotoNavStep(wrapper);
-    const n = RP_PLAN.findIndex((id) => id === 's-enter') + 1;
+    const n = RP_PLAN.findIndex((id) => id === 's-api') + 1;
     await clickText(wrapper, '带我去设置');
     await clickText(wrapper, '继续教程');
     expect(wrapper.find('.sv-modal-mask').exists()).toBe(true);
@@ -234,17 +229,18 @@ describe('首启教程 · 带我去设置(浮条形态)', () => {
   it('后续步骤的目标按步骤切换:分区型取 section,面板型取 panel', async () => {
     const { wrapper, store } = mountTour();
     await gotoNavStep(wrapper);
-    // s-enter → api(section 型)
+    // s-api → api(section 型)
     await clickText(wrapper, '带我去设置');
     expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'api' });
     await clickText(wrapper, '继续教程');
-    await clickText(wrapper, '下一步'); // s-api
+    await clickText(wrapper, '下一步'); // s-sync
     await clickText(wrapper, '带我去设置');
-    expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'api' });
+    expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'sync' });
     await clickText(wrapper, '继续教程');
-    await clickText(wrapper, '下一步'); // s-import(独立面板型)
+    await clickText(wrapper, '下一步'); // r-display
+    await clickText(wrapper, '下一步'); // r-memory (panel 型)
     await clickText(wrapper, '带我去设置');
-    expect(store.settingsNav?.request).toEqual({ kind: 'panel', panel: 'importBundle' });
+    expect(store.settingsNav?.request).toEqual({ kind: 'panel', panel: 'memory' });
   });
 
   it('完成时把由教程打开的综合设置一并关掉', async () => {
@@ -252,28 +248,26 @@ describe('首启教程 · 带我去设置(浮条形态)', () => {
     await gotoNavStep(wrapper);
     await clickText(wrapper, '带我去设置');
     await clickText(wrapper, '继续教程');
-    await clickText(wrapper, '✕'); // 跳过教程(顶部 ✕ 与浮条 ✕ 同语义)
+    await clickText(wrapper, '✕');
     expect(store.onboardingOpen).toBe(false);
     expect(store.settingsOpen).toBe(false);
     expect(shouldShowOnboarding(localStorage)).toBe(false);
-    // 已讲到设置段,但未讲完两条分支——只记录实际覆盖的分支
     expect(JSON.parse(localStorage.getItem(ONBOARDING_KEY) ?? '{}').tutorials).toEqual(['roleplay']);
   });
 
   it('结束时关掉由教程打开的独立面板;没被教程打开过的不碰', async () => {
     const { wrapper, store } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '2. 我只需要看我喜欢的');
-    // 走到第 6 步(s-import,panel 型):s-enter(4) → s-api(5) → s-import(6)
-    for (let i = 0; i < 5; i++) await clickText(wrapper, '下一步');
-    expect(store.settingsNav).toBeNull(); // 还没点跳转
+    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
+    // 走到 r-memory (第 5 步: r-start → s-api → s-sync → r-display → r-memory)
+    for (let i = 0; i < 4; i++) await clickText(wrapper, '下一步');
+    expect(store.settingsNav).toBeNull();
     await clickText(wrapper, '带我去设置');
-    expect(store.settingsNav?.request).toEqual({ kind: 'panel', panel: 'importBundle' });
-    // 真实链路由 SettingsHub 执行 action 置起开关(本用例没挂 Hub),这里等价模拟
-    store.importBundleOpen = true;
-    store.memoryOpen = true; // 用户自己开着的记忆库:教程不该碰它
+    expect(store.settingsNav?.request).toEqual({ kind: 'panel', panel: 'memory' });
+    store.memoryOpen = true;
+    store.importBundleOpen = true; // 用户自己开着的面板:教程不该碰它
     await clickText(wrapper, '✕');
-    expect(store.importBundleOpen).toBe(false);
-    expect(store.memoryOpen).toBe(true);
+    expect(store.memoryOpen).toBe(false);
+    expect(store.importBundleOpen).toBe(true);
     expect(store.onboardingOpen).toBe(false);
   });
 });

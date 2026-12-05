@@ -26,6 +26,13 @@ const activeCharMaskId = computed(() => {
   if (!cid) return '';
   return userPersona.config.value.character_bindings?.[cid] ?? '';
 });
+const activeMaskBadge = computed(() => {
+  if (!userPersona.config.value.enabled || currentMaskList.value.length === 0) return '';
+  const bound = activeCharMaskId.value
+    ? currentMaskList.value.find((m) => m.id === activeCharMaskId.value)
+    : currentMaskList.value.find((m) => m.id === userPersona.config.value.default_persona_id);
+  return bound?.name?.trim() ?? '';
+});
 async function onPickCharacterMask(personaId: string | null): Promise<void> {
   const cid = currentCharacterId.value;
   if (!cid) return;
@@ -275,6 +282,11 @@ onBeforeUnmount(() => {
     <span class="sv-topbar-identity">
       <span class="sv-supreme blue sm" />
       <span class="sv-topbar-title truncate min-w-0" :title="currentCharacterName">{{ currentCharacterName }}</span>
+      <span
+        v-if="activeMaskBadge"
+        class="sv-topbar-mask-pill"
+        :title="`当前佩戴面具：${activeMaskBadge}（可在右侧 ⋯ 菜单切换）`"
+      >{{ activeMaskBadge }}</span>
     </span>
 
     <span class="sv-topbar-right">
@@ -391,6 +403,41 @@ onBeforeUnmount(() => {
         >⋯</button>
         <Transition name="sv-pop">
         <div v-if="moreOpen" class="sv-topbar-more-menu" role="menu">
+          <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与用量</div>
+          <dl class="sv-topbar-stats sv-topbar-stats-menu">
+            <div v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
+              <dt>{{ s.label }}</dt>
+              <dd class="sv-tnum" :class="{ 'sv-budget-over': s.over }">{{ s.value }}</dd>
+            </div>
+          </dl>
+          <div class="sv-topbar-more-title">剧情工具</div>
+          <div class="sv-topbar-tile-grid">
+            <button
+              type="button"
+              class="sv-topbar-tile"
+              role="menuitem"
+              @click="moreOpen = false; store.openMemory()"
+            ><b>记忆与压缩</b><span>表格 / 总结</span></button>
+            <button
+              type="button"
+              class="sv-topbar-tile"
+              role="menuitem"
+              @click="moreOpen = false; store.openImageGallery()"
+            ><b>艺术画廊</b><span>配图与书页</span></button>
+            <button
+              type="button"
+              class="sv-topbar-tile"
+              role="menuitem"
+              @click="moreOpen = false; store.openGroupChat()"
+            ><b>多角色群聊</b><span>建群 / 点将</span></button>
+            <button
+              type="button"
+              class="sv-topbar-tile"
+              role="menuitem"
+              :disabled="!currentSessionId"
+              @click="moreOpen = false; store.openPhoneSim()"
+            ><b>剧情小手机</b><span>朋友圈 / 剧场</span></button>
+          </div>
           <div class="sv-topbar-more-title">渲染与脚本</div>
           <button
             type="button"
@@ -418,39 +465,6 @@ onBeforeUnmount(() => {
             @click="openAuthorNoteFromMenu"
           >
             <span>作者注</span><b>配置</b>
-          </button>
-          <button
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="moreOpen = false; store.openMemory()"
-          >
-            <span>记忆库 / 记忆表</span><b>查看</b>
-          </button>
-          <button
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="moreOpen = false; store.openImageGallery()"
-          >
-            <span>艺术画廊</span><b>查看</b>
-          </button>
-          <button
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="moreOpen = false; store.openGroupChat()"
-          >
-            <span>多角色群聊</span><b>管理</b>
-          </button>
-          <button
-            v-if="currentSessionId"
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="moreOpen = false; store.openPhoneSim()"
-          >
-            <span>剧情小手机</span><b>朋友圈</b>
           </button>
           <template v-if="currentCharacterId && currentMaskList.length > 0">
             <div class="sv-topbar-more-title">当前角色面具</div>
@@ -485,24 +499,14 @@ onBeforeUnmount(() => {
           >
             <span>剧情分支树</span><b>{{ sessions.length }} 线</b>
           </button>
-          <button
-            v-if="currentSessionId"
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="exportCleanFromMenu('html')"
-          >
-            <span>导出干净阅读版</span><b>HTML</b>
-          </button>
-          <button
-            v-if="currentSessionId"
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="exportCleanFromMenu('md')"
-          >
-            <span>导出干净阅读版</span><b>MD</b>
-          </button>
+          <div v-if="currentSessionId" class="sv-topbar-export-row">
+            <button type="button" class="sv-topbar-export-btn" role="menuitem" @click="exportCleanFromMenu('html')">
+              导出阅读 HTML
+            </button>
+            <button type="button" class="sv-topbar-export-btn" role="menuitem" @click="exportCleanFromMenu('md')">
+              导出阅读 MD
+            </button>
+          </div>
           <button
             v-if="currentSessionId"
             type="button"
@@ -530,13 +534,6 @@ onBeforeUnmount(() => {
           >
             <span>清空当前会话</span>
           </button>
-          <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与用量</div>
-          <dl class="sv-topbar-stats sv-topbar-stats-menu">
-            <div v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
-              <dt>{{ s.label }}</dt>
-              <dd class="sv-tnum" :class="{ 'sv-budget-over': s.over }">{{ s.value }}</dd>
-            </div>
-          </dl>
         </div>
         </Transition>
       </div>
@@ -575,6 +572,20 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .sv-topbar-title { max-width: 320px; }
+.sv-topbar-mask-pill {
+  flex-shrink: 0;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: calc(var(--space-1) / 2) var(--space-1-5);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+}
 .sv-topbar-sub { max-width: 160px; }
 
 /* UIPOL-1/A1:顶栏三个渲染开关统一为「裸开关」规格。
@@ -707,6 +718,49 @@ onBeforeUnmount(() => {
 }
 .sv-topbar-more-item:hover { background: var(--sv-pink-light); }
 .sv-topbar-more-item b { font-weight: 800; color: var(--sv-ink-soft); }
+.sv-topbar-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
+}
+.sv-topbar-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--space-1) / 2);
+  padding: var(--space-1-5) var(--space-2);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  border-radius: calc(var(--radius) * 0.7);
+  background: var(--sv-bg);
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.sv-topbar-tile:hover:not(:disabled) {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
+.sv-topbar-tile:disabled { opacity: 0.45; cursor: not-allowed; }
+.sv-topbar-tile b { font-size: var(--text-xs); font-weight: 700; }
+.sv-topbar-tile span { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
+.sv-topbar-export-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1-5);
+  margin: var(--space-1) 0;
+}
+.sv-topbar-export-btn {
+  padding: var(--space-1) var(--space-1-5);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  border-radius: calc(var(--radius) * 0.6);
+  background: var(--sv-bg);
+  color: var(--sv-ink-soft);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.sv-topbar-export-btn:hover { border-color: var(--sv-pink-deep); color: var(--sv-ink); }
 .sv-topbar-stats-menu {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

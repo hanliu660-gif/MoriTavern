@@ -244,13 +244,15 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(store.settingsNav).toBeNull();
   });
 
-  it('三种 panel 键都能在综合设置右侧原地内嵌展开', async () => {
+  it('五种 panel 键都能在综合设置右侧原地内嵌展开', async () => {
     const expectedTitle: Record<TutorialPanelKey, string> = {
       importBundle: '数据与记忆 · 综合导入 / 导出',
       assets: '数据与记忆 · 附件管理',
-      memory: '数据与记忆 · 记忆库',
+      memory: '数据与记忆 · 记忆库与压缩',
+      groupChat: '酒馆与创作 · 多角色群聊',
+      phoneSim: '酒馆与创作 · 剧情小手机',
     };
-    for (const panel of ['importBundle', 'assets', 'memory'] as const) {
+    for (const panel of ['importBundle', 'assets', 'memory', 'groupChat', 'phoneSim'] as const) {
       setActivePinia(createPinia());
       const store = useAppStore();
       store.openSettingsPanel(panel);
@@ -277,9 +279,8 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     const navSteps = (Object.keys(STEP_COPY) as TutorialStepId[]).filter(
       (id) => STEP_COPY[id].nav,
     );
-    // 断言「有落点的步骤」数量本身也是信号:落点集合变动时这里会提醒复核教程
-    // 2026-11-05 0.4.5:新增「用户设定」步骤(11 = 原 10 + r-userpersona)
-    expect(navSteps.length).toBe(11);
+    // 2026-12 新手教程 v2 精简重构：7 个带设置/面板跳转落点的核心步骤
+    expect(navSteps.length).toBe(7);
 
     for (const id of navSteps) {
       setActivePinia(createPinia());
@@ -429,7 +430,7 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
     await personaBtn?.trigger('click');
     await nextTick();
     expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(false);
-    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 用户设定');
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 用户设定与面具');
     wrapper.unmount();
   });
 

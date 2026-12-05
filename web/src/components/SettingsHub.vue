@@ -60,6 +60,8 @@ interface Domain {
 /** 打开面板：在综合设置内统一改为右侧原地内嵌展示，彻底消灭「关设置 → 二次弹窗 → 关窗再弹回设置」的割裂感。 */
 const INLINE_PANEL_FLAG: Record<string, ModalFlag> = {
   imageGallery: 'imageGalleryOpen',
+  groupChat: 'groupChatOpen',
+  phoneSim: 'phoneSimOpen',
   worldbooks: 'worldBooksOpen',
   prompts: 'promptsOpen',
   scripts: 'scriptsOpen',
@@ -125,16 +127,18 @@ const domains: Domain[] = [
     key: 'appearance', label: '外观与体验', dot: 'blue',
     items: [
       { type: 'section', key: 'ui', label: '界面' },
+      { type: 'section', key: 'tts', label: '语音朗读 TTS' },
     ],
   },
   {
     key: 'dialog', label: '酒馆与创作', dot: 'orange',
     items: [
       { type: 'section', key: 'prompt', label: '提示词注入' },
-      { type: 'section', key: 'userPersona', label: '用户设定' },
+      { type: 'section', key: 'userPersona', label: '用户设定与面具' },
       { type: 'section', key: 'imageGen', label: '生图工作台' },
-      { type: 'section', key: 'tts', label: '语音朗读 TTS' },
       { type: 'action', key: 'imageGallery', label: '艺术画廊', run: openPanel('imageGalleryOpen') },
+      { type: 'action', key: 'groupChat', label: '多角色群聊', run: openPanel('groupChatOpen') },
+      { type: 'action', key: 'phoneSim', label: '剧情小手机', run: openPanel('phoneSimOpen') },
       { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
       { type: 'action', key: 'prompts', label: '提示词管理', run: openPanel('promptsOpen') },
       { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
@@ -159,7 +163,7 @@ const domains: Domain[] = [
       { type: 'section', key: 'data', label: '数据管理' },
       { type: 'section', key: 'sync', label: '多端同步' },
       { type: 'section', key: 'embedding', label: '向量化模型' },
-      { type: 'action', key: 'memory', label: '记忆库', run: openPanel('memoryOpen') },
+      { type: 'action', key: 'memory', label: '记忆库与压缩', run: openPanel('memoryOpen') },
       { type: 'action', key: 'records', label: '聊天记录', run: openPanel('chatRecordsOpen') },
       { type: 'action', key: 'importBundle', label: '综合导入 / 导出', run: openPanel('importBundleOpen') },
       { type: 'action', key: 'assets', label: '附件管理', run: openPanel('assetsOpen') },
@@ -192,6 +196,8 @@ const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   'scripts',
   'quickReplies',
   'imageGallery',
+  'groupChat',
+  'phoneSim',
   'macros',
   'events',
   'optimize',

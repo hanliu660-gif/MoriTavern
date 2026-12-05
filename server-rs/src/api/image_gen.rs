@@ -77,8 +77,13 @@ async fn resolve_director_connector_ex(
     model_override: &str,
     force_vision: bool,
 ) -> Result<Connector, String> {
-    let cid = connection_id.trim();
-    let m_ov = model_override.trim();
+    let (cid_owned, m_ov_owned) = crate::services::aux_api_service::effective_aux_target(
+        &state.config.data_dir,
+        connection_id,
+        model_override,
+    );
+    let cid = cid_owned.as_str();
+    let m_ov = m_ov_owned.as_str();
     let resolved_profile = {
         let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         if !cid.is_empty() {

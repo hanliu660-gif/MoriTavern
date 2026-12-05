@@ -279,6 +279,23 @@ onMounted(() => {
           请先打开一个角色会话，小手机内容会自动与当前剧情联动。
         </div>
 
+        <section v-else-if="!cfg.enabled && !showConfig" class="kd-ph-card kd-ph-welcome">
+          <strong>开启剧情联动小手机</strong>
+          <p class="sv-note">
+            独立沙盒存放角色朋友圈、内心日记与番外小剧场，默认不污染主聊天记录，并自动继承你在「连接配置」中设定的全局默认副 API。
+          </p>
+          <label class="kd-ph-check">
+            <input v-model="cfg.inject_moments_into_chat" type="checkbox" />
+            <span>顺便把最新 2 条朋友圈与评论轻量回灌主线（角色会记得你的点赞和留言）</span>
+          </label>
+          <button
+            type="button"
+            class="sv-btn primary sv-btn-fill"
+            :disabled="busy || loading"
+            @click="cfg.enabled = true; onSaveConfig()"
+          >{{ busy ? '开启中…' : '一键开启剧情小手机' }}</button>
+        </section>
+
         <template v-else>
           <!-- 群聊角色切换器 -->
           <div v-if="groupMembers.length > 1" class="kd-ph-char-pick">

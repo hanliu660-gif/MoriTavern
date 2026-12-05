@@ -12,7 +12,8 @@ import {
 } from '../../api/labels';
 import { useConnectionProfiles, type ConnectionDraft } from '../../composables/useConnectionProfiles';
 import SkeletonBlock from '../SkeletonBlock.vue';
-import { askConfirm } from '../../composables/useFeedback';
+import { askConfirm, showToast } from '../../composables/useFeedback';
+import { getAuxApiConfig, saveAuxApiConfig, type AuxApiConfig } from '../../api/auxApi';
 
 const props = withDefaults(
   defineProps<{
@@ -115,8 +116,41 @@ function onTaskDefaultChange(e: Event): void {
   void saveTaskDefaultConnection((e.target as HTMLSelectElement).value);
 }
 
+// ===== 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词统一继承） =====
+const auxConfig = ref<AuxApiConfig>({ connection_id: '', model_override: '' });
+const savingAux = ref(false);
+const auxDangling = computed(
+  () =>
+    !!auxConfig.value.connection_id &&
+    !drafts.value.some((d) => d.id === auxConfig.value.connection_id && d.enabled),
+);
+
+async function loadAuxConfig(): Promise<void> {
+  try {
+    auxConfig.value = await getAuxApiConfig();
+  } catch {
+    // 独立单测或旧后端忽略
+  }
+}
+
+async function onSaveAuxConfig(): Promise<void> {
+  savingAux.value = true;
+  try {
+    auxConfig.value = await saveAuxApiConfig({
+      connection_id: auxConfig.value.connection_id,
+      model_override: auxConfig.value.model_override.trim(),
+    });
+    showToast('已保存全局副 API，记忆表/压缩/小手机/生图将自动继承', 'success');
+  } catch (e: unknown) {
+    showToast(`保存副 API 失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  } finally {
+    savingAux.value = false;
+  }
+}
+
 onMounted(() => {
   void load();
+  void loadAuxConfig();
 });
 
 watch(
@@ -313,6 +347,48 @@ watch(
         </p>
         <p v-if="taskDefaultDangling" class="sv-note flow-tool-warn">
           当前任务默认连接已不存在或已停用，运行任务时将回退默认连接；请改选或清除。
+        </p>
+      </div>
+
+      <!-- 全局默认副 API：配一次即可被记忆表 / 会话压缩 / 小手机 / 生图提词自动继承 -->
+      <div class="sv-separator">
+        <div class="sv-field-label sub">全局默认副 API（轻快辅助模型）</div>
+        <div class="sv-inp-row">
+          <label class="sv-inp-tag">副 API 连接</label>
+          <select v-model="auxConfig.connection_id" class="sv-select">
+            <option value="">不单独指定（默认跟随主聊天连接）</option>
+            <option
+              v-for="d in drafts"
+              :key="`aux-${d.id || d.name}`"
+              :value="d.id"
+              :disabled="!d.id || !d.enabled"
+            >
+              {{ d.name || '(未命名)' }}{{ d.model ? `｜${d.model}` : '' }}{{ d.enabled ? '' : '(已停用)' }}
+            </option>
+          </select>
+        </div>
+        <div class="sv-inp-row">
+          <label class="sv-inp-tag">快模型覆写</label>
+          <input
+            v-model="auxConfig.model_override"
+            type="text"
+            class="sv-input"
+            placeholder="可选，如 gemini-2.5-flash / gpt-4o-mini（留空用所选连接默认模型）"
+          />
+          <button
+            type="button"
+            class="sv-btn primary sv-btn-sm shrink-0"
+            :disabled="savingAux"
+            @click="onSaveAuxConfig"
+          >
+            {{ savingAux ? '保存中…' : '保存副 API' }}
+          </button>
+        </div>
+        <p class="sv-note">
+          配好一次后，结构化记忆表、会话压缩总结、剧情小手机、生图提词凡是留空的都会自动共用这套轻快模型（各模块内仍可单独覆盖）。
+        </p>
+        <p v-if="auxDangling" class="sv-note flow-tool-warn">
+          当前全局副 API 指向的连接已不存在或已停用，运行期将回退主连接；请重新选择并保存。
         </p>
       </div>
 
