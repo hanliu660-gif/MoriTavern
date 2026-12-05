@@ -68,6 +68,9 @@ fn scan_dir_into(media: &mut BTreeMap<String, MediaEntry>, dir: &Path, prefix: &
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
+        if name.starts_with('.') {
+            continue;
+        }
         let rel = format!("{prefix}/{name}");
         if !overwrite && media.contains_key(&rel) {
             continue;
@@ -103,6 +106,9 @@ fn heal_stray_data_images(data_dir: &Path, images_dir: &Path) {
         let Some(name) = src.file_name() else {
             continue;
         };
+        if name.to_str().is_some_and(|s| s.starts_with('.')) {
+            continue;
+        }
         let dst = images_dir.join(name);
         if !dst.exists() {
             if std::fs::rename(&src, &dst).is_err() {

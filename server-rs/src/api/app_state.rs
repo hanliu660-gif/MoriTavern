@@ -160,6 +160,25 @@ impl AppState {
         let kaleido_state = Arc::new(KaleidoStateService::new(db.clone()));
         let sessions = Arc::new(SessionService::new(db.clone()));
         let agent_sessions = Arc::new(AgentSessionService::new(db.clone()));
+        // Android 防系统相册误扫：自动在数据根、头像目录与生图目录写入 .nomedia，
+        // 防止角色头像与剧情配图出现在手机系统相册/图库里。
+        #[cfg(target_os = "android")]
+        {
+            for dir in [
+                config.data_root.as_deref(),
+                Some(config.data_dir.join("avatars").as_path()),
+                Some(config.images_dir.as_path()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let _ = std::fs::create_dir_all(dir);
+                let marker = dir.join(".nomedia");
+                if !marker.exists() {
+                    let _ = std::fs::write(&marker, b"");
+                }
+            }
+        }
         // 图像通道(根模式为 <root>/outputs/images;旧模式为 DATA_DIR/images):附件落盘 /
         // 历史解析 / 图像路由共用同一实例。目录由配置派生,服务本身仍按文件名白名单读。
         let images = Arc::new(crate::services::image_service::ImageService::new_in(

@@ -101,6 +101,13 @@ impl ImageService {
         let ext = extension_for_mime(mime).ok_or_else(|| format!("不支持的图像 mime:{mime}"))?;
         let id = format!("{}.{ext}", uuid::Uuid::new_v4());
         write_atomic(&self.dir.join(&id), bytes).map_err(|e| format!("图像落盘失败:{e}"))?;
+        #[cfg(target_os = "android")]
+        {
+            let marker = self.dir.join(".nomedia");
+            if !marker.exists() {
+                let _ = std::fs::write(&marker, b"");
+            }
+        }
         Ok(ImageRef {
             id,
             name: name.to_string(),
