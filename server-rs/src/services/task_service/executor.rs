@@ -572,7 +572,7 @@ impl TaskService {
             step_budget: None,
             semantic_guard: None,
             response_format: None,
-            focused_action: false,
+            focused_action: false, reasoning_effort: None,
         };
         // 工具是否下发(params 随后 move 进 generate_stream,先行记录):未下发而出现
         // ToolCall 块属上游/协议异常(保留既有 warn 语义);已下发则聚合进产出(规划器侦察轮)

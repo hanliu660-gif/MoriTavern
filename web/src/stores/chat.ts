@@ -374,6 +374,7 @@ export const useChatStore = defineStore('app.chat', () => {
     }
 
     const genSettings = useGenSettingsStore();
+    const effort = useUiPrefsStore().reasoningEffort;
     const streamSeq = ++activeStreamSeq;
     const streamSid = currentSessionId.value;
     const outcome = await chatStream.start(
@@ -390,6 +391,7 @@ export const useChatStore = defineStore('app.chat', () => {
         continue_assistant_id: opts.continueAssistantId,
         attachments: opts.attachments,
         group_trigger: opts.groupTrigger ? true : undefined,
+        reasoning_effort: effort === 'auto' ? undefined : effort,
       },
       (event) => {
         if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) return;

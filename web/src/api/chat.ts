@@ -34,6 +34,8 @@ export interface ChatStreamPayload {
   attachments?: ChatAttachment[];
   /** 群聊「让下一位角色接话」触发标记：true 时服务端不写入空白用户气泡，直接推进下一位群成员回复。 */
   group_trigger?: boolean;
+  /** 用户显式指定的思考强度（留空/auto 时不下发，仅发 low/medium/high 防 400 Budget 0 报错）。 */
+  reasoning_effort?: 'low' | 'medium' | 'high';
 }
 
 /** 通知后端中止指定会话的生成任务。 */

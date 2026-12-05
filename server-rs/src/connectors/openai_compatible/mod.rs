@@ -67,18 +67,16 @@ pub fn normalize_api_style(s: &str) -> &'static str {
     ApiStyle::from_str_lossy(s).as_str()
 }
 
-/// 响应头阶段超时(SSE 流开始前):放宽至 180s 以兼容 100k+ 长上下文、思考模型及
-/// 假流式/抗截断公益站(旧值 30s 会提前断开健康请求导致上游 499 cancelled 并触发重复重试)。
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 /// 建连超时(死机/不通端口仍在 10s 内快速失败)
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// SSE 流空闲超时:流中超过此时长未产出有效数据事件则报错中止(容忍长思考出段)。
-const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// 构造带超时的 HTTP 客户端(连接阶段超时;整体请求超时由调用方按流式语义控制)
+/// 构造带超时与 TCP Keep-Alive 的 HTTP 客户端（30s 保活防代理空闲掐线）
 fn make_client() -> Client {
     Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_keepalive(Duration::from_secs(30))
+        .tcp_keepalive_interval(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(90))
         // reqwest 默认不发 User-Agent;部分上游 CDN/WAF 会对空 UA 拦 412
         // (2026-10-03 实测某公益站如此,表现为模型列表/生成全部不可用)
         .user_agent(concat!("kedai-server/", env!("CARGO_PKG_VERSION")))
@@ -371,7 +369,6 @@ impl OpenAiCompatibleConnector {
         mut abort: watch::Receiver<bool>,
         tx: mpsc::UnboundedSender<LlmStreamChunk>,
     ) -> Result<(), LlmError> {
-        let url = self.generate_url();
         let tool_names: Vec<Value> = params
             .tools
             .iter()
@@ -387,31 +384,40 @@ impl OpenAiCompatibleConnector {
             "provider_round_start"
         );
         let body = self.build_request_body(messages, &params);
+        let (req_timeout, idle_timeout) = self.effective_timeouts(&params);
+        let urls = self.candidate_generate_urls();
+        let max_attempts = MAX_ATTEMPTS.max(urls.len());
+        let mut url_idx = 0usize;
 
-        // 请求 + 读响应头阶段:可重试。一旦进入 SSE 读取阶段(收到首个字节)即不再重试。
+        // 请求 + 读响应头阶段:可重试并支持备用镜像域名自动故障转移。一旦进入 SSE 读取阶段即不再重试。
         let mut attempt = 0usize;
         let resp = loop {
             attempt += 1;
             if *abort.borrow() {
                 return Err(LlmError::generation("生成已中断"));
             }
+            let active_url = &urls[url_idx];
             let req = self
                 .client
-                .post(&url)
+                .post(active_url)
                 .headers(self.auth_headers())
                 .json(&body);
-            // 发送 + 等待响应头(响应用户停止信号;180s 超时不盲目重试以防 499 风暴与重复扣费)
-            let sent = send_with_abort(req, REQUEST_TIMEOUT, &mut abort).await?;
+            // 发送 + 等待响应头(假流式/高思考自动放宽至 600s,防 124s/180s 过早掐断)
+            let sent = send_with_abort(req, req_timeout, &mut abort).await?;
             let resp = match sent {
                 Err(e) => {
-                    // reqwest 错误在边界处折算为传输形态,分类由 L1 纯映射决定
                     let e = LlmError::from_transport(
                         transport_failure_of(&e),
                         format!("请求 OpenAI 兼容接口失败: {e}"),
                     );
-                    if attempt < MAX_ATTEMPTS {
+                    if attempt < max_attempts {
+                        if url_idx + 1 < urls.len() {
+                            url_idx += 1;
+                            notify_retry(&tx, attempt, "主地址连接受阻，已自动切换备用地址重试");
+                        } else {
+                            notify_retry(&tx, attempt, &e);
+                        }
                         log_retry(&e, attempt);
-                        notify_retry(&tx, attempt, &e);
                         wait_retry(retry_delay(attempt, None), &mut abort).await?;
                         continue;
                     }
@@ -423,8 +429,9 @@ impl OpenAiCompatibleConnector {
             if status.is_success() {
                 break resp;
             }
-            // 可重试状态:408/429/5xx(尊重 Retry-After);其余直接失败
-            let retryable = matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504);
+            // 可重试状态:408/429/500/502/503/504/524(含 Cloudflare 524 超时;遇网关故障优先切备用镜像)
+            let code = status.as_u16();
+            let retryable = matches!(code, 408 | 429 | 500 | 502 | 503 | 504 | 524);
             let retry_after = resp
                 .headers()
                 .get(reqwest::header::RETRY_AFTER)
@@ -432,27 +439,29 @@ impl OpenAiCompatibleConnector {
                 .and_then(|v| v.trim().parse::<u64>().ok());
             let text = resp.text().await.unwrap_or_default();
             let truncated: String = text.chars().take(300).collect();
-            if retryable && attempt < MAX_ATTEMPTS {
+            if retryable && attempt < max_attempts {
+                if matches!(code, 502 | 503 | 504 | 524) && url_idx + 1 < urls.len() {
+                    url_idx += 1;
+                    notify_retry(&tx, attempt, &format!("上游返回 {status}，已自动切换备用地址重试"));
+                } else {
+                    notify_retry(&tx, attempt, &format!("上游返回 {status}"));
+                }
                 log_retry(&format!("上游返回 {status}"), attempt);
-                notify_retry(&tx, attempt, &format!("上游返回 {status}"));
                 wait_retry(retry_delay(attempt, retry_after), &mut abort).await?;
                 continue;
             }
             return Err(LlmError::from_http_status(
-                status.as_u16(),
+                code,
                 format!("OpenAI 兼容接口返回 {status}: {truncated}"),
             ));
         };
 
-        // 流读取收口到独立函数(便于用合成流 + 毫秒级空闲阈值单测,不必真等 120s)
         let parser = match self.style {
             ApiStyle::ChatCompletions => StreamParser::Chat(SseParser::default()),
             ApiStyle::Responses => StreamParser::Responses(ResponsesParser::default()),
             ApiStyle::Anthropic => StreamParser::Anthropic(AnthropicParser::default()),
         };
-        // 结束日志由外层 `generate_stream` 统一发(那里覆盖全部出口,含本函数
-        // 之前几处提前 return);这里只把结果原样交回,不重复打 provider_round_end。
-        read_sse_stream(resp.bytes_stream(), abort, tx, STREAM_IDLE_TIMEOUT, parser).await
+        read_sse_stream(resp.bytes_stream(), abort, tx, idle_timeout, parser).await
     }
 }
 

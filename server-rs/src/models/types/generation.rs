@@ -62,6 +62,9 @@ pub struct GenerationParams {
     /// 编码包的可写执行轮优先完成具体动作。编排层按真实工具面设置，
     /// 连接器只在实测或已声明支持的路由控制推理强度；不进入设置或公开线格式。
     pub focused_action: bool,
+    /// 用户显式指定的思考强度（None = 跟随模型默认；仅允许 "low" | "medium" | "high"，
+    /// 刻意拒绝 "none"/"0" 以防 Gemini/思考模型返回 `400 Budget 0 is invalid`）。
+    pub reasoning_effort: Option<String>,
 }
 
 impl GenerationParams {

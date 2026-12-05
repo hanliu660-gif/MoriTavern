@@ -1,10 +1,36 @@
-//! 按连接选定的方言组装请求；执行轮控制不能改变端点、权限或生成预算。
+//! 按连接选定的方言组装请求；同时集中管理用户思考强度、假流式长超时与备用镜像地址列表。
 use super::{
     build_anthropic_body, build_chat_body, build_responses_body, provider_host, ApiStyle,
     OpenAiCompatibleConnector,
 };
 use crate::models::types::{GenerationParams, LlmMessage};
+use crate::services::connection_fallback_service;
 use serde_json::{json, Value};
+use std::time::Duration;
+
+/// 常规模型请求头与流空闲超时（240s，兼容 100K 上下文与慢速公益站）。
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(240);
+/// 假流式 / 高思考模型超时（600s）：假流式会等上游整轮思考完毕再吐出首字节，绝不能被本地过早掐断。
+const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// 规范化用户指定的思考强度：仅放行 `low` / `medium` / `high`，拒绝 `none`/`0` 以防 400 Budget 0 报错。
+pub fn normalize_reasoning_effort(raw: Option<&str>) -> Option<&'static str> {
+    match raw?.trim().to_ascii_lowercase().as_str() {
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        _ => None,
+    }
+}
+
+/// 识别假流式/非真流模型名（如 `假流式-pg-gemini-4-argon` / `pseudo-*`）。
+pub fn is_pseudo_streaming_model(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    model.contains("假流式")
+        || lower.contains("pseudo")
+        || lower.contains("non-stream")
+        || lower.contains("nostream")
+}
 
 impl OpenAiCompatibleConnector {
     /// 各方言沿用同一组能力位；仅支持图像且有实际图像时把内容组装成图文 parts。
@@ -35,9 +61,11 @@ impl OpenAiCompatibleConnector {
         }
     }
 
-    /// 推理控制依赖实际路由和方言，而非模型名。Command Code 的 Responses 已验证
-    /// 能用 `none` 发出无推理的工具调用；Chat 方言不能用同样的值，不替用户切换接口。
+    /// 推理强度优先级：用户显式指定 (`low`/`medium`/`high`) > 编码聚焦执行轮路由策略 > 默认不下发。
     pub(super) fn reasoning_effort(&self, params: &GenerationParams) -> Option<&'static str> {
+        if let Some(explicit) = normalize_reasoning_effort(params.reasoning_effort.as_deref()) {
+            return Some(explicit);
+        }
         if !params.is_focused_action_round() {
             return None;
         }
@@ -59,5 +87,70 @@ impl OpenAiCompatibleConnector {
             }
             _ => None,
         }
+    }
+
+    /// 根据模型类型（假流式）与思考档位（high）返回 `(响应头超时, 流空闲超时)`。
+    pub(super) fn effective_timeouts(&self, params: &GenerationParams) -> (Duration, Duration) {
+        if is_pseudo_streaming_model(&self.model) || self.reasoning_effort(params) == Some("high") {
+            (LONG_REQUEST_TIMEOUT, LONG_REQUEST_TIMEOUT)
+        } else {
+            (DEFAULT_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT)
+        }
+    }
+
+    /// 按任意 base URL 拼出当前方言对应的完整生成端点（自动兼容无 `/v1` 的备用域名）。
+    pub(super) fn generate_url_for_base(&self, raw_base: &str) -> String {
+        let trimmed = raw_base.trim().trim_end_matches('/');
+        let normalized = if self.style != ApiStyle::Anthropic
+            && !trimmed.ends_with("/v1")
+            && !trimmed.contains("/v1/")
+            && !trimmed.ends_with("/v1beta")
+            && !trimmed.ends_with("/openai")
+        {
+            format!("{trimmed}/v1")
+        } else {
+            trimmed.to_string()
+        };
+        match self.style {
+            ApiStyle::ChatCompletions => format!("{normalized}/chat/completions"),
+            ApiStyle::Responses => format!("{normalized}/responses"),
+            ApiStyle::Anthropic => {
+                if normalized.ends_with("/v1") {
+                    format!("{normalized}/messages")
+                } else {
+                    format!("{normalized}/v1/messages")
+                }
+            }
+        }
+    }
+
+    /// 候选生成端点列表：主地址排首位，其后附带已配置的备用镜像地址（防 DNS 污染/524/ECONNRESET）。
+    pub(super) fn candidate_generate_urls(&self) -> Vec<String> {
+        let mut urls = vec![self.generate_url()];
+        for fb in connection_fallback_service::fallbacks_for_base_url(&self.base_url) {
+            let candidate = self.generate_url_for_base(&fb);
+            if !urls.contains(&candidate) {
+                urls.push(candidate);
+            }
+        }
+        urls
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_effort_and_detects_pseudo_streaming() {
+        assert_eq!(normalize_reasoning_effort(Some("LOW")), Some("low"));
+        assert_eq!(normalize_reasoning_effort(Some("medium")), Some("medium"));
+        assert_eq!(normalize_reasoning_effort(Some("high")), Some("high"));
+        assert_eq!(normalize_reasoning_effort(Some("none")), None);
+        assert_eq!(normalize_reasoning_effort(Some("0")), None);
+        assert_eq!(normalize_reasoning_effort(Some("auto")), None);
+        assert!(is_pseudo_streaming_model("假流式-pg-gemini-4-argon"));
+        assert!(is_pseudo_streaming_model("pseudo-gemini-3-pro"));
+        assert!(!is_pseudo_streaming_model("pg-gemini-4-argon"));
     }
 }

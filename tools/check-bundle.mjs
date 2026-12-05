@@ -115,9 +115,12 @@ const VERBOSE = process.argv.includes('--verbose');
  *   及 SettingsHub 回到顶部入口;全部资产实测 685,304 gz(超 682,200 约 3,104 B),首屏仅
  *   212,439 / 317,030(余 104.6 KB,零首屏膨胀),全部 116 个单 chunk 均在预算内。
  *   属功能正常增长,按协议上调到实测值 + 10% ≈ 753,900。
+ * 全部资产 753,900 → 830,200(2026-12-06,Phase 2–4 多端同步/记忆表与可视化压缩/TTS/分支树/书架/群聊/小手机/PG 容灾与报错诊断全量落地后重测):
+ *   新增组件全部走懒加载 chunk(首屏仅 216,344 / 317,030,余 100.7 KB;ChatWindow 89,720 / 90,000),
+ *   全部资产实测 754,725 gz(超 753,900 约 825 B),按协议上调至实测 + 10% ≈ 830,200。
  */
 const FIRST_PAINT_BUDGET_GZ = 317030;
-const ALL_ASSETS_BUDGET_GZ = 753900;
+const ALL_ASSETS_BUDGET_GZ = 830200;
 
 /**
  * 单 chunk 预算:键为「去哈希后的文件名」(`index.js` / `index.css` / `vendor.js` …)。

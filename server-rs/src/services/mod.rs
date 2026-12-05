@@ -22,6 +22,7 @@ pub mod cache_diagnostics;
 pub(crate) mod character_data;
 pub mod character_service;
 pub mod compaction_prefs;
+pub mod connection_fallback_service;
 pub mod contract_changelog_service;
 // 数据位置(盘符选择,2026-11):状态汇总/目录创建/旧数据迁移/指针写入
 pub mod data_location_service;

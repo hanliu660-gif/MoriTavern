@@ -520,7 +520,7 @@ impl AgentEngine {
                     step_budget: None,
                     semantic_guard: None,
                     response_format: None,
-                    focused_action: false,
+                    focused_action: false, reasoning_effort: None,
                 };
                 let chunks = c.generate(&msgs, params, ab).await.map_err(|e| e.to_string())?;
                 let mut text = String::new();

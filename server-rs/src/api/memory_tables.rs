@@ -181,7 +181,7 @@ pub async fn extract_and_persist_with_mode(
         step_budget: None,
         semantic_guard: None,
         response_format: Some(crate::models::types::ResponseFormat::Json),
-        focused_action: false,
+        focused_action: false, reasoning_effort: None,
     };
     let chunks = conn
         .generate(&llm_msgs, params, abort_rx)

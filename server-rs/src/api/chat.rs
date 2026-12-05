@@ -71,6 +71,9 @@ pub struct SendBody {
     /// 多角色群聊「让下一位角色接话」触发标记：为 true 且 message 为空时不写入用户消息行，直接由下一位群成员续演。
     #[serde(default)]
     pub group_trigger: bool,
+    /// 用户显式指定的思考强度（"low" | "medium" | "high"；留空/auto 走模型默认）
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 /// 一条聊天图像附件(前端读取 File 为 data URL 后提交;`mime` 为冗余提示,
@@ -185,6 +188,7 @@ pub async fn send(
                 semantic_guard: None,
                 response_format: None,
                 focused_action: false,
+                reasoning_effort: body.reasoning_effort.clone(),
             },
             Some(s.max_context_tokens),
         )

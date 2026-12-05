@@ -240,6 +240,10 @@ impl AppState {
         // 运行期设置:优先 data/settings.json,否则回退环境配置。
         // 构造期尚无并发,先持有值再入 Mutex,避免「刚创建即加锁读出」的往返
         let loaded_settings = RuntimeSettings::load(&config.data_dir, &config);
+        crate::services::connection_fallback_service::refresh_runtime_index(
+            &config.data_dir,
+            &loaded_settings.connections,
+        );
 
         // 构建连接器:优先使用运行期设置(settings.json)中的 Base URL / Key / 模型,
         // 否则用户保存的 API 配置在重启后会丢失,界面模型显示回退为 .env 默认值。

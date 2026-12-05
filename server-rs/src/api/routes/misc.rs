@@ -188,8 +188,12 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
                 .delete(group_chat::delete_group),
         )
         .route("/api/group-chat/{session_id}/next", post(group_chat::set_next_speaker))
-        // 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词共用）
+        // 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词共用）与备用镜像地址容灾
         .route("/api/settings/aux-api", get(aux_api::get_config).put(aux_api::put_config))
+        .route(
+            "/api/settings/connection-fallbacks",
+            get(aux_api::get_fallbacks).put(aux_api::put_fallbacks),
+        )
         // 剧情联动小手机（Phase 4.2：朋友圈 / 角色日记 / 小剧场）
         .route("/api/phone-sim/config", get(phone_sim::get_config).put(phone_sim::update_config))
         .route("/api/phone-sim/session/{session_id}", get(phone_sim::get_session_phone))

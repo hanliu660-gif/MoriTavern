@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getAuxApiConfig, saveAuxApiConfig } from './auxApi';
+import {
+  getAuxApiConfig,
+  getConnectionFallbacks,
+  saveAuxApiConfig,
+  saveConnectionFallbacks,
+} from './auxApi';
 import * as client from './client';
 
 vi.mock('./client', () => ({
   request: vi.fn(),
 }));
 
-describe('auxApi client', () => {
+describe('auxApi & connection fallbacks client', () => {
   it('reads and saves global auxiliary API config', async () => {
     vi.mocked(client.request).mockResolvedValueOnce({
       ok: true,
@@ -21,5 +26,23 @@ describe('auxApi client', () => {
     });
     const saved = await saveAuxApiConfig({ connection_id: 'c-fast', model_override: '' });
     expect(saved.connection_id).toBe('c-fast');
+  });
+
+  it('reads and saves per-connection fallback base URLs', async () => {
+    vi.mocked(client.request).mockResolvedValueOnce({
+      ok: true,
+      fallbacks: { c1: ['https://gcli2.ggchan.dev/v1'] },
+    });
+    const got = await getConnectionFallbacks();
+    expect(got.c1).toEqual(['https://gcli2.ggchan.dev/v1']);
+
+    vi.mocked(client.request).mockResolvedValueOnce({
+      ok: true,
+      fallbacks: { c1: ['https://gcli2.ggchan.dev/v1', 'https://goldenglow.webn.cc/v1'] },
+    });
+    const saved = await saveConnectionFallbacks({
+      c1: ['https://gcli2.ggchan.dev/v1', 'https://goldenglow.webn.cc/v1'],
+    });
+    expect(saved.c1).toHaveLength(2);
   });
 });

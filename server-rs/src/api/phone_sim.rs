@@ -116,7 +116,7 @@ async fn run_phone_llm(
         step_budget: None,
         semantic_guard: None,
         response_format: None,
-        focused_action: false,
+        focused_action: false, reasoning_effort: None,
     };
     let chunks = conn.generate(&msgs, params, abort_rx).await.map_err(|e| e.to_string())?;
     let mut text = String::new();

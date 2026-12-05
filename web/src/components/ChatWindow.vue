@@ -23,6 +23,7 @@ import ChatTopbar from './ChatTopbar.vue';
 import RenderPanelHost from './RenderPanelHost.vue';
 const CardScriptButtonsBar = defineAsyncComponent(() => import('./CardScriptButtonsBar.vue'));
 const GreetingPickerModal = defineAsyncComponent(() => import('./GreetingPickerModal.vue'));
+const ChatErrorBanner = defineAsyncComponent(() => import('./ChatErrorBanner.vue'));
 import TitleText from './TitleText.vue';
 
 const store = useAppStore();
@@ -631,31 +632,16 @@ function bindRowRef(id: number, target: unknown): void {
       </button></Transition>
     </div>
 
-    <!-- 发送/生成失败条(SENDFIX-1):错误必须可见——旧版错误只写进 Agent 面板且随即被
-         历史回拉擦除,界面表现为「消息发出后什么都没发生」;此处为对话区内的常驻可见层 -->
-    <div v-if="lastError" class="sv-feedback err sv-chat-error" role="alert">
-      <span class="sv-chat-error-text">
-        <b>{{ lastError.rejected ? '发送失败' : '生成失败' }}</b>
-        <span class="sv-chat-error-msg">{{ lastError.message }}</span>
-        <span v-if="lastError.code" class="sv-chat-error-code">({{ lastError.code }})</span>
-      </span>
-      <button
-        v-if="!lastError.rejected && lastError.retryable && retryTarget !== null"
-        type="button"
-        class="sv-btn primary sv-btn-sm"
-        :disabled="generating || !currentSessionId"
-        title="以同一条用户消息重新生成(上游限流/超时/网络类错误适用)"
-        @click="retryLastError()"
-      >重试</button>
-      <span v-else-if="lastError.rejected" class="sv-chat-error-hint">输入框已保留原文，可直接重新发送</span>
-      <button
-        type="button"
-        class="sv-icon-btn sv-chat-error-close"
-        aria-label="关闭错误提示"
-        title="关闭"
-        @click="store.dismissLastError()"
-      >✕</button>
-    </div>
+    <!-- 发送/生成失败条 + 公益站/PG 报错人话智能诊断 -->
+    <ChatErrorBanner
+      v-if="lastError"
+      :error="lastError"
+      :can-retry="retryTarget !== null"
+      :generating="generating"
+      :has-session="Boolean(currentSessionId)"
+      @retry="retryLastError()"
+      @dismiss="store.dismissLastError()"
+    />
 
     <!-- 卡级脚本按钮区(C9) & 底部输入区 -->
     <CardScriptButtonsBar v-if="currentScriptAuthorized" />

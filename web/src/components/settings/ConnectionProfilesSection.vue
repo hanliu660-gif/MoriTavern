@@ -13,7 +13,13 @@ import {
 import { useConnectionProfiles, type ConnectionDraft } from '../../composables/useConnectionProfiles';
 import SkeletonBlock from '../SkeletonBlock.vue';
 import { askConfirm, showToast } from '../../composables/useFeedback';
-import { getAuxApiConfig, saveAuxApiConfig, type AuxApiConfig } from '../../api/auxApi';
+import {
+  getAuxApiConfig,
+  getConnectionFallbacks,
+  saveAuxApiConfig,
+  saveConnectionFallbacks,
+  type AuxApiConfig,
+} from '../../api/auxApi';
 
 const props = withDefaults(
   defineProps<{
@@ -148,9 +154,53 @@ async function onSaveAuxConfig(): Promise<void> {
   }
 }
 
+// ===== 备用镜像地址（防 DNS 污染 / ECONNRESET / 524 自动无缝切备用域名） =====
+const fallbackTextByConn = ref<Record<string, string>>({});
+
+async function loadFallbacks(): Promise<void> {
+  try {
+    const map = await getConnectionFallbacks();
+    const next: Record<string, string> = {};
+    for (const [cid, list] of Object.entries(map)) {
+      next[cid] = list.join('\n');
+    }
+    fallbackTextByConn.value = next;
+  } catch {
+    // 独立单测或旧后端忽略
+  }
+}
+
+function getFallbackText(connId: string): string {
+  return connId ? (fallbackTextByConn.value[connId] ?? '') : '';
+}
+
+function setFallbackText(connId: string, val: string): void {
+  if (!connId) return;
+  fallbackTextByConn.value = { ...fallbackTextByConn.value, [connId]: val };
+}
+
+async function onSaveConnectionsAndFallbacks(): Promise<void> {
+  await save();
+  const payload: Record<string, string[]> = {};
+  for (const d of drafts.value) {
+    if (!d.id) continue;
+    const lines = (fallbackTextByConn.value[d.id] ?? '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (lines.length > 0) payload[d.id] = lines;
+  }
+  try {
+    await saveConnectionFallbacks(payload);
+  } catch {
+    // 主连接已保存成功，备用域名保存失败不阻塞主流程
+  }
+}
+
 onMounted(() => {
   void load();
   void loadAuxConfig();
+  void loadFallbacks();
 });
 
 watch(
@@ -220,6 +270,18 @@ watch(
             class="sv-input"
             placeholder="https://api.openai.com/v1"
             spellcheck="false"
+          />
+        </div>
+
+        <div v-if="d.id" class="sv-inp-row sv-conn-fb-row">
+          <label class="sv-inp-tag" title="主地址遇到 DNS 污染、ECONNRESET 或 524/502 时，自动无缝切换下列备用镜像域名重试">备用地址</label>
+          <textarea
+            :value="getFallbackText(d.id)"
+            rows="2"
+            class="sv-textarea sv-conn-fb-input"
+            placeholder="可选，每行一个备用域名（如 https://gcli2.ggchan.dev/v1）"
+            spellcheck="false"
+            @input="setFallbackText(d.id, ($event.target as HTMLTextAreaElement).value)"
           />
         </div>
 
@@ -314,7 +376,7 @@ watch(
         <button class="sv-btn ghost sv-btn-fill" :disabled="loading" @click="addDraft">
           新增连接
         </button>
-        <button class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="save">
+        <button class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="onSaveConnectionsAndFallbacks">
           {{ saving ? '保存中...' : '保存连接配置' }}
         </button>
       </div>
@@ -493,4 +555,12 @@ watch(
 .sv-conn-test-result.ok { color: var(--sv-green-deep); }
 .sv-conn-test-result.err { color: var(--sv-red); }
 .sv-conn-test-result.info { color: var(--sv-blue); }
+.sv-conn-fb-row { align-items: flex-start; }
+.sv-conn-fb-input {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  resize: vertical;
+}
 </style>

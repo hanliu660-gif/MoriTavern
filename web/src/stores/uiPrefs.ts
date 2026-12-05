@@ -615,6 +615,37 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     }
   }
 
+  // ===== 思考强度快捷档位(默认/低/中/高;不发 0/none 防 400 Budget 0 报错) =====
+  type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
+  const REASONING_EFFORT_KEY = 'kedai.reasoning-effort.v1';
+  const REASONING_ORDER: readonly ReasoningEffort[] = ['auto', 'low', 'medium', 'high'];
+
+  function readReasoningEffort(): ReasoningEffort {
+    try {
+      const raw = localStorage.getItem(REASONING_EFFORT_KEY);
+      if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'auto') return raw;
+    } catch {
+      // 忽略存储不可用
+    }
+    return 'auto';
+  }
+
+  const reasoningEffort = ref<ReasoningEffort>(readReasoningEffort());
+
+  function setReasoningEffort(next: ReasoningEffort): void {
+    reasoningEffort.value = next;
+    try {
+      localStorage.setItem(REASONING_EFFORT_KEY, next);
+    } catch {
+      // 忽略存储不可用
+    }
+  }
+
+  function cycleReasoningEffort(): void {
+    const idx = REASONING_ORDER.indexOf(reasoningEffort.value);
+    setReasoningEffort(REASONING_ORDER[(idx + 1) % REASONING_ORDER.length]);
+  }
+
   return {
     settingsOpen,
     promptsOpen,
@@ -693,5 +724,8 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     togglePinCharacter,
     removePinnedCharacter,
     setCharacterSortMode,
+    reasoningEffort,
+    setReasoningEffort,
+    cycleReasoningEffort,
   };
 });

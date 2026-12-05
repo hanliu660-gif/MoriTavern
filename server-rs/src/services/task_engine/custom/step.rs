@@ -368,6 +368,7 @@ impl CustomExecutor {
             focused_action: settings.task_coding_bundle_enabled
                 && ctx.scope.is_some()
                 && has_write_tools,
+            reasoning_effort: None,
         };
         // 会话 id 保留既有形状 `task:{任务 id}:step:{下标}`(入口流程逐字节不变);
         // 子图用 phase 段替换 `step`,避免同一下标在父子两层撞 key(取值仍可用

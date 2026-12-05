@@ -17,7 +17,15 @@ const ModelPicker = defineAsyncComponent(() => import('./ModelPicker.vue'));
 const GroupChatBar = defineAsyncComponent(() => import('./GroupChatBar.vue'));
 
 const store = useAppStore();
-const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models } = storeToRefs(store);
+const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models, reasoningEffort } = storeToRefs(store);
+
+const REASONING_LABELS: Record<'auto' | 'low' | 'medium' | 'high', string> = {
+  auto: '默认',
+  low: '低',
+  medium: '中',
+  high: '高',
+};
+const antiTruncHint = computed(() => (model.value ?? '').includes('抗截断'));
 const drafts = useComposerDraftsStore();
 const draft = computed(() => drafts.chatDraft(currentCharacterId.value, currentSessionId.value));
 
@@ -536,6 +544,19 @@ async function onModelSelect(value: string): Promise<void> {
         @select="onModelSelect"
       />
 
+      <!-- 思考强度一键切换（默认/低/中/高，不传 0 防 400 Budget 0 报错；80K+/NSFW 点切低防撞甲与 124s 超时） -->
+      <button
+        type="button"
+        class="sv-think-pill"
+        :class="{ active: reasoningEffort !== 'auto', warn: antiTruncHint }"
+        :title="antiTruncHint
+          ? `思考强度：${REASONING_LABELS[reasoningEffort]}（点击切换；当前使用抗截断前缀模型，请关闭预设内置抗截断防 499/502 冲突）`
+          : `思考强度：${REASONING_LABELS[reasoningEffort]}（点击循环切换默认/低/中/高；≤60K 推荐中/高，80K+ 或长剧情推荐低）`"
+        @click="store.cycleReasoningEffort()"
+      >
+        {{ narrowViewport ? `思·${REASONING_LABELS[reasoningEffort]}` : `思考：${REASONING_LABELS[reasoningEffort]}` }}
+      </button>
+
       <!-- 快捷操作 + 音频 + 发送/停止键 -->
       <div class="sv-composer-actions">
         <div ref="quickWrapRef" class="sv-rel">
@@ -815,5 +836,30 @@ async function onModelSelect(value: string): Promise<void> {
     background: transparent;
     color: var(--sv-ink-soft);
   }
+}
+.sv-think-pill {
+  flex: none;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  border-radius: 999px;
+  background: var(--sv-bg);
+  color: var(--sv-ink-soft);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sv-think-pill:hover {
+  border-color: var(--sv-pink-deep);
+  color: var(--sv-ink);
+}
+.sv-think-pill.active {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+}
+.sv-think-pill.warn {
+  border-style: dashed;
 }
 </style>
