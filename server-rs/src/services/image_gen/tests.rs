@@ -445,6 +445,7 @@ async fn mock_http_tests_cover_all_five_providers_and_gallery() {
                 caption: Some("月夜湖畔".into()),
                 confirmed_spend: true,
                 job_id: None,
+                ignore_references: false,
             })
             .await
             .unwrap_or_else(|e| panic!("provider {pid} failed: {e}"));
@@ -577,6 +578,7 @@ async fn openai_edits_with_refs_and_429_does_not_fallback() {
             caption: None,
             confirmed_spend: true,
             job_id: None,
+            ignore_references: false,
         })
         .await
         .unwrap();
@@ -593,6 +595,7 @@ async fn openai_edits_with_refs_and_429_does_not_fallback() {
             caption: None,
             confirmed_spend: true,
             job_id: None,
+            ignore_references: false,
         })
         .await
         .unwrap_err();

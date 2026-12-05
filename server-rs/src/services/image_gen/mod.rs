@@ -39,7 +39,7 @@ use config::{
 };
 use nai_advanced::{estimate_anlas, AnlasEstimate};
 use prompt_director::{ComfyBindingProposal, DirectedScene};
-use providers::{dimensions_for_aspect, dispatch_generate, random_seed, GenerateRequest};
+use providers::{dimensions_for_profile, dispatch_generate, random_seed, GenerateRequest};
 use route_policy::decide_profile;
 use tags::{compose_final_prompt, extract_inline_tags, strip_image_tags_for_context};
 
@@ -84,6 +84,8 @@ pub struct DirectGenerateInput {
     #[serde(default)] pub caption: Option<String>,
     #[serde(default)] pub confirmed_spend: bool,
     #[serde(default)] pub job_id: Option<String>,
+    /// 试画时可选临时忽略已启用的全局参考图（便于单独验证纯文生图）
+    #[serde(default)] pub ignore_references: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -275,7 +277,7 @@ impl ImageGenService {
         } else {
             cfg.display.default_aspect.clone()
         };
-        let (width, height) = dimensions_for_aspect(&aspect, profile.width, profile.height);
+        let (width, height) = dimensions_for_profile(&aspect, &profile);
 
         let spend = self.estimate_spend(&profile, width, height);
         if spend.requires_confirmation && !input.confirmed_spend {
@@ -310,6 +312,7 @@ impl ImageGenService {
             None,
             None,
             None,
+            input.ignore_references,
         )?;
 
         let out_res = dispatch_generate(&profile, &req, &cfg.display, cancel_rx).await;
@@ -516,7 +519,7 @@ impl ImageGenService {
         } else {
             cfg.display.default_aspect.clone()
         };
-        let (width, height) = dimensions_for_aspect(&aspect, profile.width, profile.height);
+        let (width, height) = dimensions_for_profile(&aspect, &profile);
 
         let spend = self.estimate_spend(&profile, width, height);
         if spend.requires_confirmation && !input.confirmed_spend {
@@ -547,6 +550,7 @@ impl ImageGenService {
             None,
             None,
             None,
+            false,
         )?;
 
         let out = dispatch_generate(&profile, &req, &cfg.display, cancel_rx).await?;
@@ -652,6 +656,7 @@ impl ImageGenService {
             Some(init_bytes),
             Some(mask_bytes),
             Some(input.denoising_strength.unwrap_or(0.65)),
+            false,
         )?;
 
         let out_res = dispatch_generate(&profile, &req, &cfg.display, cancel_rx).await;
@@ -828,6 +833,7 @@ impl ImageGenService {
         init_image: Option<Vec<u8>>,
         mask_image: Option<Vec<u8>>,
         denoising_strength: Option<f32>,
+        ignore_references: bool,
     ) -> Result<GenerateRequest, String> {
         let active_vibes = if profile.provider == ImageProviderKind::Novelai {
             active_vibe_items(cfg)
@@ -836,9 +842,10 @@ impl ImageGenService {
         };
 
         let mut active_references: Vec<(NaiReferenceItem, Vec<u8>)> = Vec::new();
-        let want_refs = profile.provider == ImageProviderKind::Novelai
-            || (profile.provider == ImageProviderKind::OpenaiCompat
-                && profile.openai_use_edits_with_refs);
+        let want_refs = !ignore_references
+            && (profile.provider == ImageProviderKind::Novelai
+                || (profile.provider == ImageProviderKind::OpenaiCompat
+                    && profile.openai_use_edits_with_refs));
         if want_refs {
             for item in cfg.nai_references.iter().filter(|r| r.enabled && !r.image_id.is_empty()) {
                 if let Some(path) = self.images.file_path(&item.image_id) {

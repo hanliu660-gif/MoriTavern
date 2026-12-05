@@ -18,6 +18,7 @@ export interface ImageGenProfile {
   model: string;
   width: number;
   height: number;
+  resolution_preset?: 'fast' | 'standard' | 'hd' | 'custom' | string;
   steps: number;
   cfg_scale: number;
   sampler: string;
@@ -294,6 +295,7 @@ export async function generateImageDirect(payload: {
   caption?: string;
   confirmed_spend?: boolean;
   job_id?: string;
+  ignore_references?: boolean;
 }): Promise<DirectGenerateResult> {
   const res = await authorizedFetch(`${BASE}/image-gen/test`, {
     method: 'POST',

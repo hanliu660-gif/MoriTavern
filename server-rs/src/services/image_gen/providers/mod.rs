@@ -68,6 +68,51 @@ pub fn dimensions_for_aspect(aspect: &str, fallback_w: u32, fallback_h: u32) -> 
     }
 }
 
+fn align64(v: u32) -> u32 {
+    let clamped = v.clamp(256, 4096);
+    (((clamped + 32) / 64) * 64).clamp(256, 4096)
+}
+
+/// 结合画幅比例与引擎分辨率档位（fast / standard / hd / custom）计算 64px 对齐的实际像素宽高。
+pub fn dimensions_for_profile(aspect: &str, profile: &ImageGenProfile) -> (u32, u32) {
+    match profile.resolution_preset.trim().to_ascii_lowercase().as_str() {
+        "custom" => (align64(profile.width), align64(profile.height)),
+        "fast" => match aspect.trim() {
+            "2:3" => (576, 832),
+            "3:2" => (832, 576),
+            "1:1" => (704, 704),
+            "16:9" => (896, 512),
+            "9:16" => (512, 896),
+            "4:3" => (832, 640),
+            "3:4" => (640, 832),
+            _ => {
+                let (w, h) = dimensions_for_aspect(aspect, profile.width, profile.height);
+                (
+                    align64(((w as f32) * 0.7).round() as u32),
+                    align64(((h as f32) * 0.7).round() as u32),
+                )
+            }
+        },
+        "hd" => match aspect.trim() {
+            "2:3" => (1024, 1536),
+            "3:2" => (1536, 1024),
+            "1:1" => (1280, 1280),
+            "16:9" => (1664, 960),
+            "9:16" => (960, 1664),
+            "4:3" => (1472, 1152),
+            "3:4" => (1152, 1472),
+            _ => {
+                let (w, h) = dimensions_for_aspect(aspect, profile.width, profile.height);
+                (
+                    align64(((w as f32) * 1.25).round() as u32),
+                    align64(((h as f32) * 1.25).round() as u32),
+                )
+            }
+        },
+        _ => dimensions_for_aspect(aspect, profile.width, profile.height),
+    }
+}
+
 /// 生成一个 32 位正随机种子（兼容 SD / NAI / ComfyUI 全部后端）。
 pub fn random_seed() -> u64 {
     let bytes = uuid::Uuid::new_v4().into_bytes();
@@ -169,4 +214,27 @@ fn finalize_output(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimensions_for_profile_respects_resolution_presets() {
+        let mut p = ImageGenProfile::default();
+        assert_eq!(dimensions_for_profile("2:3", &p), (832, 1216));
+
+        p.resolution_preset = "fast".to_string();
+        assert_eq!(dimensions_for_profile("2:3", &p), (576, 832));
+        assert_eq!(dimensions_for_profile("1:1", &p), (704, 704));
+
+        p.resolution_preset = "hd".to_string();
+        assert_eq!(dimensions_for_profile("2:3", &p), (1024, 1536));
+
+        p.resolution_preset = "custom".to_string();
+        p.width = 600;
+        p.height = 900;
+        assert_eq!(dimensions_for_profile("2:3", &p), (576, 896));
+    }
 }

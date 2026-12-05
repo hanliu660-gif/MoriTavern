@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use tokio::sync::watch;
 
 use super::{build_http_client, GenerateOutput, GenerateRequest};
-use crate::services::image_gen::config::ImageGenProfile;
+use crate::services::image_gen::config::{ImageGenProfile, NaiReferenceItem};
 use crate::utils::image_sniff::sniff_image_mime;
 
 fn trim_base(url: &str) -> String {
@@ -65,6 +65,47 @@ pub async fn generate(
     }
 }
 
+fn build_edits_prompt(raw_prompt: &str, refs: &[(NaiReferenceItem, Vec<u8>)]) -> String {
+    if raw_prompt.contains("<image1>") || refs.is_empty() {
+        return raw_prompt.to_string();
+    }
+    let clauses: Vec<String> = refs
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(idx, (item, _))| {
+            let tag = format!("<image{}>", idx + 1);
+            match item.ref_type.trim().to_ascii_lowercase().as_str() {
+                "character" => {
+                    if item.prefer_same_outfit {
+                        format!(
+                            "{tag} (character face, hair, and outfit reference ONLY; draw a brand-new pose, framing, and scene; do NOT copy the original pose, background, or held objects)"
+                        )
+                    } else {
+                        format!(
+                            "{tag} (character face and hair reference ONLY; draw a brand-new pose, framing, outfit per prompt, and scene; do NOT copy the original pose, background, or held objects)"
+                        )
+                    }
+                }
+                "style" => format!(
+                    "{tag} (art style, brushwork, and color palette reference ONLY; do NOT copy the character, pose, or objects)"
+                ),
+                "outfit" => format!(
+                    "{tag} (outfit and clothing reference ONLY; draw a brand-new pose and scene)"
+                ),
+                _ => format!(
+                    "{tag} (character appearance and art style reference; draw a brand-new pose, framing, and scene; do NOT copy the original pose, background, or held objects)"
+                ),
+            }
+        })
+        .collect();
+    format!(
+        "Follow these visual references strictly as specified — {}: {}",
+        clauses.join("; "),
+        raw_prompt
+    )
+}
+
 async fn call_images_edits(
     client: &reqwest::Client,
     base: &str,
@@ -82,16 +123,8 @@ async fn call_images_edits(
         ref_data_urls.push(format!("data:{mime};base64,{b64}"));
     }
 
-    // 若提示词未手动写 <image1>，自动前缀标准参考图引导标记以便编辑模型识别
-    let prompt = if req.prompt.contains("<image1>") {
-        req.prompt.clone()
-    } else {
-        let tags: String = (1..=ref_data_urls.len())
-            .map(|i| format!("<image{i}>"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        format!("Using character/style reference {tags}, keep appearance consistent: {}", req.prompt)
-    };
+    // 若提示词未手动写 <image1>，按参考图类型注入精准防照搬引导词
+    let prompt = build_edits_prompt(&req.prompt, &req.active_references);
 
     let mut body = json!({
         "model": model,
@@ -366,4 +399,39 @@ pub async fn probe(profile: &ImageGenProfile) -> Result<Value, String> {
 
 fn truncate_err(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_ref(ref_type: &str) -> (NaiReferenceItem, Vec<u8>) {
+        (
+            NaiReferenceItem {
+                id: "r1".to_string(),
+                name: "ref".to_string(),
+                image_id: "img1".to_string(),
+                ref_type: ref_type.to_string(),
+                strength: 0.8,
+                prefer_same_outfit: false,
+                enabled: true,
+            },
+            vec![1, 2, 3],
+        )
+    }
+
+    #[test]
+    fn build_edits_prompt_differentiates_ref_types_and_preserves_explicit_tags() {
+        let char_p = build_edits_prompt("moonlit library", &[mk_ref("character")]);
+        assert!(char_p.contains("<image1>"));
+        assert!(char_p.contains("do NOT copy the original pose"));
+        assert!(char_p.ends_with("moonlit library"));
+
+        let style_p = build_edits_prompt("cozy cafe", &[mk_ref("style")]);
+        assert!(style_p.contains("art style, brushwork"));
+        assert!(style_p.contains("do NOT copy the character"));
+
+        let manual = build_edits_prompt("Put <image1> on a rooftop", &[mk_ref("character")]);
+        assert_eq!(manual, "Put <image1> on a rooftop");
+    }
 }

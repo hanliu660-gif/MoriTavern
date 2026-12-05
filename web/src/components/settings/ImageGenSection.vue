@@ -40,6 +40,7 @@ const probeSamplers = ref<string[]>([]);
 const manualModelInput = ref(false);
 const manualSamplerInput = ref(false);
 const testPrompt = ref('moonlit library by the rain-streaked window, warm lamp glow, detailed anime illustration');
+const testIgnoreRefs = ref(false);
 const testingDraw = ref(false);
 const testPreviewUrl = ref('');
 const testPreviewMeta = ref('');
@@ -58,6 +59,15 @@ const selectedProfile = computed<ImageGenProfile | null>(() => {
     draft.value.profiles[0] ??
     null
   );
+});
+
+const activeRefCountForProfile = computed<number>(() => {
+  if (!draft.value || !selectedProfile.value) return 0;
+  const p = selectedProfile.value;
+  const usesRefs =
+    p.provider === 'novelai' || (p.provider === 'openai_compat' && p.openai_use_edits_with_refs);
+  if (!usesRefs) return 0;
+  return draft.value.nai_references.filter((r) => r.enabled && !!r.image_id).length;
 });
 
 async function refreshConnections(): Promise<void> {
@@ -79,6 +89,9 @@ async function loadAll(): Promise<void> {
   const cfg = await imgStore.ensureLoaded(true);
   if (cfg) {
     draft.value = JSON.parse(JSON.stringify(cfg)) as ImageGenConfig;
+    for (const p of draft.value.profiles) {
+      if (!p.resolution_preset) p.resolution_preset = 'standard';
+    }
     selectedProfileId.value = cfg.active_profile_id || cfg.profiles[0]?.id || '';
     dirty.value = false;
   }
@@ -212,6 +225,7 @@ function addProfile(provider: ImageProviderKind): void {
     model: d.model,
     width: 832,
     height: 1216,
+    resolution_preset: 'standard',
     steps: 28,
     cfg_scale: provider === 'sd_webui' ? 7 : 5.5,
     sampler: provider === 'sd_webui' ? 'DPM++ 2M' : 'k_euler_ancestral',
@@ -287,6 +301,7 @@ async function runTestDraw(): Promise<void> {
       profile_id: selectedProfile.value.id,
       aspect: draft.value?.display.default_aspect || '2:3',
       confirmed_spend: true,
+      ignore_references: testIgnoreRefs.value,
     });
     testPreviewUrl.value = `/api/images/${encodeURIComponent(res.item.id)}`;
     testPreviewMeta.value = `${res.item.width}×${res.item.height} · ${res.item.provider} · ${(res.item.elapsed_ms / 1000).toFixed(1)}s · seed ${res.item.seed}`;
@@ -470,6 +485,28 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 </select>
               </label>
 
+              <template v-else>
+                <label class="kd-ig-field">
+                  <span>分辨率档位（按比例缩放）</span>
+                  <select v-model="selectedProfile.resolution_preset" @change="markDirty">
+                    <option value="fast">快速低清（约 0.7x · 如 576×832）</option>
+                    <option value="standard">标准（1.0x 推荐 · 如 832×1216）</option>
+                    <option value="hd">高清（约 1.25x · 如 1024×1536）</option>
+                    <option value="custom">自定义固定像素（宽 × 高）</option>
+                  </select>
+                </label>
+                <template v-if="selectedProfile.resolution_preset === 'custom'">
+                  <label class="kd-ig-field">
+                    <span>宽度 Width（px，64 对齐）</span>
+                    <input v-model.number="selectedProfile.width" type="number" min="256" max="4096" step="64" @input="markDirty" />
+                  </label>
+                  <label class="kd-ig-field">
+                    <span>高度 Height（px，64 对齐）</span>
+                    <input v-model.number="selectedProfile.height" type="number" min="256" max="4096" step="64" @input="markDirty" />
+                  </label>
+                </template>
+              </template>
+
               <label v-if="selectedProfile.provider === 'novelai'" class="kd-ig-field">
                 <span>NovelAI 代际</span>
                 <select v-model="selectedProfile.nai_version" @change="markDirty">
@@ -593,6 +630,13 @@ const providerLabels: Record<ImageProviderKind, string> = {
             :disabled="testingDraw"
             @click="runTestDraw"
           >{{ testingDraw ? '正在试画…' : '✦ 用当前引擎试画一张' }}</button>
+          <div v-if="activeRefCountForProfile > 0" class="kd-ig-ref-hint">
+            <span>{{ testIgnoreRefs ? `已暂停携带参考图（Tab 4 共启用 ${activeRefCountForProfile} 张）` : `当前将携带 ${activeRefCountForProfile} 张已启用参考图（可在「4. 展示与极客」开关）` }}</span>
+            <label class="kd-ig-check-inline">
+              <input v-model="testIgnoreRefs" type="checkbox" />
+              本次试画忽略参考图（仅测纯文生图）
+            </label>
+          </div>
           <div class="kd-ig-preview-box">
             <img v-if="testPreviewUrl" :src="testPreviewUrl" alt="试画预览" class="kd-ig-preview-img" />
             <div v-else class="kd-ig-preview-empty">填好 Key / 地址后点上方按钮，当场验证出图效果</div>
@@ -790,6 +834,17 @@ const providerLabels: Record<ImageProviderKind, string> = {
 }
 .kd-ig-del { border: 0; background: transparent; color: var(--sv-red); font-size: var(--text-xs); cursor: pointer; }
 .kd-ig-probe-note { margin: 0; font-size: var(--text-xs); color: var(--sv-ink-soft); }
+.kd-ig-ref-hint {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-bg);
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-soft);
+}
 .kd-ig-preview-box {
   aspect-ratio: 2 / 3;
   border-radius: var(--radius);

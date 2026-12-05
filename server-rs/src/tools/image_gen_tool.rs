@@ -82,6 +82,7 @@ pub fn register_image_gen_tool(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
                         caption: caption.clone(),
                         confirmed_spend: true,
                         job_id: None,
+                        ignore_references: false,
                     })
                     .await?;
 

@@ -66,6 +66,9 @@ pub struct ImageGenProfile {
     pub width: u32,
     #[serde(default = "default_height")]
     pub height: u32,
+    /// 分辨率档位：fast (~0.7x 提速) / standard (1.0x 标准) / hd (~1.25x 高清) / custom (按 width×height 固定像素)
+    #[serde(default = "default_resolution_preset")]
+    pub resolution_preset: String,
     #[serde(default = "default_steps")]
     pub steps: u32,
     #[serde(default = "default_cfg_scale")]
@@ -128,6 +131,7 @@ impl Default for ImageGenProfile {
             model: "gpt-image-1".to_string(),
             width: default_width(),
             height: default_height(),
+            resolution_preset: default_resolution_preset(),
             steps: default_steps(),
             cfg_scale: default_cfg_scale(),
             sampler: "k_euler_ancestral".to_string(),
@@ -723,6 +727,9 @@ fn default_width() -> u32 {
 }
 fn default_height() -> u32 {
     1216
+}
+fn default_resolution_preset() -> String {
+    "standard".to_string()
 }
 fn default_steps() -> u32 {
     28
