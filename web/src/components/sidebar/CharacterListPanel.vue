@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 角色模式中栏:搜索 / 空态 / 角色列表 / 长按与右键菜单（C-2A，2026-10-25）。
 // 点击选中、长按等价右键；提示词编辑交给 CharacterPromptEditor，删除仍走 store action。
-import { computed, onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { askConfirm, showToast } from '../../composables/useFeedback';
+import { getCharacterBookshelf, type CharacterBookshelfStat } from '../../api/phase3';
 import CharacterPromptEditor from './CharacterPromptEditor.vue';
 import type { CharacterRecord } from '../../api';
 
@@ -27,6 +28,47 @@ function cycleSortMode(): void {
 function togglePinChar(c: CharacterRecord): void {
   store.togglePinCharacter(c.id);
   closeCtx();
+}
+
+// Phase 3.3：角色书架网格视图（封面网格 + 标签筛选 + 总字数/会话统计）
+const viewMode = ref<'list' | 'shelf'>('list');
+const selectedTag = ref('');
+const bookshelfMap = ref<Record<string, CharacterBookshelfStat>>({});
+
+async function loadBookshelfStats(): Promise<void> {
+  try {
+    const list = await getCharacterBookshelf();
+    const next: Record<string, CharacterBookshelfStat> = {};
+    for (const s of list) next[s.character_id] = s;
+    bookshelfMap.value = next;
+  } catch {
+    /* 书架统计失败时静默保留卡片基本展示 */
+  }
+}
+
+watch(viewMode, (m) => {
+  if (m === 'shelf') void loadBookshelfStats();
+});
+
+const allShelfTags = computed<string[]>(() => {
+  const set = new Set<string>();
+  for (const s of Object.values(bookshelfMap.value)) {
+    for (const t of s.tags) set.add(t);
+  }
+  return Array.from(set).slice(0, 12);
+});
+
+const shelfCharacters = computed<CharacterRecord[]>(() => {
+  const base = filteredCharacters.value;
+  if (!selectedTag.value) return base;
+  return base.filter((c) => bookshelfMap.value[c.id]?.tags.includes(selectedTag.value));
+});
+
+function formatWordStat(cid: string): string {
+  const st = bookshelfMap.value[cid];
+  if (!st || st.total_chars === 0) return '新开档';
+  if (st.total_chars >= 10000) return `${(st.total_chars / 10000).toFixed(1)}万字 · ${st.session_count}线`;
+  return `${st.total_chars}字 · ${st.session_count}线`;
 }
 
 onUnmounted(() => {
@@ -171,6 +213,32 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
       >
         {{ SORT_LABELS[characterSortMode] }}
       </button>
+      <button
+        type="button"
+        class="sv-char-sort-btn"
+        :class="{ active: viewMode === 'shelf' }"
+        :title="viewMode === 'shelf' ? '切回紧凑列表' : '切换为角色封面书架视图'"
+        @click="viewMode = viewMode === 'list' ? 'shelf' : 'list'"
+      >
+        {{ viewMode === 'shelf' ? '列表' : '书架' }}
+      </button>
+    </div>
+
+    <div v-if="viewMode === 'shelf' && allShelfTags.length > 0" class="kd-shelf-tags">
+      <button
+        type="button"
+        class="kd-shelf-tag"
+        :class="{ active: !selectedTag }"
+        @click="selectedTag = ''"
+      >全部</button>
+      <button
+        v-for="tag in allShelfTags"
+        :key="tag"
+        type="button"
+        class="kd-shelf-tag"
+        :class="{ active: selectedTag === tag }"
+        @click="selectedTag = selectedTag === tag ? '' : tag"
+      >{{ tag }}</button>
     </div>
 
     <div v-if="characters.length === 0" class="sv-empty compact">
@@ -183,30 +251,60 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto pr-1">
-      <button
-        v-for="c in filteredCharacters"
-        :key="c.id"
-        class="sv-char-item"
-        :class="{ active: c.id === currentCharacterId }"
-        @click="onCharClick(c)"
-        @contextmenu="openCtxMenu($event, c)"
-        @touchstart.passive="onCharTouchStart($event, c)"
-        @touchmove.passive="onCharTouchMove($event)"
-        @touchend="cancelLongPress"
-        @touchcancel="cancelLongPress"
-      >
-        <span class="sv-avatar small char" :class="avatarClass(c.id)">
-          <img v-if="c.avatar_path" :src="`/api/avatars/${avatarFile(c.avatar_path)}`" alt="" />
-          <template v-else>{{ c.chara_name.charAt(0) }}</template>
-        </span>
-        <span class="min-w-0 flex-1">
-          <span class="sv-char-name-row">
-            <span class="sv-char-name">{{ c.chara_name }}</span>
-            <span v-if="pinnedSet.has(c.id)" class="sv-char-pin" title="已置顶">置顶</span>
+      <!-- 书架封面网格视图 -->
+      <div v-if="viewMode === 'shelf'" class="kd-shelf-grid">
+        <button
+          v-for="c in shelfCharacters"
+          :key="c.id"
+          type="button"
+          class="kd-shelf-card"
+          :class="{ active: c.id === currentCharacterId }"
+          @click="onCharClick(c)"
+          @contextmenu="openCtxMenu($event, c)"
+          @touchstart.passive="onCharTouchStart($event, c)"
+          @touchmove.passive="onCharTouchMove($event)"
+          @touchend="cancelLongPress"
+          @touchcancel="cancelLongPress"
+        >
+          <span class="kd-shelf-cover" :class="avatarClass(c.id)">
+            <img v-if="c.avatar_path" :src="`/api/avatars/${avatarFile(c.avatar_path)}`" alt="" />
+            <span v-else class="kd-shelf-initial">{{ c.chara_name.charAt(0) }}</span>
+            <span v-if="pinnedSet.has(c.id)" class="kd-shelf-pin">置顶</span>
           </span>
-          <span class="sv-char-desc">{{ c.description || '无提示词' }}</span>
-        </span>
-      </button>
+          <span class="kd-shelf-meta">
+            <span class="kd-shelf-name">{{ c.chara_name }}</span>
+            <span class="kd-shelf-stat">{{ formatWordStat(c.id) }}</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- 经典列表视图 -->
+      <template v-else>
+        <button
+          v-for="c in filteredCharacters"
+          :key="c.id"
+          class="sv-char-item"
+          :class="{ active: c.id === currentCharacterId }"
+          @click="onCharClick(c)"
+          @contextmenu="openCtxMenu($event, c)"
+          @touchstart.passive="onCharTouchStart($event, c)"
+          @touchmove.passive="onCharTouchMove($event)"
+          @touchend="cancelLongPress"
+          @touchcancel="cancelLongPress"
+        >
+          <span class="sv-avatar small char" :class="avatarClass(c.id)">
+            <img v-if="c.avatar_path" :src="`/api/avatars/${avatarFile(c.avatar_path)}`" alt="" />
+            <template v-else>{{ c.chara_name.charAt(0) }}</template>
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="sv-char-name-row">
+              <span class="sv-char-name">{{ c.chara_name }}</span>
+              <span v-if="pinnedSet.has(c.id)" class="sv-char-pin" title="已置顶">置顶</span>
+            </span>
+            <span class="sv-char-desc">{{ c.description || '无提示词' }}</span>
+          </span>
+        </button>
+      </template>
 
       <!-- 列表下方引导(UIPOL-2/A4):角色只有一两张时,角色区剩下 400 余 px 没有任何内容的
            粉色空地,一张卡孤零零贴在顶部,观感像「没排完」。这里补一条低调的引导语,
@@ -288,6 +386,101 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
 .sv-char-sort-btn:hover {
   border-color: var(--sv-ink);
   color: var(--sv-ink);
+}
+.sv-char-sort-btn.active {
+  background: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
+}
+.kd-shelf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.kd-shelf-tag {
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink-soft);
+  font-size: var(--text-2xs);
+  line-height: 1.7;
+  cursor: pointer;
+}
+.kd-shelf-tag.active {
+  background: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
+}
+.kd-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.kd-shelf-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+.kd-shelf-card.active {
+  border-color: var(--sv-pink-deep);
+  box-shadow: var(--shadow-pink);
+}
+.kd-shelf-cover {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 3 / 4;
+  width: 100%;
+  background: var(--sv-surface);
+  overflow: hidden;
+}
+.kd-shelf-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.kd-shelf-initial {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--sv-ink-soft);
+}
+.kd-shelf-pin {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  padding: 0 var(--space-1-5);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sv-ink) 72%, transparent);
+  color: var(--sv-white);
+  font-size: var(--text-2xs);
+}
+.kd-shelf-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2);
+}
+.kd-shelf-name {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kd-shelf-stat {
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
 }
 .sv-char-name-row {
   display: flex;

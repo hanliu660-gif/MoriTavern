@@ -108,6 +108,12 @@ pub struct CoreServices {
     pub route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>,
     /// 多端增量同步配置与局域网临时配对主机状态(DATA_DIR/sync.json)
     pub sync: Arc<Mutex<crate::services::sync_service::SyncService>>,
+    /// 结构化记忆表格配置服务(Phase 3.1; DATA_DIR/memory_tables.json)
+    pub memory_tables: Arc<Mutex<crate::services::memory_table_service::MemoryTableService>>,
+    /// 多角色 TTS 语音朗读配置与音频缓存服务(Phase 3.2; DATA_DIR/tts.json)
+    pub tts: Arc<Mutex<crate::services::tts_service::TtsService>>,
+    /// 剧情分支树元数据服务(Phase 3.3; DATA_DIR/branch_meta.json)
+    pub branch_meta: Arc<Mutex<crate::services::branch_meta_service::BranchMetaService>>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
     pub data_location: Arc<crate::services::data_location_service::DataLocationService>,
 }
@@ -163,6 +169,15 @@ impl AppState {
             config.data_dir.clone(),
             images.clone(),
             sessions.clone(),
+        ));
+        let memory_tables = Arc::new(Mutex::new(
+            crate::services::memory_table_service::MemoryTableService::load(&config.data_dir),
+        ));
+        let tts = Arc::new(Mutex::new(
+            crate::services::tts_service::TtsService::load(&config.data_dir),
+        ));
+        let branch_meta = Arc::new(Mutex::new(
+            crate::services::branch_meta_service::BranchMetaService::load(&config.data_dir),
         ));
         // 数据位置服务:持有配置快照(数据目录/图像/任务草稿的当前来源),迁移在
         // spawn_blocking 里跑(见 api/data_location.rs);此处只需装配。
@@ -464,7 +479,8 @@ impl AppState {
             .with_regex_service(regex.clone())
             .with_preset_library(preset_library.clone())
             .with_image_gen(image_gen.clone())
-            .with_route_guard(route_guard.clone()),
+            .with_route_guard(route_guard.clone())
+            .with_memory_tables(memory_tables.clone()),
         );
         let engine_model = engine.model();
         // 批次 4.3b:引擎弱引用注入 ToolDeps(子 agent 工具化经 run_tool_loop 跑
@@ -530,6 +546,9 @@ impl AppState {
                 image_gen,
                 route_guard,
                 sync,
+                memory_tables,
+                tts,
+                branch_meta,
                 data_location,
                 tasks,
             },

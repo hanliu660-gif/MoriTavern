@@ -465,6 +465,8 @@ pub async fn send(
     // 后台运行 Agent(assistant 落库在 Finish 前完成;若含延迟归档步,先释放会话锁再异步执行)。
     let run_span = tracing::info_span!("agent_run", sessionId = session_id.as_str());
     let archive_sid = session_id.clone();
+    let mt_state = state.clone();
+    let mt_sid = session_id.clone();
     crate::models::data_activity::spawn(
         async move {
             let deferred = {
@@ -479,6 +481,25 @@ pub async fn send(
                     async move { engine.run_deferred_archive(job, tx).await }
                         .instrument(archive_span),
                 );
+            }
+            // Phase 3.1: 若开启结构化记忆表自动增量更新，回复完成后异步抽取本楼状态表
+            let should_extract_mt = mt_state
+                .memory_tables
+                .lock()
+                .ok()
+                .map(|s| {
+                    let c = s.get();
+                    c.enabled && c.auto_update
+                })
+                .unwrap_or(false);
+            if should_extract_mt {
+                tokio::spawn(async move {
+                    if let Err((_, err)) =
+                        crate::api::memory_tables::extract_and_persist(mt_state, mt_sid, None).await
+                    {
+                        tracing::debug!(error = err, "记忆表自动增量更新跳过或失败");
+                    }
+                });
             }
         }
         .instrument(run_span),

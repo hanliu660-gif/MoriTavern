@@ -202,6 +202,8 @@ pub struct AgentEngine {
     image_gen: Option<Arc<crate::services::image_gen::ImageGenService>>,
     /// 路由体检与保缓存轻量微扰配置服务
     route_guard: Option<Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>>,
+    /// 结构化记忆表格服务（Phase 3.1）
+    memory_tables: Option<Arc<Mutex<crate::services::memory_table_service::MemoryTableService>>>,
 }
 
 impl AgentEngine {
@@ -242,6 +244,7 @@ impl AgentEngine {
             preset_library: None,
             image_gen: None,
             route_guard: None,
+            memory_tables: None,
             contract_registry: storage.contract_registry,
             kaleido_state: storage.kaleido_state,
             user_scripts: ext.user_scripts,
@@ -259,12 +262,13 @@ impl AgentEngine {
         self
     }
 
-    /// 挂接路由体检与保缓存微扰配置服务
-    pub fn with_route_guard(
-        mut self,
-        route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>,
-    ) -> Self {
+    pub fn with_route_guard(mut self, route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>) -> Self {
         self.route_guard = Some(route_guard);
+        self
+    }
+
+    pub fn with_memory_tables(mut self, memory_tables: Arc<Mutex<crate::services::memory_table_service::MemoryTableService>>) -> Self {
+        self.memory_tables = Some(memory_tables);
         self
     }
 

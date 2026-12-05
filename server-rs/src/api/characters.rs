@@ -34,6 +34,18 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
+/// GET /api/characters/bookshelf（Phase 3.3：角色书架聚合统计：会话数/消息数/总字数/标签）
+pub async fn bookshelf(State(state): State<Arc<AppState>>) -> Response {
+    let db = state.db.clone();
+    match state
+        .db_call(move || crate::services::branch_meta_service::compute_bookshelf_stats(&db))
+        .await
+    {
+        Ok(stats) => Json(json!({ "ok": true, "stats": stats })).into_response(),
+        Err(e) => db_err(&e),
+    }
+}
+
 const MAX_UPLOAD: usize = 30 * 1024 * 1024;
 
 /// 手动解析 multipart(完整字节在内存中):字段名 file,限制 30MB。

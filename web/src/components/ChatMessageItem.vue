@@ -509,6 +509,9 @@ async function onSwipe(target: number): Promise<void> {
 }
 
 import { askConfirm, showToast } from '../composables/useFeedback';
+import { useTtsPlayer } from '../composables/useTtsPlayer';
+const { ttsEnabled, playingMessageId: ttsPlayingId, loadingMessageId: ttsLoadingId, toggleSpeakMessage } = useTtsPlayer();
+const onSpeakMessage = (): void => { void toggleSpeakMessage(props.m.id, props.m.content, store.currentCharacterName || undefined); };
 
 /** 存在更早的 user 消息时才允许「生成新版本」(开场白无前序用户消息,重生成必然无输入) */
 const canRegenerate = computed<boolean>(() => {
@@ -767,6 +770,7 @@ defineExpose({ rootEl });
             title="为本条剧情生成插画配图"
             @click="onIllustrateMessage"
           >配图</button>
+          <button v-if="ttsEnabled && !m.streaming && m.id > 0" class="sv-msg-action" :disabled="store.generating" @click="onSpeakMessage">{{ ttsLoadingId === m.id ? '合成中…' : (ttsPlayingId === m.id ? '⏹ 停止' : '朗读') }}</button>
           <button
             v-if="canRegenerate"
             class="sv-msg-action"

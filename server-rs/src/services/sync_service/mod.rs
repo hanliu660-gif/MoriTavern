@@ -32,6 +32,8 @@ pub const SYNCABLE_CONFIG_FILES: &[&str] = &[
     "route_guard.json",
     "agent_flows.json",
     "author_notes.json",
+    "memory_tables.json",
+    "branch_meta.json",
 ];
 
 /// 持久化配置（落盘至 DATA_DIR/sync.json，WebDAV 密码使用本机 secret_store 加密）。

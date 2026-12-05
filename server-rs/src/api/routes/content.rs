@@ -1,8 +1,8 @@
 // 世界书 / 契约 / 契约历史 / 变量引擎 / 提示词注入 / 全局正则 / 快速回复路由(自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    contract_history, contracts, image_gen, kaleido, presets, prompt_inject, quick_replies,
-    regex_scripts, route_guard, user_persona, world_books,
+    contract_history, contracts, image_gen, kaleido, memory_tables, presets, prompt_inject,
+    quick_replies, regex_scripts, route_guard, user_persona, world_books,
 };
 use axum::routing::{get, patch, post, put};
 use axum::Router;
@@ -147,4 +147,17 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             post(image_gen::upload_nai_reference),
         )
         .route("/api/image-gen/inpaint", post(image_gen::inpaint))
+        // 结构化记忆表格（Phase 3.1）
+        .route(
+            "/api/memory-tables/config",
+            get(memory_tables::get_config).put(memory_tables::update_config),
+        )
+        .route(
+            "/api/memory-tables/session/{session_id}",
+            get(memory_tables::get_session_snapshot).put(memory_tables::save_session_snapshot),
+        )
+        .route(
+            "/api/memory-tables/session/{session_id}/extract",
+            post(memory_tables::extract_session_snapshot),
+        )
 }

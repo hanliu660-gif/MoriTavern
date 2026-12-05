@@ -15,6 +15,7 @@ pub mod agent_subtask_service;
 // 产物提交服务(submit 工具):把最终产物写成设备文件交付(仅 Android 沙箱档可用)
 pub mod artifact_submit;
 pub mod audio_service;
+pub mod branch_meta_service;
 pub mod cache_diagnostics;
 // characters.data_raw 读改写单一入口(防丢更新):世界书/脚本/契约三处共用
 pub(crate) mod character_data;
@@ -54,6 +55,7 @@ pub mod quick_reply_service;
 // 全局正则库(IMPHUB ⑥,2026-10-09):跨角色的显示层正则,data/regex_scripts.json
 pub mod regex_service;
 pub mod route_guard_service;
+pub mod memory_table_service;
 pub mod sync_service;
 pub mod runtime_prompt_service;
 pub mod secret_store;
@@ -67,6 +69,7 @@ pub(crate) mod task_core;
 // 任务引擎(批次 4 六模式):模式执行器底座 + solo/plan;设计见 docs/功能.md
 pub mod task_engine;
 pub mod token_service;
+pub mod tts_service;
 // 角色卡脚本授权台账(2026-09-14):后端脚本执行门(fail-closed),补 known-limitations L12
 pub mod script_authorization_service;
 // 安卓无障碍截图桥(Rust 侧字符串进出;status 解析/PNG 魔数等纯函数跨平台可宿主单测,

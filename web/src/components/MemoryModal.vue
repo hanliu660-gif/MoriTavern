@@ -1,17 +1,20 @@
 <script setup lang="ts">
-// 记忆库弹窗(升级工作流 C 入口优化):把原本埋在「优化面板 → 记忆库」的跨会话记忆面板
-// 提到侧边栏一级入口。内容与优化面板内的 MemoryPanel 完全一致(同一组件、同一数据源
-// /api/memory),此处只负责弹窗外壳 + 按当前角色/会话传参。
-// 无角色时面板自身显示「请先选择角色」提示,不在此处重复判断。
-import { ref } from 'vue';
+// 记忆库弹窗：顶部滑移胶囊切换「长期记忆」与「结构化记忆表格（Phase 3.1）」。
+import { defineAsyncComponent, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 import MemoryPanel from './MemoryPanel.vue';
 
+const MemoryTablePanel = defineAsyncComponent(() => import('./MemoryTablePanel.vue'));
+
 const store = useAppStore();
-// 记忆按角色维度共享(跨会话),会话 id 仅用于「蒸馏当前会话」
 const { currentCharacterId, currentSessionId } = storeToRefs(store);
+
+const activeTab = ref<'entries' | 'tables'>('entries');
+const tabsRef = ref<HTMLElement | null>(null);
+const { thumbStyle, hasThumb } = useSlidingIndicator(tabsRef, () => activeTab.value, { selector: '.kd-mem-tab.active' });
 
 const modalMask = ref<HTMLElement | null>(null);
 function close(): void {
@@ -27,19 +30,79 @@ useDialogFocus(modalMask, close);
         <h2 class="flex items-center gap-2">
           <span class="sv-supreme pink" /> 记忆库
         </h2>
+        <nav ref="tabsRef" class="kd-mem-tabs" :class="{ 'has-thumb': hasThumb }" role="tablist">
+          <span class="sv-seg-thumb kd-mem-thumb" :style="thumbStyle" aria-hidden="true" />
+          <button
+            type="button"
+            class="kd-mem-tab"
+            :class="{ active: activeTab === 'entries' }"
+            @click="activeTab = 'entries'"
+          >长期记忆</button>
+          <button
+            type="button"
+            class="kd-mem-tab"
+            :class="{ active: activeTab === 'tables' }"
+            @click="activeTab = 'tables'"
+          >记忆表格</button>
+        </nav>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>
       <div class="sv-modal-body">
-        <MemoryPanel :character-id="currentCharacterId" :session-id="currentSessionId" />
+        <MemoryPanel
+          v-if="activeTab === 'entries'"
+          :character-id="currentCharacterId"
+          :session-id="currentSessionId"
+        />
+        <MemoryTablePanel v-else :session-id="currentSessionId" />
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* 宽度容纳搜索框 + 行内编辑 + 操作按钮;高度留出长列表滚动空间 */
 .memory-modal {
-  width: min(720px, calc(100vw - 48px));
-  max-height: min(86vh, 720px);
+  width: min(820px, calc(100vw - 48px));
+  max-height: min(88vh, 760px);
+}
+@media (max-width: 767px) {
+  .memory-modal {
+    width: 100%;
+    max-height: none;
+  }
+}
+.kd-mem-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+  margin-left: auto;
+  margin-right: var(--space-2);
+}
+.kd-mem-thumb {
+  border-radius: 999px;
+  background: var(--sv-pink-deep);
+}
+.kd-mem-tab {
+  position: relative;
+  z-index: 1;
+  padding: var(--space-1) var(--space-2-5);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sv-ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+.kd-mem-tab.active {
+  color: var(--sv-accent-fg);
+}
+.kd-mem-tabs:not(.has-thumb) .kd-mem-tab.active {
+  background: var(--sv-pink-deep);
 }
 </style>

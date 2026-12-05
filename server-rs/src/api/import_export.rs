@@ -93,6 +93,97 @@ pub struct ImportJsonlBody {
     pub jsonl: String,
 }
 
+#[derive(Deserialize)]
+pub struct CleanExportQuery {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+/// GET /api/export/chat/clean?session_id=...&format=md|html（Phase 3.3：干净阅读版导出，剔除 <think>/MVU 脏标签）
+pub async fn export_chat_clean(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<CleanExportQuery>,
+) -> Response {
+    let Some(sid) = q.session_id.filter(|s| !s.trim().is_empty()) else {
+        return validation("缺少 session_id 查询参数");
+    };
+    let is_html = q
+        .format
+        .as_deref()
+        .map(|f| f.eq_ignore_ascii_case("html"))
+        .unwrap_or(false);
+    let sessions = state.sessions.clone();
+    let chars = state.characters.clone();
+    let sid_q = sid.clone();
+    let res = state
+        .db_call(move || {
+            let sess = sessions.get(&sid_q)?;
+            let char_name = chars
+                .get(&sess.character_id)
+                .map(|c| c.chara_name)
+                .unwrap_or_else(|| "角色".to_string());
+            let msgs = sessions.get_messages(&sid_q);
+            Some((sess.character_id, sess.title, char_name, msgs))
+        })
+        .await;
+    let (char_id, title, char_name, msgs) = match res {
+        Err(e) => return db_err(&e),
+        Ok(None) => return not_found("会话不存在"),
+        Ok(Some(v)) => v,
+    };
+    let user_name = state
+        .user_persona
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .resolve_for_character(Some(&char_id))
+        .user_name()
+        .unwrap_or("用户")
+        .to_string();
+
+    if is_html {
+        let html = crate::services::branch_meta_service::format_clean_html(
+            &title, &char_name, &user_name, &msgs,
+        );
+        (
+            axum::http::StatusCode::OK,
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "text/html; charset=utf-8".to_string(),
+                ),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"reading-{sid}.html\""),
+                ),
+            ],
+            html,
+        )
+            .into_response()
+    } else {
+        let md = crate::services::branch_meta_service::format_clean_markdown(
+            &title, &char_name, &user_name, &msgs,
+        );
+        (
+            axum::http::StatusCode::OK,
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "text/markdown; charset=utf-8".to_string(),
+                ),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"reading-{sid}.md\""),
+                ),
+            ],
+            md,
+        )
+            .into_response()
+    }
+}
+
 /// GET /api/export/chat/jsonl?session_id=... — 导出 SillyTavern 标准 `.jsonl` 聊天记录
 pub async fn export_chat_jsonl(
     State(state): State<Arc<AppState>>,

@@ -344,6 +344,19 @@ fn build_character_context(
         parts.push(p_block);
     }
 
+    // 结构化记忆表服装/外貌联动（Phase 3.1：仅启用且「当前服装与外貌」等标记表非空时注入）
+    if let Some(mt_cfg) = state.memory_tables.lock().ok().map(|svc| svc.get()) {
+        if mt_cfg.enabled {
+            let msgs = state.sessions.get_messages(session_id);
+            let snap = crate::services::memory_table_service::resolve_session_snapshot(&msgs, None);
+            if let Some(mt_img) =
+                crate::services::memory_table_service::format_image_context(&mt_cfg, &snap.snapshot)
+            {
+                parts.push(mt_img);
+            }
+        }
+    }
+
     if parts.is_empty() {
         None
     } else {

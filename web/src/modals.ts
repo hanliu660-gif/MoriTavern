@@ -54,6 +54,7 @@ export const MODALS = [
   modal('repoIndexOpen', '仓库索引', () => import('./components/RepoIndexModal.vue')),
   modal('quickRepliesOpen', '快速回复', () => import('./components/QuickRepliesModal.vue')),
   modal('imageGalleryOpen', '艺术画廊', () => import('./components/image-gen/ImageGalleryModal.vue')),
+  modal('branchTreeOpen', '剧情分支树', () => import('./components/BranchTreeModal.vue')),
   // 任务执行者管理(独立执行者库:任务模式的执行者与角色扮演角色卡解耦)
   modal('taskExecutorsOpen', '任务执行者', () => import('./components/TaskExecutorsModal.vue')),
   // 新手教程(首启引导;2026-09-27 批次)。声明在设置弹窗**之后** = 渲染在其上层:

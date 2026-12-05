@@ -74,10 +74,21 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   function closeImageGallery(): void {
     imageGalleryOpen.value = false;
   }
+  function openBranchTree(): void {
+    branchTreeOpen.value = true;
+  }
+  function closeBranchTree(): void {
+    branchTreeOpen.value = false;
+  }
+  function openMemory(): void {
+    memoryOpen.value = true;
+  }
   const worldBooksOpen = ref(false);
   const quickRepliesOpen = ref(false);
   /** 全会话艺术画廊弹窗开关 */
   const imageGalleryOpen = ref(false);
+  /** 剧情分支树弹窗开关（Phase 3.3） */
+  const branchTreeOpen = ref(false);
   const audioOpen = ref(false);
   /** 附件管理弹窗开关(IMPHUB 步骤 D) */
   const assetsOpen = ref(false);
@@ -119,6 +130,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     worldBooksOpen,
     quickRepliesOpen,
     imageGalleryOpen,
+    branchTreeOpen,
     assetsOpen,
     importBundleOpen,
     contractsOpen,
@@ -140,6 +152,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     'worldBooksOpen',
     'quickRepliesOpen',
     'imageGalleryOpen',
+    'branchTreeOpen',
     'assetsOpen',
     'importBundleOpen',
     'contractsOpen',
@@ -588,9 +601,13 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     openTaskExecutors,
     openImageGallery,
     closeImageGallery,
+    openBranchTree,
+    closeBranchTree,
+    openMemory,
     worldBooksOpen,
     quickRepliesOpen,
     imageGalleryOpen,
+    branchTreeOpen,
     audioOpen,
     assetsOpen,
     importBundleOpen,

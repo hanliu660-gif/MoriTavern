@@ -3,7 +3,7 @@
 use crate::api::app_state::AppState;
 use crate::api::{
     audio, characters, computer_use, data_location, exec, import_export, imports, macros, mcp,
-    plugins, resource, screen, skills, slash_commands, sync, tasks, user_scripts, workspace,
+    plugins, resource, screen, skills, slash_commands, sync, tasks, tts, user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -42,6 +42,7 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/screen/settings", post(screen::open_settings))
         // 角色卡
         .route("/api/characters", get(characters::list))
+        .route("/api/characters/bookshelf", get(characters::bookshelf))
         .route("/api/characters/upload", post(characters::upload))
         .route(
             "/api/characters/{id}",
@@ -52,6 +53,7 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/characters/{id}/export", get(characters::export_png))
         // 导入导出
         .route("/api/export/chat", get(import_export::export_chat))
+        .route("/api/export/chat/clean", get(import_export::export_chat_clean))
         .route("/api/import/chat", post(import_export::import_chat))
         .route(
             "/api/export/chat/jsonl",
@@ -170,6 +172,11 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/audio", get(audio::get))
         .route("/api/audio/settings", put(audio::update_settings))
         .route("/api/audio/playlist", put(audio::update_playlist))
+        // 多角色 TTS 语音朗读（Phase 3.2）
+        .route("/api/tts/config", get(tts::get_config).put(tts::update_config))
+        .route("/api/tts/synthesize", post(tts::synthesize))
+        .route("/api/tts/cache/{filename}", get(tts::get_cached_audio))
+        .route("/api/tts/cache", delete(tts::clear_cache))
         // 用户脚本(ScriptTree,阶段三):global / character 两级脚本树全量读写
         .route(
             "/api/scripts/tree",

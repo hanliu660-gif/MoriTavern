@@ -14,6 +14,7 @@ import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useUserPersona } from './composables/useUserPersona';
+import { ensureTtsLoaded } from './composables/useTtsPlayer';
 import { registerImageSlotsSyncHandler, useImageGenStore } from './stores/imageGen';
 import { showToast } from './composables/useFeedback';
 import Sidebar from './components/Sidebar.vue';
@@ -279,6 +280,7 @@ onMounted(() => {
     store.setMessageGeneratedImages(sessionId, messageId, slots);
   });
   void imgStore.ensureLoaded();
+  void ensureTtsLoaded();
   void Promise.allSettled(parallelLoads).then((results) => {
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed.length > 0) {

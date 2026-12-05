@@ -12,9 +12,14 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
             "/api/chat/sessions",
             get(sessions::list_sessions).post(sessions::create_session),
         )
+        .route("/api/chat/sessions/tree", get(sessions::session_tree))
         .route(
             "/api/chat/sessions/{id}",
             axum::routing::delete(sessions::delete_session).patch(sessions::rename_session),
+        )
+        .route(
+            "/api/chat/sessions/{id}/meta",
+            axum::routing::patch(sessions::update_session_meta),
         )
         .route("/api/chat/sessions/{id}/fork", post(sessions::fork_session))
         .route(

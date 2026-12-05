@@ -34,6 +34,7 @@ const PromptInjectSection = lazyModal(() => import('./settings/PromptInjectSecti
 // 用户设定(USERPERSONA-1):角色扮演专属的全局用户角色配置
 const UserPersonaSection = lazyModal(() => import('./settings/UserPersonaSection.vue'), '设置区:用户设定', 'settingsOpen');
 const ImageGenSection = lazyModal(() => import('./settings/ImageGenSection.vue'), '设置区:生图工作台', 'settingsOpen');
+const TtsSection = lazyModal(() => import('./settings/TtsSection.vue'), '设置区:语音朗读 TTS', 'settingsOpen');
 const DataManagementSection = lazyModal(() => import('./settings/DataManagementSection.vue'), '设置区:数据管理', 'settingsOpen');
 const SyncSection = lazyModal(() => import('./settings/SyncSection.vue'), '设置区:多端同步', 'settingsOpen');
 // 数据位置(2026-11 盘符选择):当前根/四目录展示 + 更改(迁移后需重启)
@@ -106,6 +107,7 @@ watch(
     <PromptInjectSection v-if="visitedSections.has('prompt')" :state="promptInject" :show="props.activeSection === 'prompt'" />
     <UserPersonaSection v-if="visitedSections.has('userPersona')" :show="props.activeSection === 'userPersona'" />
     <ImageGenSection v-if="visitedSections.has('imageGen')" :show="props.activeSection === 'imageGen'" />
+    <TtsSection v-if="visitedSections.has('tts')" :show="props.activeSection === 'tts'" />
     <DataLocationSection v-if="visitedSections.has('data')" :show="props.activeSection === 'data'" />
     <DataManagementSection v-if="visitedSections.has('data')" :state="dataManager" :show="props.activeSection === 'data'" />
     <SyncSection v-if="visitedSections.has('sync')" :show="props.activeSection === 'sync'" />

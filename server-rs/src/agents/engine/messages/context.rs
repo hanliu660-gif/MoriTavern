@@ -54,6 +54,8 @@ pub(in crate::agents::engine) struct CollectedCtx {
     /// 已包裹的【用户角色】段(单一出处 `UserPersonaService::block()`);
     /// 未启用/空配置 → None。
     pub(in crate::agents::engine) user_persona_block: Option<String>,
+    /// 结构化记忆表格注入段(Phase 3.1;仅启用且存在非空行时 Some)
+    pub(in crate::agents::engine) memory_table_block: Option<String>,
     pub(in crate::agents::engine) history: Vec<MessageRecord>,
     pub(in crate::agents::engine) history_tuples: Vec<(String, String)>,
     /// 与 history_tuples 逐条对齐的图像引用(视觉能力包 D2;已解析为 data URL,
@@ -256,6 +258,11 @@ impl AgentEngine {
             String::new()
         };
         let user_persona_block = resolved_persona.block();
+        let memory_table_block = self.memory_tables.as_ref().and_then(|svc| {
+            let cfg = svc.lock().ok()?.get();
+            let snap = crate::services::memory_table_service::resolve_session_snapshot(&history, None).snapshot;
+            crate::services::memory_table_service::format_prompt_block(&cfg, &snap)
+        });
         // getpreset/getPresetPrompt 的预设楼层数据(启用的楼层,按配置顺序)
         let preset_prompts: Vec<PresetPromptCtx> = inject_snapshot
             .floors
@@ -612,6 +619,7 @@ impl AgentEngine {
             user_name,
             user_description,
             user_persona_block,
+            memory_table_block,
             history,
             history_tuples,
             history_images,
@@ -857,6 +865,11 @@ impl AgentEngine {
                 // 通道 2 无可注入条目但通道 1 被截断:提示兜底写入记忆槽,不静默丢弃
                 append_memory_notice(&mut llm_messages, notice.unwrap_or_default());
             }
+        }
+        // 结构化记忆表格注入(Phase 3.1):插在最新用户消息之前的尾部 system 槽，兼顾前缀缓存与近因注意力
+        if let Some(mt_block) = &ctx.memory_table_block {
+            let at = llm_messages.iter().rposition(|m| m.role == "user").unwrap_or(llm_messages.len());
+            llm_messages.insert(at, crate::models::types::LlmMessage::plain("system", mt_block));
         }
         // GENERATE 注入(ST-Prompt-Template 兼容):BEFORE 拼到 system 开头(角色内容之前,
         // 运行时主提示词之后,保持系统契约首位);AFTER 拼到 system 末尾(计入 protected_tail,

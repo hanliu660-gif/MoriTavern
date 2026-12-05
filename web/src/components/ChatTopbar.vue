@@ -2,14 +2,14 @@
 // 聊天顶栏(自 ChatWindow 拆出):会话切换/新建、开场切换入口、HTML 渲染开关、
 // JS 脚本授权按钮、Agent 面板开关、token 统计,以及顶栏下的渲染引导条。
 // 全部状态直读 store(与 ChatInput 等组件同一约定);多开场入口经事件上抛父组件。
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { computeHitRate } from '../contextStats';
 import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
 import { askConfirm as confirmDialog } from '../composables/useFeedback';
 import { useUserPersona } from '../composables/useUserPersona';
-import AuthorNoteModal from './AuthorNoteModal.vue';
+const AuthorNoteModal = defineAsyncComponent(() => import('./AuthorNoteModal.vue'));
 
 const emit = defineEmits<{
   /** 打开开场选择器(new=新建会话时选择;switch=当前会话内重置开场) */
@@ -208,6 +208,39 @@ function openAuthorNoteFromMenu(): void {
   authorNoteOpen.value = true;
 }
 
+function openBranchTreeFromMenu(): void {
+  moreOpen.value = false;
+  store.openBranchTree();
+}
+
+async function exportCleanFromMenu(format: 'md' | 'html'): Promise<void> {
+  moreOpen.value = false;
+  const sid = currentSessionId.value;
+  if (!sid) return;
+  try {
+    const { fetchCleanChatExport } = await import('../api/phase3');
+    const text = await fetchCleanChatExport(sid, format);
+    const cur = sessions.value.find((s) => s.id === sid);
+    const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${cur?.title || 'story'}-干净阅读版.${format}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`已导出干净阅读版（.${format}）`, 'success');
+  } catch (e: unknown) {
+    showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
+function onAndroidBack(e: Event): void {
+  if (!moreOpen.value) return;
+  e.preventDefault();
+  moreOpen.value = false;
+}
+
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!moreOpen.value) return;
   const target = event.target as Node | null;
@@ -226,11 +259,13 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('kedai:open-author-note', onExternalAuthorNote);
+  window.addEventListener('kedai:back', onAndroidBack);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('keydown', onDocumentKeydown);
   window.removeEventListener('kedai:open-author-note', onExternalAuthorNote);
+  window.removeEventListener('kedai:back', onAndroidBack);
 });
 </script>
 
@@ -388,6 +423,14 @@ onBeforeUnmount(() => {
             type="button"
             class="sv-topbar-more-item"
             role="menuitem"
+            @click="moreOpen = false; store.openMemory()"
+          >
+            <span>记忆库 / 记忆表</span><b>查看</b>
+          </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
             @click="moreOpen = false; store.openImageGallery()"
           >
             <span>艺术画廊</span><b>查看</b>
@@ -416,6 +459,33 @@ onBeforeUnmount(() => {
             </button>
           </template>
           <div v-if="currentSessionId" class="sv-topbar-more-title">会话管理</div>
+          <button
+            v-if="currentCharacterId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="openBranchTreeFromMenu"
+          >
+            <span>剧情分支树</span><b>{{ sessions.length }} 线</b>
+          </button>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="exportCleanFromMenu('html')"
+          >
+            <span>导出干净阅读版</span><b>HTML</b>
+          </button>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="exportCleanFromMenu('md')"
+          >
+            <span>导出干净阅读版</span><b>MD</b>
+          </button>
           <button
             v-if="currentSessionId"
             type="button"

@@ -290,6 +290,7 @@ pub async fn fork_session(
     let data_dir = state.config.data_dir.clone();
     let upto = body.upto_message_id;
     let title = body.title;
+    let parent_id = id.clone();
     let res = state
         .db_call(move || {
             crate::services::session_fork::fork_session(&db, &data_dir, &id, upto, title.as_deref())
@@ -297,12 +298,17 @@ pub async fn fork_session(
         .await;
     match res {
         Err(e) => db_err(&e),
-        Ok(Ok(outcome)) => Json(json!({
-            "ok": true,
-            "session": outcome.session,
-            "message_count": outcome.message_count,
-        }))
-        .into_response(),
+        Ok(Ok(outcome)) => {
+            if let Ok(mut meta) = state.branch_meta.lock() {
+                meta.record_fork(&outcome.session.id, &parent_id, upto, None);
+            }
+            Json(json!({
+                "ok": true,
+                "session": outcome.session,
+                "message_count": outcome.message_count,
+            }))
+            .into_response()
+        }
         Ok(Err(crate::services::session_fork::SessionOpError::NotFound(m))) => {
             err_status(&m, StatusCode::NOT_FOUND)
         }
@@ -312,6 +318,74 @@ pub async fn fork_session(
         Ok(Err(crate::services::session_fork::SessionOpError::Internal(m))) => {
             err_status(&m, StatusCode::INTERNAL_SERVER_ERROR)
         }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct BranchTreeQuery {
+    #[serde(default)]
+    pub character_id: Option<String>,
+}
+
+/// GET /api/chat/sessions/tree?character_id=...（Phase 3.3：剧情分支树视图）
+pub async fn session_tree(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<BranchTreeQuery>,
+) -> Response {
+    let Some(cid) = q.character_id.filter(|s| !s.trim().is_empty()) else {
+        return err_status("缺少 character_id 查询参数", StatusCode::BAD_REQUEST);
+    };
+    let sessions_svc = state.sessions.clone();
+    let db = state.db.clone();
+    let cid_q = cid.clone();
+    let res = state
+        .db_call(move || {
+            let list = sessions_svc.list_by_character(&cid_q);
+            let stats = crate::services::branch_meta_service::session_stats_for_character(&db, &cid_q);
+            (list, stats)
+        })
+        .await;
+    let (sessions, stats) = match res {
+        Ok(v) => v,
+        Err(e) => return db_err(&e),
+    };
+    let nodes = state
+        .branch_meta
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .build_tree(&sessions, &stats);
+    Json(json!({ "ok": true, "character_id": cid, "nodes": nodes })).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct UpdateSessionMetaBody {
+    #[serde(default)]
+    pub branch_label: Option<String>,
+    #[serde(default)]
+    pub starred: Option<bool>,
+}
+
+/// PATCH /api/chat/sessions/{id}/meta（Phase 3.3：分支标签 / 星标收藏结局）
+pub async fn update_session_meta(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    JsonBody(body): JsonBody<UpdateSessionMetaBody>,
+) -> Response {
+    let svc = state.sessions.clone();
+    let sid = id.clone();
+    match state.db_call(move || svc.get(&sid)).await {
+        Err(e) => return db_err(&e),
+        Ok(None) => return err_status("会话不存在", StatusCode::NOT_FOUND),
+        Ok(Some(_)) => {}
+    }
+    let updated = state
+        .branch_meta
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .update_meta(&id, body.branch_label, body.starred);
+    match updated {
+        Ok(meta) => Json(json!({ "ok": true, "meta": meta })).into_response(),
+        Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
