@@ -2,8 +2,9 @@
 // (自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    audio, characters, computer_use, data_location, exec, import_export, imports, macros, mcp,
-    plugins, resource, screen, skills, slash_commands, sync, tasks, tts, user_scripts, workspace,
+    audio, characters, computer_use, data_location, exec, group_chat, import_export, imports,
+    macros, mcp, phone_sim, plugins, resource, screen, skills, slash_commands, sync, tasks, tts,
+    user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -178,6 +179,33 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/tts/synthesize", post(tts::synthesize))
         .route("/api/tts/cache/{filename}", get(tts::get_cached_audio))
         .route("/api/tts/cache", delete(tts::clear_cache))
+        // 多角色群聊（Phase 4.1）
+        .route("/api/group-chat", get(group_chat::list_groups).post(group_chat::create_group))
+        .route(
+            "/api/group-chat/{session_id}",
+            get(group_chat::get_group)
+                .put(group_chat::update_group)
+                .delete(group_chat::delete_group),
+        )
+        .route("/api/group-chat/{session_id}/next", post(group_chat::set_next_speaker))
+        // 剧情联动小手机（Phase 4.2：朋友圈 / 角色日记 / 小剧场）
+        .route("/api/phone-sim/config", get(phone_sim::get_config).put(phone_sim::update_config))
+        .route("/api/phone-sim/session/{session_id}", get(phone_sim::get_session_phone))
+        .route("/api/phone-sim/session/{session_id}/moment", post(phone_sim::generate_moment))
+        .route(
+            "/api/phone-sim/session/{session_id}/moment/{moment_id}/like",
+            post(phone_sim::toggle_like_moment),
+        )
+        .route(
+            "/api/phone-sim/session/{session_id}/moment/{moment_id}/comment",
+            post(phone_sim::comment_moment),
+        )
+        .route("/api/phone-sim/session/{session_id}/diary", post(phone_sim::generate_diary))
+        .route("/api/phone-sim/session/{session_id}/theater", post(phone_sim::generate_theater))
+        .route(
+            "/api/phone-sim/session/{session_id}/item/{kind}/{item_id}",
+            delete(phone_sim::delete_item),
+        )
         // 用户脚本(ScriptTree,阶段三):global / character 两级脚本树全量读写
         .route(
             "/api/scripts/tree",

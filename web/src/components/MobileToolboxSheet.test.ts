@@ -15,7 +15,7 @@ describe('MobileToolboxSheet', () => {
 
     const w = mount(MobileToolboxSheet, { props: { open: true } });
     const btns = w.findAll('.sv-tb-item');
-    expect(btns).toHaveLength(8);
+    expect(btns).toHaveLength(10);
 
     await btns[0].trigger('click');
     expect(store.worldBooksOpen).toBe(true);
@@ -23,6 +23,12 @@ describe('MobileToolboxSheet', () => {
 
     await btns[1].trigger('click');
     expect(onAuthorNote).toHaveBeenCalledTimes(1);
+
+    await btns[8].trigger('click');
+    expect(store.groupChatOpen).toBe(true);
+
+    await btns[9].trigger('click');
+    expect(store.phoneSimOpen).toBe(true);
     window.removeEventListener('kedai:open-author-note', onAuthorNote);
   });
 });

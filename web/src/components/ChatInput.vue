@@ -14,6 +14,7 @@ import { useImageGenStore } from '../stores/imageGen';
 import { parseImgSlashCommand } from '../utils/imageTags';
 import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 const ModelPicker = defineAsyncComponent(() => import('./ModelPicker.vue'));
+const GroupChatBar = defineAsyncComponent(() => import('./GroupChatBar.vue'));
 
 const store = useAppStore();
 const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models } = storeToRefs(store);
@@ -413,6 +414,9 @@ async function onModelSelect(value: string): Promise<void> {
 
 <template>
   <footer class="sv-inputbar">
+    <!-- Phase 4.1 群聊点将条（仅当前会话为群聊时渲染，单人会话零占位） -->
+    <GroupChatBar v-if="currentSessionId" />
+
     <!-- 附件预览条 -->
     <div v-if="attachments.length" class="sv-attach-bar">
       <div v-for="(f, i) in attachments" :key="i" class="sv-attach-chip">

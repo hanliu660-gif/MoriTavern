@@ -339,6 +339,13 @@ export const useChatStore = defineStore('app.chat', () => {
     return startStream(text, { attachments });
   }
 
+  /** 群聊「让下一位角色接话」：不插空用户气泡，直接让下一位群成员发言 */
+  async function triggerGroupReply(): Promise<api.SendOutcome> {
+    const cid = currentCharacterIdValue();
+    if (!cid || !currentSessionId.value || generating.value) return { accepted: false };
+    return startStream('', { groupTrigger: true });
+  }
+
   /** 发起流式生成(用户消息已就位时不重复 push,供「编辑后重发」复用) */
   async function startStream(
     text: string,
@@ -348,6 +355,8 @@ export const useChatStore = defineStore('app.chat', () => {
       continueAssistantId?: number;
       /** 图像附件(仅常规发送路径;重发/重生成/续写不携带,见 ChatStreamPayload.attachments) */
       attachments?: api.ChatAttachment[];
+      /** 群聊角色接话触发标记(Phase 4.1) */
+      groupTrigger?: boolean;
     } = {},
   ): Promise<api.SendOutcome> {
     const cid = currentCharacterIdValue();
@@ -380,6 +389,7 @@ export const useChatStore = defineStore('app.chat', () => {
         regenerate_assistant_id: opts.regenerateAssistantId,
         continue_assistant_id: opts.continueAssistantId,
         attachments: opts.attachments,
+        group_trigger: opts.groupTrigger ? true : undefined,
       },
       (event) => {
         if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) return;
@@ -393,7 +403,7 @@ export const useChatStore = defineStore('app.chat', () => {
       generating.value = false;
       stopping.value = false;
       if (outcome.code !== 'aborted') {
-        const isNewSend = !opts.resendMessageId && !opts.regenerateAssistantId && !opts.continueAssistantId;
+        const isNewSend = !opts.resendMessageId && !opts.regenerateAssistantId && !opts.continueAssistantId && !opts.groupTrigger;
         lastError.value = {
           code: outcome.code ?? `http_${outcome.status ?? 0}`,
           message: outcome.message ?? '发送未被受理',
@@ -952,6 +962,7 @@ export const useChatStore = defineStore('app.chat', () => {
     updateContextTokens,
     replaceMvuVariables,
     sendMessage,
+    triggerGroupReply,
     startStream,
     resendMessage,
     regenerateMessage,

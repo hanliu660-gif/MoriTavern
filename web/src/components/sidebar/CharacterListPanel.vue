@@ -33,6 +33,10 @@ function openBookshelfGallery(): void {
   store.openBookshelf();
 }
 
+function openGroupChatModal(): void {
+  store.openGroupChat();
+}
+
 onUnmounted(() => {
   cancelLongPress();
 });
@@ -182,6 +186,14 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
         @click="openBookshelfGallery"
       >
         书架
+      </button>
+      <button
+        type="button"
+        class="sv-char-sort-btn"
+        title="创建或管理多角色群聊"
+        @click="openGroupChatModal"
+      >
+        群聊
       </button>
     </div>
 

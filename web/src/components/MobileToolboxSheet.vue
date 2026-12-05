@@ -72,6 +72,19 @@ function openPromptInject(): void {
             <b>生图工作台</b>
             <span>引擎/画风/DNA</span>
           </button>
+          <button type="button" class="sv-tb-item" @click="openModal('groupChatOpen')">
+            <b>多角色群聊</b>
+            <span>点将与策略</span>
+          </button>
+          <button
+            type="button"
+            class="sv-tb-item"
+            :disabled="!store.currentSessionId"
+            @click="openModal('phoneSimOpen')"
+          >
+            <b>剧情小手机</b>
+            <span>朋友圈/日记/剧场</span>
+          </button>
         </div>
       </div>
     </div>

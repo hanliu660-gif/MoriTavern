@@ -27,6 +27,7 @@ import { useImageGenStore } from '../stores/imageGen';
 import { stripInlineImageTagsForDisplay } from '../utils/imageTags';
 import type { GeneratedImageSlot } from '../api/imageGen';
 import { extractRouteHealth } from '../api/routeGuard';
+import { resolveMessageSpeaker } from '../utils/groupSpeaker';
 const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
 const MessageIllustCard = defineAsyncComponent(() => import('./image-gen/MessageIllustCard.vue'));
 const RouteHealthPill = defineAsyncComponent(() => import('./RouteHealthPill.vue'));
@@ -34,6 +35,7 @@ const RouteHealthPill = defineAsyncComponent(() => import('./RouteHealthPill.vue
 const { userName } = useUserPersona();
 const imgStore = useImageGenStore();
 const routeHealth = computed(() => extractRouteHealth(props.m.extra));
+const speaker = computed(() => resolveMessageSpeaker(props.m.extra, props.characterName, props.avatarUrl));
 
 const props = defineProps<{
   /** 消息对象(store 响应式;流式期间 content 被就地追加) */
@@ -511,7 +513,7 @@ async function onSwipe(target: number): Promise<void> {
 import { askConfirm, showToast } from '../composables/useFeedback';
 import { useTtsPlayer } from '../composables/useTtsPlayer';
 const { ttsEnabled, playingMessageId: ttsPlayingId, loadingMessageId: ttsLoadingId, toggleSpeakMessage } = useTtsPlayer();
-const onSpeakMessage = (): void => { void toggleSpeakMessage(props.m.id, props.m.content, store.currentCharacterName || undefined); };
+const onSpeakMessage = (): void => { void toggleSpeakMessage(props.m.id, props.m.content, speaker.value.name || store.currentCharacterName || undefined); };
 
 /** 存在更早的 user 消息时才允许「生成新版本」(开场白无前序用户消息,重生成必然无输入) */
 const canRegenerate = computed<boolean>(() => {
@@ -688,15 +690,15 @@ defineExpose({ rootEl });
   <!-- assistant 消息 -->
   <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
     <span class="sv-avatar char">
-      <img v-if="avatarUrl" :src="avatarUrl" alt="" />
-      <template v-else>{{ characterName.charAt(0) }}</template>
+      <img v-if="speaker.avatarUrl" :src="speaker.avatarUrl" alt="" />
+      <template v-else>{{ speaker.name.charAt(0) }}</template>
     </span>
     <div class="min-w-0">
-      <div class="sv-msg-name">{{ characterName }}</div>
+      <div class="sv-msg-name">{{ speaker.name }}</div>
 
       <!-- 编辑态 -->
       <div v-if="editing" class="sv-edit-box">
-        <div class="sv-edit-label">编辑消息 · {{ characterName }}</div>
+        <div class="sv-edit-label">编辑消息 · {{ speaker.name }}</div>
         <textarea v-model="editText" rows="6" @input="autosizeEditBox($event.target)"></textarea>
         <div class="sv-edit-actions">
           <button class="sv-btn ghost sv-btn-sm" @click="emit('cancel-edit')">取消</button>

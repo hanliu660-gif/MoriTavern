@@ -86,6 +86,18 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   function closeBookshelf(): void {
     bookshelfOpen.value = false;
   }
+  function openGroupChat(): void {
+    groupChatOpen.value = true;
+  }
+  function closeGroupChat(): void {
+    groupChatOpen.value = false;
+  }
+  function openPhoneSim(): void {
+    phoneSimOpen.value = true;
+  }
+  function closePhoneSim(): void {
+    phoneSimOpen.value = false;
+  }
   function openMemory(): void {
     memoryOpen.value = true;
   }
@@ -97,6 +109,10 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   const branchTreeOpen = ref(false);
   /** 宽屏角色书架展厅弹窗开关（Phase 3.3） */
   const bookshelfOpen = ref(false);
+  /** 多角色群聊创建与管理弹窗开关（Phase 4.1） */
+  const groupChatOpen = ref(false);
+  /** 剧情联动小手机弹窗开关（Phase 4.2） */
+  const phoneSimOpen = ref(false);
   const audioOpen = ref(false);
   /** 附件管理弹窗开关(IMPHUB 步骤 D) */
   const assetsOpen = ref(false);
@@ -140,6 +156,8 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     imageGalleryOpen,
     branchTreeOpen,
     bookshelfOpen,
+    groupChatOpen,
+    phoneSimOpen,
     assetsOpen,
     importBundleOpen,
     contractsOpen,
@@ -163,6 +181,8 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     'imageGalleryOpen',
     'branchTreeOpen',
     'bookshelfOpen',
+    'groupChatOpen',
+    'phoneSimOpen',
     'assetsOpen',
     'importBundleOpen',
     'contractsOpen',
@@ -615,12 +635,18 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     closeBranchTree,
     openBookshelf,
     closeBookshelf,
+    openGroupChat,
+    closeGroupChat,
+    openPhoneSim,
+    closePhoneSim,
     openMemory,
     worldBooksOpen,
     quickRepliesOpen,
     imageGalleryOpen,
     branchTreeOpen,
     bookshelfOpen,
+    groupChatOpen,
+    phoneSimOpen,
     audioOpen,
     assetsOpen,
     importBundleOpen,

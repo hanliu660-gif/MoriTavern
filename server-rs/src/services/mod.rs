@@ -33,6 +33,7 @@ pub mod embedding_service;
 pub mod exec;
 // 任务执行者库:任务模式的执行者与角色扮演角色卡解耦(独立实体 + 指令段注入)
 pub mod executor_service;
+pub mod group_chat_service;
 // 图像通道落盘/校验/data URL 组装(2026-10-02 视觉能力包 D2)
 pub mod image_service;
 // 全栈生图服务(A+B+C:5大后端/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
@@ -49,6 +50,7 @@ pub mod memory_service;
 #[cfg(target_os = "android")]
 pub mod native_bridge_android;
 pub mod pov;
+pub mod phone_sim_service;
 pub mod preset_library_service;
 pub mod prompt_inject_service;
 pub mod prompt_kit;

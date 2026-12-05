@@ -68,6 +68,9 @@ pub struct SendBody {
     /// data URL 形态,落盘后消息 extra 的 `image_refs` 只存引用。
     #[serde(default)]
     pub attachments: Option<Vec<ChatAttachment>>,
+    /// 多角色群聊「让下一位角色接话」触发标记：为 true 且 message 为空时不写入用户消息行，直接由下一位群成员续演。
+    #[serde(default)]
+    pub group_trigger: bool,
 }
 
 /// 一条聊天图像附件(前端读取 File 为 data URL 后提交;`mime` 为冗余提示,
@@ -119,6 +122,7 @@ pub async fn send(
         && attachments.is_empty()
         && body.regenerate_assistant_id.is_none()
         && body.continue_assistant_id.is_none()
+        && !body.group_trigger
     {
         return err_status("消息不能为空", StatusCode::BAD_REQUEST);
     }
@@ -405,6 +409,8 @@ pub async fn send(
         if !valid {
             return err_status("重发消息锚点无效或已过期", StatusCode::CONFLICT);
         }
+    } else if body.group_trigger && message.is_empty() && decoded.is_empty() {
+        // 群聊直接点将接话：不写入空 user 消息行，直接由下一位群成员继续发言
     } else {
         let model = state.engine.model();
         let prompt_tokens = {

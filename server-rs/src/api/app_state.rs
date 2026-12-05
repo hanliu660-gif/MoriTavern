@@ -114,6 +114,8 @@ pub struct CoreServices {
     pub tts: Arc<Mutex<crate::services::tts_service::TtsService>>,
     /// 剧情分支树元数据服务(Phase 3.3; DATA_DIR/branch_meta.json)
     pub branch_meta: Arc<Mutex<crate::services::branch_meta_service::BranchMetaService>>,
+    /// 多角色群聊服务(Phase 4.1; DATA_DIR/group_chats.json)
+    pub group_chat: Arc<Mutex<crate::services::group_chat_service::GroupChatService>>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
     pub data_location: Arc<crate::services::data_location_service::DataLocationService>,
 }
@@ -197,6 +199,9 @@ impl AppState {
         ));
         let branch_meta = Arc::new(Mutex::new(
             crate::services::branch_meta_service::BranchMetaService::load(&config.data_dir),
+        ));
+        let group_chat = Arc::new(Mutex::new(
+            crate::services::group_chat_service::GroupChatService::load(&config.data_dir),
         ));
         // 数据位置服务:持有配置快照(数据目录/图像/任务草稿的当前来源),迁移在
         // spawn_blocking 里跑(见 api/data_location.rs);此处只需装配。
@@ -568,6 +573,7 @@ impl AppState {
                 memory_tables,
                 tts,
                 branch_meta,
+                group_chat,
                 data_location,
                 tasks,
             },

@@ -32,6 +32,8 @@ export interface ChatStreamPayload {
   compact?: boolean;
   /** 图像附件(仅常规发送携带;重发/重生成路径服务端拒绝——原图随历史自动携带) */
   attachments?: ChatAttachment[];
+  /** 群聊「让下一位角色接话」触发标记：true 时服务端不写入空白用户气泡，直接推进下一位群成员回复。 */
+  group_trigger?: boolean;
 }
 
 /** 通知后端中止指定会话的生成任务。 */

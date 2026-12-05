@@ -56,6 +56,8 @@ export const MODALS = [
   modal('imageGalleryOpen', '艺术画廊', () => import('./components/image-gen/ImageGalleryModal.vue')),
   modal('branchTreeOpen', '剧情分支树', () => import('./components/BranchTreeModal.vue')),
   modal('bookshelfOpen', '角色书架', () => import('./components/CharacterBookshelfModal.vue')),
+  modal('groupChatOpen', '多角色群聊', () => import('./components/GroupChatModal.vue')),
+  modal('phoneSimOpen', '剧情小手机', () => import('./components/PhoneSimModal.vue')),
   // 任务执行者管理(独立执行者库:任务模式的执行者与角色扮演角色卡解耦)
   modal('taskExecutorsOpen', '任务执行者', () => import('./components/TaskExecutorsModal.vue')),
   // 新手教程(首启引导;2026-09-27 批次)。声明在设置弹窗**之后** = 渲染在其上层:

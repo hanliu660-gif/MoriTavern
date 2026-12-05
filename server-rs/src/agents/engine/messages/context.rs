@@ -260,11 +260,13 @@ impl AgentEngine {
             String::new()
         };
         let user_persona_block = resolved_persona.block();
-        let memory_table_block = self.memory_tables.as_ref().and_then(|svc| {
-            let cfg = svc.lock().ok()?.get();
+        let base_mem_block = self.memory_tables.as_ref().and_then(|svc| {
             let snap = crate::services::memory_table_service::resolve_session_snapshot(&history, None).snapshot;
-            crate::services::memory_table_service::format_prompt_block(&cfg, &snap)
+            crate::services::memory_table_service::format_prompt_block(&svc.lock().ok()?.get(), &snap)
         });
+        let memory_table_block = crate::services::group_chat_service::enrich_phase4_prompt_block(
+            &self.compaction_data_dir(), session_id, &req.user_input, &user_name, &self.characters, &history, &mut tuples, base_mem_block,
+        );
         // getpreset/getPresetPrompt 的预设楼层数据(启用的楼层,按配置顺序)
         let preset_prompts: Vec<PresetPromptCtx> = inject_snapshot
             .floors

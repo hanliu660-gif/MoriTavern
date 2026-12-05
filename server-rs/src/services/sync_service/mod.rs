@@ -44,6 +44,8 @@ pub const SYNCABLE_CONFIG_FILES: &[&str] = &[
     "memory_tables.json",
     "branch_meta.json",
     "compaction_prefs.json",
+    "group_chats.json",
+    "phone_sim_config.json",
 ];
 
 /// 持久化配置（落盘至 DATA_DIR/sync.json，WebDAV 密码使用本机 secret_store 加密）。

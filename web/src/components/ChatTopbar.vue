@@ -435,6 +435,23 @@ onBeforeUnmount(() => {
           >
             <span>艺术画廊</span><b>查看</b>
           </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; store.openGroupChat()"
+          >
+            <span>多角色群聊</span><b>管理</b>
+          </button>
+          <button
+            v-if="currentSessionId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; store.openPhoneSim()"
+          >
+            <span>剧情小手机</span><b>朋友圈</b>
+          </button>
           <template v-if="currentCharacterId && currentMaskList.length > 0">
             <div class="sv-topbar-more-title">当前角色面具</div>
             <button

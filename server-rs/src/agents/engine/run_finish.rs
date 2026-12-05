@@ -269,6 +269,11 @@ impl AgentEngine {
         if let Some(rh) = rctx.last_route_health.as_ref() {
             extra["route_health"] = json!(rh);
         }
+        crate::services::group_chat_service::stamp_group_speaker_on_finish(
+            &self.compaction_data_dir(),
+            session_id,
+            &mut extra,
+        );
         let mut finish_content = default_finish_content;
         let stored = if let Some(continue_id) = req.continue_assistant_id {
             self.append_continued_message(

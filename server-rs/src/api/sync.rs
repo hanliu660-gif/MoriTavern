@@ -37,6 +37,9 @@ fn reload_memory_configs(state: &AppState) {
     if let Ok(mut s) = state.regex.lock() {
         *s = crate::services::regex_service::RegexScriptService::new(dir.clone());
     }
+    if let Ok(mut s) = state.group_chat.lock() {
+        *s = crate::services::group_chat_service::GroupChatService::load(&dir);
+    }
 }
 
 pub async fn get_config(State(state): State<Arc<AppState>>) -> Response {
