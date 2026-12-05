@@ -70,7 +70,7 @@ describe('CacheHealthPanel(缓存健康面板)', () => {
     expect(html).toContain('近 20 轮');
     expect(html).toContain('近 50 轮');
     expect(html).toContain('近 100 轮');
-    expect(html).toContain('1300'); // 命中 token
+    expect(html).toContain('1,300'); // 命中 token
     expect(html).toContain('700'); // 未命中 token
   });
 
@@ -100,11 +100,22 @@ describe('CacheHealthPanel(缓存健康面板)', () => {
     expect(html).toContain('未知(未设置 max_context_tokens)');
   });
 
-  it('空态:hit_rate 为 null 时显示「暂无缓存数据」而非 0%', async () => {
+  it('通道未上报缓存字段:有输入但 hit/miss 为 0 时明确提示「当前通道未上报缓存字段」而非 0%', async () => {
     const { html } = await renderPanel(
       sampleResponse({
         totals: { count: 1, total_prompt: 100, total_completion: 0, total_hit: 0, total_miss: 0, hit_rate: null },
         entries: [{ session_id: 's1', created_at: '2026-08-16T00:00:00Z', prompt_tokens: 100, completion_tokens: 0, hit: 0, miss: 0 }],
+      }),
+    );
+    expect(html).toContain('当前通道未上报缓存字段');
+    expect(html).not.toContain('0.0%');
+  });
+
+  it('空态:无请求记录时显示「暂无缓存数据」而非 0%', async () => {
+    const { html } = await renderPanel(
+      sampleResponse({
+        totals: { count: 0, total_prompt: 0, total_completion: 0, total_hit: 0, total_miss: 0, hit_rate: null },
+        entries: [],
       }),
     );
     expect(html).toContain('暂无缓存数据');

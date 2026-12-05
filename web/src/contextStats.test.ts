@@ -32,6 +32,7 @@ describe('computeHitRate(缓存命中率,6d)', () => {
 
   it('无缓存命中返回 0', () => {
     expect(computeHitRate(usage({ prompt_cache_hit_tokens: 0 }))).toBe(0);
+    expect(computeHitRate(usage({ prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 0 }))).toBeNull();
   });
 
   it('全部命中返回 100', () => {

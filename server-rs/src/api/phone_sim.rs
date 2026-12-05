@@ -13,7 +13,7 @@ use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{err_status, validation};
 use crate::connectors::Connector;
-use crate::models::types::{GenerationParams, LlmMessage, LlmStreamChunk};
+use crate::models::types::{GenerationParams, LlmStreamChunk};
 use crate::services::compaction_prefs::clean_message_for_compaction;
 use crate::services::group_chat_service::avatar_basename;
 use crate::services::phone_sim_service::{
@@ -98,10 +98,15 @@ async fn run_phone_llm(
     max_tokens: u32,
 ) -> Result<String, String> {
     let conn = resolve_phone_connector(state, cfg).await?;
-    let msgs = vec![
-        LlmMessage::plain("system", sys_prompt),
-        LlmMessage::plain("user", user_prompt),
-    ];
+    let framing = crate::services::background_llm::resolve_active_st_framing(
+        &state.config.data_dir, &state.prompt_inject, "", "用户",
+    );
+    let msgs = crate::services::background_llm::build_background_messages(
+        &framing,
+        sys_prompt,
+        user_prompt,
+        "严格按系统提示要求的 JSON 格式输出，严禁输出 <think_nya>、<options>、<comment> 或正文外包裹标签。",
+    );
     let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
     let params = GenerationParams {
         temperature: 0.85,
@@ -124,6 +129,9 @@ async fn run_phone_llm(
         if let LlmStreamChunk::Token(t) = ch {
             text.push_str(&t);
         }
+    }
+    if let Some(reason) = crate::services::background_llm::detect_upstream_refusal(&text) {
+        return Err(reason.to_string());
     }
     let cleaned = clean_message_for_compaction(&text);
     if cleaned.is_empty() {
@@ -178,6 +186,7 @@ fn load_story_context(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "你".to_string());
 
+    let scripts = crate::services::background_llm::load_enabled_prompt_regex(Some(&state.regex));
     let msgs = state.sessions.get_messages(session_id);
     let recent: String = msgs
         .iter()
@@ -186,7 +195,8 @@ fn load_story_context(
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .map(|m| {
+        .enumerate()
+        .map(|(i, m)| {
             let speaker = if m.role == "user" {
                 user_name.as_str()
             } else {
@@ -196,7 +206,10 @@ fn load_story_context(
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(&author_name)
             };
-            let body: String = clean_message_for_compaction(&m.content)
+            let masked = crate::services::background_llm::apply_prompt_regex_for_background(
+                &m.role, &m.content, 8usize.saturating_sub(i + 1) as u32, &scripts, &author_name, &user_name,
+            );
+            let body: String = clean_message_for_compaction(&masked)
                 .chars()
                 .take(420)
                 .collect();

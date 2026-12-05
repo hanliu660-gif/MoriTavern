@@ -168,11 +168,11 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
         "random" => Some(MacroSpec::list(0)),
         "pick" => Some(MacroSpec::list(1)),
 
-        // ST 18 变量宏 + 别名 + Kedai 既有 var
-        "getvar" | "var" | "incvar" | "decvar" | "hasvar" | "varexists" | "deletevar"
-        | "flushvar" | "getglobalvar" | "incglobalvar" | "decglobalvar" | "hasglobalvar"
+        // ST 18 变量宏 + 别名 + Kedai 既有 var + 小白X/Ny-Gemini 扩展别名(xbgetvar/xbsetvar)
+        "getvar" | "xbgetvar" | "var" | "incvar" | "decvar" | "hasvar" | "varexists" | "deletevar"
+        | "flushvar" | "getglobalvar" | "xbgetglobalvar" | "incglobalvar" | "decglobalvar" | "hasglobalvar"
         | "globalvarexists" | "deleteglobalvar" | "flushglobalvar" => Some(MacroSpec::fixed(1)),
-        "setvar" | "addvar" | "getvarkey" | "getvarindex" | "setglobalvar" | "addglobalvar"
+        "setvar" | "xbsetvar" | "addvar" | "getvarkey" | "getvarindex" | "setglobalvar" | "addglobalvar"
         | "getglobalvarkey" | "getglobalvarindex" => Some(MacroSpec::fixed(2)),
         "setvarkey" | "setvarindex" | "setglobalvarkey" | "setglobalvarindex" => {
             Some(MacroSpec::fixed(3))
@@ -206,6 +206,7 @@ pub(super) fn is_readonly_allowed(lower: &str) -> bool {
     !matches!(
         lower,
         "setvar"
+            | "xbsetvar"
             | "addvar"
             | "incvar"
             | "decvar"
@@ -399,10 +400,10 @@ pub(super) fn invoke_builtin(
         }
         "pick" => eval_pick(args, offset, source_full, ext),
 
-        // Local 变量家族(9)
-        "getvar" => get_local_display(&args[0], ctx),
+        // Local 变量家族(9) + 小白X 扩展别名
+        "getvar" | "xbgetvar" => get_local_display(&args[0], ctx),
         "var" => ctx.vars.get(args[0].trim()).cloned().unwrap_or_default(),
-        "setvar" => {
+        "setvar" | "xbsetvar" => {
             set_local(&args[0], &args[1], ctx);
             String::new()
         }
@@ -430,7 +431,7 @@ pub(super) fn invoke_builtin(
         }
 
         // Global 变量家族(9)
-        "getglobalvar" => get_global_raw(&args[0], ctx, state).unwrap_or_default(),
+        "getglobalvar" | "xbgetglobalvar" => get_global_raw(&args[0], ctx, state).unwrap_or_default(),
         "setglobalvar" => {
             set_global(&args[0], &args[1], ctx, state);
             String::new()

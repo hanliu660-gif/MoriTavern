@@ -17,6 +17,9 @@ import {
 } from './cacheHealth';
 
 const props = defineProps<{ sessionId?: string }>();
+const emit = defineEmits<{
+  (e: 'loaded', payload: api.CacheDiagnostics): void;
+}>();
 
 /** 统计窗口(近 N 轮请求),切换后立即重新请求 */
 const WINDOW_OPTIONS = [20, 50, 100] as const;
@@ -31,6 +34,7 @@ async function load(): Promise<void> {
   error.value = '';
   try {
     data.value = await api.getCacheDiagnostics({ sessionId: props.sessionId, window: windowSize.value });
+    if (data.value) emit('loaded', data.value);
   } catch (e) {
     error.value = `加载失败:${(e as Error).message}`;
   } finally {
@@ -93,12 +97,21 @@ const entryRows = computed(() =>
       <div class="sv-data-row" style="display: flex; gap: var(--space-3); align-items: center">
         <b style="font-size: 12px; width: 120px">加权命中率</b>
         <span v-if="data.totals.hit_rate !== null" class="sv-tag">{{ hitRateText }}</span>
-        <span v-else class="sv-script-meta" style="font-size: 11px">{{ hitRateText }}</span>
+        <span v-else class="sv-script-meta" style="font-size: 11px">
+          {{ data.totals.total_prompt > 0 ? '当前通道未上报缓存字段' : hitRateText }}
+        </span>
       </div>
       <div class="sv-data-row" style="display: flex; gap: var(--space-3); align-items: center">
         <b style="font-size: 12px; width: 120px">窗口 token</b>
-        <span class="sv-script-meta" style="font-size: 12px">
-          命中 {{ data.totals.total_hit }} · 未命中 {{ data.totals.total_miss }} · 输出 {{ data.totals.total_completion }}
+        <span
+          v-if="data.totals.total_hit === 0 && data.totals.total_miss === 0 && data.totals.total_prompt > 0"
+          class="sv-script-meta"
+          style="font-size: 12px"
+        >
+          输入 {{ data.totals.total_prompt.toLocaleString() }} · 输出 {{ data.totals.total_completion.toLocaleString() }}（未返回缓存细分）
+        </span>
+        <span v-else class="sv-script-meta" style="font-size: 12px">
+          命中 {{ data.totals.total_hit.toLocaleString() }} · 未命中 {{ data.totals.total_miss.toLocaleString() }} · 输出 {{ data.totals.total_completion.toLocaleString() }}
         </span>
       </div>
 

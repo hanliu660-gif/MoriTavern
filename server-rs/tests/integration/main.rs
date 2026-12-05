@@ -44,6 +44,7 @@ mod security;
 mod settings_connections;
 mod settings_connector;
 mod st_compat_matrix;
+mod st_mainstream_presets;
 mod swipe_regenerate;
 mod task_attachment_injection;
 mod task_attachments;

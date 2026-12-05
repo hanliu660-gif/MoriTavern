@@ -56,4 +56,15 @@ describe('ChatTopbar 顶栏', () => {
     expect(spy).toHaveBeenCalled();
     wrapper.unmount();
   });
+
+  it('右上角缓存胶囊常驻命中指标（未上报显 —），点击一键直达优化面板', async () => {
+    const { store, wrapper } = mountTopbar();
+    const stats = wrapper.find('.sv-topbar-stats');
+    expect(stats.text()).toContain('命中');
+    expect(stats.text()).toContain('—');
+    expect(store.optimizeOpen).toBe(false);
+    await stats.trigger('click');
+    expect(store.optimizeOpen).toBe(true);
+    wrapper.unmount();
+  });
 });

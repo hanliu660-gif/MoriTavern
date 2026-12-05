@@ -14,6 +14,9 @@ import type { TokenUsage, RuntimeSettingsPatch } from './api';
 export function computeHitRate(u: TokenUsage | null | undefined): number | null {
   if (!u || !u.prompt_tokens) return null;
   const hit = u.prompt_cache_hit_tokens ?? 0;
+  const miss = u.prompt_cache_miss_tokens ?? 0;
+  // 上游未返回缓存字段(hit=0 且 miss=0)时返回 null,避免显示误导性的 0%
+  if (hit <= 0 && miss <= 0) return null;
   return Math.min(100, Math.round((hit / u.prompt_tokens) * 100));
 }
 

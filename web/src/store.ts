@@ -183,6 +183,7 @@ export const useAppStore = defineStore('app', () => {
     openPhoneSim: uiPrefs.openPhoneSim,
     closePhoneSim: uiPrefs.closePhoneSim,
     openMemory: uiPrefs.openMemory,
+    openOptimize: uiPrefs.openOptimize,
     openAgentPanel: uiPrefs.openAgentPanel,
     collapseAgentPanel: uiPrefs.collapseAgentPanel,
     hideAgentPanel: uiPrefs.hideAgentPanel,

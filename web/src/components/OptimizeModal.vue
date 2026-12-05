@@ -83,16 +83,30 @@ async function applyRecommended(): Promise<void> {
   }
 }
 
-// ===== 上下文健康度 =====
-const hitRate = computed<number | null>(() => computeHitRate(lastUsage.value));
+// ===== 上下文健康度（内存 lastUsage 优先；重启软件为空时自动兜底读取最近一轮入库记录） =====
+const dbFallbackUsage = ref<api.TokenUsage | null>(null);
+function onCacheLoaded(diag: api.CacheDiagnostics): void {
+  const latest = diag.entries[diag.entries.length - 1];
+  if (!latest) return;
+  dbFallbackUsage.value = {
+    prompt_tokens: latest.prompt_tokens,
+    completion_tokens: latest.completion_tokens,
+    total_tokens: latest.prompt_tokens + latest.completion_tokens,
+    context_tokens: store.contextTokens || latest.prompt_tokens,
+    prompt_cache_hit_tokens: latest.hit,
+    prompt_cache_miss_tokens: latest.miss,
+  };
+}
+const effectiveUsage = computed<api.TokenUsage | null>(() => lastUsage.value ?? dbFallbackUsage.value);
+const hitRate = computed<number | null>(() => computeHitRate(effectiveUsage.value));
 const usageRows = computed(() => {
-  const u = lastUsage.value;
+  const u = effectiveUsage.value;
   if (!u) return [];
   return [
-    { label: 'prompt token', value: u.prompt_tokens },
-    { label: 'completion token', value: u.completion_tokens },
-    { label: 'total token', value: u.total_tokens },
-    { label: 'context token', value: u.context_tokens },
+    { label: 'prompt token', value: u.prompt_tokens.toLocaleString() },
+    { label: 'completion token', value: u.completion_tokens.toLocaleString() },
+    { label: 'total token', value: u.total_tokens.toLocaleString() },
+    { label: 'context token', value: u.context_tokens.toLocaleString() },
   ];
 });
 
@@ -189,7 +203,9 @@ useDialogFocus(modalMask, close);
             <div class="sv-data-row" style="display: flex; gap: var(--space-3); align-items: center">
               <b style="font-size: 12px; width: 120px">缓存命中率</b>
               <span v-if="hitRate !== null" class="sv-tag">{{ hitRate }}%</span>
-              <span v-else class="sv-script-meta" style="font-size: 11px">暂无数据</span>
+              <span v-else class="sv-script-meta" style="font-size: 11px">
+                {{ effectiveUsage ? '当前通道未上报缓存字段' : '暂无数据' }}
+              </span>
             </div>
             <div v-for="r in usageRows" :key="r.label" class="sv-data-row" style="display: flex; gap: var(--space-3); align-items: center">
               <b style="font-size: 12px; width: 120px">{{ r.label }}</b>
@@ -209,7 +225,7 @@ useDialogFocus(modalMask, close);
         </div>
 
         <!-- 缓存健康(近 N 轮加权命中率 / 费用估算 / 四级水位,数据来自 /api/diagnostics/cache) -->
-        <CacheHealthPanel />
+        <CacheHealthPanel :session-id="currentSessionId ?? undefined" @loaded="onCacheLoaded" />
 
         <!-- 记忆库(当前角色跨会话记忆:蒸馏 / 补录 / 注入开关,数据来自 /api/memory) -->
         <MemoryPanel :character-id="currentCharacterId" :session-id="currentSessionId" />

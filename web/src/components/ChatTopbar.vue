@@ -180,12 +180,15 @@ const budgetOver = computed(() => budgetLimit.value > 0 && budgetUsed.value >= b
  * 宽屏显示为 1×4 发丝格;<1280px 收进「⋯」菜单,避免把会话/模型挤出顶栏。
  */
 const topbarStats = computed(() => {
-  const items = [
+  const items: Array<{ key: string; label: string; value: string; over: boolean; tone?: 'good' | 'low' | 'muted' }> = [
     { key: 'ctx', label: 'CTX', value: store.contextTokens.toLocaleString(), over: false },
     { key: 'turn', label: '本轮', value: (store.lastUsage?.total_tokens ?? 0).toLocaleString(), over: false },
   ];
   if (hitRate.value !== null) {
-    items.push({ key: 'hit', label: '命中', value: `${hitRate.value}%`, over: false });
+    const tone = hitRate.value >= 70 ? 'good' : hitRate.value < 40 ? 'low' : undefined;
+    items.push({ key: 'hit', label: '命中', value: `${hitRate.value}%`, over: false, tone });
+  } else {
+    items.push({ key: 'hit', label: '命中', value: '—', over: false, tone: 'muted' });
   }
   if (budgetLimit.value > 0) {
     items.push({
@@ -197,6 +200,17 @@ const topbarStats = computed(() => {
   }
   return items;
 });
+
+const statsTitle = computed(() =>
+  hitRate.value !== null
+    ? `当前缓存命中 ${hitRate.value}%，点击查看缓存健康与上下文水位`
+    : '当前通道未上报缓存字段，点击查看缓存健康与上下文水位',
+);
+
+function openCacheHealth(): void {
+  moreOpen.value = false;
+  store.openOptimize();
+}
 
 /** 窄屏「⋯」菜单:HTML/JS 开关与 token 矩阵的收容处;点击外部/Esc 关闭。 */
 const moreOpen = ref(false);
@@ -405,13 +419,27 @@ onBeforeUnmount(() => {
           <span class="toggle-label">AGENT</span>
         </button>
       </div>
-      <!-- 技术矩阵:1×4 发丝格;窄屏整组收进「⋯」菜单 -->
-      <dl class="sv-topbar-stats" aria-label="上下文与用量">
-        <div v-for="s in topbarStats" :key="s.key" class="sv-topbar-stat">
-          <dt>{{ s.label }}</dt>
-          <dd class="sv-tnum" :class="{ 'sv-budget-over': s.over }">{{ s.value }}</dd>
-        </div>
-      </dl>
+      <!-- 技术矩阵:1×4 发丝格,点击直达缓存健康与上下文水位;窄屏整组收进「⋯」菜单 -->
+      <button
+        type="button"
+        class="sv-topbar-stats sv-topbar-stats-btn"
+        :title="statsTitle"
+        aria-label="打开缓存健康与上下文用量面板"
+        @click="openCacheHealth"
+      >
+        <span v-for="s in topbarStats" :key="s.key" class="sv-topbar-stat">
+          <span class="sv-topbar-stat-k">{{ s.label }}</span>
+          <span
+            class="sv-topbar-stat-v sv-tnum"
+            :class="{
+              'sv-budget-over': s.over,
+              'sv-hit-good': s.tone === 'good',
+              'sv-hit-low': s.tone === 'low',
+              'sv-hit-muted': s.tone === 'muted',
+            }"
+          >{{ s.value }}</span>
+        </span>
+      </button>
 
       <!-- 更多会话与渲染菜单(宽窄屏均可用:桌面承载重命名/清空等低频会话管理,窄屏同时承接 HTML/JS/作者注/用量) -->
       <div class="sv-topbar-more">
@@ -427,13 +455,27 @@ onBeforeUnmount(() => {
         >⋯</button>
         <Transition name="sv-pop">
         <div v-if="moreOpen" class="sv-topbar-more-menu" role="menu">
-          <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与用量</div>
-          <dl class="sv-topbar-stats sv-topbar-stats-menu">
-            <div v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
-              <dt>{{ s.label }}</dt>
-              <dd class="sv-tnum" :class="{ 'sv-budget-over': s.over }">{{ s.value }}</dd>
-            </div>
-          </dl>
+          <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与缓存（点此看详情）</div>
+          <button
+            type="button"
+            class="sv-topbar-stats sv-topbar-stats-menu sv-topbar-stats-btn"
+            :title="statsTitle"
+            role="menuitem"
+            @click="openCacheHealth"
+          >
+            <span v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
+              <span class="sv-topbar-stat-k">{{ s.label }}</span>
+              <span
+                class="sv-topbar-stat-v sv-tnum"
+                :class="{
+                  'sv-budget-over': s.over,
+                  'sv-hit-good': s.tone === 'good',
+                  'sv-hit-low': s.tone === 'low',
+                  'sv-hit-muted': s.tone === 'muted',
+                }"
+              >{{ s.value }}</span>
+            </span>
+          </button>
           <div class="sv-topbar-more-title">剧情工具</div>
           <div class="sv-topbar-tile-grid">
             <button
@@ -666,11 +708,20 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: stretch;
   margin: 0;
+  padding: 0;
   border: 1px solid var(--sv-line-strong);
   background: var(--sv-white);
+  text-align: left;
+}
+.sv-topbar-stats-btn {
+  cursor: pointer;
+}
+.sv-topbar-stats-btn:hover {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
 }
 .sv-topbar-stat {
-  min-width: 64px;
+  min-width: 60px;
   padding: var(--space-1) var(--space-2);
   display: flex;
   flex-direction: column;
@@ -678,14 +729,14 @@ onBeforeUnmount(() => {
   border-right: 1px solid var(--sv-line);
 }
 .sv-topbar-stat:last-child { border-right: none; }
-.sv-topbar-stat dt {
+.sv-topbar-stat-k {
   font-size: var(--text-2xs);
   line-height: 1.2;
   letter-spacing: 0.08em;
   color: var(--sv-ink-faint);
   text-transform: uppercase;
 }
-.sv-topbar-stat dd {
+.sv-topbar-stat-v {
   margin: var(--space-1) 0 0;
   font-size: var(--text-xs);
   line-height: 1.25;
@@ -693,6 +744,9 @@ onBeforeUnmount(() => {
   color: var(--sv-ink);
   white-space: nowrap;
 }
+.sv-hit-good { color: var(--sv-green); }
+.sv-hit-low { color: var(--sv-orange, var(--sv-pink-deep)); }
+.sv-hit-muted { color: var(--sv-ink-faint); }
 
 /* 窄屏收容菜单 */
 /* 顶栏层级高于下方画布，确保「⋯」弹出菜单不被正文或浮层遮挡 */

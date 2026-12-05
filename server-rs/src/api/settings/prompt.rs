@@ -148,12 +148,30 @@ pub async fn prompt_preview(
         Some("task") => AppMode::Task,
         _ => AppMode::Roleplay,
     };
-    match runtime_prompt_for(&state, mode).read_optional() {
-        Ok(Some(runtime)) => {
-            push_preview_layer(&mut layers, "runtime_prompt", "system", 5, runtime)
+    let inject_snapshot = if matches!(mode, AppMode::Roleplay) {
+        Some(
+            state
+                .prompt_inject
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get()
+                .clone(),
+        )
+    } else {
+        None
+    };
+    let is_pure_st_preset = inject_snapshot.as_ref().is_some_and(|inj| {
+        inj.mode == crate::services::prompt_inject_service::InjectMode::StPreset
+            && inj.st_preset.is_some()
+    });
+    if !is_pure_st_preset {
+        match runtime_prompt_for(&state, mode).read_optional() {
+            Ok(Some(runtime)) => {
+                push_preview_layer(&mut layers, "runtime_prompt", "system", 5, runtime)
+            }
+            Ok(None) => {}
+            Err(error) => return internal(error),
         }
-        Ok(None) => {}
-        Err(error) => return internal(error),
     }
 
     // 预览按模式走 for_mode 合并值(docs/契约-协议与配置.md 第五节):
@@ -181,23 +199,26 @@ pub async fn prompt_preview(
         && !settings.agent_system_prompt.0.trim().is_empty()
         && !settings.agent_system_prompt.0.contains("{{world_info}}");
 
-    // agent_system_prompt 为 RoleplayPromptConfig(WP7),.0 取字符串
-    if settings.agent_system_prompt.0.trim().is_empty() {
-        // 空值回退文案按模式区分:roleplay 空 = 用内置人设模板;
-        // task 走到这里 = 覆盖层 Some("") 显式清空(None 已被 for_mode 注入任务默认词)
-        let fallback = match mode {
-            AppMode::Task => "任务模式 Agent 系统提示词已显式清空,执行时仅注入下方三层固定提示词",
-            AppMode::Roleplay => "内置默认角色扮演 / 文学创作模板（运行时按角色展开）",
-        };
-        push_preview_layer(&mut layers, "default_template", "system", 5, fallback);
-    } else {
-        push_preview_layer(
-            &mut layers,
-            "custom_template",
-            "system",
-            5,
-            settings.agent_system_prompt.0.clone(),
-        );
+    // agent_system_prompt 为 RoleplayPromptConfig(WP7),.0 取字符串；
+    // 原生 ST 预设纯净模式下真实下发不走 default/custom_template，预览同步跳过。
+    if !is_pure_st_preset {
+        if settings.agent_system_prompt.0.trim().is_empty() {
+            // 空值回退文案按模式区分:roleplay 空 = 用内置人设模板;
+            // task 走到这里 = 覆盖层 Some("") 显式清空(None 已被 for_mode 注入任务默认词)
+            let fallback = match mode {
+                AppMode::Task => "任务模式 Agent 系统提示词已显式清空,执行时仅注入下方三层固定提示词",
+                AppMode::Roleplay => "内置默认角色扮演 / 文学创作模板（运行时按角色展开）",
+            };
+            push_preview_layer(&mut layers, "default_template", "system", 5, fallback);
+        } else {
+            push_preview_layer(
+                &mut layers,
+                "custom_template",
+                "system",
+                5,
+                settings.agent_system_prompt.0.clone(),
+            );
+        }
     }
 
     // USERPERSONA-1:【用户角色】段在模板之后、simple/complex 注入之前;
@@ -268,14 +289,7 @@ pub async fn prompt_preview(
     // 任务模式注入**恒隔离**(TM-SET-2):task 模式一律不推送注入层——预览必须与真实
     // 下发一致(docs/契约-协议与配置.md 第五节)。该行为原由 task_prompt_inject_enabled
     // 门控(2026-09-10 F2 实跑修复的默认侧);开关退役后固定为「不注入」,无恢复通道。
-    let inject_gated = matches!(mode, AppMode::Task);
-    if !inject_gated {
-        let inject = state
-            .prompt_inject
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get()
-            .clone();
+    if let Some(inject) = inject_snapshot {
         match inject.mode {
             crate::services::prompt_inject_service::InjectMode::Simple => push_preview_layer(
                 &mut layers,
@@ -325,7 +339,7 @@ pub async fn prompt_preview(
     // 文学能力包(LIT-3):位置 4(system 尾)增强段——在注入层之后(真实下发顺序:
     // 简单注入/楼层 → 禁词提示 → 文学增强段 → system 压入消息)。判据与文本单一出处
     // 在设置层方法;角色扮演侧专属(task 模式不经引擎装配点,不推送)。
-    if matches!(mode, AppMode::Roleplay) {
+    if matches!(mode, AppMode::Roleplay) && !is_pure_st_preset {
         if let Some(tail) = literary_tail {
             push_preview_layer(&mut layers, "literary_enhancement", "system", 4, tail);
         }

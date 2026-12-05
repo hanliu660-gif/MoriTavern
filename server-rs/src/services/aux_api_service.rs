@@ -9,7 +9,11 @@ use std::path::Path;
 
 pub const AUX_API_FILE: &str = "aux_api.json";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AuxApiConfig {
     /// 全局副 API 使用的连接 ID（来自 settings.connections；留空表示未设置，各模块回退主连接）
     #[serde(default)]
@@ -17,6 +21,19 @@ pub struct AuxApiConfig {
     /// 可选：覆写该连接的默认模型（如指定 Flash / Mini 等快模型）
     #[serde(default)]
     pub model_override: String,
+    /// 后台任务（会话压缩 / 记忆表 / 小手机）是否自动套用当前 ST 预设的破限框架与 prompt_only 正则（默认开启）
+    #[serde(default = "default_true")]
+    pub apply_preset_framing: bool,
+}
+
+impl Default for AuxApiConfig {
+    fn default() -> Self {
+        Self {
+            connection_id: String::new(),
+            model_override: String::new(),
+            apply_preset_framing: true,
+        }
+    }
 }
 
 impl AuxApiConfig {
@@ -78,6 +95,7 @@ mod tests {
         AuxApiConfig {
             connection_id: " conn-fast ".into(),
             model_override: " gemini-2.5-flash ".into(),
+            apply_preset_framing: true,
         }
         .save(&dir)
         .unwrap();

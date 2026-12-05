@@ -439,13 +439,9 @@ impl AgentEngine {
             prefs.custom_prompt.trim()
         };
         let (abort, abort_rx) = AbortFlag::new();
-        let messages = vec![
-            LlmMessage::plain("system", sys_prompt),
-            LlmMessage::plain(
-                "user",
-                &compaction_user_text_named(segment, &user_name, &chara_name, prefs.strip_tags),
-            ),
-        ];
+        let messages = self.build_compaction_msgs(
+            sys_prompt, &self.apply_compaction_regex(segment, &user_name, &chara_name, prefs.strip_tags), &chara_name, &user_name,
+        );
         let (increment, usage, used_model) = self
             .generate_compaction_summary(&messages, &prefs, abort_rx)
             .await?;
@@ -474,11 +470,9 @@ impl AgentEngine {
         } else {
             prefs.consolidate_prompt.trim()
         };
+        let (user_name, chara_name) = self.resolve_compaction_names(session_id);
         let (abort, abort_rx) = AbortFlag::new();
-        let messages = vec![
-            LlmMessage::plain("system", sys_prompt),
-            LlmMessage::plain("user", &cur.summary),
-        ];
+        let messages = self.build_compaction_msgs(sys_prompt, &cur.summary, &chara_name, &user_name);
         let (archived, usage, used_model) = self
             .generate_compaction_summary(&messages, &prefs, abort_rx)
             .await?;
@@ -549,12 +543,31 @@ impl AgentEngine {
             }
         };
         let (trimmed, mut usage) = run_once(COMPACTION_MAX_TOKENS, abort.clone()).await?;
+        if let Some(r) = crate::services::background_llm::detect_upstream_refusal(&trimmed) { return Err(r.to_string()); }
         if !trimmed.is_empty() || usage.completion_tokens <= 0 {
             return Ok((trimmed, usage, used_model));
         }
         let (retry_text, retry_usage) = run_once(COMPACTION_HEAL_MAX_TOKENS, abort).await?;
         add_usage(&mut usage, &retry_usage);
+        if let Some(r) = crate::services::background_llm::detect_upstream_refusal(&retry_text) { return Err(r.to_string()); }
         Ok((retry_text, usage, used_model))
+    }
+
+    fn apply_compaction_regex(&self, segment: &[MessageRecord], u: &str, c: &str, strip_tags: bool) -> String {
+        let scripts = crate::services::background_llm::load_enabled_prompt_regex(self.regex_service.as_deref());
+        if scripts.is_empty() { return compaction_user_text_named(segment, u, c, strip_tags); }
+        let n = segment.len();
+        let p: Vec<MessageRecord> = segment.iter().enumerate().map(|(i, m)| {
+            let mut m2 = m.clone();
+            m2.content = crate::services::background_llm::apply_prompt_regex_for_background(&m.role, &m.content, (n - 1 - i) as u32, &scripts, c, u);
+            m2
+        }).collect();
+        compaction_user_text_named(&p, u, c, strip_tags)
+    }
+
+    fn build_compaction_msgs(&self, sys: &str, usr: &str, c: &str, u: &str) -> Vec<LlmMessage> {
+        let framing = crate::services::background_llm::resolve_active_st_framing(&self.compaction_data_dir(), &self.prompt_inject, c, u);
+        crate::services::background_llm::build_background_messages(&framing, sys, usr, "仅输出精炼的纯文本剧情摘要，严禁输出 <think_nya>、<options>、<comment>、<game> 或对话续写。")
     }
 
     /// auto 压缩决策(生成主流程内):mode=auto 且投影后历史 token 达到阈值时触发摘要。
@@ -634,13 +647,9 @@ impl AgentEngine {
                 None,
             ))
             .await;
-        let messages = vec![
-            LlmMessage::plain("system", sys_prompt),
-            LlmMessage::plain(
-                "user",
-                &compaction_user_text_named(segment, &user_name, &chara_name, prefs.strip_tags),
-            ),
-        ];
+        let messages = self.build_compaction_msgs(
+            sys_prompt, &self.apply_compaction_regex(segment, &user_name, &chara_name, prefs.strip_tags), &chara_name, &user_name,
+        );
         match self
             .generate_compaction_summary(&messages, &prefs, abort.clone())
             .await

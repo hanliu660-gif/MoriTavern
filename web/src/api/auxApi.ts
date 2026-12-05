@@ -4,11 +4,12 @@ import { request } from './client';
 export interface AuxApiConfig {
   connection_id: string;
   model_override: string;
+  apply_preset_framing?: boolean;
 }
 
 export async function getAuxApiConfig(): Promise<AuxApiConfig> {
   const res = await request<{ ok: boolean; config: AuxApiConfig }>('/settings/aux-api');
-  return res.config ?? { connection_id: '', model_override: '' };
+  return res.config ?? { connection_id: '', model_override: '', apply_preset_framing: true };
 }
 
 export async function saveAuxApiConfig(config: AuxApiConfig): Promise<AuxApiConfig> {

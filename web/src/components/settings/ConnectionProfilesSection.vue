@@ -123,7 +123,7 @@ function onTaskDefaultChange(e: Event): void {
 }
 
 // ===== 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词统一继承） =====
-const auxConfig = ref<AuxApiConfig>({ connection_id: '', model_override: '' });
+const auxConfig = ref<AuxApiConfig>({ connection_id: '', model_override: '', apply_preset_framing: true });
 const savingAux = ref(false);
 const auxDangling = computed(
   () =>
@@ -133,7 +133,12 @@ const auxDangling = computed(
 
 async function loadAuxConfig(): Promise<void> {
   try {
-    auxConfig.value = await getAuxApiConfig();
+    const loaded = await getAuxApiConfig();
+    auxConfig.value = {
+      connection_id: loaded.connection_id ?? '',
+      model_override: loaded.model_override ?? '',
+      apply_preset_framing: loaded.apply_preset_framing ?? true,
+    };
   } catch {
     // 独立单测或旧后端忽略
   }
@@ -145,6 +150,7 @@ async function onSaveAuxConfig(): Promise<void> {
     auxConfig.value = await saveAuxApiConfig({
       connection_id: auxConfig.value.connection_id,
       model_override: auxConfig.value.model_override.trim(),
+      apply_preset_framing: auxConfig.value.apply_preset_framing ?? true,
     });
     showToast('已保存全局副 API，记忆表/压缩/小手机/生图将自动继承', 'success');
   } catch (e: unknown) {
@@ -446,6 +452,10 @@ watch(
             {{ savingAux ? '保存中…' : '保存副 API' }}
           </button>
         </div>
+        <label class="sv-conn-check">
+          <input v-model="auxConfig.apply_preset_framing" type="checkbox" :disabled="savingAux" />
+          <span>后台任务（压缩 / 记忆表 / 小手机）自动套用当前 ST 预设破限框架与防审核正则</span>
+        </label>
         <p class="sv-note">
           配好一次后，结构化记忆表、会话压缩总结、剧情小手机、生图提词凡是留空的都会自动共用这套轻快模型（各模块内仍可单独覆盖）。
         </p>

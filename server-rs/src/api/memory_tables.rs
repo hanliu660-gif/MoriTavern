@@ -8,7 +8,7 @@ use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{db_err, err_status, internal, not_found, validation};
 use crate::connectors::Connector;
-use crate::models::types::{GenerationParams, LlmMessage, LlmStreamChunk};
+use crate::models::types::{GenerationParams, LlmStreamChunk};
 use crate::services::memory_table_service::{
     build_delta_prompt, parse_and_apply_delta, resolve_session_snapshot, sanitize_snapshot,
     MemoryTableConfig, MemoryTableSnapshot, SNAPSHOT_EXTRA_KEY,
@@ -149,12 +149,20 @@ pub async fn extract_and_persist_with_mode(
         .iter()
         .filter(|m| m.id <= target_msg.id && (m.role == "user" || m.role == "assistant"))
         .collect();
+    let scripts = crate::services::background_llm::load_enabled_prompt_regex(Some(&state.regex));
     let recent_turns: Vec<(String, String)> = upto_msgs
         .iter()
         .rev()
         .take(turn_limit)
         .rev()
-        .map(|m| (m.role.clone(), m.content.clone()))
+        .enumerate()
+        .map(|(i, m)| {
+            let depth = turn_limit.saturating_sub(i + 1) as u32;
+            let text = crate::services::background_llm::apply_prompt_regex_for_background(
+                &m.role, &m.content, depth, &scripts, "", "用户",
+            );
+            (m.role.clone(), text)
+        })
         .collect();
 
     let (sys_prompt, user_prompt) = build_delta_prompt(&cfg, &base_snap, &recent_turns);
@@ -162,10 +170,15 @@ pub async fn extract_and_persist_with_mode(
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
-    let llm_msgs = vec![
-        LlmMessage::plain("system", &sys_prompt),
-        LlmMessage::plain("user", &user_prompt),
-    ];
+    let framing = crate::services::background_llm::resolve_active_st_framing(
+        &state.config.data_dir, &state.prompt_inject, "", "用户",
+    );
+    let llm_msgs = crate::services::background_llm::build_background_messages(
+        &framing,
+        &sys_prompt,
+        &user_prompt,
+        "仅输出严格合法的 JSON 对象，严禁输出 <think_nya>、<options>、<comment> 或任何非 JSON 文本。",
+    );
 
     let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
     let params = GenerationParams {
@@ -193,6 +206,9 @@ pub async fn extract_and_persist_with_mode(
         if let LlmStreamChunk::Token(t) = ch {
             content.push_str(&t);
         }
+    }
+    if let Some(reason) = crate::services::background_llm::detect_upstream_refusal(&content) {
+        return Err((StatusCode::BAD_GATEWAY, reason.to_string()));
     }
 
     let (merged, applied) = parse_and_apply_delta(&cfg, &base_snap, &content)

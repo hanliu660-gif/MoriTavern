@@ -101,6 +101,9 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   function openMemory(): void {
     memoryOpen.value = true;
   }
+  function openOptimize(): void {
+    optimizeOpen.value = true;
+  }
   const worldBooksOpen = ref(false);
   const quickRepliesOpen = ref(false);
   /** 全会话艺术画廊弹窗开关 */
@@ -671,6 +674,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     openPhoneSim,
     closePhoneSim,
     openMemory,
+    openOptimize,
     worldBooksOpen,
     quickRepliesOpen,
     imageGalleryOpen,

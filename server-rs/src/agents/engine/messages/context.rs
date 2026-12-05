@@ -173,16 +173,8 @@ impl AgentEngine {
             }
         }
         // 角色名/描述(供消息构建与自定义流程步骤提示词的宏上下文)
-        let chara_name = character
-            .as_ref()
-            .map(|c| c.chara_name.as_str())
-            .unwrap_or("角色")
-            .to_string();
-        let chara_desc = character
-            .as_ref()
-            .map(|c| c.description.as_str())
-            .unwrap_or("")
-            .to_string();
+        let chara_name = character.as_ref().map(|c| c.chara_name.as_str()).unwrap_or("角色").to_string();
+        let chara_desc = character.as_ref().map(|c| c.description.as_str()).unwrap_or("").to_string();
         // 世界书注入:角色内嵌 character_book + 独立世界书(绑定角色或全局启用)
         let mut entries = Vec::new();
         if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
@@ -747,29 +739,34 @@ impl AgentEngine {
         // 保留该段等于每轮宣告一批不存在的工具,且与状态块的「必须输出 <UpdateVariable>」
         // 互斥。按**模式**判断而非本轮工具列表:custom 的工具逐步下发(step_params_for),
         // 请求级列表恒空,按列表判断会把有工具的流程误判成无工具。
+        // 原生 ST 预设纯净模式（2026-12）：开启原生 ST 预设且为纯角色扮演（FAST/DEEP，无工具调用）时，
+        // 不向 ST 预设最前面硬插 Kedai 自己的 runtime_prompt（728 token），100% 原汁原味按 ST 预设下发；
+        // 仅在 AGENT/CUSTOM（工具模式）或非 ST 预设模式下注入 runtime_prompt。
         let has_tools = matches!(req.mode.as_str(), "agent" | "custom");
-        let runtime_prompt = crate::utils::blocking::park_worker(|| {
-            self.runtime_prompt.read_optional_for(has_tools)
-        });
-        match runtime_prompt {
-            Ok(Some(rt)) => {
-                // 替换角色/用户宏为实际值(其余宏已在 build 阶段对 system 展开,此处仅做角色替换)
-                let rt = rt
-                    .replace("{{char}}", &ctx.chara_name)
-                    .replace("{{character_name}}", &ctx.chara_name)
-                    .replace("{{user}}", &ctx.user_name)
-                    .replace("{{user_name}}", &ctx.user_name);
-                if let Some(s0) = llm_messages.first_mut() {
-                    if s0.role == "system" {
-                        s0.content = format!("{}\n\n{}", rt.trim(), s0.content);
+        if !is_st_preset_mode || has_tools {
+            let runtime_prompt = crate::utils::blocking::park_worker(|| {
+                self.runtime_prompt.read_optional_for(has_tools)
+            });
+            match runtime_prompt {
+                Ok(Some(rt)) => {
+                    // 替换角色/用户宏为实际值(其余宏已在 build 阶段对 system 展开,此处仅做角色替换)
+                    let rt = rt
+                        .replace("{{char}}", &ctx.chara_name)
+                        .replace("{{character_name}}", &ctx.chara_name)
+                        .replace("{{user}}", &ctx.user_name)
+                        .replace("{{user_name}}", &ctx.user_name);
+                    if let Some(s0) = llm_messages.first_mut() {
+                        if s0.role == "system" {
+                            s0.content = format!("{}\n\n{}", rt.trim(), s0.content);
+                        }
                     }
                 }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(
+                    error = error,
+                    "运行时主 Agent 提示词读取失败，已回退其余提示词层"
+                ),
             }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(
-                error = error,
-                "运行时主 Agent 提示词读取失败，已回退其余提示词层"
-            ),
         }
         // 视觉验证纪律(视觉能力包 D4;修复批次改判据并收敛为共享实现):本轮工具面
         // 含任一图像工具(视觉三件 ∪ 截图,判据单一出处 `tool_sets::is_image_tool`)
