@@ -171,6 +171,9 @@ const CHUNK_BUDGETS_GZ = {
   // 2026-12-06:设置中心懒加载 chunk(不进首屏)新增酒馆 .jsonl 聊天导入/导出与全局副 API/备用地址入口;
   // 实测 12,084 gz,按协议上调至实测 + 10% ≈ 13,300。
   'SettingsHub.js': 13300,
+  // 2026-12-06:综合导入导出弹窗懒加载 chunk(不进首屏)新增 ZIP 魔数识别与 ST/TT/SillyDroid 自动路由;
+  // 实测 12,106 gz,按协议上调至实测 + 10% ≈ 13,400。
+  'ImportBundleModal.js': 13400,
 };
 
 /**

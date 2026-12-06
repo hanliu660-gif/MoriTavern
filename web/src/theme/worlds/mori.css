@@ -259,24 +259,33 @@ html[data-palette='mori'][data-theme='dark'] .sv-btn-send {
   box-shadow: 0 3px 0 #573a07, 0 6px 14px rgba(0, 0, 0, 0.55), inset 0 1px 1px rgba(255, 242, 200, 0.55);
 }
 
-html:not([data-palette]):not([data-theme='dark']) .sv-btn.ghost,
-html[data-palette='mori']:not([data-theme='dark']) .sv-btn.ghost,
-html:not([data-palette]):not([data-theme='dark']) .sv-btn:not(.primary):not(.danger),
-html[data-palette='mori']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger) {
+html:not([data-palette]):not([data-theme='dark']) .sv-btn.ghost:not(.sv-topbar-js),
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn.ghost:not(.sv-topbar-js),
+html:not([data-palette]):not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js) {
   background: linear-gradient(180deg, #faf4e6 0%, #e7d9bc 100%);
   border-color: #b59d74;
   color: #362718;
   box-shadow: 0 2px 0 #a38a61, 0 4px 8px rgba(45, 28, 10, 0.14), inset 0 1px 0 #fff;
 }
 
-html:not([data-palette])[data-theme='dark'] .sv-btn.ghost,
-html[data-palette='mori'][data-theme='dark'] .sv-btn.ghost,
-html:not([data-palette])[data-theme='dark'] .sv-btn:not(.primary):not(.danger),
-html[data-palette='mori'][data-theme='dark'] .sv-btn:not(.primary):not(.danger) {
+html:not([data-palette])[data-theme='dark'] .sv-btn.ghost:not(.sv-topbar-js),
+html[data-palette='mori'][data-theme='dark'] .sv-btn.ghost:not(.sv-topbar-js),
+html:not([data-palette])[data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
+html[data-palette='mori'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js) {
   background: linear-gradient(180deg, #32271e 0%, #241c15 100%);
   border-color: #54412f;
   color: #ebdcb8;
   box-shadow: 0 2px 0 #140e09, 0 4px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 232, 185, 0.14);
+}
+
+/* 皮革侧栏底部非主按钮（导入卡 / 退出）融入暗绿皮革，不再突兀跳白 */
+html:not([data-palette]) .sv-sidebar .sv-side-foot .sv-btn:not(.primary):not(.danger),
+html[data-palette='mori'] .sv-sidebar .sv-side-foot .sv-btn:not(.primary):not(.danger) {
+  background: linear-gradient(180deg, rgba(46, 74, 58, 0.92) 0%, rgba(28, 48, 37, 0.96) 100%);
+  border-color: rgba(217, 174, 85, 0.36);
+  color: #f3ead8;
+  box-shadow: 0 2px 0 #101c15, 0 4px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 240, 200, 0.16);
 }
 
 html:not([data-motion='reduced']):not([data-palette]) .sv-btn:active,

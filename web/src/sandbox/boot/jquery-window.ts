@@ -283,6 +283,33 @@ function jqCreated(spec){
   coll.eq=function(){return coll;};
   coll.each=function(cb){if(typeof cb==='function')cb.call(spec,0,spec);return coll;};
   coll.click=function(fn){if(typeof fn==='function')return coll.on('click',fn);live('trigger',['click']);return coll;};
+  coll.ready=function(fn){if(typeof fn==='function')jqReadyQueue.push(fn);return coll;};
+  coll.load=function(a,b,c){
+    if(typeof a==='function')return coll.on('load',a);
+    const cb=typeof c==='function'?c:(typeof b==='function'?b:null);
+    if(cb)Promise.resolve().then(function(){try{cb.call(coll,'','success',null);}catch(_e){}});
+    return coll;
+  };
+  coll.one=function(evt,selOrFn,fn){
+    const p=__kdParseOn.apply(null,arguments);
+    if(!p)return coll;
+    let fired=false;
+    const wrapped=function(){if(fired)return;fired=true;return p.fn.apply(this,arguments);};
+    return p.selector?coll.on(p.evt,p.selector,wrapped):coll.on(p.evt,wrapped);
+  };
+  coll.bind=function(){return coll.on.apply(coll,arguments);};
+  coll.unbind=function(evt){return coll.off(evt);};
+  for(const __ev of ['change','input','submit','blur','keydown','keyup','keypress','mousedown','mouseup','mousemove','mouseenter','mouseleave','resize','scroll']){
+    coll[__ev]=function(fn){if(typeof fn==='function')return coll.on(__ev,fn);live('trigger',[__ev]);return coll;};
+  }
+  coll.hover=function(fnIn,fnOut){if(typeof fnIn==='function')coll.on('mouseenter',fnIn);if(typeof fnOut==='function')coll.on('mouseleave',fnOut);return coll;};
+  coll.removeAttr=function(k){delete spec.attrs[String(k??'')];return coll;};
+  coll.fadeToggle=function(){return coll.toggle.apply(coll,arguments);};
+  coll.slideToggle=function(){return coll.toggle.apply(coll,arguments);};
+  coll.width=function(){return __kdRectOf(spec.kdId).width;};
+  coll.height=function(){return __kdRectOf(spec.kdId).height;};
+  coll.offset=function(){const r=__kdRectOf(spec.kdId);return {top:r.top,left:r.left};};
+  coll.position=coll.offset;
   coll.trigger=function(evt){live('trigger',[String(evt)]);return coll;};
   coll.remove=function(){live('remove',[]);return coll;};
   coll.empty=function(){spec.children.length=0;spec.innerHtml='';live('empty',[]);return coll;};

@@ -3,6 +3,7 @@
 // 完整 messages[] 装配预览 / prompt_order 顺序与 RELATIVE/ABSOLUTE 深度编辑。
 import { ref, computed, watch, onMounted } from 'vue';
 import * as api from '../../api';
+import { isAndroid } from '../../platform';
 import { useAppStore } from '../../store';
 import { FLOOR_ROLE_LABELS } from '../../composables/usePromptInject';
 
@@ -292,7 +293,7 @@ onMounted(() => {
       <input
         ref="fileInput"
         type="file"
-        accept=".json,application/json"
+        :accept="isAndroid ? undefined : '.json,application/json'"
         class="st-hidden-input"
         @change="onFilePicked"
       />

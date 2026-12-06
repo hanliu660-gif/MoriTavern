@@ -117,7 +117,7 @@ describe('首启教程 · 三问', () => {
     await flushPromises();
     await clickText(wrapper, '2. 任务');
     expect(wrapper.text()).toContain('数据保存位置');
-    expect(wrapper.text()).toContain('D:\\Kedai-Data');
+    expect(wrapper.text()).toContain('D:\\MoriTavern-Data');
     await clickText(wrapper, '使用该位置');
     expect(api.selectDataLocation).toHaveBeenCalledWith('D');
     expect(restartApp).toHaveBeenCalledTimes(1);

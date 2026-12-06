@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // SillyTavern 一键扫描与迁入页签（本机目录自动探测 / 手动路径 / 官方备份 ZIP）。
 // 只读扫描源目录，绝不读取 secrets.json，跳过 backups/ 与 thumbnails/。
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useAppStore } from '../store';
+import { isAndroid } from '../platform';
 import * as api from '../api';
 import type {
   DetectedStInstall,
@@ -12,9 +13,13 @@ import type {
   StScanReport,
 } from '../api';
 
+const props = defineProps<{
+  initialZip?: File | null;
+}>();
+
 const store = useAppStore();
 
-const sourceMode = ref<'local' | 'zip'>('local');
+const sourceMode = ref<'local' | 'zip'>(isAndroid || props.initialZip ? 'zip' : 'local');
 const detecting = ref(false);
 const installs = ref<DetectedStInstall[]>([]);
 const manualPath = ref('');
@@ -180,8 +185,25 @@ function receiptLine(r: MigrateCategoryReceipt): string {
 }
 
 onMounted(() => {
-  void runDetect();
+  if (props.initialZip) {
+    sourceMode.value = 'zip';
+    void handleZipFile(props.initialZip);
+    return;
+  }
+  if (!isAndroid) {
+    void runDetect();
+  }
 });
+
+watch(
+  () => props.initialZip,
+  (f) => {
+    if (f && f !== zipFile.value) {
+      sourceMode.value = 'zip';
+      void handleZipFile(f);
+    }
+  },
+);
 </script>
 
 <template>
@@ -195,7 +217,7 @@ onMounted(() => {
           :class="{ active: sourceMode === 'local' }"
           @click="sourceMode = 'local'"
         >
-          本机 SillyTavern 目录
+          本机 ST / TT 目录
         </button>
         <button
           type="button"
@@ -203,7 +225,7 @@ onMounted(() => {
           :class="{ active: sourceMode === 'zip' }"
           @click="sourceMode = 'zip'"
         >
-          官方备份 ZIP（跨设备 / 手机）
+          备份 ZIP（ST / TT / SillyDroid）
         </button>
       </div>
       <span class="stm-safe-badge">只读源目录 · 绝不读取 secrets.json</span>
@@ -212,7 +234,7 @@ onMounted(() => {
     <!-- 来源 A：本机目录 -->
     <div v-if="sourceMode === 'local'" class="stm-card">
       <div class="stm-card-head">
-        <b>扫描本机 SillyTavern</b>
+        <b>扫描本机 SillyTavern / TauriTavern（TT）</b>
         <button type="button" class="sv-btn ghost sm" :disabled="detecting" @click="runDetect">
           {{ detecting ? '探测中…' : '重新探测' }}
         </button>
@@ -232,7 +254,7 @@ onMounted(() => {
         </button>
       </div>
       <p v-else class="sv-note stm-zero-margin">
-        未自动探测到常见路径；请粘贴你的 SillyTavern 根目录或 data/default-user 目录路径。
+        未自动探测到常见路径；请粘贴 SillyTavern 或 TauriTavern（TT）根目录 / data/default-user 目录路径（手机端请切到右侧「备份 ZIP」）。
       </p>
 
       <div class="stm-path-row">
@@ -240,7 +262,7 @@ onMounted(() => {
           v-model="manualPath"
           type="text"
           class="sv-input stm-path-input"
-          placeholder="例如：D:\SillyTavern 或 D:\SillyTavern\data\default-user"
+          placeholder="例如：D:\SillyTavern 或 %APPDATA%\com.tauritavern.client"
           @keydown.enter="runLocalScan"
         />
         <button
@@ -271,9 +293,9 @@ onMounted(() => {
         @drop.prevent="onZipDrop"
         @click="zipInput?.click()"
       >
-        <b>{{ zipFile ? zipFile.name : '拖拽或点击选择 ST 官方备份 ZIP' }}</b>
+        <b>{{ zipFile ? zipFile.name : '拖拽或点击选择 ST / TT / SillyDroid 备份 ZIP' }}</b>
         <span class="sv-note stm-zero-margin">
-          支持 SillyTavern「用户设置 → 备份（default-user-*.zip）」，最大 256MB；自动跳过 secrets.json 与 backups/。
+          支持 SillyTavern、TauriTavern（TT）与 SillyDroid 导出的标准 ZIP 备份包（最大 256MB；自动跳过 secrets.json 与 backups/）。
         </span>
         <button type="button" class="sv-btn primary sm" :disabled="scanning">
           {{ scanning ? '正在解压预览…' : zipFile ? '更换 ZIP 文件' : '选择备份 ZIP' }}
@@ -282,7 +304,7 @@ onMounted(() => {
       <input
         ref="zipInput"
         type="file"
-        accept=".zip,application/zip,application/x-zip-compressed"
+        :accept="isAndroid ? undefined : '.zip,application/zip,application/x-zip-compressed'"
         class="hidden"
         @change="onZipPicked"
       />

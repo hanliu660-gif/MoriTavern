@@ -69,12 +69,12 @@ async function choose(target: string): Promise<void> {
         <p class="sv-note">
           <template v-if="isAndroid">
             MoriTavern 需要先确定数据保存位置才能继续使用。Android 默认使用公共「下载」目录下的
-            <code>Kedai-Data</code>（卸载应用后数据仍保留），内含系统数据、产物、任务记录、
+            <code>MoriTavern-Data</code>（卸载应用后数据仍保留），内含系统数据、产物、任务记录、
             综合导入文件四个子目录。
           </template>
           <template v-else>
             MoriTavern 需要先确定数据保存的盘符才能继续使用。选择后会在该盘创建
-            <code>Kedai-Data</code>，内含系统数据、产物、任务记录、综合导入文件四个子目录。
+            <code>MoriTavern-Data</code>，内含系统数据、产物、任务记录、综合导入文件四个子目录。
           </template>
         </p>
         <p v-if="status?.error" class="sv-feedback err">{{ status.error }}</p>

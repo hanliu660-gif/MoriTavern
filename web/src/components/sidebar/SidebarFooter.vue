@@ -11,6 +11,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
+import { isAndroid } from '../../platform';
 import { useTaskAttachments } from '../../composables/useTaskAttachments';
 
 const store = useAppStore();
@@ -150,11 +151,11 @@ onBeforeUnmount(() => {
       </span>
       <span class="sv-side-btn-text"><span class="sr-only">综合</span>设置</span>
     </button>
-    <!-- 角色卡 file input:accept/multiple 保持 ATTACH-1 之前的原值,角色扮演路径零变化 -->
+    <!-- 角色卡 file input:桌面保留扩展名筛选(含 .charx),Android 不传 accept 防系统选择器把 .json/.charx 灰掉 -->
     <input
       ref="fileInput"
       type="file"
-      accept=".png,.json,image/png,application/json"
+      :accept="isAndroid ? undefined : '.png,.charx,.json,image/png,application/json'"
       class="hidden"
       @change="onFilePicked"
     />

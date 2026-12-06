@@ -63,7 +63,7 @@ html[data-palette='clay'] .sv-search {
 }
 
 /* 饱满凸起陶瓷按钮与角色枕头卡 */
-html[data-palette='clay'] .sv-btn,
+html[data-palette='clay'] .sv-btn:not(.sv-topbar-js),
 html[data-palette='clay'] .sv-icon-btn,
 html[data-palette='clay'] .sv-char-item {
   border-color: var(--clay-rim);

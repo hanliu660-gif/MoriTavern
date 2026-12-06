@@ -253,6 +253,44 @@ function jq(sel){
   coll.last=function(){return jq(ref&&ref.kind==='selector'?{kind:'selector-index',value:ref.value,index:-1}:ref?ref:sel);};
   coll.eq=function(i){const n=Number(i)||0;return jq(ref&&ref.kind==='selector'?{kind:'selector-index',value:ref.value,index:n}:ref?ref:sel);};
   coll.click=function(fn){if(typeof fn==='function')return coll.on('click',fn);if(ref)enqueue({ref,method:'trigger',args:['click']});return coll;};
+  // 常见 jQuery 事件/生命周期简写($(window).load(fn) / $(document).ready(fn) / $('#el').load(url,cb) / .change/.input/.keyup/.one/.bind 等),
+  // 解决重型前端卡(如魔物娘图鉴世界)报 TypeError: $(...).load is not a function。
+  coll.ready=function(fn){if(typeof fn==='function')jqReadyQueue.push(fn);return coll;};
+  coll.load=function(a,b,c){
+    if(typeof a==='function'){
+      if(ref&&(ref.kind==='window'||ref.kind==='document')){jqReadyQueue.push(a);return coll;}
+      return coll.on('load',a);
+    }
+    const cb=typeof c==='function'?c:(typeof b==='function'?b:null);
+    if(cb)Promise.resolve().then(function(){try{cb.call(coll,'','success',null);}catch(_e){}});
+    return coll;
+  };
+  coll.one=function(evt,selOrFn,fn){
+    const p=__kdParseOn.apply(null,arguments);
+    if(!p)return coll;
+    let fired=false;
+    const wrapped=function(){if(fired)return;fired=true;return p.fn.apply(this,arguments);};
+    return p.selector?coll.on(p.evt,p.selector,wrapped):coll.on(p.evt,wrapped);
+  };
+  coll.bind=function(evt,fn){return coll.on.apply(coll,arguments);};
+  coll.unbind=function(evt){return coll.off(evt);};
+  for(const __ev of ['change','input','submit','blur','keydown','keyup','keypress','mousedown','mouseup','mousemove','mouseenter','mouseleave','resize','scroll']){
+    coll[__ev]=function(fn){if(typeof fn==='function')return coll.on(__ev,fn);if(ref)enqueue({ref,method:'trigger',args:[__ev]});return coll;};
+  }
+  coll.hover=function(fnIn,fnOut){if(typeof fnIn==='function')coll.on('mouseenter',fnIn);if(typeof fnOut==='function')coll.on('mouseleave',fnOut);return coll;};
+  coll.removeAttr=function(k){if(ref)enqueue({ref,method:'attr',args:[String(k??''),'']});return coll;};
+  coll.fadeToggle=function(){return coll.toggle.apply(coll,arguments);};
+  coll.slideToggle=function(){return coll.toggle.apply(coll,arguments);};
+  coll.prev=function(){return coll;};
+  coll.parents=function(){return coll;};
+  coll.detach=function(){return coll.remove();};
+  coll.width=function(){const st=readState();return st&&typeof st.offsetWidth==='number'?st.offsetWidth:0;};
+  coll.height=function(){const st=readState();return st&&typeof st.offsetHeight==='number'?st.offsetHeight:0;};
+  coll.innerWidth=coll.width;coll.innerHeight=coll.height;coll.outerWidth=coll.width;
+  coll.scrollTop=function(v){if(arguments.length===0){const st=readState();return st&&typeof st.scrollTop==='number'?st.scrollTop:0;}if(ref)enqueue({ref,method:'css',args:['scrollTop',v]});return coll;};
+  coll.scrollLeft=function(v){if(arguments.length===0){const st=readState();return st&&typeof st.scrollLeft==='number'?st.scrollLeft:0;}if(ref)enqueue({ref,method:'css',args:['scrollLeft',v]});return coll;};
+  coll.offset=function(){return {top:0,left:0};};
+  coll.position=function(){return {top:0,left:0};};
   // each:从镜像 items 同步迭代(元素状态随批处理回包与事件回包到达;未命中时 probe 补采)
   coll.each=function(cb){if(typeof cb!=='function')return coll;const st=readState();const items=st&&Array.isArray(st.items)?st.items:null;
     if(items){for(let i=0;i<items.length;i++){const snap={kind:'snapshot',data:items[i]};if(cb.call(snap,i,snap)===false)break;}}

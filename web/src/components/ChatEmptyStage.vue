@@ -131,7 +131,7 @@ function openDataManagement(): void {
             class="sv-btn ghost sv-btn-sm"
             @click="openStMigrate"
           >
-            ST 一键搬家
+            ST / TT 搬家
           </button>
           <button
             type="button"

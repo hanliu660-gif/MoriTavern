@@ -198,7 +198,7 @@ impl DataLocationService {
             describe_target_root_user_data(root).map_err(DataLocationError::Internal)?
         {
             return Err(DataLocationError::BadRequest(format!(
-                "{} 已存在 Kedai 用户数据({reason}),不能直接覆盖;请换一个盘,或先备份/清理该目录",
+                "{} 已存在 MoriTavern 用户数据({reason}),不能直接覆盖;请换一个目录,或先备份/清理该目录",
                 root.display()
             )));
         }

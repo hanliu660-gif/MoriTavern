@@ -109,6 +109,16 @@ pub fn strip_charx_asset_prefix(uri: &str) -> Option<&str> {
         .or_else(|| t.strip_prefix("__asset:"))
 }
 
+/// 解码 ZIP 条目文件名：优先 UTF-8；若未置 UTF-8 标志且非合法 UTF-8，回退 GB18030（兼容 Windows 中文压缩包）。
+fn decode_zip_entry_name(raw: &[u8], flags: u16) -> String {
+    let utf8_flag = (flags & (1 << 11)) != 0;
+    if utf8_flag || std::str::from_utf8(raw).is_ok() {
+        return String::from_utf8_lossy(raw).into_owned();
+    }
+    let (decoded, _, _) = encoding_rs::GB18030.decode(raw);
+    decoded.into_owned()
+}
+
 /// 按路径过滤器读取 ZIP 容器中的条目(Stored=0 与 Deflate=8),含 Zip Slip 与 Zip Bomb 防护。
 /// 不命中的条目在解压前直接跳过(避免 ST 备份 ZIP 中的 backups/、thumbnails/、secrets.json 占用内存)。
 pub fn read_zip_entries_filtered<F>(
@@ -131,6 +141,7 @@ where
             let cd_end = cd_offset.saturating_add(cd_size).min(buf.len());
             let mut pos = cd_offset;
             while pos + 46 <= cd_end && buf[pos..pos + 4] == ZIP_CD_SIG {
+                let flags = read_u16_le(buf, pos + 8);
                 let method = read_u16_le(buf, pos + 10);
                 let comp_size = read_u32_le(buf, pos + 20) as usize;
                 let uncomp_size = read_u32_le(buf, pos + 24) as usize;
@@ -144,7 +155,7 @@ where
                 if name_end > cd_end {
                     break;
                 }
-                let raw_name = String::from_utf8_lossy(&buf[name_start..name_end]).to_string();
+                let raw_name = decode_zip_entry_name(&buf[name_start..name_end], flags);
                 pos = name_end
                     .saturating_add(extra_len)
                     .saturating_add(comment_len);

@@ -6,6 +6,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { isAndroid } from '../platform';
 import * as api from '../api';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
@@ -254,7 +255,7 @@ async function load(): Promise<void> {
             <button class="sv-btn ghost sv-btn-sm" type="button" @click="addCommonTemplates">一键添加常用快捷词</button>
             <button class="sv-btn ghost sv-btn-sm" type="button" @click="importInput?.click()">导入 ST QR JSON</button>
             <button class="sv-btn ghost sv-btn-sm" type="button" :disabled="drafts.length === 0" @click="exportQrJson">导出 JSON</button>
-            <input ref="importInput" type="file" accept=".json,application/json" class="hidden" @change="onImportQrFile" />
+            <input ref="importInput" type="file" :accept="isAndroid ? undefined : '.json,application/json'" class="hidden" @change="onImportQrFile" />
           </div>
           <details class="sv-note" style="margin-top: var(--space-2)">
             <summary style="cursor: pointer">高级：酒馆 EJS 模板兼容说明</summary>

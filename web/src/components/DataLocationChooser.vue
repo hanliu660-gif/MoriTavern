@@ -27,7 +27,7 @@ const emit = defineEmits<{
 }>();
 
 /** Android 默认根(与后端 data_location::ANDROID_DEFAULT_ROOT 同值) */
-const ANDROID_DEFAULT_ROOT = '/storage/emulated/0/Download/Kedai-Data';
+const ANDROID_DEFAULT_ROOT = '/storage/emulated/0/Download/MoriTavern-Data';
 
 /** 当前选中的盘符;默认取后端给的 default_drive(D 优先,无 D 回退 C) */
 const selected = ref('');
@@ -90,7 +90,7 @@ async function grantPermission(): Promise<void> {
         />
       </div>
       <p class="sv-note">
-        默认使用公共「下载」目录下的 <code>Kedai-Data</code>,卸载应用后数据仍保留。
+        默认使用公共「下载」目录下的 <code>MoriTavern-Data</code>，卸载应用后数据仍保留。
         Android 11+ 直接读写公共目录需要「所有文件访问」权限。
       </p>
       <p v-if="status.needs_permission" class="sv-feedback err">
@@ -132,7 +132,7 @@ async function grantPermission(): Promise<void> {
         未检测到可用盘符，无法选择数据位置。
       </p>
       <p class="sv-note">
-        将创建 <code>{{ selected || '?' }}:\Kedai-Data</code>。默认优先 D 盘，没有 D 盘时自动回退 C 盘。
+        将创建 <code>{{ selected || '?' }}:\MoriTavern-Data</code>。默认优先 D 盘，没有 D 盘时自动回退 C 盘。
       </p>
       <button class="sv-btn primary" :disabled="!canApply" @click="apply">
         {{ busy ? '处理中…' : '使用该位置' }}

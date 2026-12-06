@@ -90,14 +90,14 @@ html[data-palette='synth'][data-theme='dark'] .sv-btn-send {
   box-shadow: 0 4px 0 #7a2900, 0 7px 14px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 224, 195, 0.55);
 }
 
-html[data-palette='synth']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger),
+html[data-palette='synth']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
 html[data-palette='synth']:not([data-theme='dark']) .sv-char-item {
   background: linear-gradient(180deg, #f8f9f5 0%, #dfe2da 100%);
   border-color: #a7aaa0;
   box-shadow: 0 3px 0 #9b9e95, 0 5px 8px rgba(0, 0, 0, 0.14), inset 0 1px 0 #fff;
 }
 
-html[data-palette='synth'][data-theme='dark'] .sv-btn:not(.primary):not(.danger),
+html[data-palette='synth'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
 html[data-palette='synth'][data-theme='dark'] .sv-char-item {
   background: linear-gradient(180deg, #2b302d 0%, #1e2220 100%);
   border-color: #3f4642;

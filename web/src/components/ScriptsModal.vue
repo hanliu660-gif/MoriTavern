@@ -7,6 +7,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { isAndroid } from '../platform';
 import * as api from '../api';
 import { parseScriptTreeImport, stripByExportWith } from '../scriptTreeIO';
 import { saveExportFile } from '../exportFile';
@@ -295,7 +296,7 @@ onMounted(() => {
           <input
             ref="importFile"
             type="file"
-            accept=".json,application/json"
+            :accept="isAndroid ? undefined : '.json,application/json'"
             class="hidden"
             @change="onImportPicked"
           />

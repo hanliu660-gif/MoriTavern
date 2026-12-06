@@ -43,6 +43,7 @@ useDialogFocus(modalMask, close);
 // ===== 3 页签 =====
 type ModalTab = 'st-migrate' | 'import' | 'export';
 const tab = ref<ModalTab>(appMode.value === 'task' ? 'import' : 'st-migrate');
+const pendingMigrateZip = ref<File | null>(null);
 
 // ===== 文件拖拽导入页签状态 =====
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -95,11 +96,28 @@ async function processPickedFile(file: File): Promise<void> {
   pickedName.value = file.name;
   resetImportState();
   try {
+    // 0. 备份 ZIP 包（ST / TT / SillyDroid）自动转交「一键迁入」页签解压预览，防止用户拖错页签报 JSON 解析失败
+    if (appMode.value !== 'task' && /\.zip(?:\.\d+)?$/i.test(file.name)) {
+      pendingMigrateZip.value = file;
+      tab.value = 'st-migrate';
+      return;
+    }
+
     // 1. 二进制 ST 角色卡（.png / .charx）直接识别，不尝试 UTF-8 解析
     const binAsset = sniffStBinaryFile(file.name);
     if (binAsset) {
       standalone.value = binAsset;
       return;
+    }
+
+    // 检查二进制魔数：若未带 .zip 后缀（如移动端改名）但头 4 字节为 PK\x03\x04，同样转交 ZIP 迁入
+    if (appMode.value !== 'task') {
+      const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      if (head.length === 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04) {
+        pendingMigrateZip.value = file;
+        tab.value = 'st-migrate';
+        return;
+      }
     }
 
     const text = await file.text();
@@ -474,7 +492,7 @@ async function runExport(): Promise<void> {
             :class="{ active: tab === 'st-migrate' }"
             @click="tab = 'st-migrate'"
           >
-            一键迁入 ST
+            一键迁入 ST / TT
           </button>
           <button
             type="button"
@@ -490,12 +508,12 @@ async function runExport(): Promise<void> {
             :class="{ active: tab === 'export' }"
             @click="tab = 'export'"
           >
-            导出（Kedai + ST）
+            导出（MoriTavern + ST）
           </button>
         </div>
 
-        <!-- ===== 页签 1：一键迁入 SillyTavern ===== -->
-        <StMigrateTab v-if="appMode !== 'task' && tab === 'st-migrate'" />
+        <!-- ===== 页签 1：一键迁入 SillyTavern / TauriTavern(TT) / SillyDroid ===== -->
+        <StMigrateTab v-if="appMode !== 'task' && tab === 'st-migrate'" :initial-zip="pendingMigrateZip" />
 
         <!-- ===== 页签 2：文件拖拽导入 ===== -->
         <div v-show="tab === 'import'" class="sv-stack">
@@ -507,7 +525,7 @@ async function runExport(): Promise<void> {
             @drop.prevent="onFileDrop"
             @click="fileInput?.click()"
           >
-            <b>{{ pickedName || '拖拽文件到此处，或点击选择任意 ST / Kedai 文件' }}</b>
+            <b>{{ pickedName || '拖拽文件到此处，或点击选择任意 ST / TT / MoriTavern 文件' }}</b>
             <span class="sv-note impb-summary">{{ IMPORT_FILE_HINT }}</span>
             <button type="button" class="sv-btn primary sm">选择文件</button>
           </div>

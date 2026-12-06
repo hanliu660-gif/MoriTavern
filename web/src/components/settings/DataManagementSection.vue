@@ -5,6 +5,7 @@
 // TM-SET-3:导出/导入/清空为聊天(会话)专属,任务模式下隐藏;回退快照为全局开关常显。
 import { computed, ref } from 'vue';
 import { useAppStore } from '../../store';
+import { isAndroid } from '../../platform';
 import { storeToRefs } from 'pinia';
 import type { useDataManager } from '../../composables/useDataManager';
 import {
@@ -129,7 +130,7 @@ async function onCleanupScratch(): Promise<void> {
     <div v-if="clearMsg" class="sv-feedback ok">{{ clearMsg }}</div>
     <div v-if="undoMsg" class="sv-feedback" :class="undoMsg.startsWith('保存失败') ? 'err' : 'ok'">{{ undoMsg }}</div>
     <div v-if="scratchMsg" class="sv-feedback" :class="scratchMsg.startsWith('清理失败') ? 'err' : 'ok'">{{ scratchMsg }}</div>
-    <input ref="importInput" type="file" accept=".json,.jsonl,.ndjson,application/json" class="hidden" @change="onImportFile" />
+    <input ref="importInput" type="file" :accept="isAndroid ? undefined : '.json,.jsonl,.ndjson,application/json'" class="hidden" @change="onImportFile" />
     <p v-if="!isTaskMode" class="sv-note">
       导入格式完全兼容 SillyTavern：支持原生 <code>.jsonl</code> 聊天记录与 <code>[{"role":"user","content":"..."}]</code>
     </p>

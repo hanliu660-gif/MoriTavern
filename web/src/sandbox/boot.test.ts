@@ -34,6 +34,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
   it('jquery-window 与 jquery-methods 导出 window 门面与集合链式方法', () => {
     expect(JQUERY_WINDOW_SCRIPT).toContain('__kdHostWinEvents');
     expect(JQUERY_METHODS_SCRIPT).toContain('nodeFacade');
+    expect(JQUERY_METHODS_SCRIPT).toContain('coll.load=');
+    expect(JQUERY_METHODS_SCRIPT).toContain('coll.ready=');
     expect(JQUERY_METHODS_SCRIPT).toContain('const $=jq;');
   });
 
@@ -65,8 +67,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       display_data: {},
     });
     const hashX = crypto.createHash('sha256').update(codeX, 'utf8').digest('hex').slice(0, 16);
-    expect(codeX.length).toBe(107957);
-    expect(hashX).toBe('1e3243a6b5ca80b0');
+    expect(codeX.length).toBe(112419);
+    expect(hashX).toBe('c1fb489ae7cfd6ed');
 
     // 3. 多段基准长度与 SHA-256 前 16 位锚点
     const multiCode = sandboxScript(
@@ -78,7 +80,7 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       { stat_data: {} } as MvuVariables,
     );
     const multiHash = crypto.createHash('sha256').update(multiCode, 'utf8').digest('hex').slice(0, 16);
-    expect(multiCode.length).toBe(109212);
-    expect(multiHash).toBe('e797c1a0e20117d8');
+    expect(multiCode.length).toBe(113674);
+    expect(multiHash).toBe('2d1d8876c820bffe');
   });
 });

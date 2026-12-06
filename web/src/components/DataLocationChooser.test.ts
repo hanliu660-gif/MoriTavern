@@ -24,7 +24,7 @@ describe('DataLocationChooser(盘符选择器)', () => {
     const wrapper = mount(DataLocationChooser, { props: { status } });
     expect(wrapper.text()).toContain('C:');
     expect(wrapper.text()).toContain('D:');
-    expect(wrapper.text()).toContain('D:\\Kedai-Data');
+    expect(wrapper.text()).toContain('D:\\MoriTavern-Data');
     const active = wrapper.findAll('button').filter((b) => b.classes().includes('active'));
     expect(active).toHaveLength(1);
     expect(active[0].text()).toContain('D:');

@@ -3,6 +3,7 @@
 import { ref, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { isAndroid } from '../platform';
 import * as api from '../api';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
@@ -276,7 +277,7 @@ onMounted(() => {
           </div>
         </TransitionGroup>
         <div v-if="importError" class="sv-feedback err" style="margin-top: var(--space-2-5)">{{ importError }}</div>
-        <input ref="importInput" type="file" accept=".json,.jsonl,.ndjson,application/json" class="hidden" @change="onImportFile" />
+        <input ref="importInput" type="file" :accept="isAndroid ? undefined : '.json,.jsonl,.ndjson,application/json'" class="hidden" @change="onImportFile" />
       </div>
 
       <div class="sv-modal-foot">

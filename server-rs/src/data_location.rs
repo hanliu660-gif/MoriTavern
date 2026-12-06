@@ -17,14 +17,11 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// 用户可见的根目录名(位于所选盘符根下)。
-pub const ROOT_DIR_NAME: &str = "Kedai-Data";
-/// Android 默认数据根:公共「下载」目录下的 `Kedai-Data`(2026-11-06 实机反馈)。
-///
-/// Android 没有盘符概念,`available_drives()` 恒为空,盘符选择器在手机上不可用;
-/// 产品裁定(0.4.5 修复)把默认位置定在用户可见的 Download 目录,既符合「数据在
-/// 根目录可管理」的诉求,也避免数据锁在应用私有目录里随卸载一起丢失。
-/// 写入公共目录需要「所有文件访问」权限(Android 11+),前端设置页提供授权入口。
-pub const ANDROID_DEFAULT_ROOT: &str = "/storage/emulated/0/Download/Kedai-Data";
+pub const ROOT_DIR_NAME: &str = "MoriTavern-Data";
+/// 兼容旧版目录名(不破坏已存在的自定义迁移目录;新安装默认使用 MoriTavern-Data 与原版隔离)。
+pub const LEGACY_ROOT_DIR_NAME: &str = "Kedai-Data";
+/// Android 默认数据根:公共「下载」目录下的 `MoriTavern-Data`。
+pub const ANDROID_DEFAULT_ROOT: &str = "/storage/emulated/0/Download/MoriTavern-Data";
 /// 系统数据目录名(与既有 `DATA_DIR` 布局一致)。
 pub const DATA_DIR_NAME: &str = "data";
 /// 应用产物目录名(当前承接 `images/`)。
@@ -262,7 +259,8 @@ pub fn normalize_custom_root(input: &str) -> Result<PathBuf, String> {
     {
         return Err("数据根路径不允许包含 ..".into());
     }
-    if path.file_name().and_then(|n| n.to_str()) != Some(ROOT_DIR_NAME) {
+    let last_name = path.file_name().and_then(|n| n.to_str());
+    if last_name != Some(ROOT_DIR_NAME) && last_name != Some(LEGACY_ROOT_DIR_NAME) {
         return Err(format!("数据根目录名必须是 {ROOT_DIR_NAME}:{trimmed}"));
     }
     match path.parent() {

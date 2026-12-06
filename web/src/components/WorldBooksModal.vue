@@ -5,6 +5,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { isAndroid } from '../platform';
 import * as api from '../api';
 import SkeletonBlock from './SkeletonBlock.vue';
 import WorldBookEntryEditor from './WorldBookEntryEditor.vue';
@@ -586,7 +587,7 @@ async function loadWorldBooksChecked(): Promise<void> {
             <button class="sv-btn primary sv-btn-fill" :disabled="busy" @click="fileInput?.click()">
               {{ busy ? '上传中…' : '选择 JSON 文件上传' }}
             </button>
-            <input ref="fileInput" type="file" accept=".json,application/json" class="hidden" @change="onFilePicked" />
+            <input ref="fileInput" type="file" :accept="isAndroid ? undefined : '.json,application/json'" class="hidden" @change="onFilePicked" />
             <p class="sv-note" style="margin-top: var(--space-1-5)">支持 SillyTavern 世界书导出格式(顶层 <code>entries</code> 对象/数组)与角色卡 <code>character_book</code> 结构。</p>
           </div>
           <div v-if="uploadError" class="sv-feedback err">{{ uploadError }}</div>

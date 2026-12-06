@@ -311,10 +311,10 @@ useDialogFocus(modalMask, finish);
           <div class="ob-step-label">数据保存位置</div>
           <p class="ob-lead">
             <template v-if="storageStatus?.platform === 'android'">
-              Android 默认把数据放在公共「下载」目录下的 <code>Kedai-Data</code> 文件夹，卸载应用后数据仍保留。
+              Android 默认把数据放在公共「下载」目录下的 <code>MoriTavern-Data</code> 文件夹，卸载应用后数据仍保留。
             </template>
             <template v-else>
-              请选择 MoriTavern 数据所在的盘符，系统会在该盘创建 <code>Kedai-Data</code> 统一存放角色卡、聊天记录与生图作品。
+              请选择 MoriTavern 数据所在的盘符，系统会在该盘创建 <code>MoriTavern-Data</code> 统一存放角色卡、聊天记录与生图作品。
             </template>
           </p>
           <DataLocationChooser
@@ -336,40 +336,10 @@ useDialogFocus(modalMask, finish);
           </p>
         </template>
 
-        <!-- S3 教学范围 + 老玩家 10 秒搬家双通道 -->
+        <!-- S3 教学范围 + 老玩家 10 秒搬家双通道（主选择置顶，移动端一屏完整可见不裁切） -->
         <template v-else-if="current.kind === 'scope'">
           <div class="ob-step-label">是否开始教学流程</div>
           <h3 class="ob-title">想快速了解哪些内容？</h3>
-
-          <!-- 老玩家搬家双通道 -->
-          <div class="ob-fasttrack-grid">
-            <div class="ob-fast-card">
-              <div class="ob-fast-text">
-                <b>从 SillyTavern 一键迁入</b>
-                <span>只读扫描本机酒馆目录或上传官方备份 ZIP，7 类资产一步搬家，绝不读取密钥。</span>
-              </div>
-              <button
-                type="button"
-                class="sv-btn primary sv-btn-sm shrink-0"
-                @click="finishAndOpenPanel('importBundle')"
-              >
-                去迁入 ST →
-              </button>
-            </div>
-            <div class="ob-fast-card">
-              <div class="ob-fast-text">
-                <b>换新设备 · 局域网同步</b>
-                <span>同 Wi-Fi 扫配对码增量同步电脑与手机的 MoriTavern 数据，无需手动拷文件。</span>
-              </div>
-              <button
-                type="button"
-                class="sv-btn ghost sv-btn-sm shrink-0"
-                @click="finishAndOpenSection('sync')"
-              >
-                局域网搬家 →
-              </button>
-            </div>
-          </div>
 
           <div class="ob-opts">
             <button type="button" class="ob-opt" @click="pickScope('preferred')">
@@ -384,6 +354,36 @@ useDialogFocus(modalMask, finish);
               <span class="ob-opt-title">3. 不需要，谢谢</span>
               <span class="ob-opt-desc">直接开聊（随时可在「高级与关于 · 关于与教程」重开或翻速查卡）</span>
             </button>
+          </div>
+
+          <!-- 老玩家搬家双通道（紧凑并排，不挤占主选项） -->
+          <div class="ob-fasttrack-grid">
+            <div class="ob-fast-card">
+              <div class="ob-fast-text">
+                <b>从 ST / TT 一键迁入</b>
+                <span>支持 SillyTavern、TauriTavern（TT）与 SillyDroid 备份 ZIP，绝不读取密钥。</span>
+              </div>
+              <button
+                type="button"
+                class="sv-btn primary sv-btn-sm shrink-0"
+                @click="finishAndOpenPanel('importBundle')"
+              >
+                去迁入 ST / TT →
+              </button>
+            </div>
+            <div class="ob-fast-card">
+              <div class="ob-fast-text">
+                <b>换新设备 · 局域网同步</b>
+                <span>同 Wi-Fi 配对码增量或镜像同步电脑与手机数据，无需手动拷文件。</span>
+              </div>
+              <button
+                type="button"
+                class="sv-btn ghost sv-btn-sm shrink-0"
+                @click="finishAndOpenSection('sync')"
+              >
+                局域网搬家 →
+              </button>
+            </div>
           </div>
         </template>
 

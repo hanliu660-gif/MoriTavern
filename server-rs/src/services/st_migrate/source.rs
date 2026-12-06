@@ -57,14 +57,20 @@ pub fn is_blocked_or_noise_path(rel_path: &str) -> bool {
     false
 }
 
-/// 过滤 ZIP 解压路径：仅允许 7 类 ST 资产 + settings.json，且拒绝 secrets/backups/thumbnails
+/// 过滤 ZIP 解压路径：允许 SillyTavern / TauriTavern(TT) / SillyDroid 资产与 settings，拒绝 secrets/backups/thumbnails
 fn is_wanted_st_zip_entry(rel_path: &str) -> bool {
     if is_blocked_or_noise_path(rel_path) {
         return false;
     }
     let norm = rel_path.replace('\\', "/");
     let lower = norm.to_lowercase();
-    if lower.ends_with("/settings.json") || lower == "settings.json" {
+    if lower.ends_with("/settings.json")
+        || lower == "settings.json"
+        || lower.ends_with("/settings/presets.json")
+        || lower == "settings/presets.json"
+        || lower.ends_with("/settings/persona-state.json")
+        || lower == "settings/persona-state.json"
+    {
         return true;
     }
     let wanted_dirs = [
@@ -243,36 +249,70 @@ pub fn open_zip_st_source(buf: &[u8], file_name: &str) -> Result<StSource, Strin
     })
 }
 
+/// 确定性打分探测 ZIP 内的用户根目录前缀（兼容官方 ST、TauriTavern `data/default-user/` 与 SillyDroid `config/data/plugins/public` 包）
 fn detect_zip_user_prefix(files: &HashMap<String, Vec<u8>>) -> String {
     let anchors = [
         "characters/",
         "chats/",
         "worlds/",
-        "OpenAI Settings/",
-        "QuickReplies/",
+        "openai settings/",
+        "quickreplies/",
         "settings.json",
     ];
+    let mut scores: HashMap<String, HashSet<usize>> = HashMap::new();
     for path in files.keys() {
-        for a in anchors {
-            if path == a || path.starts_with(a) {
-                return String::new();
+        let norm = path.replace('\\', "/");
+        let lower = norm.to_lowercase();
+        for (idx, a) in anchors.iter().enumerate() {
+            if lower == *a || lower.starts_with(a) {
+                scores.entry(String::new()).or_default().insert(idx);
+                continue;
             }
             let needle = format!("/{a}");
-            if let Some(idx) = path.find(&needle) {
-                return format!("{}/", &path[..idx]);
+            if let Some(pos) = lower.find(&needle) {
+                let prefix = format!("{}/", &norm[..pos]);
+                scores.entry(prefix).or_default().insert(idx);
             }
         }
     }
-    String::new()
+    scores
+        .into_iter()
+        .max_by(|(pa, sa), (pb, sb)| {
+            sa.len()
+                .cmp(&sb.len())
+                .then_with(|| {
+                    let a_def = pa.to_lowercase().ends_with("default-user/");
+                    let b_def = pb.to_lowercase().ends_with("default-user/");
+                    a_def.cmp(&b_def)
+                })
+                .then_with(|| pb.len().cmp(&pa.len()))
+                .then_with(|| pb.cmp(pa))
+        })
+        .map(|(p, _)| p)
+        .unwrap_or_default()
 }
 
-/// 自动探测本机常见的 SillyTavern 安装目录（100% 只读）
+/// 自动探测本机常见的 SillyTavern 与 TauriTavern（TT）安装目录（100% 只读）
 pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    // TauriTavern (TT) 跨平台标准应用数据目录（identifier: com.tauritavern.client）
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let a = PathBuf::from(appdata);
+        candidates.push(a.join("com.tauritavern.client"));
+        candidates.push(a.join("TauriTavern"));
+    }
+    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        let l = PathBuf::from(local_appdata);
+        candidates.push(l.join("com.tauritavern.client"));
+        candidates.push(l.join("TauriTavern"));
+    }
     if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
         let h = PathBuf::from(home);
         candidates.push(h.join("SillytavernLauncher").join("SillyTavern"));
         candidates.push(h.join("SillyTavern"));
+        candidates.push(h.join("TauriTavern"));
+        candidates.push(h.join("Library").join("Application Support").join("com.tauritavern.client"));
+        candidates.push(h.join(".local").join("share").join("com.tauritavern.client"));
         for sub in ["Desktop", "Documents", "Downloads"] {
             let dir = h.join(sub);
             if let Ok(rd) = fs::read_dir(&dir) {
@@ -280,7 +320,7 @@ pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
                     let p = ent.path();
                     if p.is_dir() {
                         let name = ent.file_name().to_string_lossy().to_lowercase();
-                        if name.contains("sillytavern") || name.contains("酒馆") {
+                        if name.contains("sillytavern") || name.contains("tauritavern") || name.contains("酒馆") {
                             candidates.push(p);
                         }
                     }
@@ -296,7 +336,7 @@ pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
                 let p = ent.path();
                 if p.is_dir() {
                     let name = ent.file_name().to_string_lossy().to_lowercase();
-                    if name.contains("sillytavern") || name == "st" {
+                    if name.contains("sillytavern") || name.contains("tauritavern") || name == "st" || name == "tt" {
                         candidates.push(p);
                     }
                 }
@@ -399,22 +439,40 @@ impl StSource {
     }
 
     pub(crate) fn read_settings_json(&self) -> Option<Value> {
-        let bytes = match self {
-            StSource::LocalDir { user_dir, .. } => fs::read(user_dir.join("settings.json")).ok()?,
-            StSource::ZipFiles { prefix, files, .. } => {
-                let key = format!("{prefix}settings.json");
-                files
-                    .get(&key)
-                    .or_else(|| {
-                        files
-                            .iter()
-                            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
-                            .map(|(_, v)| v)
-                    })?
-                    .clone()
-            }
+        let read_rel = |rel: &str| -> Option<Value> {
+            let bytes = match self {
+                StSource::LocalDir { user_dir, .. } => fs::read(user_dir.join(rel)).ok()?,
+                StSource::ZipFiles { prefix, files, .. } => {
+                    let key = format!("{prefix}{rel}");
+                    files
+                        .get(&key)
+                        .or_else(|| {
+                            files
+                                .iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+                                .map(|(_, v)| v)
+                        })?
+                        .clone()
+                }
+            };
+            serde_json::from_slice(&bytes).ok()
         };
-        serde_json::from_slice(&bytes).ok()
+
+        let mut merged = read_rel("settings.json").unwrap_or(Value::Null);
+        // 兼容 TauriTavern(TT) 本机拆分的 settings/presets.json 与 settings/persona-state.json
+        for extra_rel in ["settings/presets.json", "settings/persona-state.json"] {
+            if let Some(Value::Object(extra_map)) = read_rel(extra_rel) {
+                if !merged.is_object() {
+                    merged = Value::Object(serde_json::Map::new());
+                }
+                if let Some(base_map) = merged.as_object_mut() {
+                    for (k, v) in extra_map {
+                        base_map.entry(k).or_insert(v);
+                    }
+                }
+            }
+        }
+        if merged.is_object() { Some(merged) } else { None }
     }
 
     /// 列出指定一层子目录的文件（支持大小写无关目录名，自动跳过噪音/敏感文件）
