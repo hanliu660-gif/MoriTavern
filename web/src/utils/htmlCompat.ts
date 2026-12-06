@@ -86,6 +86,73 @@ export function stripEsmSyntax(code: string): string {
     return null;
   };
 
+  /**
+   * 将静态 `import ... from 'spec'` 改写为离线沙箱模块桥 `__kdImportShim(spec)` 绑定，
+   * 避免现代打包状态栏（如 tavern_helper_template 的 pinia / async-wait-until）在剥离 import 后
+   * 出现 `ReferenceError: e is not defined`。副作用导入 `import 'spec'` 保持为空串。
+   */
+  const rewriteStaticImport = (stmt: string): string => {
+    const trimmed = stmt.trim().replace(/;\s*$/, '');
+    // `import 'spec'` 副作用导入直接剥除
+    if (/^import\s*['"]/.test(trimmed)) return '';
+    // `import type ...` 纯类型导入直接剥除
+    if (/^import\s+type(?![A-Za-z0-9_$])/.test(trimmed)) return '';
+    // 兼容压缩打包产物无空格写法：`import{a as b}from'spec'`、`import*as ns from'spec'`
+    const m = /^import(?:\s+|(?=[{*]))([\s\S]+?)\s*from\s*(['"])([\s\S]+?)\2$/.exec(trimmed);
+    if (!m) return '';
+    const clause = m[1].trim();
+    const spec = m[3];
+    const shimExpr = `(globalThis.__kdImportShim?globalThis.__kdImportShim(${JSON.stringify(spec)}):{})`;
+
+    // `import * as ns from 'spec'` / `import*as ns from'spec'`
+    const nsMatch = /^\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(clause);
+    if (nsMatch) {
+      return `const ${nsMatch[1]}=${shimExpr};`;
+    }
+
+    const parseNamedList = (inner: string): string[] => {
+      const bindings: string[] = [];
+      for (const rawPart of inner.split(',')) {
+        const part = rawPart.trim();
+        if (!part || /^type(?:\s|$)/.test(part)) continue;
+        const asM = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(part);
+        if (asM) bindings.push(`${asM[1]}:${asM[2]}`);
+        else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(part)) bindings.push(part);
+      }
+      return bindings;
+    };
+
+    // `import { a, b as c } from 'spec'`
+    const namedOnly = /^\{([\s\S]*)\}$/.exec(clause);
+    if (namedOnly) {
+      const items = parseNamedList(namedOnly[1]);
+      return items.length > 0 ? `const {${items.join(',')}}=${shimExpr};` : '';
+    }
+
+    // `import def, { a as b } from 'spec'` 或 `import def, * as ns from 'spec'`
+    const mixed = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([\s\S]+)$/.exec(clause);
+    if (mixed) {
+      const defName = mixed[1];
+      const rest = mixed[2].trim();
+      const parts = [`const ${defName}=(${shimExpr}.default!==undefined?${shimExpr}.default:${shimExpr});`];
+      const rNamed = /^\{([\s\S]*)\}$/.exec(rest);
+      const rNs = /^\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(rest);
+      if (rNamed) {
+        const items = parseNamedList(rNamed[1]);
+        if (items.length > 0) parts.push(`const {${items.join(',')}}=${shimExpr};`);
+      } else if (rNs) {
+        parts.push(`const ${rNs[1]}=${shimExpr};`);
+      }
+      return parts.join('');
+    }
+
+    // `import def from 'spec'`
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(clause)) {
+      return `const ${clause}=(${shimExpr}.default!==undefined?${shimExpr}.default:${shimExpr});`;
+    }
+    return '';
+  };
+
   while (i < n) {
     const ch = code[i];
     if (ch === '"' || ch === "'" || ch === '`') {
@@ -152,6 +219,7 @@ export function stripEsmSyntax(code: string): string {
       if (braceDepth === 0 && atStmtStart) {
         const end = consumeStaticImport(i);
         if (end !== null) {
+          out += rewriteStaticImport(code.slice(i, end));
           i = end;
           atStmtStart = true;
           continue;

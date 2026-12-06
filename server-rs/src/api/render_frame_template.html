@@ -39,16 +39,50 @@ addEventListener('message', function (event) {
   if (!m || m.channel !== 'kedai-render-panel-v1' || m.nonce !== bootNonce || booted) return;
   if (m.type !== 'boot' || typeof m.html !== 'string') return;
   booted = true;
-  // 面板 HTML 仅作正文注入:清空 body 后逐节点 appendChild(脚本经动态插入的
-  // script 元素执行,style 节点原样保留;不从面板 HTML 重建 head,面板不应自行
-  // 改 <title> 或引外部资源——CSP 已断掉网络,外部引用也不会生效)。
+  // 保留 <head> 与 <body> 内的 <style> 样式，并重建内联 <script> 节点确保真正执行
+  // （HTML5 规范中 document.importNode 复制出来的 <script> 不会执行；外部 src 脚本在断网 CSP 下跳过）。
   const body = document.body;
   while (body.firstChild) body.removeChild(body.firstChild);
   const doc = new DOMParser().parseFromString(m.html, 'text/html');
-  for (let i = 0; i < doc.body.childNodes.length; i++) {
-    const child = doc.body.childNodes[i];
-    if (child.nodeType === 1) body.appendChild(document.importNode(child, true));
-    else if (child.nodeType === 3 && child.textContent.trim()) body.appendChild(child.cloneNode(true));
+  const pendingScripts = [];
+  function collectAndMount(srcParent, dstParent, isHead) {
+    if (!srcParent) return;
+    for (let i = 0; i < srcParent.childNodes.length; i++) {
+      const child = srcParent.childNodes[i];
+      if (child.nodeType === 1) {
+        const tag = child.tagName ? child.tagName.toUpperCase() : '';
+        if (tag === 'SCRIPT') {
+          if (!child.getAttribute('src') && child.textContent && child.textContent.trim()) {
+            pendingScripts.push({ text: child.textContent, type: child.getAttribute('type') || '' });
+          }
+          continue;
+        }
+        if (isHead && tag !== 'STYLE') continue;
+        const cloned = document.importNode(child, true);
+        // 剥离嵌套在容器内部的惰性 <script> 并转入执行队列
+        const nested = cloned.querySelectorAll ? cloned.querySelectorAll('script') : [];
+        for (let j = 0; j < nested.length; j++) {
+          const ns = nested[j];
+          if (!ns.getAttribute('src') && ns.textContent && ns.textContent.trim()) {
+            pendingScripts.push({ text: ns.textContent, type: ns.getAttribute('type') || '' });
+          }
+          ns.remove();
+        }
+        dstParent.appendChild(cloned);
+      } else if (!isHead && child.nodeType === 3 && child.textContent.trim()) {
+        dstParent.appendChild(child.cloneNode(true));
+      }
+    }
+  }
+  collectAndMount(doc.head, document.head, true);
+  collectAndMount(doc.body, body, false);
+  for (let i = 0; i < pendingScripts.length; i++) {
+    const s = document.createElement('script');
+    if (pendingScripts[i].type && pendingScripts[i].type.toLowerCase() !== 'module') {
+      s.type = pendingScripts[i].type;
+    }
+    s.textContent = pendingScripts[i].text;
+    body.appendChild(s);
   }
   // 注入后测量:同步一次 + 下一帧 + 定时兜底(脚本同步/异步撑高都要覆盖)
   reportHeight();

@@ -130,13 +130,160 @@ const __kdForEach=(col,fn)=>{
   }
   return col;
 };
-const _=Object.freeze({
+const __kdIteratee=(fn)=>{
+  if(typeof fn==='function')return fn;
+  if(typeof fn==='string')return (item)=>__kdPathRead(item,fn);
+  return (x)=>x;
+};
+const __kdMap=(col,fn)=>{
+  const iter=__kdIteratee(fn);
+  if(Array.isArray(col))return col.map((v,i)=>iter(v,i,col));
+  if(col&&typeof col==='object')return Object.keys(col).map((k)=>iter(col[k],k,col));
+  return [];
+};
+const __kdFilter=(col,fn)=>{
+  const pred=__kdIteratee(fn);
+  if(Array.isArray(col))return col.filter((v,i)=>pred(v,i,col));
+  if(col&&typeof col==='object')return Object.keys(col).filter((k)=>pred(col[k],k,col)).map((k)=>col[k]);
+  return [];
+};
+const __kdPickBy=(obj,fn)=>{
+  const pred=typeof fn==='function'?fn:Boolean;
+  const out={};
+  if(!obj||typeof obj!=='object')return out;
+  for(const k of Object.keys(obj)){if(pred(obj[k],k))out[k]=obj[k];}
+  return out;
+};
+const __kdOmitBy=(obj,fn)=>{
+  const pred=typeof fn==='function'?fn:Boolean;
+  const out={};
+  if(!obj||typeof obj!=='object')return out;
+  for(const k of Object.keys(obj)){if(!pred(obj[k],k))out[k]=obj[k];}
+  return out;
+};
+const __kdSortBy=(col,iter)=>{
+  const arr=Array.isArray(col)?col.slice():(col&&typeof col==='object'?Object.values(col):[]);
+  const fn=__kdIteratee(iter);
+  return arr.sort((a,b)=>{
+    const ka=fn(a),kb=fn(b);
+    if(ka===kb)return 0;
+    if(ka===undefined||ka===null)return 1;
+    if(kb===undefined||kb===null)return -1;
+    return ka<kb?-1:1;
+  });
+};
+const __kdEntries=(obj)=>obj&&typeof obj==='object'?Object.entries(obj):[];
+const __kdFromPairs=(pairs)=>{
+  const out={};
+  if(!Array.isArray(pairs))return out;
+  for(const p of pairs){if(Array.isArray(p)&&p.length>=1&&!FORBIDDEN.has(String(p[0])))out[p[0]]=p[1];}
+  return out;
+};
+const __kdTake=(arr,n=1)=>Array.isArray(arr)?arr.slice(0,Math.max(0,Number(n)||0)):[];
+const __kdTakeRight=(arr,n=1)=>{
+  if(!Array.isArray(arr))return [];
+  const k=Math.max(0,Number(n)||0);
+  return k===0?[]:arr.slice(-k);
+};
+const __kdGroupBy=(col,iter)=>{
+  const out={};const fn=__kdIteratee(iter);
+  __kdForEach(col,(v,k)=>{const g=String(fn(v,k));if(!FORBIDDEN.has(g))(out[g]||(out[g]=[])).push(v);});
+  return out;
+};
+const __kdKeyBy=(col,iter)=>{
+  const out={};const fn=__kdIteratee(iter);
+  __kdForEach(col,(v,k)=>{const g=String(fn(v,k));if(!FORBIDDEN.has(g))out[g]=v;});
+  return out;
+};
+const __kdMapValues=(obj,iter)=>{
+  const out={};const fn=__kdIteratee(iter);
+  if(obj&&typeof obj==='object'){for(const k of Object.keys(obj))out[k]=fn(obj[k],k,obj);}
+  return out;
+};
+const __kdChain=(initial)=>{
+  const wrap=(val)=>({
+    value:()=>val,
+    valueOf:()=>val,
+    entries:()=>wrap(__kdEntries(val)),
+    toPairs:()=>wrap(__kdEntries(val)),
+    fromPairs:()=>wrap(__kdFromPairs(val)),
+    keys:()=>wrap(val&&typeof val==='object'?Object.keys(val):[]),
+    values:()=>wrap(val&&typeof val==='object'?Object.values(val):[]),
+    map:(fn)=>wrap(__kdMap(val,fn)),
+    filter:(fn)=>wrap(__kdFilter(val,fn)),
+    pickBy:(fn)=>wrap(__kdPickBy(val,fn)),
+    omitBy:(fn)=>wrap(__kdOmitBy(val,fn)),
+    sortBy:(fn)=>wrap(__kdSortBy(val,fn)),
+    take:(n=1)=>wrap(__kdTake(val,n)),
+    takeRight:(n=1)=>wrap(__kdTakeRight(val,n)),
+    drop:(n=1)=>wrap(Array.isArray(val)?val.slice(Math.max(0,Number(n)||0)):[]),
+    slice:(a,b)=>wrap(Array.isArray(val)?val.slice(a,b):[]),
+    join:(sep=',')=>wrap(Array.isArray(val)?val.join(sep):String(val??'')),
+    uniq:()=>wrap(Array.isArray(val)?Array.from(new Set(val)):[]),
+    compact:()=>wrap(Array.isArray(val)?val.filter(Boolean):[]),
+    flatten:()=>wrap(Array.isArray(val)?val.flat():[]),
+    reverse:()=>wrap(Array.isArray(val)?val.slice().reverse():[]),
+    size:()=>wrap(Array.isArray(val)||typeof val==='string'?val.length:(val&&typeof val==='object'?Object.keys(val).length:0)),
+    first:()=>wrap(Array.isArray(val)?val[0]:undefined),
+    head:()=>wrap(Array.isArray(val)?val[0]:undefined),
+    last:()=>wrap(Array.isArray(val)?val[val.length-1]:undefined),
+    find:(fn)=>wrap(Array.isArray(val)?val.find(__kdIteratee(fn)):Object.values(val||{}).find(__kdIteratee(fn))),
+    some:(fn)=>wrap(Array.isArray(val)?val.some(__kdIteratee(fn)):Object.values(val||{}).some(__kdIteratee(fn))),
+    every:(fn)=>wrap(Array.isArray(val)?val.every(__kdIteratee(fn)):Object.values(val||{}).every(__kdIteratee(fn))),
+    reduce:(fn,acc)=>wrap(Array.isArray(val)?val.reduce(fn,acc):Object.entries(val||{}).reduce((a,[k,v])=>fn(a,v,k),acc)),
+    forEach:(fn)=>{__kdForEach(val,fn);return wrap(val);},
+    each:(fn)=>{__kdForEach(val,fn);return wrap(val);},
+    groupBy:(fn)=>wrap(__kdGroupBy(val,fn)),
+    keyBy:(fn)=>wrap(__kdKeyBy(val,fn)),
+    mapValues:(fn)=>wrap(__kdMapValues(val,fn)),
+  });
+  return wrap(initial);
+};
+const _=Object.assign(function(val){return __kdChain(val);},{
+  chain:__kdChain,
   get:(obj,path,def)=>{let v=__kdPathRead(obj,path);if(Array.isArray(v)&&v.length>=1)v=v[0];return v===undefined||v===null?def:v;},
   set:(obj,path,value)=>__kdPathWrite(obj,path,value),
+  update:(obj,path,updater)=>{const cur=__kdPathRead(obj,path);const next=typeof updater==='function'?updater(cur):cur;return __kdPathWrite(obj,path,next);},
   unset:(obj,path)=>__kdPathUnset(obj,path),
   has:(obj,path)=>__kdPathHas(obj,path),
   forEach:__kdForEach,
   each:__kdForEach,
+  map:__kdMap,
+  filter:__kdFilter,
+  find:(col,fn)=>Array.isArray(col)?col.find(__kdIteratee(fn)):Object.values(col||{}).find(__kdIteratee(fn)),
+  some:(col,fn)=>Array.isArray(col)?col.some(__kdIteratee(fn)):Object.values(col||{}).some(__kdIteratee(fn)),
+  every:(col,fn)=>Array.isArray(col)?col.every(__kdIteratee(fn)):Object.values(col||{}).every(__kdIteratee(fn)),
+  pickBy:__kdPickBy,
+  omitBy:__kdOmitBy,
+  entries:__kdEntries,
+  toPairs:__kdEntries,
+  fromPairs:__kdFromPairs,
+  keys:(o)=>o&&typeof o==='object'?Object.keys(o):[],
+  values:(o)=>o&&typeof o==='object'?Object.values(o):[],
+  sortBy:__kdSortBy,
+  take:__kdTake,
+  takeRight:__kdTakeRight,
+  groupBy:__kdGroupBy,
+  keyBy:__kdKeyBy,
+  mapValues:__kdMapValues,
+  uniq:(arr)=>Array.isArray(arr)?Array.from(new Set(arr)):[],
+  compact:(arr)=>Array.isArray(arr)?arr.filter(Boolean):[],
+  flatten:(arr)=>Array.isArray(arr)?arr.flat():[],
+  defaultsDeep:(target,...sources)=>{
+    const dst=target&&typeof target==='object'?target:{};
+    const fill=(t,s)=>{if(!s||typeof s!=='object')return t;for(const k of Object.keys(s)){if(FORBIDDEN.has(k))continue;if(t[k]===undefined)t[k]=__kdCloneDeep(s[k]);else if(__kdIsPlainObject(t[k])&&__kdIsPlainObject(s[k]))fill(t[k],s[k]);}return t;};
+    for(const s of sources)fill(dst,s);
+    return dst;
+  },
+  isObject:(v)=>v!==null&&(typeof v==='object'||typeof v==='function'),
+  isArray:Array.isArray,
+  isString:(v)=>typeof v==='string',
+  isNumber:(v)=>typeof v==='number',
+  isBoolean:(v)=>typeof v==='boolean',
+  isFunction:(v)=>typeof v==='function',
+  isUndefined:(v)=>v===undefined,
+  isNull:(v)=>v===null,
+  round:(n,p=0)=>{const f=Math.pow(10,Number(p)||0);return Math.round(Number(n)*f)/f;},
   isEmpty:(v)=>{
     if(v===null||v===undefined)return true;
     if(Array.isArray(v)||typeof v==='string')return v.length===0;
@@ -253,6 +400,14 @@ const __kdMakeZod=(kind,meta)=>{
         }
       }
       val=res;
+    }else if(cfg.kind==='record'){
+      if(!val||typeof val!=='object'||Array.isArray(val))throw new Error('Expected record object');
+      const valSchema=cfg.val||cfg.key;
+      const res={};
+      for(const k of Object.keys(val)){
+        res[k]=(valSchema&&typeof valSchema.parse==='function')?valSchema.parse(val[k]):val[k];
+      }
+      val=res;
     }
     for(const tf of cfg.transforms)val=tf(val);
     return val;
@@ -314,13 +469,17 @@ const __kdMakeZod=(kind,meta)=>{
   };
   return node;
 };
-const z=Object.freeze({
+const __kdZodRaw={
   object:(shape)=>__kdMakeZod('object',{shape:shape||{}}),
+  strictObject:(shape)=>__kdMakeZod('object',{shape:shape||{}}),
+  looseObject:(shape)=>__kdMakeZod('object',{shape:shape||{}}),
   string:()=>__kdMakeZod('string'),
   number:()=>__kdMakeZod('number'),
+  int:()=>__kdMakeZod('number',{intOnly:true}),
   boolean:()=>__kdMakeZod('boolean'),
   array:(item)=>__kdMakeZod('array',{item}),
-  record:(k,v)=>__kdMakeZod('record',{key:k,val:v}),
+  record:(k,v)=>__kdMakeZod('record',v?{key:k,val:v}:{key:null,val:k}),
+  partialRecord:(k,v)=>__kdMakeZod('record',v?{key:k,val:v}:{key:null,val:k}),
   enum:(vals)=>{const o={};if(Array.isArray(vals))for(const x of vals)o[x]=x;const n=__kdMakeZod('enum',{options:vals||[]});n.Values=o;return n;},
   nativeEnum:(e)=>__kdMakeZod('nativeEnum',{enum:e}),
   union:(opts)=>__kdMakeZod('union',{options:opts||[]}),
@@ -342,5 +501,7 @@ const z=Object.freeze({
     boolean:()=>__kdMakeZod('boolean',{coerce:'boolean'}),
     date:()=>__kdMakeZod('date',{coerce:'date'}),
   }),
-});
+};
+__kdZodRaw.z=__kdZodRaw;
+const z=Object.freeze(__kdZodRaw);
 `;

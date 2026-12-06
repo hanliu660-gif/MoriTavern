@@ -307,8 +307,8 @@ fn render_frame_headers(mut response: Response<Body>) -> Response<Body> {
     headers.insert(
         "content-security-policy",
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; \
-             img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; \
+            "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; \
+             img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src 'none'; \
              object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; \
              form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
         ),

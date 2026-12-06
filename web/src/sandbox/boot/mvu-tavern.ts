@@ -248,9 +248,16 @@ const TavernHelper=Object.freeze({
   substitudeMacros:__kdSubstituteMacros,
   substituteMacros:__kdSubstituteMacros,
   getButtonEvent:getButtonEvent,
+  eventOnButton:function(name,cb){return eventOn(getButtonEvent(name),cb);},
   getScriptButtons:getScriptButtons,
   appendInexistentScriptButtons:appendInexistentScriptButtons,
   replaceScriptButtons:replaceScriptButtons,
+  injectPrompts:function(prompts){return Promise.resolve(Array.isArray(prompts)?prompts:[]);},
+  uninjectPrompts:function(){return Promise.resolve();},
+  getPreset:function(){return {prompts:[],prompt_order:[]};},
+  getWorldbookNames:function(){return __KD_LOREBOOK__?[__KD_LOREBOOK__]:[];},
+  getGlobalWorldbookNames:function(){return [];},
+  getAllEnabledWorldbookNames:function(){return __KD_LOREBOOK__?[__KD_LOREBOOK__]:[];},
   getLastMessageId:getLastMessageId,
   setChatMessages:setChatMessages,
   createChatMessages:createChatMessages,
@@ -269,6 +276,13 @@ const TavernHelper=Object.freeze({
   getChatMessages:function(range,opts){return rpc('chat-messages',range===undefined?0:range,opts&&typeof opts==='object'?opts:{});},
 });
 globalThis.TavernHelper=TavernHelper;
+globalThis.eventOnButton=TavernHelper.eventOnButton;
+globalThis.injectPrompts=TavernHelper.injectPrompts;
+globalThis.uninjectPrompts=TavernHelper.uninjectPrompts;
+globalThis.getWorldbookNames=TavernHelper.getWorldbookNames;
+globalThis.getGlobalWorldbookNames=TavernHelper.getGlobalWorldbookNames;
+globalThis.getAllEnabledWorldbookNames=TavernHelper.getAllEnabledWorldbookNames;
+globalThis.getPreset=TavernHelper.getPreset;
 globalThis.iframe_events=iframe_events;
 // ---- kedai 扩展能力(Kedai 命名空间;悬浮窗/面板类脚本的宿主管理桥) ----
 // 酒馆悬浮窗的常见功能是管理「预设条目」;在 kedai 里对应物是**提示词注入楼层**。

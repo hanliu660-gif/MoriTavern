@@ -57,5 +57,61 @@ const __kdMemoryStorage=__kdMakeStorage(__kdSavedLocal,true);
 const __kdSessionStorage=__kdMakeStorage(null,false);
 // ---- toastr stub:作者脚本经 window.parent.toastr 桥接失败(宿主无 toastr)时仍可调用 ----
 const toastr=Object.freeze({info:function(m){console.info('[kedai-toastr]',m);},success:function(m){console.info('[kedai-toastr]',m);},warning:function(m){console.warn('[kedai-toastr]',m);},error:function(m){console.warn('[kedai-toastr]',m);},remove:function(){},clear:function(){},options:{}});
+// ---- 离线 ESM 模块垫片注册表（支撑 tavern_helper_template 的 async-wait-until / pinia / vue / lodash / zod 零外网运行） ----
+const __kdPiniaStores=new Map();
+const __kdPiniaShim=Object.freeze({
+  createPinia:function(){return {install:function(){},_s:__kdPiniaStores};},
+  setActivePinia:function(p){return p;},
+  defineStore:function(id,setup){
+    const sid=typeof id==='string'?id:(id&&id.id)||'store';
+    const fn=typeof setup==='function'?setup:(id&&typeof id==='object'?function(){return Object.assign({},typeof id.state==='function'?id.state():{},id.actions||{});}:function(){return {};});
+    return function useStore(){
+      if(__kdPiniaStores.has(sid))return __kdPiniaStores.get(sid);
+      const raw=fn()||{};
+      const V=globalThis.Vue;
+      const store=(V&&typeof V.reactive==='function')?V.reactive(raw):raw;
+      __kdPiniaStores.set(sid,store);
+      return store;
+    };
+  },
+  storeToRefs:function(store){
+    const V=globalThis.Vue;
+    if(V&&typeof V.toRefs==='function'&&store&&typeof store==='object')return V.toRefs(store);
+    return store||{};
+  },
+});
+const __kdWaitUntilShim=Object.freeze({
+  waitUntil:function(pred,opts){
+    const timeout=(typeof opts==='number'?opts:(opts&&typeof opts.timeout==='number'?opts.timeout:5000));
+    const interval=(opts&&typeof opts.intervalBetweenAttempts==='number'?opts.intervalBetweenAttempts:50);
+    const start=Date.now();
+    return new Promise(function(resolve){
+      const tick=function(){
+        try{
+          const r=typeof pred==='function'?pred():true;
+          if(r){resolve(r);return;}
+        }catch(_e){}
+        if(Date.now()-start>=timeout){resolve(false);return;}
+        setTimeout(tick,interval);
+      };
+      tick();
+    });
+  },
+  WAIT_FOREVER:Infinity,
+});
+const __kdImportShim=function(spec){
+  const s=String(spec||'').toLowerCase();
+  if(s.includes('async-wait-until'))return __kdWaitUntilShim;
+  if(s.includes('pinia'))return __kdPiniaShim;
+  if(s==='vue'||s.includes('/vue@')||s.includes('/vue/'))return Object.assign({default:globalThis.Vue},globalThis.Vue||{});
+  if(s.includes('lodash'))return Object.assign(function(v){return _(v);},_,{default:_});
+  if(s.includes('mvu')||s.includes('magvar'))return Object.assign({default:globalThis.Mvu,registerMvuSchema:globalThis.registerMvuSchema,z:z},globalThis.Mvu||{});
+  if(s.includes('zod'))return Object.assign({default:z,z:z,registerMvuSchema:globalThis.registerMvuSchema},z);
+  if(s.includes('jquery'))return {default:globalThis.$};
+  return new Proxy({default:{}},{get:function(t,k){if(k in t)return t[k];if(k in globalThis)return globalThis[k];return function(){return undefined;};}});
+};
+globalThis.__kdImportShim=__kdImportShim;
+// 确保 Vue 3 状态栏执行 .mount('#app') 时沙箱内有挂载锚点（不覆盖已有 #app）
+try{if(typeof document!=='undefined'&&document.body&&!document.getElementById('app')){const __d=document.createElement('div');__d.id='app';document.body.appendChild(__d);}}catch(_e){}
 `;
 }

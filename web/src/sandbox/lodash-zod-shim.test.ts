@@ -151,4 +151,40 @@ describe('C3 沙箱 Lodash 扩展子集 + registerMvuSchema / Zod 桩', () => {
     expect(messages.filter((m) => m.type === 'error')).toHaveLength(0);
     expect((ctx.__res as Record<string, unknown>).phase).toBe('Daily');
   });
+
+  it('兼容现代 tavern_helper_template：可调用链式 _()、_.update/pickBy、z.z/partialRecord 与压缩 ESM 导入', async () => {
+    const code = `
+      import{waitUntil as wu}from'https://testingcf.jsdelivr.net/npm/async-wait-until@2/+esm';
+      import{createPinia as cp,defineStore as ds}from'https://testingcf.jsdelivr.net/npm/pinia@3/+esm';
+      import*as piniaNs from'https://testingcf.jsdelivr.net/npm/pinia/+esm';
+      const S = z;
+      const schema = S.z.object({
+        items: S.z.partialRecord(S.z.string(), S.z.coerce.number()),
+      });
+      const parsed = schema.parse({ items: { sword: '2', potion: '5' } });
+      const chained = _(parsed.items).entries().sortBy((p) => p[0]).takeRight(1).fromPairs().value();
+      const target = { stat: { hp: 80 } };
+      _.update(target, 'stat.hp', (v) => _.clamp((v || 0) + 30, 0, 100));
+      const useDemo = ds('demo-store', () => ({ count: 7 }));
+      const waited = await wu(() => true, 200);
+      globalThis.__modern = {
+        chained,
+        hp: target.stat.hp,
+        storeCount: useDemo().count,
+        hasCreatePinia: typeof cp === 'function' && typeof piniaNs.defineStore === 'function',
+        waited,
+        hasEventOnButton: typeof eventOnButton === 'function',
+      };
+    `;
+    const { messages, ctx } = await runInSandbox(code);
+    expect(messages.filter((m) => m.type === 'error')).toHaveLength(0);
+    expect(ctx.__modern).toEqual({
+      chained: { sword: 2 },
+      hp: 100,
+      storeCount: 7,
+      hasCreatePinia: true,
+      waited: true,
+      hasEventOnButton: true,
+    });
+  });
 });

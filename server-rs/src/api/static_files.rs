@@ -83,8 +83,26 @@ pub(crate) async fn image_file(
 /// 父页面的 CSP,而全站 CSP 是 `script-src 'self'`(无 'unsafe-inline'),内联脚本
 /// 会被直接拒绝;用 src 加载的文档则按自身响应头的 CSP 计算(见 security::sandbox_headers)。
 /// 动态注入 `<script>` 走的是 script-src,不需要 'unsafe-eval'。
+/// 离线 Vue 3 运行时（内联注入 /sandbox.html 与 /render-frame.html，供 tavern_helper_template 等现代前端卡
+/// 在零外网 CSP 沙箱内直接使用 window.Vue，无需外部 unpkg/jsdelivr CDN）。
+const VENDOR_VUE_JS: &str = include_str!("vendor_vue.global.prod.js");
+
+fn inject_vendor_vue(template: &str) -> String {
+    let tag = format!("<script>{VENDOR_VUE_JS}</script>\n<script>");
+    if let Some(pos) = template.find("<script>") {
+        let mut out = String::with_capacity(template.len() + VENDOR_VUE_JS.len() + 32);
+        out.push_str(&template[..pos]);
+        out.push_str(&tag);
+        out.push_str(&template[pos + "<script>".len()..]);
+        out
+    } else {
+        template.to_string()
+    }
+}
+
 pub(crate) async fn sandbox_document() -> Response {
     const HTML: &str = include_str!("sandbox_template.html");
+    let body = inject_vendor_vue(HTML);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -92,7 +110,7 @@ pub(crate) async fn sandbox_document() -> Response {
             header::CACHE_CONTROL,
             "no-store, no-cache, must-revalidate, max-age=0",
         )
-        .body(axum::body::Body::from(HTML))
+        .body(axum::body::Body::from(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -126,6 +144,7 @@ pub(crate) async fn resource_frame_document() -> Response {
 /// parent.postMessage 上报高度(kd-panel-resize)与事件(kd-panel-event)。
 pub(crate) async fn render_frame_document() -> Response {
     const HTML: &str = include_str!("render_frame_template.html");
+    let body = inject_vendor_vue(HTML);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -133,7 +152,7 @@ pub(crate) async fn render_frame_document() -> Response {
             header::CACHE_CONTROL,
             "no-store, no-cache, must-revalidate, max-age=0",
         )
-        .body(axum::body::Body::from(HTML))
+        .body(axum::body::Body::from(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
