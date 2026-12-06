@@ -10,9 +10,9 @@ use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{err_status, validation};
 use crate::services::group_chat_service::{
-    avatar_basename, GroupChatConfig, GroupMemberView,
+    avatar_basename, default_generation_mode, GroupChatConfig, GroupMemberView,
 };
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -28,7 +28,14 @@ pub struct CreateGroupBody {
     #[serde(default)]
     pub strategy: String,
     #[serde(default)]
+    pub generation_mode: Option<String>,
+    #[serde(default)]
+    pub muted_ids: Vec<String>,
+    #[serde(default)]
     pub greeting: Option<String>,
+    /// 可选：直接选用指定成员卡的 first_mes 作为群聊开场白
+    #[serde(default)]
+    pub greeting_character_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -39,9 +46,18 @@ pub struct UpdateGroupBody {
     #[serde(default)]
     pub strategy: String,
     #[serde(default)]
+    pub generation_mode: Option<String>,
+    #[serde(default)]
     pub next_speaker_id: Option<String>,
     #[serde(default)]
     pub muted_ids: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct DeleteGroupQuery {
+    /// 转为单人聊时指定保留的单角色 ID（同步迁移 session.character_id）
+    #[serde(default)]
+    pub keep_character_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +104,7 @@ pub async fn list_groups(State(state): State<Arc<AppState>>) -> Response {
                 "character_id": session.as_ref().map(|s| s.character_id.clone()).unwrap_or_else(|| g.member_ids.first().cloned().unwrap_or_default()),
                 "name": g.name,
                 "strategy": g.strategy,
+                "generation_mode": g.generation_mode,
                 "member_ids": g.member_ids,
                 "muted_ids": g.muted_ids,
                 "next_speaker_id": g.next_speaker_id,
@@ -131,39 +148,64 @@ pub async fn create_group(
         Err(e) => return err_status(&format!("创建群聊会话失败: {e}"), StatusCode::INTERNAL_SERVER_ERROR),
     };
 
-    // 写入群聊开场白（若未自定义则拼接简短入场提示）
-    let opening = body
-        .greeting
+    // 写入群聊开场白：自定义文案 > 选定成员卡 first_mes > 简短入场提示
+    let mut opening_extra = json!({ "group_opening": true });
+    let opening = if let Some(custom) = body.greeting.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        custom.to_string()
+    } else if let Some(gcid) = body
+        .greeting_character_id
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            let names: Vec<String> = member_ids
-                .iter()
-                .filter_map(|id| state.characters.get(id).map(|c| c.chara_name))
-                .collect();
-            format!(
-                "*【{}】已开启，在场角色：{}。点击上方成员头像可随时点将下一位发言，或直接输入开场剧情。*",
-                group_name,
-                names.join("、")
-            )
-        });
-    let _ = state.sessions.add_message(
-        &session.id,
-        "assistant",
-        &opening,
-        json!({ "group_opening": true }),
-    );
+        .filter(|id| !id.is_empty() && member_ids.iter().any(|m| m == id))
+    {
+        if let Some(ch) = state.characters.get(gcid) {
+            let first_mes = ch
+                .data_raw
+                .as_ref()
+                .and_then(|r| {
+                    r.get("first_mes")
+                        .or_else(|| r.get("data").and_then(|d| d.get("first_mes")))
+                        .and_then(|v| v.as_str())
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if let Some(fm) = first_mes {
+                let sname = if ch.chara_name.trim().is_empty() {
+                    ch.name.clone()
+                } else {
+                    ch.chara_name.clone()
+                };
+                if let Some(obj) = opening_extra.as_object_mut() {
+                    obj.insert("speaker_character_id".into(), json!(ch.id));
+                    obj.insert("speaker_name".into(), json!(sname));
+                    if let Some(av) = avatar_basename(ch.avatar_path.as_deref()) {
+                        obj.insert("speaker_avatar".into(), json!(av));
+                    }
+                }
+                fm
+            } else {
+                default_group_opening(&state, &group_name, &member_ids, &body.muted_ids)
+            }
+        } else {
+            default_group_opening(&state, &group_name, &member_ids, &body.muted_ids)
+        }
+    } else {
+        default_group_opening(&state, &group_name, &member_ids, &body.muted_ids)
+    };
+    let _ = state
+        .sessions
+        .add_message(&session.id, "assistant", &opening, opening_extra);
 
     let cfg = GroupChatConfig {
         session_id: session.id.clone(),
         name: group_name,
         member_ids,
         strategy: body.strategy,
+        generation_mode: body.generation_mode.unwrap_or_else(default_generation_mode),
         next_speaker_id: None,
         last_speaker_id: None,
-        muted_ids: Vec::new(),
+        muted_ids: body.muted_ids,
         updated_at: String::new(),
     };
     let saved = {
@@ -210,19 +252,21 @@ pub async fn update_group(
     Path(session_id): Path<String>,
     JsonBody(body): JsonBody<UpdateGroupBody>,
 ) -> Response {
-    let prev_last = {
-        state
-            .group_chat
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&session_id)
-            .and_then(|g| g.last_speaker_id)
+    let (prev_last, prev_mode) = {
+        let guard = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = guard.get(&session_id);
+        (
+            prev.as_ref().and_then(|g| g.last_speaker_id.clone()),
+            prev.map(|g| g.generation_mode)
+                .unwrap_or_else(default_generation_mode),
+        )
     };
     let cfg = GroupChatConfig {
         session_id,
         name: body.name,
         member_ids: body.member_ids,
         strategy: body.strategy,
+        generation_mode: body.generation_mode.unwrap_or(prev_mode),
         next_speaker_id: body.next_speaker_id,
         last_speaker_id: prev_last,
         muted_ids: body.muted_ids,
@@ -259,16 +303,72 @@ pub async fn set_next_speaker(
     }
 }
 
+fn default_group_opening(
+    state: &AppState,
+    group_name: &str,
+    member_ids: &[String],
+    muted_ids: &[String],
+) -> String {
+    let active: Vec<String> = member_ids
+        .iter()
+        .filter(|id| !muted_ids.iter().any(|m| m == *id))
+        .filter_map(|id| state.characters.get(id).map(|c| c.chara_name))
+        .collect();
+    let bg: Vec<String> = member_ids
+        .iter()
+        .filter(|id| muted_ids.iter().any(|m| m == *id))
+        .filter_map(|id| state.characters.get(id).map(|c| c.chara_name))
+        .collect();
+    let active_str = if active.is_empty() {
+        member_ids
+            .iter()
+            .filter_map(|id| state.characters.get(id).map(|c| c.chara_name))
+            .collect::<Vec<_>>()
+            .join("、")
+    } else {
+        active.join("、")
+    };
+    if bg.is_empty() {
+        format!(
+            "*【{group_name}】已开启，在场角色：{active_str}。点击下方成员头像可随时点将或切换背景卡，直接输入即可开始。*"
+        )
+    } else {
+        format!(
+            "*【{group_name}】已开启，在场角色：{active_str}；背景设定卡：{}。直接输入即可开始。*",
+            bg.join("、")
+        )
+    }
+}
+
 pub async fn delete_group(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,
+    Query(query): Query<DeleteGroupQuery>,
 ) -> Response {
     let res = {
         let mut svc = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());
         svc.remove(&session_id)
     };
+    let mut final_char_id = state.sessions.get(&session_id).map(|s| s.character_id);
+    if let Some(keep_cid) = query
+        .keep_character_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if state.characters.get(keep_cid).is_some()
+            && state.sessions.reassign_character(&session_id, keep_cid)
+        {
+            final_char_id = Some(keep_cid.to_string());
+        }
+    }
     match res {
-        Ok(removed) => Json(json!({ "ok": true, "removed": removed })).into_response(),
+        Ok(removed) => Json(json!({
+            "ok": true,
+            "removed": removed,
+            "character_id": final_char_id,
+        }))
+        .into_response(),
         Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

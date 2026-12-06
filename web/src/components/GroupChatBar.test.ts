@@ -9,6 +9,7 @@ import * as api from '../api/phase4';
 vi.mock('../api/phase4', () => ({
   getSessionGroupChat: vi.fn(),
   setGroupNextSpeaker: vi.fn(),
+  updateGroupChat: vi.fn(),
 }));
 
 describe('GroupChatBar', () => {
@@ -69,5 +70,18 @@ describe('GroupChatBar', () => {
     await replyBtn.trigger('click');
     await flushPromises();
     expect(spyTrigger).toHaveBeenCalledTimes(1);
+
+    // Quick toggle c2 to 仅背景 directly from the bar
+    vi.mocked(api.updateGroupChat).mockResolvedValue({
+      group: { ...group, muted_ids: ['c2'], next_speaker_id: null },
+      members: [members[0], { ...members[1], muted: true }],
+    });
+    const roleBtns = wrapper.findAll('.kd-gbar-role');
+    await roleBtns[1].trigger('click');
+    await flushPromises();
+    expect(api.updateGroupChat).toHaveBeenCalledWith(
+      'sg-1',
+      expect.objectContaining({ muted_ids: ['c2'], generation_mode: 'append_disabled' }),
+    );
   });
 });

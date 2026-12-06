@@ -171,6 +171,17 @@ impl SessionService {
         );
     }
 
+    /// 变更会话归属角色（群聊「转为单人聊」选择保留角色时调用，聊天记录完整保留）。
+    pub fn reassign_character(&self, id: &str, character_id: &str) -> bool {
+        let conn = self.db.write();
+        conn.execute(
+            "UPDATE sessions SET character_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![character_id, now_iso(), id],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
     pub fn delete(&self, id: &str) -> bool {
         let conn = self.db.write();
         conn.execute("DELETE FROM sessions WHERE id = ?1", params![id])

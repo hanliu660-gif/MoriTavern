@@ -65,5 +65,60 @@ describe('GroupChatModal', () => {
     await flushPromises();
 
     expect(wrapper.find('.sv-btn-fill').attributes('disabled')).toBeUndefined();
+
+    // Mark c2 as 仅背景 (worldbook/background card) and create with default ensemble + append_disabled
+    const muteBtns = wrapper.findAll('.kd-gc-mute-btn');
+    expect(muteBtns.length).toBe(2);
+    await muteBtns[1].trigger('click');
+    await flushPromises();
+    expect(muteBtns[1].text()).toContain('仅背景');
+
+    await wrapper.find('.sv-btn-fill').trigger('click');
+    await flushPromises();
+    expect(api.createGroupChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        member_ids: ['c1', 'c2'],
+        muted_ids: ['c2'],
+        strategy: 'ensemble',
+        generation_mode: 'append_disabled',
+      }),
+    );
+  });
+
+  it('lets user choose which single character to keep when converting group chat to single chat', async () => {
+    vi.mocked(api.getSessionGroupChat).mockResolvedValue({
+      group: {
+        session_id: 's1',
+        name: '合卡测试群',
+        member_ids: ['c1', 'c2'],
+        muted_ids: [],
+        strategy: 'ensemble',
+        generation_mode: 'append_disabled',
+        next_speaker_id: null,
+        last_speaker_id: null,
+        updated_at: '2026-12-06T01:00:00Z',
+      },
+      members: [
+        { id: 'c1', name: '林雾', chara_name: '林雾', avatar_file: null, muted: false },
+        { id: 'c2', name: '苏棠', chara_name: '苏棠', avatar_file: null, muted: false },
+      ],
+    });
+    vi.mocked(api.deleteGroupChat).mockResolvedValue({ removed: true, character_id: 'c2' });
+
+    const wrapper = mount(GroupChatModal);
+    await flushPromises();
+
+    const openConvertBtn = wrapper.findAll('button').find((b) => b.text().includes('转为单人聊'));
+    if (!openConvertBtn) throw new Error('missing convert button');
+    await openConvertBtn.trigger('click');
+    await flushPromises();
+
+    const keepSelect = wrapper.find('.kd-gc-convert-box select');
+    await keepSelect.setValue('c2');
+    const confirmBtn = wrapper.find('.kd-gc-convert-box .sv-btn.primary');
+    await confirmBtn.trigger('click');
+    await flushPromises();
+
+    expect(api.deleteGroupChat).toHaveBeenCalledWith('s1', 'c2');
   });
 });

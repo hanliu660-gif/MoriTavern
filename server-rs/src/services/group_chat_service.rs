@@ -1,15 +1,22 @@
-//! 多角色群聊服务（Phase 4.1）：
+//! 多角色群聊服务（Phase 4.1 + ST 通用合卡生态）：
 //!
 //! 持久化至 `DATA_DIR/group_chats.json`（按 `session_id` 索引，单人会话零开销、零侵入）。
-//! 支持三种发言策略：
+//! 支持四种通用发言/演出策略（`strategy`）：
+//! - `ensemble`：同屏合写（导演自由调度所有在场角色同屏互动；点将条可临时聚光某位角色一轮）；
 //! - `natural`：优先响应用户在最新消息中点名的角色，否则自动轮换避免同一角色连发；
-//! - `round_robin`：按成员列表顺序轮流发言（自动跳过已临时禁言/离场的角色）；
+//! - `round_robin`：按成员列表顺序轮流发言（自动跳过静音/背景卡）；
 //! - `manual`：严格按玩家点将的 `next_speaker_id` 发言。
+//!
+//! 支持三种 SillyTavern 标准卡片合并模式（`generation_mode`）：
+//! - `append_disabled`（默认，缓存最优）：固定顺序合并全部成员卡（含静音/背景卡）的完整设定与内嵌/绑定世界书进静态前缀；
+//! - `append`：仅合并未静音的在场成员卡与世界书；
+//! - `swap`：每轮仅加载当前发言单卡与其世界书（经典 ST Swap，极省 Token）。
 
 use crate::models::types::CharacterRecord;
+use crate::parsing::world_book::WorldEntry;
 use crate::utils::fs_atomic::write_atomic;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub const GROUP_CHATS_FILE: &str = "group_chats.json";
@@ -23,6 +30,9 @@ pub struct GroupChatConfig {
     pub member_ids: Vec<String>,
     #[serde(default = "default_strategy")]
     pub strategy: String,
+    /// ST 标准卡片合并模式：`append_disabled`（默认，含静音背景卡）| `append` | `swap`
+    #[serde(default = "default_generation_mode")]
+    pub generation_mode: String,
     #[serde(default)]
     pub next_speaker_id: Option<String>,
     #[serde(default)]
@@ -35,6 +45,10 @@ pub struct GroupChatConfig {
 
 fn default_strategy() -> String {
     "natural".to_string()
+}
+
+pub fn default_generation_mode() -> String {
+    "append_disabled".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,9 +90,18 @@ pub fn avatar_basename(avatar_path: Option<&str>) -> Option<String> {
 
 fn normalize_strategy(raw: &str) -> String {
     match raw.trim() {
+        "ensemble" => "ensemble".to_string(),
         "round_robin" => "round_robin".to_string(),
         "manual" => "manual".to_string(),
         _ => "natural".to_string(),
+    }
+}
+
+pub fn normalize_generation_mode(raw: &str) -> String {
+    match raw.trim() {
+        "swap" => "swap".to_string(),
+        "append" => "append".to_string(),
+        _ => "append_disabled".to_string(),
     }
 }
 
@@ -129,6 +152,7 @@ impl GroupChatService {
         cfg.member_ids = dedup;
         cfg.muted_ids.retain(|id| cfg.member_ids.contains(id));
         cfg.strategy = normalize_strategy(&cfg.strategy);
+        cfg.generation_mode = normalize_generation_mode(&cfg.generation_mode);
         if let Some(ref next_id) = cfg.next_speaker_id {
             if !cfg.member_ids.contains(next_id) {
                 cfg.next_speaker_id = None;
@@ -260,38 +284,226 @@ fn excerpt(s: &str, max_chars: usize) -> String {
     }
 }
 
-/// 组装多角色群聊系统提示段（仅群聊会话注入；单人会话永不触发）。
+fn str_field(raw: Option<&serde_json::Value>, key: &str) -> String {
+    let Some(v) = raw else {
+        return String::new();
+    };
+    v.get(key)
+        .or_else(|| v.get("data").and_then(|d| d.get(key)))
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn display_name(ch: &CharacterRecord) -> &str {
+    if ch.chara_name.trim().is_empty() {
+        ch.name.as_str()
+    } else {
+        ch.chara_name.as_str()
+    }
+}
+
+/// 格式化单张成员卡的完整设定段（不截断 220 字，完整保留 description/personality/scenario）。
+fn format_full_member_card(ch: &CharacterRecord, is_background: bool) -> String {
+    let cname = display_name(ch);
+    let role_label = if is_background {
+        "（背景与世界观设定卡，仅提供规则/设定参考，不作为发言人物）"
+    } else {
+        "（在场角色）"
+    };
+    let mut parts = vec![format!("### {cname}{role_label}")];
+    let desc = ch.description.trim();
+    if !desc.is_empty() {
+        parts.push(desc.to_string());
+    }
+    let personality = str_field(ch.data_raw.as_ref(), "personality");
+    if !personality.is_empty() {
+        parts.push(format!("性格特征：{personality}"));
+    }
+    let scenario = str_field(ch.data_raw.as_ref(), "scenario");
+    if !scenario.is_empty() {
+        parts.push(format!("场景背景：{scenario}"));
+    }
+    parts.join("\n")
+}
+
+/// 引擎上下文静态前缀所需的群聊合并产物（放置于历史之前，保证 Prefix Cache 稳定）。
+pub struct GroupStaticOverlay {
+    /// `swap` 模式下覆盖当前会话主卡为本轮发言单卡；`append`/`append_disabled` 下为 None。
+    pub swap_character: Option<CharacterRecord>,
+    /// 需要一并合并内嵌 `character_book` 与绑定独立世界书的成员卡（不含已由主卡加载者）。
+    pub extra_worldbook_members: Vec<CharacterRecord>,
+    /// 追加到静态 `chara_desc` 的其余成员完整设定块（按固定成员顺序，跨轮零抖动）。
+    pub static_cards_appendix: Option<String>,
+}
+
+/// 解析群聊的静态前缀合并产物（仅群聊会话返回 Some，单人会话零开销返回 None）。
+pub fn resolve_group_static_overlay(
+    data_dir: &Path,
+    session_id: &str,
+    primary_character_id: &str,
+    user_input: &str,
+    characters: &crate::services::character_service::CharacterService,
+) -> Option<GroupStaticOverlay> {
+    let cfg = load_group_for_session(data_dir, session_id)?;
+    let members: Vec<CharacterRecord> = cfg
+        .member_ids
+        .iter()
+        .filter_map(|id| characters.get(id))
+        .collect();
+    if members.is_empty() {
+        return None;
+    }
+    let mode = normalize_generation_mode(&cfg.generation_mode);
+    if mode == "swap" {
+        let picked = pick_group_speaker(&cfg, user_input, &members)
+            .and_then(|sp| members.iter().find(|c| c.id == sp.character_id).cloned());
+        let swap_character = picked.filter(|c| c.id != primary_character_id);
+        return Some(GroupStaticOverlay {
+            swap_character,
+            extra_worldbook_members: Vec::new(),
+            static_cards_appendix: None,
+        });
+    }
+
+    // append / append_disabled：固定按 member_ids 顺序收集静态设定与世界书，守住 Prefix Cache！
+    let include_muted = mode == "append_disabled";
+    let mut extra_wb_members = Vec::new();
+    let mut active_sections = Vec::new();
+    let mut bg_sections = Vec::new();
+
+    for ch in &members {
+        let is_muted = cfg.muted_ids.iter().any(|m| m == &ch.id);
+        if is_muted && !include_muted {
+            continue;
+        }
+        if ch.id != primary_character_id {
+            extra_wb_members.push(ch.clone());
+            let card_text = format_full_member_card(ch, is_muted);
+            if is_muted {
+                bg_sections.push(card_text);
+            } else {
+                active_sections.push(card_text);
+            }
+        }
+    }
+
+    let mut blocks = Vec::new();
+    if !active_sections.is_empty() {
+        blocks.push(format!(
+            "【同行/在场成员设定】\n{}",
+            active_sections.join("\n\n")
+        ));
+    }
+    if !bg_sections.is_empty() {
+        blocks.push(format!(
+            "【附加背景与世界观设定卡（仅提供设定与规则，请勿当作会说话的角色）】\n{}",
+            bg_sections.join("\n\n")
+        ));
+    }
+    let static_cards_appendix = if blocks.is_empty() {
+        None
+    } else {
+        Some(blocks.join("\n\n"))
+    };
+
+    Some(GroupStaticOverlay {
+        swap_character: None,
+        extra_worldbook_members: extra_wb_members,
+        static_cards_appendix,
+    })
+}
+
+/// 合并多张成员卡的内嵌 `character_book` 与绑定独立世界书（按 `(comment, content)` 去重，避免全局世界书重复注入）。
+pub fn extend_group_worldbook_entries(
+    entries: &mut Vec<WorldEntry>,
+    extra_members: &[CharacterRecord],
+    world_books: &crate::services::world_book_service::WorldBookService,
+) {
+    if extra_members.is_empty() {
+        return;
+    }
+    let mut seen: HashSet<(String, String)> = entries
+        .iter()
+        .map(|e| (e.comment.clone(), e.content.clone()))
+        .collect();
+    for ch in extra_members {
+        if let Some(raw) = ch.data_raw.as_ref() {
+            for e in crate::parsing::world_book::character_book_entries(raw) {
+                if seen.insert((e.comment.clone(), e.content.clone())) {
+                    entries.push(e);
+                }
+            }
+        }
+        for e in world_books.collect_entries_for_character(&ch.id) {
+            if seen.insert((e.comment.clone(), e.content.clone())) {
+                entries.push(e);
+            }
+        }
+    }
+}
+
+/// 组装多角色群聊动态调度提示段（仅群聊会话尾部注入，不污染静态前缀缓存；单人会话永不触发）。
 pub fn build_group_context_block(
     cfg: &GroupChatConfig,
-    speaker: &GroupSpeakerChoice,
+    speaker: Option<&GroupSpeakerChoice>,
     members: &[CharacterRecord],
     user_name: &str,
 ) -> String {
-    let mut lines = Vec::new();
-    lines.push(format!("【多角色群聊场景：{}】", cfg.name));
-    lines.push("在场角色设定概览：".to_string());
+    let mut active_names = Vec::new();
+    let mut bg_names = Vec::new();
     for ch in members {
-        let cname = if ch.chara_name.trim().is_empty() {
-            ch.name.as_str()
+        let cname = display_name(ch).to_string();
+        if cfg.muted_ids.iter().any(|m| m == &ch.id) {
+            bg_names.push(cname);
         } else {
-            ch.chara_name.as_str()
-        };
-        let muted_tag = if cfg.muted_ids.iter().any(|m| m == &ch.id) {
-            "（当前暂离/旁听）"
-        } else {
-            ""
-        };
-        let desc = excerpt(&ch.description, 220);
-        if desc.is_empty() {
-            lines.push(format!("- {cname}{muted_tag}"));
-        } else {
-            lines.push(format!("- {cname}{muted_tag}：{desc}"));
+            active_names.push(cname);
         }
     }
-    lines.push(format!(
-        "【本轮发言指令】现在轮到「{}」发言。请完全以「{}」的性格、口吻与视角回应当前剧情，自然与「{}」及其他在场角色互动；不要替其他群成员或「{}」代写长段台词与动作，也不要在正文开头自己重复写「[{}]:」前缀。",
-        speaker.name, speaker.name, user_name, user_name, speaker.name
-    ));
+
+    let mut lines = Vec::new();
+    lines.push(format!("【多角色群聊场景：{}】", cfg.name));
+    if !active_names.is_empty() {
+        lines.push(format!("当前在场可发言角色：{}", active_names.join("、")));
+    }
+    if !bg_names.is_empty() {
+        lines.push(format!(
+            "静音/背景设定卡（仅作世界观与规则生效，严禁当作会说话的人物）：{}",
+            bg_names.join("、")
+        ));
+    }
+
+    let mode = normalize_generation_mode(&cfg.generation_mode);
+    // 在 swap 模式下，除当前发言者外的其他卡片未进静态前缀，给一行极简名单即可，避免串戏
+    if mode == "swap" {
+        for ch in members {
+            let is_muted = cfg.muted_ids.iter().any(|m| m == &ch.id);
+            if is_muted {
+                continue;
+            }
+            if speaker.is_some_and(|sp| sp.character_id == ch.id) {
+                continue;
+            }
+            let desc = excerpt(&ch.description, 120);
+            if !desc.is_empty() {
+                lines.push(format!("- 同场人物「{}」简介：{desc}", display_name(ch)));
+            }
+        }
+    }
+
+    let is_ensemble = cfg.strategy == "ensemble" && cfg.next_speaker_id.is_none();
+    if is_ensemble {
+        lines.push(format!(
+            "【群像同屏演出指令】你可以在本轮自然调度以上所有在场角色同屏互动、对话与行动，分别保持各自鲜明的性格与口吻；不要替玩家「{user_name}」代写台词与决定。"
+        ));
+    } else if let Some(sp) = speaker {
+        lines.push(format!(
+            "【本轮发言指令】现在轮到「{}」发言。请完全以「{}」的性格、口吻与视角回应当前剧情，自然与「{}」及其他在场角色互动；不要替其他在场成员或「{}」代写长段台词与动作，也不要在正文开头自己重复写「[{}]:」前缀。",
+            sp.name, sp.name, user_name, user_name, sp.name
+        ));
+    }
     lines.join("\n")
 }
 
@@ -361,11 +573,14 @@ pub fn enrich_phase4_prompt_block(
             .iter()
             .filter_map(|id| characters.get(id))
             .collect();
-        if let Some(speaker) = pick_group_speaker(&cfg, user_input, &members) {
+        let is_pure_ensemble = cfg.strategy == "ensemble" && cfg.next_speaker_id.is_none();
+        if is_pure_ensemble {
+            parts.push(build_group_context_block(&cfg, None, &members, user_name));
+        } else if let Some(speaker) = pick_group_speaker(&cfg, user_input, &members) {
             set_active_speaker(session_id, speaker.clone());
-            parts.push(build_group_context_block(&cfg, &speaker, &members, user_name));
+            parts.push(build_group_context_block(&cfg, Some(&speaker), &members, user_name));
         }
-        // 为历史助手消息补 `[发言人]: ` 前缀，防止多角色串角
+        // 为历史助手消息补 `[发言人]: ` 前缀，防止多角色串角（纯群像同屏回复不带 speaker_name 故原样保留）
         let tail_start = history.len().saturating_sub(tuples.len());
         for (i, (role, content)) in tuples.iter_mut().enumerate() {
             if role == "assistant" {
@@ -452,6 +667,7 @@ mod tests {
             name: "茶话会".into(),
             member_ids: vec!["c1".into(), "c2".into(), "c3".into()],
             strategy: "natural".into(),
+            generation_mode: default_generation_mode(),
             next_speaker_id: None,
             last_speaker_id: Some("c1".into()),
             muted_ids: vec!["c2".into()],
@@ -479,34 +695,59 @@ mod tests {
     }
 
     #[test]
-    fn persists_group_and_formats_speaker_block() {
+    fn persists_group_and_formats_speaker_and_ensemble_blocks() {
         let dir = TempDataDir::new("group-chat");
         let mut svc = GroupChatService::load(dir.path());
         let saved = svc
             .upsert(GroupChatConfig {
                 session_id: "s-group".into(),
                 name: "学园修罗场".into(),
-                member_ids: vec!["c1".into(), "c2".into()],
-                strategy: "natural".into(),
+                member_ids: vec!["c1".into(), "c2".into(), "c3".into()],
+                strategy: "ensemble".into(),
+                generation_mode: "append_disabled".into(),
                 next_speaker_id: None,
                 last_speaker_id: None,
-                muted_ids: vec![],
+                muted_ids: vec!["c3".into()],
                 updated_at: String::new(),
             })
             .unwrap();
-        assert_eq!(saved.member_ids.len(), 2);
+        assert_eq!(saved.member_ids.len(), 3);
+        assert_eq!(saved.strategy, "ensemble");
+        assert_eq!(saved.generation_mode, "append_disabled");
 
         let reloaded = load_group_for_session(dir.path(), "s-group").unwrap();
         assert_eq!(reloaded.name, "学园修罗场");
 
         let members = vec![
-            sample_char("c1", "矢车菊", "温柔"),
-            sample_char("c2", "苏天晴", "元气"),
+            sample_char("c1", "林小鱼", "亲姐姐"),
+            sample_char("c2", "矢车菊", "协会会长"),
+            sample_char("c3", "现代世界观", "世界观规则设定卡"),
         ];
+        // ensemble 模式下，未点将时生成群像同屏指令，并把静音卡清晰标为背景设定卡
+        let ensemble_block = build_group_context_block(&reloaded, None, &members, "千夏");
+        assert!(ensemble_block.contains("群像同屏演出指令"));
+        assert!(ensemble_block.contains("静音/背景设定卡"));
+        assert!(ensemble_block.contains("现代世界观"));
+
+        // 显式点将后切为单角色聚光指令
         let speaker = pick_group_speaker(&reloaded, "", &members).unwrap();
-        let block = build_group_context_block(&reloaded, &speaker, &members, "千夏");
-        assert!(block.contains("学园修罗场"));
-        assert!(block.contains("矢车菊"));
-        assert!(block.contains("千夏"));
+        let mut spotlight_cfg = reloaded.clone();
+        spotlight_cfg.next_speaker_id = Some(speaker.character_id.clone());
+        let spotlight_block =
+            build_group_context_block(&spotlight_cfg, Some(&speaker), &members, "千夏");
+        assert!(spotlight_block.contains("本轮发言指令"));
+        assert!(spotlight_block.contains("林小鱼"));
+    }
+
+    #[test]
+    fn formats_full_member_card_without_220_char_truncation() {
+        let long_desc = "这是一段超过三百字的完整角色设定详情。".repeat(20);
+        let ch = sample_char("c2", "矢车菊", &long_desc);
+        let active_text = format_full_member_card(&ch, false);
+        assert!(active_text.contains(&long_desc));
+        assert!(active_text.contains("在场角色"));
+
+        let bg_text = format_full_member_card(&ch, true);
+        assert!(bg_text.contains("背景与世界观设定卡"));
     }
 }

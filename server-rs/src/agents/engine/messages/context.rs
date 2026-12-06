@@ -171,20 +171,30 @@ impl AgentEngine {
                 }
             }
         }
-        // 角色名/描述(供消息构建与自定义流程步骤提示词的宏上下文)
-        let chara_name = character.as_ref().map(|c| c.chara_name.as_str()).unwrap_or("角色").to_string();
-        let chara_desc = character.as_ref().map(|c| c.description.as_str()).unwrap_or("").to_string();
-        // 世界书注入:角色内嵌 character_book + 独立世界书(绑定角色或全局启用)
+        // 群聊静态合并覆盖（ST generation_mode：append_disabled/append 合并成员完整设定与世界书进静态前缀，swap 切单卡）
+        let group_overlay = crate::services::group_chat_service::resolve_group_static_overlay(
+            &self.compaction_data_dir(), session_id, &req.character_id, &req.user_input, &self.characters,
+        );
+        let eff_char = group_overlay.as_ref().and_then(|g| g.swap_character.as_ref()).or(character.as_ref());
+        let eff_char_id = eff_char.map(|c| c.id.clone()).unwrap_or_else(|| req.character_id.clone());
+        let chara_name = eff_char.map(|c| c.chara_name.as_str()).unwrap_or("角色").to_string();
+        let mut chara_desc = eff_char.map(|c| c.description.as_str()).unwrap_or("").to_string();
+        if let Some(extra_cards) = group_overlay.as_ref().and_then(|g| g.static_cards_appendix.as_deref()) {
+            if !chara_desc.trim().is_empty() { chara_desc.push_str("\n\n"); }
+            chara_desc.push_str(extra_cards);
+        }
+        // 世界书注入:主卡(或 swap 发言卡)内嵌 character_book + 独立世界书 + 群聊合并成员世界书
         let mut entries = Vec::new();
-        if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
+        if let Some(raw) = eff_char.and_then(|c| c.data_raw.as_ref()) {
             entries.extend(crate::parsing::world_book::character_book_entries(raw));
         }
-        // 世界书条目读取(同步 SQLite)挪进阻塞线程池(DB 并发改造)
+        let extra_wb_members = group_overlay.map(|g| g.extra_worldbook_members).unwrap_or_default();
         let world_entries_for_char = {
             let world_books = self.world_books.clone();
-            let character_id = req.character_id.clone();
             crate::models::data_activity::spawn_blocking(move || {
-                world_books.collect_entries_for_character(&character_id)
+                let mut out = world_books.collect_entries_for_character(&eff_char_id);
+                crate::services::group_chat_service::extend_group_worldbook_entries(&mut out, &extra_wb_members, &world_books);
+                out
             })
             .await
             .unwrap_or_default()

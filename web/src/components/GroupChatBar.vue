@@ -6,6 +6,7 @@ import { useAppStore } from '../store';
 import {
   getSessionGroupChat,
   setGroupNextSpeaker,
+  updateGroupChat,
   type GroupChatConfig,
   type GroupMemberView,
 } from '../api/phase4';
@@ -42,11 +43,48 @@ async function onPickNext(member: GroupMemberView): Promise<void> {
     group.value = res.group;
     members.value = res.members;
     showToast(
-      nextId ? `已点将「${member.chara_name}」下一位发言` : '已恢复自动挑选下一位发言人',
+      nextId
+        ? group.value.strategy === 'ensemble'
+          ? `已临时聚光「${member.chara_name}」下一轮主演`
+          : `已点将「${member.chara_name}」下一位发言`
+        : group.value.strategy === 'ensemble'
+          ? '已恢复全员同屏自由互动'
+          : '已恢复自动挑选下一位发言人',
       'info',
     );
   } catch (e: unknown) {
     showToast(`点将失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
+async function onToggleMute(member: GroupMemberView): Promise<void> {
+  if (!group.value || generating.value) return;
+  const mutedSet = new Set(group.value.muted_ids);
+  if (mutedSet.has(member.id)) mutedSet.delete(member.id);
+  else mutedSet.add(member.id);
+  const nextMuted = Array.from(mutedSet);
+  const nextSpeaker = group.value.next_speaker_id === member.id && mutedSet.has(member.id)
+    ? null
+    : group.value.next_speaker_id;
+  try {
+    const res = await updateGroupChat(group.value.session_id, {
+      name: group.value.name,
+      member_ids: group.value.member_ids,
+      strategy: group.value.strategy,
+      generation_mode: group.value.generation_mode ?? 'append_disabled',
+      next_speaker_id: nextSpeaker,
+      muted_ids: nextMuted,
+    });
+    group.value = res.group;
+    members.value = res.members;
+    showToast(
+      mutedSet.has(member.id)
+        ? `已将「${member.chara_name}」设为仅背景设定（不抢话）`
+        : `已恢复「${member.chara_name}」在场发言`,
+      'info',
+    );
+  } catch (e: unknown) {
+    showToast(`切换状态失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   }
 }
 
@@ -83,28 +121,47 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="group" class="kd-gbar" role="region" aria-label="群聊成员点将条">
-    <span class="kd-gbar-tag">群聊 · {{ members.length }}人</span>
+    <span class="kd-gbar-tag">
+      {{ group.strategy === 'ensemble' ? `合写 · ${members.length}卡` : `群聊 · ${members.length}人` }}
+    </span>
     <div class="kd-gbar-members">
-      <button
+      <div
         v-for="m in members"
         :key="m.id"
-        type="button"
-        class="kd-gbar-pill"
+        class="kd-gbar-chip"
         :class="{
           active: group.next_speaker_id === m.id,
           last: !group.next_speaker_id && group.last_speaker_id === m.id,
           muted: m.muted,
         }"
-        :disabled="m.muted || generating"
-        :title="m.muted ? `${m.chara_name}（暂离）` : `点击点将「${m.chara_name}」下一位发言`"
-        @click="onPickNext(m)"
       >
-        <span class="kd-gbar-av">
-          <img v-if="m.avatar_file" :src="`/api/avatars/${encodeURIComponent(m.avatar_file)}`" alt="" />
-          <template v-else>{{ m.chara_name.charAt(0) }}</template>
-        </span>
-        <span class="kd-gbar-name">{{ m.chara_name }}</span>
-      </button>
+        <button
+          type="button"
+          class="kd-gbar-pill"
+          :class="{
+            active: group.next_speaker_id === m.id,
+            last: !group.next_speaker_id && group.last_speaker_id === m.id,
+            muted: m.muted,
+          }"
+          :disabled="m.muted || generating"
+          :title="m.muted ? `${m.chara_name}（仅背景设定）` : group.strategy === 'ensemble' ? `点击临时聚光「${m.chara_name}」下一轮主演` : `点击点将「${m.chara_name}」下一位发言`"
+          @click="onPickNext(m)"
+        >
+          <span class="kd-gbar-av">
+            <img v-if="m.avatar_file" :src="`/api/avatars/${encodeURIComponent(m.avatar_file)}`" alt="" />
+            <template v-else>{{ m.chara_name.charAt(0) }}</template>
+          </span>
+          <span class="kd-gbar-name">{{ m.chara_name }}</span>
+        </button>
+        <button
+          type="button"
+          class="kd-gbar-role"
+          :class="{ muted: m.muted }"
+          :disabled="generating"
+          :title="m.muted ? '当前仅作背景设定，点击恢复在场发言' : '点击切换为仅背景设定（不抢话）'"
+          @click.stop="onToggleMute(m)"
+        >{{ m.muted ? '背景' : '在场' }}</button>
+      </div>
     </div>
     <button
       type="button"
@@ -151,29 +208,57 @@ onBeforeUnmount(() => {
 .kd-gbar-members::-webkit-scrollbar {
   display: none;
 }
+.kd-gbar-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-bg);
+  flex-shrink: 0;
+}
+.kd-gbar-chip.active {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
+.kd-gbar-chip.muted {
+  opacity: 0.72;
+}
 .kd-gbar-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: calc(var(--space-1) / 2) var(--space-2) calc(var(--space-1) / 2) calc(var(--space-1) / 2);
-  border-radius: 999px;
-  border: var(--bw-thin) solid var(--sv-line);
-  background: var(--sv-bg);
+  padding: calc(var(--space-1) / 2) var(--space-1-5) calc(var(--space-1) / 2) calc(var(--space-1) / 2);
+  border: 0;
+  border-radius: 999px 0 0 999px;
+  background: transparent;
   color: var(--sv-ink);
   font-size: var(--text-2xs);
   white-space: nowrap;
   cursor: pointer;
-  flex-shrink: 0;
 }
 .kd-gbar-pill.active {
-  border-color: var(--sv-pink-deep);
-  background: var(--sv-pink-light);
   color: var(--sv-pink-deep);
   font-weight: 700;
 }
 .kd-gbar-pill.muted {
-  opacity: 0.45;
   cursor: not-allowed;
+}
+.kd-gbar-role {
+  padding: calc(var(--space-1) / 2) var(--space-1-5);
+  border: 0;
+  border-left: var(--bw-thin) solid var(--sv-line);
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: var(--sv-ink-faint);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.kd-gbar-role:hover {
+  color: var(--sv-ink);
+}
+.kd-gbar-role.muted {
+  color: var(--sv-pink-deep);
+  font-weight: 600;
 }
 .kd-gbar-av {
   width: 20px;

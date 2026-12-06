@@ -13,6 +13,7 @@ import {
   updateGroupChat,
   type GroupChatConfig,
   type GroupChatListItem,
+  type GroupGenerationMode,
   type GroupStrategy,
 } from '../api/phase4';
 import { showToast } from '../composables/useFeedback';
@@ -41,10 +42,21 @@ const currentGroup = ref<GroupChatConfig | null>(null);
 const groupName = ref('');
 const selectedIds = ref<string[]>([]);
 const mutedIds = ref<string[]>([]);
-const strategy = ref<GroupStrategy>('natural');
+const strategy = ref<GroupStrategy>('ensemble');
+const generationMode = ref<GroupGenerationMode>('append_disabled');
+const greetingSource = ref<'auto' | 'member' | 'custom'>('auto');
+const greetingCharId = ref('');
 const customGreeting = ref('');
+// 转为单人聊：展开内联目标角色选择器（允许保留任意一位群成员）
+const convertOpen = ref(false);
+const keepCharacterId = ref('');
 
 const canCreate = computed(() => selectedIds.value.length >= 2 && !busy.value);
+const selectedCharacters = computed(() =>
+  selectedIds.value
+    .map((id) => characters.value.find((c) => c.id === id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c)),
+);
 
 function charAvatarUrl(avatarPath?: string | null): string | null {
   if (!avatarPath) return null;
@@ -84,12 +96,19 @@ async function refresh(): Promise<void> {
       selectedIds.value = [...cur.group.member_ids];
       mutedIds.value = [...cur.group.muted_ids];
       strategy.value = cur.group.strategy;
+      generationMode.value = cur.group.generation_mode ?? 'append_disabled';
+      keepCharacterId.value =
+        cur.group.member_ids.find((id) => !cur.group?.muted_ids.includes(id)) ??
+        cur.group.member_ids[0] ??
+        '';
+      convertOpen.value = false;
     } else if (selectedIds.value.length === 0) {
       // 默认勾选当前角色（方便快速再挑 1 位组群）
       const seed = currentCharacterId.value
         ? [currentCharacterId.value]
         : characters.value.slice(0, 2).map((c) => c.id);
       selectedIds.value = seed;
+      greetingCharId.value = seed[0] ?? '';
     }
   } catch (e: unknown) {
     showToast(`加载群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
@@ -105,11 +124,18 @@ async function onCreateGroup(): Promise<void> {
   }
   busy.value = true;
   try {
+    const pickedGreetingChar =
+      greetingSource.value === 'member'
+        ? greetingCharId.value || selectedIds.value[0]
+        : undefined;
     const res = await createGroupChat({
       name: groupName.value.trim(),
       member_ids: selectedIds.value,
       strategy: strategy.value,
-      greeting: customGreeting.value.trim() || undefined,
+      generation_mode: generationMode.value,
+      muted_ids: mutedIds.value,
+      greeting: greetingSource.value === 'custom' ? customGreeting.value.trim() || undefined : undefined,
+      greeting_character_id: pickedGreetingChar,
     });
     await store.selectCharacter(res.session.character_id);
     await store.switchSession(res.session.id);
@@ -135,12 +161,13 @@ async function onSaveCurrentGroup(): Promise<void> {
       name: groupName.value.trim() || '多角色群聊',
       member_ids: selectedIds.value,
       strategy: strategy.value,
+      generation_mode: generationMode.value,
       muted_ids: mutedIds.value,
     });
     window.dispatchEvent(
       new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: currentSessionId.value } }),
     );
-    showToast('群聊成员与发言策略已更新', 'success');
+    showToast('群聊成员与策略已更新', 'success');
     await refresh();
   } catch (e: unknown) {
     showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
@@ -149,16 +176,40 @@ async function onSaveCurrentGroup(): Promise<void> {
   }
 }
 
+function openConvertToSingle(): void {
+  if (!currentGroup.value) return;
+  if (!keepCharacterId.value || !currentGroup.value.member_ids.includes(keepCharacterId.value)) {
+    keepCharacterId.value =
+      currentGroup.value.member_ids.find((id) => !currentGroup.value?.muted_ids.includes(id)) ??
+      currentGroup.value.member_ids[0] ??
+      '';
+  }
+  convertOpen.value = !convertOpen.value;
+}
+
 async function onDissolveCurrentGroup(): Promise<void> {
   if (!currentSessionId.value) return;
+  const sid = currentSessionId.value;
+  const targetCharId = keepCharacterId.value || undefined;
   busy.value = true;
   try {
-    await deleteGroupChat(currentSessionId.value);
+    const res = await deleteGroupChat(sid, targetCharId);
     window.dispatchEvent(
-      new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: currentSessionId.value } }),
+      new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: sid } }),
     );
-    showToast('已转为单人会话（历史记录完整保留）', 'success');
+    convertOpen.value = false;
     currentGroup.value = null;
+    if (res.character_id && res.character_id !== currentCharacterId.value) {
+      await store.selectCharacter(res.character_id);
+      await store.switchSession(sid);
+    }
+    const keptName = characters.value.find((c) => c.id === (res.character_id ?? targetCharId))?.chara_name;
+    showToast(
+      keptName
+        ? `已转为「${keptName}」单人会话（历史记录完整保留）`
+        : '已转为单人会话（历史记录完整保留）',
+      'success',
+    );
     activeTab.value = 'create';
     await refresh();
   } catch (e: unknown) {
@@ -231,36 +282,75 @@ onMounted(() => {
           <div class="sv-inp-row">
             <label class="sv-inp-tag">发言策略</label>
             <select v-model="strategy" class="sv-select">
+              <option value="ensemble">同屏合写（导演自由调度所有在场角色同屏互动）</option>
               <option value="natural">自然接话（优先响应被点名角色，否则自动避重轮换）</option>
               <option value="round_robin">轮流发言（按成员顺序依次接力）</option>
               <option value="manual">手动点将（由你在群成员条点击指定发言人）</option>
             </select>
           </div>
 
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">卡片合并</label>
+            <select v-model="generationMode" class="sv-select">
+              <option value="append_disabled">合并全部卡片 · 含仅背景卡（推荐，共享世界书且最稳缓存）</option>
+              <option value="append">仅合并在场卡片（仅背景/静音卡不注入）</option>
+              <option value="swap">单卡切换 · ST Swap（每轮只加载当前发言单卡，最省 Token）</option>
+            </select>
+          </div>
+
           <div class="kd-gc-pick-head">
-            <strong>选择入群角色（已选 {{ selectedIds.length }} 位，至少 2 位）</strong>
+            <strong>选择入群卡片（已选 {{ selectedIds.length }} 张，至少 2 张；世界观卡可点「仅背景」防抢话）</strong>
           </div>
           <div class="kd-gc-grid">
-            <button
+            <div
               v-for="c in characters"
               :key="c.id"
-              type="button"
-              class="kd-gc-char"
+              class="kd-gc-char-edit"
               :class="{ selected: selectedIds.includes(c.id) }"
-              @click="toggleMember(c.id)"
             >
-              <span class="kd-gc-av">
-                <img v-if="charAvatarUrl(c.avatar_path)" :src="charAvatarUrl(c.avatar_path)!" alt="" />
-                <template v-else>{{ (c.chara_name || c.name).charAt(0) }}</template>
-              </span>
-              <span class="kd-gc-cname">{{ c.chara_name || c.name }}</span>
-              <span class="kd-gc-check">{{ selectedIds.includes(c.id) ? '✓' : '＋' }}</span>
-            </button>
+              <button
+                type="button"
+                class="kd-gc-char kd-gc-char-toggle"
+                :class="{ selected: selectedIds.includes(c.id) }"
+                @click="toggleMember(c.id)"
+              >
+                <span class="kd-gc-av">
+                  <img v-if="charAvatarUrl(c.avatar_path)" :src="charAvatarUrl(c.avatar_path)!" alt="" />
+                  <template v-else>{{ (c.chara_name || c.name).charAt(0) }}</template>
+                </span>
+                <span class="kd-gc-cname">{{ c.chara_name || c.name }}</span>
+                <span v-if="!selectedIds.includes(c.id)" class="kd-gc-check">＋</span>
+              </button>
+              <button
+                v-if="selectedIds.includes(c.id)"
+                type="button"
+                class="kd-gc-mute-btn"
+                :class="{ muted: mutedIds.includes(c.id) }"
+                :title="mutedIds.includes(c.id) ? '仅作背景与世界观设定生效，不作为发言人物' : '可参与发言互动，点击切换为仅背景卡'"
+                @click="toggleMuted(c.id)"
+              >{{ mutedIds.includes(c.id) ? '仅背景' : '在场' }}</button>
+            </div>
           </div>
 
           <div class="kd-gc-greet">
-            <label class="sv-note">自定义群聊开场白（可选，留空自动生成入场提示）</label>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">开场白来源</label>
+              <select v-model="greetingSource" class="sv-select">
+                <option value="auto">群聊自动入场提示</option>
+                <option value="member">直接选用某张成员卡的开场白</option>
+                <option value="custom">自定义群聊开场白</option>
+              </select>
+            </div>
+            <div v-if="greetingSource === 'member' && selectedCharacters.length" class="sv-inp-row">
+              <label class="sv-inp-tag">开场角色卡</label>
+              <select v-model="greetingCharId" class="sv-select">
+                <option v-for="c in selectedCharacters" :key="`gr-${c.id}`" :value="c.id">
+                  {{ c.chara_name || c.name }}
+                </option>
+              </select>
+            </div>
             <textarea
+              v-if="greetingSource === 'custom'"
               v-model="customGreeting"
               rows="2"
               class="sv-textarea"
@@ -283,9 +373,22 @@ onMounted(() => {
           <section v-if="currentGroup" class="kd-gc-card">
             <div class="kd-gc-card-head">
               <strong>当前会话群聊配置</strong>
-              <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="onDissolveCurrentGroup">
-                转为单人聊
+              <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="openConvertToSingle">
+                {{ convertOpen ? '取消转换' : '转为单人聊' }}
               </button>
+            </div>
+            <div v-if="convertOpen" class="kd-gc-convert-box">
+              <span class="sv-note">选择要保留的单角色（历史记录完整保留，并切换会话归属至该角色）：</span>
+              <div class="kd-gc-convert-row">
+                <select v-model="keepCharacterId" class="sv-select">
+                  <option v-for="c in selectedCharacters" :key="`keep-${c.id}`" :value="c.id">
+                    {{ c.chara_name || c.name }}
+                  </option>
+                </select>
+                <button type="button" class="sv-btn primary sv-btn-sm" :disabled="busy" @click="onDissolveCurrentGroup">
+                  确认转为单人聊
+                </button>
+              </div>
             </div>
             <div class="sv-inp-row">
               <label class="sv-inp-tag">群名称</label>
@@ -294,9 +397,18 @@ onMounted(() => {
             <div class="sv-inp-row">
               <label class="sv-inp-tag">发言策略</label>
               <select v-model="strategy" class="sv-select">
+                <option value="ensemble">同屏合写（导演自由调度）</option>
                 <option value="natural">自然接话</option>
                 <option value="round_robin">轮流发言</option>
                 <option value="manual">手动点将</option>
+              </select>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">卡片合并</label>
+              <select v-model="generationMode" class="sv-select">
+                <option value="append_disabled">合并全部卡片 · 含仅背景卡（推荐）</option>
+                <option value="append">仅合并在场卡片</option>
+                <option value="swap">单卡切换 · ST Swap</option>
               </select>
             </div>
             <div class="kd-gc-grid">
@@ -318,8 +430,9 @@ onMounted(() => {
                   type="button"
                   class="kd-gc-mute-btn"
                   :class="{ muted: mutedIds.includes(c.id) }"
+                  :title="mutedIds.includes(c.id) ? '仅作背景与世界观设定生效，不作为发言人物' : '可参与发言互动，点击切换为仅背景卡'"
                   @click="toggleMuted(c.id)"
-                >{{ mutedIds.includes(c.id) ? '暂离' : '在场' }}</button>
+                >{{ mutedIds.includes(c.id) ? '仅背景' : '在场' }}</button>
               </div>
             </div>
             <div class="sv-btn-row">
@@ -506,7 +619,25 @@ onMounted(() => {
 .kd-gc-greet {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
+}
+.kd-gc-convert-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius);
+  border: var(--bw-thin) dashed var(--sv-line-strong);
+  background: var(--sv-surface);
+}
+.kd-gc-convert-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.kd-gc-convert-row .sv-select {
+  flex: 1;
+  min-width: 0;
 }
 .kd-gc-card {
   display: flex;

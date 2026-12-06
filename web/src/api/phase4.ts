@@ -1,7 +1,8 @@
 // Phase 4 API 客户端：4.1 多角色群聊 + 4.2 剧情联动小手机（朋友圈 / 内心日记 / 小剧场）。
 import { request } from './client';
 
-export type GroupStrategy = 'natural' | 'round_robin' | 'manual';
+export type GroupStrategy = 'ensemble' | 'natural' | 'round_robin' | 'manual';
+export type GroupGenerationMode = 'append_disabled' | 'append' | 'swap';
 
 export interface GroupMemberView {
   id: string;
@@ -16,6 +17,7 @@ export interface GroupChatConfig {
   name: string;
   member_ids: string[];
   strategy: GroupStrategy;
+  generation_mode?: GroupGenerationMode;
   next_speaker_id: string | null;
   last_speaker_id: string | null;
   muted_ids: string[];
@@ -88,7 +90,10 @@ export async function createGroupChat(payload: {
   name: string;
   member_ids: string[];
   strategy: GroupStrategy;
+  generation_mode?: GroupGenerationMode;
+  muted_ids?: string[];
   greeting?: string;
+  greeting_character_id?: string;
 }): Promise<{
   session: { id: string; character_id: string; title: string };
   group: GroupChatConfig;
@@ -115,6 +120,7 @@ export async function updateGroupChat(
     name: string;
     member_ids: string[];
     strategy: GroupStrategy;
+    generation_mode?: GroupGenerationMode;
     next_speaker_id?: string | null;
     muted_ids: string[];
   },
@@ -135,12 +141,16 @@ export async function setGroupNextSpeaker(
   });
 }
 
-export async function deleteGroupChat(sessionId: string): Promise<boolean> {
-  const res = await request<{ ok: boolean; removed: boolean }>(
-    `/group-chat/${encodeURIComponent(sessionId)}`,
+export async function deleteGroupChat(
+  sessionId: string,
+  keepCharacterId?: string,
+): Promise<{ removed: boolean; character_id?: string | null }> {
+  const qs = keepCharacterId ? `?keep_character_id=${encodeURIComponent(keepCharacterId)}` : '';
+  const res = await request<{ ok: boolean; removed: boolean; character_id?: string | null }>(
+    `/group-chat/${encodeURIComponent(sessionId)}${qs}`,
     { method: 'DELETE' },
   );
-  return res.removed;
+  return { removed: res.removed, character_id: res.character_id };
 }
 
 // ===== 4.2 剧情联动小手机 =====
