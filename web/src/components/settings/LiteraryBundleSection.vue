@@ -15,9 +15,10 @@
 //
 // 形态与体例:照 CodingBundleSection(同一保存通道 queueSettingsSave 串行队列,
 // 失败回滚本地值,避免 UI 与服务端分叉);本区有四个控件,故各自独立回滚。
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
+import * as api from '../../api';
 
 withDefaults(defineProps<{
   /** 是否显示(embedded 模式按 activeSection 切换;standalone 恒 true) */
@@ -53,6 +54,12 @@ const RECOMMEND_OPTIONS = [
 /** 保存反馈(成功/失败,3 秒后自动清除) */
 const msg = ref('');
 const msgKind = ref<'ok' | 'err'>('ok');
+const isStPresetActive = ref(false);
+onMounted(() => {
+  api.getPromptInject().then((cfg) => {
+    isStPresetActive.value = cfg.mode === 'st_preset' && !!cfg.st_preset;
+  }).catch(() => {});
+});
 
 /**
  * 统一收尾:保存 → 成功提示(并刷新流程库缓存)/ 失败回滚本地值。
@@ -138,6 +145,9 @@ async function onRecommendChange(next: string): Promise<void> {
 <template>
   <div v-show="show" class="sv-field">
     <div class="sv-field-label"><span class="sv-supreme blue" /> 文学能力包</div>
+    <div v-if="isStPresetActive && store.appMode !== 'task'" class="sv-feedback info" style="margin-bottom: var(--space-2)">
+      当前角色扮演正在使用 <b>ST 原生预设</b>，为保证原生预设纯净，角色扮演侧的文学能力包与文风预设仅在非 ST 预设模式下生效。
+    </div>
     <div class="sv-datalist">
       <div class="sv-data-row">
         <div class="info">

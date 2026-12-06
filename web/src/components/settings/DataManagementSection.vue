@@ -91,10 +91,10 @@ async function onCleanupScratch(): Promise<void> {
           <span class="sv-note">{{ undoEnabled ? '已开启' : '已关闭' }}</span>
         </label>
       </div>
-      <div class="sv-data-row">
+      <div v-if="isTaskMode" class="sv-data-row">
         <div class="info">
           <b>清理任务草稿</b>
-          <span>删除任务产物目录中超过保留期(默认 30 天，见 KEDAI_TASK_SCRATCH_KEEP_DAYS)且不在运行/待批准任务的内容；自动清理由空闲看守顺带执行</span>
+          <span>删除任务产物目录中超过保留期（默认 30 天）且未在运行的临时工作文件；空闲时也会自动清理</span>
         </div>
         <button class="sv-btn ghost" :disabled="scratchBusy" @click="onCleanupScratch">立即清理</button>
       </div>

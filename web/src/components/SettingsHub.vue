@@ -120,7 +120,6 @@ const domains: Domain[] = [
       { type: 'section', key: 'api', label: 'API 与模型' },
       { type: 'section', key: 'connections', label: '连接配置' },
       { type: 'section', key: 'routeGuard', label: '路由体检与防指纹' },
-      { type: 'section', key: 'mcp', label: 'MCP 服务' },
     ],
   },
   {
@@ -135,15 +134,12 @@ const domains: Domain[] = [
     items: [
       { type: 'section', key: 'prompt', label: '提示词注入' },
       { type: 'section', key: 'userPersona', label: '用户设定与面具' },
+      { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
+      { type: 'action', key: 'quickReplies', label: '快速回复', run: openPanel('quickRepliesOpen') },
       { type: 'section', key: 'imageGen', label: '生图工作台' },
       { type: 'action', key: 'imageGallery', label: '艺术画廊', run: openPanel('imageGalleryOpen') },
       { type: 'action', key: 'groupChat', label: '多角色群聊', run: openPanel('groupChatOpen') },
       { type: 'action', key: 'phoneSim', label: '剧情小手机', run: openPanel('phoneSimOpen') },
-      { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
-      { type: 'action', key: 'prompts', label: '提示词管理', run: openPanel('promptsOpen') },
-      { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
-      { type: 'action', key: 'quickReplies', label: '快速回复', run: openPanel('quickRepliesOpen') },
-      { type: 'action', key: 'contracts', label: '契约编辑', run: openPanel('contractsOpen') },
     ],
   },
   {
@@ -151,6 +147,8 @@ const domains: Domain[] = [
     items: [
       { type: 'section', key: 'agent', label: 'Agent 设置' },
       { type: 'section', key: 'flow', label: '执行流程' },
+      { type: 'section', key: 'mcp', label: 'MCP 服务' },
+      { type: 'action', key: 'assets', label: '扩展资产库', run: openPanel('assetsOpen') },
       { type: 'section', key: 'exec', label: '授权与命令执行' },
       { type: 'section', key: 'coding', label: '编码能力包' },
       { type: 'section', key: 'literary', label: '文学能力包' },
@@ -166,17 +164,18 @@ const domains: Domain[] = [
       { type: 'action', key: 'memory', label: '记忆库与压缩', run: openPanel('memoryOpen') },
       { type: 'action', key: 'records', label: '聊天记录', run: openPanel('chatRecordsOpen') },
       { type: 'action', key: 'importBundle', label: '综合导入 / 导出', run: openPanel('importBundleOpen') },
-      { type: 'action', key: 'assets', label: '附件管理', run: openPanel('assetsOpen') },
     ],
   },
   {
     key: 'about', label: '高级与关于', dot: 'red',
     items: [
       { type: 'section', key: 'about', label: '关于与教程' },
+      { type: 'action', key: 'optimize', label: '优化面板', run: openPanel('optimizeOpen') },
+      { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
+      { type: 'action', key: 'prompts', label: '提示词管理（旧版6层）', run: openPanel('promptsOpen') },
+      { type: 'action', key: 'contracts', label: '契约编辑', run: openPanel('contractsOpen') },
       { type: 'action', key: 'macros', label: '宏调试', run: openPanel('macrosOpen') },
       { type: 'action', key: 'events', label: '事件监控', run: openPanel('eventsOpen') },
-      { type: 'action', key: 'optimize', label: '优化面板', run: openPanel('optimizeOpen') },
-      { type: 'action', key: 'repoIndex', label: '仓库索引', run: openPanel('repoIndexOpen') },
     ],
   },
 ];
@@ -187,6 +186,9 @@ const domains: Domain[] = [
  *  'preset'(预设导入)随 IMPHUB 步骤 C 删除:能力并入「综合导入」①;「对话与提示词」
  *  域的 action(综合导入/导出)两模式可见,故任务模式下本域不再整域隐藏。 */
 const ROLEPLAY_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['prompt', 'userPersona', 'imageGen', 'tts']);
+
+/** 任务模式专属分区:角色扮演模式下隐藏（如编码能力包仅作用于任务模式执行者，不影响聊天）。 */
+const TASK_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['coding']);
 
 /** 角色扮演专属 action:任务模式下隐藏（防误清后台聊天或露出纯角色工具；世界书保留作资料库） */
 const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
@@ -215,9 +217,12 @@ const visibleDomains = computed<Domain[]>(() =>
     .map((d) => ({
       ...d,
       items: d.items.filter((it) => {
-        if (store.appMode !== 'task') return true;
-        if (it.type === 'section') return !ROLEPLAY_ONLY.has(it.key);
-        return !ROLEPLAY_ONLY_ACTIONS.has(it.key);
+        if (store.appMode === 'task') {
+          if (it.type === 'section') return !ROLEPLAY_ONLY.has(it.key);
+          return !ROLEPLAY_ONLY_ACTIONS.has(it.key);
+        }
+        if (it.type === 'section') return !TASK_ONLY.has(it.key);
+        return true;
       }),
     }))
     .filter((d) => d.items.length > 0),
@@ -755,6 +760,10 @@ watch([activeSection, activeInlineKey], () => {
 }
 .sv-hub-inline-panel :deep(.sv-modal-head) {
   position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   padding: 0 0 var(--space-3);
   border-bottom: var(--bw-thin) solid var(--sv-line);
   margin-bottom: var(--space-3);

@@ -36,6 +36,8 @@ useDialogFocus(modalMask, close);
 
 const saving = ref(false);
 const msg = ref('');
+const isStPresetMode = ref(false);
+const activeStPresetName = ref('');
 /** 展开的世界书 id(懒加载条目) */
 const expandedBook = ref<string | null>(null);
 /** 各世界书条目缓存:bookId -> entries */
@@ -173,6 +175,10 @@ function setEntryRole(bookId: string, e: api.WorldBookEntry, val: string): void 
 
 // ===== 加载 =====
 onMounted(async () => {
+  api.getPromptInject().then((cfg) => {
+    isStPresetMode.value = cfg.mode === 'st_preset' && !!cfg.st_preset;
+    activeStPresetName.value = cfg.st_preset?.name ?? '';
+  }).catch(() => {});
   await store.loadWorldBooks();
   // 当前角色卡内嵌世界书(character_book)条目
   const cid = store.currentCharacterId;
@@ -262,9 +268,16 @@ async function saveAll(): Promise<void> {
       </div>
 
       <div class="sv-modal-body">
+        <div v-if="isStPresetMode" class="sv-feedback info" style="margin-bottom: var(--space-3); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2)">
+          <span>
+            当前正在使用 <b>ST 原生预设{{ activeStPresetName ? `（${activeStPresetName}）` : '' }}</b>，本页旧版 6 层顺序与预设尾部不会生效；ST 预设顺序与世界书位置请分别在「提示词注入」与「世界书」中管理。
+          </span>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="store.openSettingsAt('prompt')">
+            前往提示词注入 →
+          </button>
+        </div>
         <p class="sv-note">
-          提示词按 6 大层注入，自上而下 位置5 → 位置0。各层内可自由调整顺序与消息角色；
-          位置2 为历史上下文固定块，不可调整。保存后对所有会话生效。
+          本页为非 ST 预设（简单/楼层模式）的 6 大层总览，自上而下 位置5 → 位置0；位置2 为历史上下文固定块，不可调整。
         </p>
 
         <!-- 位置5 头部 -->
@@ -459,9 +472,6 @@ async function saveAll(): Promise<void> {
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme green" /> 位置0 · 尾部</div>
           <div class="sv-stack">
-            <div class="pm-summary pm-disabled">
-              Dvar 变量提示词 — 即将上线(本次仅留位；届时变量状态将以尾部块注入)
-            </div>
             <div class="sv-inp-row">
               <label class="sv-inp-tag">预设尾部</label>
               <button

@@ -20,7 +20,7 @@ import SkeletonBlock from './SkeletonBlock.vue';
 const store = useAppStore();
 const { characters, currentCharacterId } = storeToRefs(store);
 
-const scope = ref<api.ScriptScope>('global');
+const scope = ref<api.ScriptScope>(currentCharacterId.value ? 'character' : 'global');
 /** 角色级脚本的目标角色(默认取当前选中角色) */
 const characterId = ref<string>(currentCharacterId.value ?? '');
 const trees = ref<api.ScriptTree>([]);
@@ -254,57 +254,62 @@ onMounted(() => {
         <h2 class="flex items-center gap-2">
           <span class="sv-supreme pink" /> 脚本管理
         </h2>
-        <!-- 高权限安全开关 + 导出 / 导入(阶段六 6e) -->
-        <div class="flex items-center gap-2" style="margin-right: var(--space-2)">
-          <label
-            class="sv-note"
-            style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1)"
-            title="独立安全开关（默认关闭）：开启后允许已授权脚本写入世界书条目或触发高权限 RPC，密钥仍由宿主隔离"
-          >
-            <input
-              v-model="highPrivilegeEnabled"
-              type="checkbox"
-              data-testid="high-privilege-scripts-toggle"
-              @change="onToggleHighPrivilege"
-            />
-            高权限写入
-          </label>
-          <label class="sv-note" style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1)" title="导出时按酒馆 export_with 语义仅保留 data/button,剥离 content/info">
-            <input v-model="onlyDataButton" type="checkbox" />
-            仅 data/button
-          </label>
-          <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" @click="exportNow">
-            {{ exporting ? '导出中…' : '导出' }}
-          </button>
-          <button class="sv-btn ghost sv-btn-sm" :disabled="importing" @click="importFile?.click()">
-            {{ importing ? '导入中…' : '导入' }}
-          </button>
-        </div>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-        <input
-          ref="importFile"
-          type="file"
-          accept=".json,application/json"
-          class="hidden"
-          @change="onImportPicked"
-        />
       </div>
 
       <div class="sv-modal-body">
+        <!-- 顶部独立工具条：避免内嵌在综合设置时被顶栏裁切 -->
         <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme blue" /> 说明</div>
-          <p class="sv-note" style="margin: 0; line-height: 1.8">
-            用户脚本(ScriptTree,对齐酒馆助手格式)在<code>消息生成完成后</code>由后端执行，
-            可读写<code>global / character / chat / script</code>等作用域变量并调用
-            <code>TavernHelper</code> 兼容 API(如
-            <code>setVariables</code>/<code>triggerSlash</code>)。<br />
-            <b>全局脚本</b>存于本机数据库；<b>角色脚本</b>存于角色卡
-            <code>extensions.tavern_helper</code>,随角色卡导出。脚本仅做变量/数据处理，
-            运行于隔离沙箱(1 秒超时 + 内存上限),不接触 DOM 与网络。<br />
-            <b>导出/导入(阶段六 6e)</b>:导出 = 读取当前作用域脚本树下载 JSON(勾选
-            「仅 data/button」时按 export_with 剥离正文，仅保留结构);导入 = 解析本地
-            JSON 并<b>自动重分配 id</b>,点「保存脚本」后全量写入。
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <label
+                class="sv-note"
+                style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1); cursor: pointer"
+                title="独立安全开关（默认关闭）：开启后允许已授权脚本写入世界书条目或触发高权限 RPC，密钥仍由宿主隔离"
+              >
+                <input
+                  v-model="highPrivilegeEnabled"
+                  type="checkbox"
+                  data-testid="high-privilege-scripts-toggle"
+                  @change="onToggleHighPrivilege"
+                />
+                高权限写入
+              </label>
+              <label class="sv-note" style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1); cursor: pointer" title="导出时按酒馆 export_with 语义仅保留 data/button,剥离 content/info">
+                <input v-model="onlyDataButton" type="checkbox" />
+                仅 data/button
+              </label>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button class="sv-btn ghost sv-btn-sm" type="button" @click="store.openSettingsAt('prompt')">
+                正则脚本（思维链/面板）→
+              </button>
+              <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" @click="exportNow">
+                {{ exporting ? '导出中…' : '导出' }}
+              </button>
+              <button class="sv-btn ghost sv-btn-sm" :disabled="importing" @click="importFile?.click()">
+                {{ importing ? '导入中…' : '导入' }}
+              </button>
+            </div>
+          </div>
+          <input
+            ref="importFile"
+            type="file"
+            accept=".json,application/json"
+            class="hidden"
+            @change="onImportPicked"
+          />
+          <p class="sv-note" style="margin: var(--space-2) 0 0; line-height: 1.7">
+            本页管理<b>酒馆助手变量脚本</b>（随角色卡 <code>extensions.tavern_helper</code> 保存，负责后端变量处理）。日常界面美化、思维链折叠与去标签属于「正则脚本」，请点右上角按钮前往「提示词注入」。
           </p>
+          <details class="sv-note" style="margin-top: var(--space-1-5)">
+            <summary style="cursor: pointer">展开技术细节（沙箱 / 作用域 / 导入导出）</summary>
+            <p style="margin: var(--space-1) 0 0; line-height: 1.7">
+              用户脚本在消息生成完成后于隔离沙箱（1 秒超时 + 内存上限，不接触 DOM 与网络）执行，可读写
+              <code>global / character / chat / script</code> 作用域变量并调用 <code>TavernHelper</code> 兼容 API。
+              导入 JSON 会自动重分配 id，点下方「保存脚本」后生效。
+            </p>
+          </details>
         </div>
 
         <!-- 作用域与角色选择 -->

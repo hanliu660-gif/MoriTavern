@@ -247,7 +247,7 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
   it('五种 panel 键都能在综合设置右侧原地内嵌展开', async () => {
     const expectedTitle: Record<TutorialPanelKey, string> = {
       importBundle: '数据与记忆 · 综合导入 / 导出',
-      assets: '数据与记忆 · 附件管理',
+      assets: 'Agent 与任务 · 扩展资产库',
       memory: '数据与记忆 · 记忆库与压缩',
       groupChat: '酒馆与创作 · 多角色群聊',
       phoneSim: '酒馆与创作 · 剧情小手机',
@@ -329,10 +329,22 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
   });
 
-  it('P1-2:任务模式隐藏角色专属 action，保留世界书并轻标注资料库与仓库索引', async () => {
+  it('P1-2:角色模式隐藏纯任务项(编码能力包)，任务模式隐藏角色专属项且不展示开发者仓库索引', async () => {
     const { store, wrapper } = mountHub();
+    // 角色扮演模式下「Agent 与任务」不显示纯任务用的编码能力包
+    const agentDomainRp = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('Agent 与任务'));
+    await agentDomainRp?.trigger('click');
+    const agentLabelsRp = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(agentLabelsRp.some((l) => l.includes('编码能力包'))).toBe(false);
+    expect(agentLabelsRp.some((l) => l.includes('扩展资产库'))).toBe(true);
+    expect(agentLabelsRp.some((l) => l.includes('MCP 服务'))).toBe(true);
+
     store.appMode = 'task';
     await nextTick();
+    const agentLabelsTask = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(agentLabelsTask.some((l) => l.includes('编码能力包'))).toBe(true);
 
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
@@ -353,10 +365,9 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
       .find((b) => b.text().includes('高级与关于'));
     await aboutDomain?.trigger('click');
     const aboutLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    for (const hidden of ['宏调试', '事件监控', '优化面板']) {
+    for (const hidden of ['宏调试', '事件监控', '优化面板', '仓库索引']) {
       expect(aboutLabels.some((l) => l.includes(hidden)), `任务模式不应显示 ${hidden}`).toBe(false);
     }
-    expect(aboutLabels.some((l) => l.includes('仓库索引'))).toBe(true);
   });
 
   it('P1-2:任务模式点击纯工具域「酒馆与创作」自动原地内嵌展示世界书，不再图文错位显示 API 设置', async () => {

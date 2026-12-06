@@ -447,13 +447,12 @@ describe('AgentSettingsSection(Agent 设置区)', () => {
 });
 
 describe('GenParamsSection(生成参数区:记忆槽预算/容量上限)', () => {
-  it('渲染剧情推演词条同步两档开关(RPFLOW-2;角色档默认勾选、全局档默认不勾选)', async () => {
+  it('渲染剧情推演词条同步两档开关(RPFLOW-2;角色档与全局档均默认关闭防污染角色卡)', async () => {
     const html = await render(GenParamsSection);
     expect(html).toContain('剧情推演同步角色词条');
     expect(html).toContain('剧情推演同步全局词条');
-    // 默认态由 store 缺省值决定(角色档 true / 全局档 false);SSR 输出里 v-model
-    // 的 checkbox 以 checked 属性体现,按「标签行内紧跟的 input」定位
-    expect(html).toMatch(/剧情推演同步角色词条[\s\S]*?<input checked type="checkbox"/);
+    // 默认态由 store 缺省值决定(两档均为 false，避免后台归档静默污染角色卡内嵌世界书)
+    expect(html).toMatch(/剧情推演同步角色词条[\s\S]*?<input type="checkbox"/);
     expect(html).toMatch(/剧情推演同步全局词条[\s\S]*?<input type="checkbox"/);
   });
 

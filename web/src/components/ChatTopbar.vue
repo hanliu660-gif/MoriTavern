@@ -402,21 +402,19 @@ onBeforeUnmount(() => {
         作者注
       </button>
       </div>
-      <!-- Agent 面板开关(面板合并后原「调用情况」独立拨杆收编:与任务工作台顶栏同一入口,
-           开合并面板(Agent 状态 / 调用情况双 tab,tab 位置由 uiPrefs.callTraceOpen 记忆),两模式共用)
-           类名 sv-topbar-agent 供移动端隐藏:窄屏顶栏空间不足,该入口已由底部导航「AGENT」承载 -->
-      <div class="sv-topbar-group sv-topbar-agent">
+      <!-- 追踪面板开关（原 AGENT 拨杆改名「追踪」避免与底部 AGENT 模式撞名；FAST 模式下收进 ⋯ 菜单保持顶栏清爽） -->
+      <div v-if="store.agentMode !== 'fast' || store.agentPanelOpen" class="sv-topbar-group sv-topbar-agent">
         <button
           type="button"
           class="sv-render-toggle-v2"
           :aria-pressed="store.agentPanelOpen"
-          :title="store.agentPanelOpen ? 'Agent 面板已开启(含调用情况)' : 'Agent 面板已关闭(含调用情况)'"
+          :title="store.agentPanelOpen ? '右侧追踪面板已开启(Agent 状态与调用情况)' : '右侧追踪面板已关闭(Agent 状态与调用情况)'"
           @click="store.toggleAgentPanel()"
         >
           <span class="toggle-track" :class="{ on: store.agentPanelOpen }">
             <span class="toggle-thumb" />
           </span>
-          <span class="toggle-label">AGENT</span>
+          <span class="toggle-label">追踪</span>
         </button>
       </div>
       <!-- 技术矩阵:1×4 发丝格,点击直达缓存健康与上下文水位;窄屏整组收进「⋯」菜单 -->
@@ -531,6 +529,15 @@ onBeforeUnmount(() => {
             @click="openAuthorNoteFromMenu"
           >
             <span>作者注</span><b>配置</b>
+          </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitemcheckbox"
+            :aria-checked="store.agentPanelOpen"
+            @click="moreOpen = false; store.toggleAgentPanel()"
+          >
+            <span>右侧追踪面板</span><b>{{ store.agentPanelOpen ? '开' : '关' }}</b>
           </button>
           <template v-if="currentCharacterId && currentMaskList.length > 0">
             <div class="sv-topbar-more-title">当前角色面具</div>

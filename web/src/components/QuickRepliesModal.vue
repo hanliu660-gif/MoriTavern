@@ -7,7 +7,24 @@ import { ref, computed, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
+import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
+
+const AUTO_SEND_KEY = 'kedai.quick-reply-auto-send.v1';
+function readAutoSend(): boolean {
+  try {
+    return localStorage.getItem(AUTO_SEND_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+const DEFAULT_TEMPLATES: Array<{ name: string; label: string; content: string }> = [
+  { name: '继续描写', label: '继续', content: '继续' },
+  { name: '推进剧情', label: '推进剧情', content: '（推进下一段剧情，保持角色性格与细节描写）' },
+  { name: '细化心理', label: '细化氛围', content: '（放慢节奏，多写环境细节与角色微表情、内心活动）' },
+  { name: '换个角度', label: '换个展开', content: '（顺着当前情境换一种更有张力的展开方式）' },
+];
 
 const store = useAppStore();
 const { quickReplies } = storeToRefs(store);
@@ -19,6 +36,16 @@ const removedIds = ref<Set<number>>(new Set());
 const saving = ref(false);
 const loadError = ref('');
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
+const autoSend = ref(readAutoSend());
+const importInput = ref<HTMLInputElement | null>(null);
+
+function onAutoSendChange(): void {
+  try {
+    localStorage.setItem(AUTO_SEND_KEY, autoSend.value ? '1' : '0');
+  } catch {
+    /* 忽略 */
+  }
+}
 
 const enabledCount = computed(() => drafts.value.filter((d) => d.enabled && d.content.trim()).length);
 
@@ -30,11 +57,87 @@ useDialogFocus(modalMask, close);
 
 function newDraft(): api.QuickReplyRecord {
   const minId = drafts.value.reduce((m, d) => Math.min(m, d.id), 0);
-  return { id: (minId < 0 ? minId : 0) - 1, name: '', label: '', content: '', enabled: true, position: 0, sort_order: 100 };
+  return { id: (minId < 0 ? minId : 0) - 1, name: '', label: '', content: '', enabled: true, position: 0, sort_order: drafts.value.length };
 }
 
 function addRow(): void {
   drafts.value.push(newDraft());
+}
+
+function addCommonTemplates(): void {
+  const existing = new Set(drafts.value.map((d) => d.name.trim()));
+  let added = 0;
+  for (const tpl of DEFAULT_TEMPLATES) {
+    if (existing.has(tpl.name)) continue;
+    const row = newDraft();
+    row.name = tpl.name;
+    row.label = tpl.label;
+    row.content = tpl.content;
+    drafts.value.push(row);
+    added += 1;
+  }
+  msg.value = added > 0
+    ? { kind: 'ok', text: `已添加 ${added} 条常用快捷词，点击「保存全部」即可在聊天输入框使用` }
+    : { kind: 'ok', text: '常用快捷词已全部存在' };
+}
+
+async function exportQrJson(): Promise<void> {
+  const payload = {
+    version: 2,
+    name: 'Kedai Quick Replies',
+    qrList: drafts.value.map((d, idx) => ({
+      id: idx + 1,
+      label: d.label || d.name,
+      title: d.name,
+      message: d.content,
+      disabled: !d.enabled,
+    })),
+  };
+  const saved = await saveExportFile('kedai-quick-replies.json', JSON.stringify(payload, null, 2));
+  if (saved) {
+    msg.value = { kind: 'ok', text: `已导出 ${drafts.value.length} 条快速回复（兼容酒馆 QR JSON）` };
+    setTimeout(() => (msg.value = null), 2500);
+  }
+}
+
+async function onImportQrFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const raw: unknown = JSON.parse(await file.text());
+    const list: unknown[] = Array.isArray(raw)
+      ? raw
+      : Array.isArray((raw as { qrList?: unknown[] })?.qrList)
+        ? (raw as { qrList: unknown[] }).qrList
+        : [];
+    if (!list.length) {
+      msg.value = { kind: 'err', text: '未在 JSON 中找到有效的快速回复条目（支持酒馆 QR 集 qrList 或条目数组）' };
+      return;
+    }
+    let added = 0;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const content = String(obj.content ?? obj.message ?? '').trim();
+      const label = String(obj.label ?? '').trim();
+      const name = String(obj.name ?? obj.title ?? label ?? '').trim();
+      if (!name && !content) continue;
+      const row = newDraft();
+      row.name = name || `快捷词 ${drafts.value.length + 1}`;
+      row.label = label || row.name;
+      row.content = content;
+      row.enabled = obj.enabled !== undefined ? Boolean(obj.enabled) : !Boolean(obj.disabled);
+      drafts.value.push(row);
+      added += 1;
+    }
+    msg.value = added > 0
+      ? { kind: 'ok', text: `已导入 ${added} 条快速回复，请点击「保存全部」写入` }
+      : { kind: 'err', text: '文件中没有可导入的非空条目' };
+  } catch (err) {
+    msg.value = { kind: 'err', text: `导入失败：${(err as Error).message}` };
+  }
 }
 
 function removeRow(i: number): void {
@@ -114,16 +217,28 @@ async function load(): Promise<void> {
       </div>
 
       <div class="sv-modal-body">
-        <!-- 说明 -->
+        <!-- 简洁说明 + 点击行为 -->
         <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme blue" /> 说明</div>
-          <p class="sv-note" style="margin: 0; line-height: 1.8">
-            快速回复(Quick Replies)是预置的常用消息片段：在输入框上方点「快速回复」选择后
-            <b>填入输入框</b>(不自动发送，按 Enter 确认)。<br />
-            也可被世界书 EJS 模板经 <code>getqr/getQuickReply(name[, label])</code> 读取并嵌套渲染
-            (酒馆助手生态兼容，渲染数据源已接入引擎)。<br />
-            <b>启用</b> = 参与输入框快捷列表与 getqr 渲染；<b>内容为空</b> 的条目不出现在快捷列表。
+          <div class="sv-field-label"><span class="sv-supreme blue" /> 快捷回复设置</div>
+          <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.7">
+            把常用消息（如“继续”“推进剧情”）存成快捷按钮，在聊天输入框右下角点「回复」即可一键调用。
           </p>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="sv-note" style="display: flex; align-items: center; gap: var(--space-1-5); cursor: pointer">
+              <input v-model="autoSend" type="checkbox" @change="onAutoSendChange" />
+              <span>点击快捷回复时直接发送（关闭则仅填入输入框）</span>
+            </label>
+            <button class="sv-btn ghost sv-btn-sm" type="button" @click="addCommonTemplates">一键添加常用快捷词</button>
+            <button class="sv-btn ghost sv-btn-sm" type="button" @click="importInput?.click()">导入 ST QR JSON</button>
+            <button class="sv-btn ghost sv-btn-sm" type="button" :disabled="drafts.length === 0" @click="exportQrJson">导出 JSON</button>
+            <input ref="importInput" type="file" accept=".json,application/json" class="hidden" @change="onImportQrFile" />
+          </div>
+          <details class="sv-note" style="margin-top: var(--space-2)">
+            <summary style="cursor: pointer">高级：酒馆 EJS 模板兼容说明</summary>
+            <p style="margin: var(--space-1) 0 0; line-height: 1.7">
+              启用的条目同时可供世界书 EJS 模板经 <code>getqr / getQuickReply(name[, label])</code> 读取渲染；内容为空的条目不会出现在输入框快捷列表中。
+            </p>
+          </details>
         </div>
 
         <!-- 列表 -->
@@ -133,15 +248,13 @@ async function load(): Promise<void> {
             <span class="sv-wb-count">{{ drafts.length }} 条(启用 {{ enabledCount }} 条)</span>
           </div>
           <div v-if="loadError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ loadError }}</div>
-          <div v-else-if="drafts.length === 0" class="sv-empty" style="padding: 28px var(--space-3)">
-            <div class="sv-empty-geo mb10">
-              <span class="sq black" />
-              <span class="sq pink" />
-              <span class="sq deep" />
-            <i class="diag" />
+          <div v-else-if="drafts.length === 0" class="sv-empty" style="padding: 24px var(--space-3)">
+            <p style="font-size: 13px; margin: 0 0 var(--space-1)">还没有保存的快速回复</p>
+            <p class="sv-note" style="margin: 0 0 var(--space-2-5)">可以点下方「一键添加常用快捷词」快速体验，或导入 SillyTavern QR JSON 文件</p>
+            <div class="flex flex-wrap justify-center gap-2">
+              <button class="sv-btn primary sv-btn-sm" type="button" @click="addCommonTemplates">一键添加常用快捷词</button>
+              <button class="sv-btn ghost sv-btn-sm" type="button" @click="addRow">＋ 手动新增</button>
             </div>
-            <p style="font-size: 12px">暂无快速回复</p>
-            <p style="font-size: 11px">点下方「＋ 新增」创建第一条</p>
           </div>
           <div v-else class="sv-datalist" style="max-height: 380px; overflow-y: auto">
             <div v-for="(d, i) in drafts" :key="`qr-${d.id}-${i}`" class="sv-data-row sv-wb-row" style="align-items: flex-start">

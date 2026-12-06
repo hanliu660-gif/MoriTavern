@@ -40,7 +40,7 @@ const UI_NOUNS = [
   // 综合设置两级导航(SettingsHub.vue 的 domains)
   { term: '综合设置', file: 'components/SettingsHub.vue' },
   { term: '综合导入 / 导出', file: 'components/SettingsHub.vue' },
-  { term: '附件管理', file: 'components/SettingsHub.vue' },
+  { term: '扩展资产库', file: 'components/SettingsHub.vue' },
   { term: '提示词注入', file: 'components/SettingsHub.vue' },
   { term: '用户设定与面具', file: 'components/SettingsHub.vue' },
   { term: '生图工作台', file: 'components/SettingsHub.vue' },
@@ -70,7 +70,7 @@ const UI_NOUNS = [
   { term: '已授权', file: 'components/ChatTopbar.vue' },
   { term: '禁用', file: 'components/ChatTopbar.vue' },
   { term: '安全 HTML 渲染', file: 'components/ChatTopbar.vue' },
-  { term: 'AGENT', file: 'components/ChatTopbar.vue' },
+  { term: '追踪', file: 'components/ChatTopbar.vue' },
   // Agent 合并面板的两块页签:源码标签是 `Agent 状态`(CSS 把页签整体 uppercase,用户看到的是
   // 「AGENT 状态」)。名词表锚的是**源码字面**——改名/删页签时这里会红,大小写差异不影响判定。
   { term: 'Agent 状态', file: 'components/AgentPanel.vue' },

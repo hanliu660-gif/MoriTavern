@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import * as api from '../api';
+import { getCachedModels, setCachedModels } from '../utils/modelListCache';
 
 /** 已知端点后缀 → (剥离后的地址, 推断出的接口方言;null = 不改变方言)。
  *  与后端 `settings_service::strip_endpoint_suffix` 逐例一致(顺序敏感:
@@ -102,6 +103,15 @@ export function useApiSettings(opts: { onSaved?: () => void } = {}) {
       hasApiKey.value = s.has_api_key;
       apiKey.value = '';
       if (s.model) model.value = s.model;
+      if (models.value.length === 0 && s.openai_base_url) {
+        const cached = getCachedModels('default-api', s.openai_base_url);
+        if (cached.length > 0) {
+          models.value = cached;
+          store.setModels(cached);
+        }
+      } else if (models.value.length > 0 && s.openai_base_url) {
+        setCachedModels('default-api', s.openai_base_url, models.value);
+      }
     } catch (err) {
       connectionLoadError.value = `加载 API 设置失败：${err instanceof Error ? err.message : '请重试'}`;
     } finally {
@@ -125,6 +135,9 @@ export function useApiSettings(opts: { onSaved?: () => void } = {}) {
       const res = await api.testConnect();
       models.value = res.models;
       store.setModels(res.models);
+      if (res.models.length > 0 && apiBaseUrl.value) {
+        setCachedModels('default-api', apiBaseUrl.value, res.models);
+      }
       connFeedback.value = { kind: res.ok ? 'ok' : 'err', text: res.message };
     } catch (e) {
       connFeedback.value = { kind: 'err', text: `连接失败:${(e as Error).message}` };
@@ -152,6 +165,9 @@ export function useApiSettings(opts: { onSaved?: () => void } = {}) {
         const res = await api.refreshModels();
         models.value = res.models;
         store.setModels(res.models);
+        if (res.models.length > 0 && apiBaseUrl.value) {
+          setCachedModels('default-api', apiBaseUrl.value, res.models);
+        }
         if (res.message) {
           apiFeedback.value = { kind: 'info', text: res.message };
         }

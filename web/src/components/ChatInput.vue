@@ -17,7 +17,7 @@ const ModelPicker = defineAsyncComponent(() => import('./ModelPicker.vue'));
 const GroupChatBar = defineAsyncComponent(() => import('./GroupChatBar.vue'));
 
 const store = useAppStore();
-const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models, reasoningEffort } = storeToRefs(store);
+const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models, reasoningEffort, quickReplies } = storeToRefs(store);
 
 const REASONING_LABELS: Record<'auto' | 'low' | 'medium' | 'high', string> = {
   auto: '默认',
@@ -311,23 +311,57 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
-// ===== 快速回复(阶段四 4b):快捷填入常用消息 =====
+// ===== 快速回复(阶段四 4b):快捷填入或直接发送常用消息 =====
+const QUICK_AUTO_SEND_KEY = 'kedai.quick-reply-auto-send.v1';
 const quickMenuOpen = ref(false);
 const quickWrapRef = ref<HTMLElement | null>(null);
-const quickReplies = ref<api.QuickReplyRecord[]>([]);
-/** 快捷列表:仅启用且内容非空的条目 */
+const quickAutoSend = ref(false);
+function syncQuickAutoSend(): void {
+  try {
+    quickAutoSend.value = localStorage.getItem(QUICK_AUTO_SEND_KEY) === '1';
+  } catch {
+    quickAutoSend.value = false;
+  }
+}
+function toggleQuickAutoSend(): void {
+  quickAutoSend.value = !quickAutoSend.value;
+  try {
+    localStorage.setItem(QUICK_AUTO_SEND_KEY, quickAutoSend.value ? '1' : '0');
+  } catch {
+    /* 忽略 */
+  }
+}
+/** 快捷列表:直接响应 store.quickReplies（在设置页增改后立刻生效，无需重启） */
 const enabledQuickReplies = computed(() => quickReplies.value.filter((r) => r.enabled && r.content.trim()));
 
 function toggleQuickMenu(): void {
+  syncQuickAutoSend();
   quickMenuOpen.value = !quickMenuOpen.value;
+  if (quickMenuOpen.value && quickReplies.value.length === 0) {
+    void store.loadQuickReplies().catch(() => {});
+  }
 }
 
-/** 点击条目:填入输入框(空则替换,非空则追加换行);不自动发送,用户确认后 Enter 发送 */
+/** 点击条目:按开关选择「直接发送」或「填入输入框」 */
 function fillQuickReply(r: api.QuickReplyRecord): void {
   const content = r.content.trim();
-  text.value = text.value.trim() ? `${text.value}\n\n${content}` : content;
+  if (!content) return;
   quickMenuOpen.value = false;
+  if (quickAutoSend.value && !generating.value && !draft.value.sending) {
+    text.value = text.value.trim() ? `${text.value}\n\n${content}` : content;
+    void send();
+    return;
+  }
+  text.value = text.value.trim() ? `${text.value}\n\n${content}` : content;
   textareaRef.value?.focus();
+}
+
+function openQuickRepliesManager(): void {
+  quickMenuOpen.value = false;
+  store.openSettingsAt('prompt');
+  void nextTick(() => {
+    window.dispatchEvent(new CustomEvent('kedai:settings-inline', { detail: 'quickReplies' }));
+  });
 }
 
 // ===== slash 输入联想(阶段四 4c):/ 开头下拉补全命令 =====
@@ -377,7 +411,8 @@ onMounted(() => {
   void nextTick(autoGrow);
   // 联想数据与快速回复列表:加载失败静默(输入功能不受影响)
   void api.listSlashCommands().then((cmds) => (slashCommands.value = cmds)).catch(() => {});
-  void api.listQuickReplies().then((rs) => (quickReplies.value = rs)).catch(() => {});
+  void store.loadQuickReplies().catch(() => {});
+  syncQuickAutoSend();
   // 窄屏占位语:监听断点变化(桌面缩窗/手机横竖屏切换都可跟随)
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     narrowMq = window.matchMedia('(max-width: 767px)');
@@ -560,7 +595,7 @@ async function onModelSelect(value: string): Promise<void> {
       <!-- 快捷操作 + 音频 + 发送/停止键 -->
       <div class="sv-composer-actions">
         <div ref="quickWrapRef" class="sv-rel">
-          <button class="sv-btn-attach" aria-label="快速回复" title="快速回复:选择常用回复填入输入框(不自动发送)" @click="toggleQuickMenu">
+          <button class="sv-btn-attach" aria-label="快速回复" :title="quickAutoSend ? '快速回复:点击条目直接发送' : '快速回复:点击条目填入输入框'" @click="toggleQuickMenu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
@@ -573,18 +608,27 @@ async function onModelSelect(value: string): Promise<void> {
             class="sv-slash-menu sv-popover sv-popover-right"
             @mousedown.stop.prevent
           >
+            <div class="flex items-center justify-between gap-2 px-2 py-1.5" style="border-bottom: 1px solid var(--sv-line); font-size: 11px">
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer; color: var(--sv-ink-dim)">
+                <input type="checkbox" :checked="quickAutoSend" @change="toggleQuickAutoSend" />
+                <span>点击直发</span>
+              </label>
+              <button type="button" class="sv-btn ghost sv-btn-sm" style="padding: 1px 6px; font-size: 11px" @mousedown.prevent="openQuickRepliesManager">
+                管理…
+              </button>
+            </div>
             <button
               v-for="r in enabledQuickReplies"
               :key="r.id"
               class="sv-slash-item"
-              title="点击填入输入框"
+              :title="quickAutoSend ? '点击直接发送' : '点击填入输入框'"
               @mousedown.prevent="fillQuickReply(r)"
             >
               <b>{{ r.label || r.name }}</b>
               <span class="sv-slash-desc">{{ r.content }}</span>
             </button>
             <div v-if="enabledQuickReplies.length === 0" class="sv-slash-empty">
-              <span>暂无启用的快速回复(可在「快速回复」管理中创建)</span>
+              <span>暂无启用的快速回复，点右上角「管理…」可一键添加常用词</span>
             </div>
           </div>
           </Transition>

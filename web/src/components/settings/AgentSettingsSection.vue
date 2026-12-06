@@ -3,9 +3,10 @@
 // 设置区:Agent 设置(系统提示词/搜索端点/变量注入位置/反思提示词 + 主 Agent 提示词 + 最终提示词预览)。
 // 从 SettingsModal.vue 双模板合并而来:取 embedded 超集版本(standalone 分支缺失
 // 「最终提示词预览」块,属模板漂移,合并后 standalone 一并补上)。
-import { computed, onMounted, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { storeToRefs } from 'pinia';
+import * as api from '../../api';
 import { useAgentSettings } from '../../composables/useAgentSettings';
 import { useAgentPromptEditor } from '../../composables/useAgentPromptEditor';
 import { promptWarningText } from '../../utils/promptWarnings';
@@ -74,8 +75,12 @@ async function onResetAgent(): Promise<void> {
   if (await resetAgentPrompt()) await loadPromptPreview();
 }
 
+const isStPresetActive = ref(false);
 onMounted(async () => {
   // 加载当前模式对应的运行时主 Agent 提示词与脱敏后的最终分层预览
+  api.getPromptInject().then((cfg) => {
+    isStPresetActive.value = cfg.mode === 'st_preset' && !!cfg.st_preset;
+  }).catch(() => {});
   await loadAgentPromptMd();
   await loadPromptPreview();
 });
@@ -101,6 +106,9 @@ watch(appMode, async () => {
       </div>
       <!-- 设置加载失败(RTSPLIT-2):此前静默吞掉,失败与「切模式没生效」无法区分 -->
       <div v-if="settingsError" class="sv-feedback err">{{ settingsError }}</div>
+      <div v-if="isStPresetActive && !isTaskMode" class="sv-feedback info">
+        当前正在使用 <b>ST 原生预设</b>：在 FAST / DEEP 聊天模式下会跳过下方的 Custom Prompt 与运行时主提示词以保持 100% 原生预设，仅在 AGENT / CUSTOM 工具模式或切换为非 ST 预设时生效。
+      </div>
       <!-- 模式徽标:标注当前编辑的是哪个模式的提示词(两模式独立存储),随 appMode 即时切换 -->
       <div class="sv-field-label sub">
         系统提示词(Agent 模式)

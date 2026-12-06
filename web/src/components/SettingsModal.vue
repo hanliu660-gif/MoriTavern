@@ -14,7 +14,6 @@ import { useApiSettings } from '../composables/useApiSettings';
 import { usePromptInject } from '../composables/usePromptInject';
 import { useDataManager } from '../composables/useDataManager';
 import ApiSettingsSection from './settings/ApiSettingsSection.vue';
-import ConnectionSection from './settings/ConnectionSection.vue';
 
 const GenParamsSection = lazyModal(() => import('./settings/GenParamsSection.vue'), '设置区:模型与生成', 'settingsOpen');
 // 多套连接配置(批次 4):与「API 连接」区同属连接域,但管理的是连接列表
@@ -89,7 +88,6 @@ watch(
          任务参数档位)是同一个决策面,分成两个二级项只会让用户改完模型再去找生成参数。
          生效中的 `model` 分区键由 SettingsHub 的 RETIRED_SECTION_ALIAS 重定向到本分区。 -->
     <ApiSettingsSection :state="apiSettings" :show="props.activeSection === 'api'" />
-    <ConnectionSection :state="apiSettings" :show="props.activeSection === 'api'" />
     <GenParamsSection v-if="visitedSections.has('api')" :show="props.activeSection === 'api'" />
     <ConnectionProfilesSection
       v-if="visitedSections.has('connections')"

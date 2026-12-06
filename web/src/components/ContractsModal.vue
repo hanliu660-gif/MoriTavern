@@ -255,6 +255,9 @@ async function onRollback(entry: ContractChangeEntry): Promise<void> {
       </div>
 
       <div class="sv-modal-body flex flex-col" style="gap: var(--space-2-5); min-height: 0">
+        <p class="sv-note" style="margin: 0; line-height: 1.7">
+          高级开发者工具：仅用于编辑 Kedai 自研 <code>extensions.nlkaleido</code> 数值状态契约；普通 SillyTavern 角色卡（含 MVU 与 HTML 状态栏）无需配置本页。
+        </p>
         <p v-if="!characterId" class="sv-note">请先在左侧选择角色。</p>
         <template v-else>
           <div class="flex items-center gap-2" style="flex: none">

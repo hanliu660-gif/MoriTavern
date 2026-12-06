@@ -31,10 +31,48 @@ const { promptPreview, previewLoading, previewError, loadPromptPreview } = useAg
 /** 每层 token 估算(懒加载:预览就绪后逐层计数;失败保持 undefined 静默) */
 const layerTokens = ref<Array<number | undefined>>([]);
 const tokenCounting = ref(false);
+/** ST 原生预设真实装配预览（角色扮演 + ST 预设模式下优先展示，避免旧版 6 层预览与真实下发顺序不符） */
+const stPreview = ref<api.PresetPreviewResponse | null>(null);
+const stPreviewLoading = ref(false);
+const stPreviewError = ref('');
 
 async function refreshPreview(): Promise<void> {
-  await loadPromptPreview();
+  stPreview.value = null;
+  stPreviewError.value = '';
   layerTokens.value = [];
+  if (appMode.value !== 'task') {
+    try {
+      const cfg = await api.getPromptInject();
+      if (cfg.mode === 'st_preset' && cfg.st_preset) {
+        stPreviewLoading.value = true;
+        try {
+          stPreview.value = await api.previewPresetMessages({
+            sessionId: currentSessionId.value,
+            characterId: currentCharacterId.value,
+          });
+          tokenCounting.value = true;
+          layerTokens.value = await Promise.all(
+            stPreview.value.messages.map(async (m) => {
+              try {
+                return await api.countTokens([{ role: m.role, content: m.content }]);
+              } catch {
+                return undefined;
+              }
+            }),
+          );
+        } catch (err) {
+          stPreviewError.value = `加载 ST 预设预览失败：${(err as Error).message}`;
+        } finally {
+          stPreviewLoading.value = false;
+          tokenCounting.value = false;
+        }
+        return;
+      }
+    } catch {
+      /* 回退旧版 6 层预览 */
+    }
+  }
+  await loadPromptPreview();
   if (!promptPreview.value) return;
   tokenCounting.value = true;
   try {
@@ -55,7 +93,7 @@ async function refreshPreview(): Promise<void> {
 // 切模式后已加载过的预览必须重拉(RTSPLIT-2):本面板没有挂载时自动加载,
 // 不重拉就会一直显示上一个模式的层与告警,而徽标早已换成新模式。
 watch(appMode, () => {
-  if (promptPreview.value) void refreshPreview();
+  if (promptPreview.value || stPreview.value) void refreshPreview();
 });
 
 // ===== 按模式动态上下文体检 =====
@@ -100,6 +138,7 @@ async function applyRecommended(): Promise<void> {
         route_triggered_wb_to_tail: true,
         depth_regex_bucket_stride: 12,
         hoist_static_post_rules: true,
+        stabilize_at_depth: true,
       });
       cacheGuardEnabled.value = saved.enabled;
     }
@@ -174,14 +213,30 @@ useDialogFocus(modalMask, close);
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme blue" /> 提示词检查</div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-            按 source / role / layer / order 展示最终提示词(历史已脱敏，不返回聊天正文或
-            API Key);每层附 token 估算。
+            ST 原生预设模式下直接展示真实下发的 <code>messages[]</code> 装配顺序（含缓存护盾前置与 <code>@D</code> 稳态化结果）；非 ST 模式按 6 层结构展示。
           </p>
-          <button class="sv-btn ghost sv-btn-sm" :disabled="previewLoading || tokenCounting" @click="refreshPreview">
-            {{ previewLoading ? '加载中…' : tokenCounting ? '估算中…' : '刷新最终提示词预览' }}
+          <button class="sv-btn ghost sv-btn-sm" :disabled="previewLoading || stPreviewLoading || tokenCounting" @click="refreshPreview">
+            {{ previewLoading || stPreviewLoading ? '加载中…' : tokenCounting ? '估算中…' : '刷新最终提示词预览' }}
           </button>
-          <div v-if="previewError" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ previewError }}</div>
-          <div v-if="promptPreview" class="sv-stack" style="margin-top: var(--space-2-5)">
+          <div v-if="stPreviewError || previewError" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ stPreviewError || previewError }}</div>
+          <div v-if="stPreview" class="sv-stack" style="margin-top: var(--space-2-5)">
+            <div class="sv-feedback info">
+              ST 原生预设「{{ stPreview.preset_name }}」真实装配顺序，共 {{ stPreview.count }} 条消息（不含 API Key）。
+            </div>
+            <div v-for="(m, i) in stPreview.messages" :key="`st-${m.index}-${m.source_id}`" class="sv-data-row">
+              <div class="info">
+                <div class="flex flex-wrap items-center gap-2">
+                  <b style="font-size: 12px">#{{ i }} · {{ m.role }} · {{ m.source_name || m.source_id }}</b>
+                  <span class="sv-tag">{{ m.kind }}</span>
+                  <span class="sv-script-meta" style="font-size: 11px">
+                    {{ layerTokens[i] !== undefined ? `≈ ${layerTokens[i]} token` : '' }}
+                  </span>
+                </div>
+                <pre class="sv-code" style="white-space: pre-wrap; max-height: 180px; overflow: auto">{{ m.content }}</pre>
+              </div>
+            </div>
+          </div>
+          <div v-else-if="promptPreview" class="sv-stack" style="margin-top: var(--space-2-5)">
             <!-- 结构化告警(WB-E):与 AgentSettingsSection 共用 utils/promptWarnings 文案出处 -->
             <div v-for="code in promptPreview.warnings" :key="code" class="sv-feedback info">
               {{ promptWarningText(code) }}
