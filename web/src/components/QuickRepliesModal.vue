@@ -9,6 +9,7 @@ import { useAppStore } from '../store';
 import * as api from '../api';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import { askConfirm } from '../composables/useFeedback';
 
 const AUTO_SEND_KEY = 'kedai.quick-reply-auto-send.v1';
 function readAutoSend(): boolean {
@@ -38,6 +39,16 @@ const loadError = ref('');
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 const autoSend = ref(readAutoSend());
 const importInput = ref<HTMLInputElement | null>(null);
+const expandedIds = ref<Record<number, boolean>>({});
+
+function isRowExpanded(d: api.QuickReplyRecord): boolean {
+  if (d.id < 0 && !d.name.trim() && !d.content.trim()) return true;
+  return Boolean(expandedIds.value[d.id]);
+}
+
+function toggleRowExpand(id: number): void {
+  expandedIds.value = { ...expandedIds.value, [id]: !expandedIds.value[id] };
+}
 
 function onAutoSendChange(): void {
   try {
@@ -61,7 +72,9 @@ function newDraft(): api.QuickReplyRecord {
 }
 
 function addRow(): void {
-  drafts.value.push(newDraft());
+  const row = newDraft();
+  drafts.value.push(row);
+  expandedIds.value = { ...expandedIds.value, [row.id]: true };
 }
 
 function addCommonTemplates(): void {
@@ -128,7 +141,7 @@ async function onImportQrFile(e: Event): Promise<void> {
       row.name = name || `快捷词 ${drafts.value.length + 1}`;
       row.label = label || row.name;
       row.content = content;
-      row.enabled = obj.enabled !== undefined ? Boolean(obj.enabled) : !Boolean(obj.disabled);
+      row.enabled = obj.enabled !== undefined ? Boolean(obj.enabled) : !obj.disabled;
       drafts.value.push(row);
       added += 1;
     }
@@ -140,9 +153,19 @@ async function onImportQrFile(e: Event): Promise<void> {
   }
 }
 
-function removeRow(i: number): void {
+async function removeRow(i: number): Promise<void> {
   const d = drafts.value[i];
-  if (d && d.id >= 0) removedIds.value.add(d.id);
+  if (!d) return;
+  if (d.name.trim() || d.content.trim()) {
+    const ok = await askConfirm({
+      title: '删除快速回复',
+      message: `确定删除快速回复「${d.label || d.name || '未命名'}」？保存后生效。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  if (d.id >= 0) removedIds.value.add(d.id);
   drafts.value.splice(i, 1);
 }
 
@@ -256,23 +279,48 @@ async function load(): Promise<void> {
               <button class="sv-btn ghost sv-btn-sm" type="button" @click="addRow">＋ 手动新增</button>
             </div>
           </div>
-          <div v-else class="sv-datalist" style="max-height: 380px; overflow-y: auto">
-            <div v-for="(d, i) in drafts" :key="`qr-${d.id}-${i}`" class="sv-data-row sv-wb-row" style="align-items: flex-start">
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <input v-model="d.name" type="text" class="sv-input sv-wb-comment" placeholder="名称(name)" spellcheck="false" />
-                  <input v-model="d.label" type="text" class="sv-input sv-wb-comment" placeholder="显示标签(可选)" spellcheck="false" />
-                </div>
-                <textarea v-model="d.content" rows="2" class="sv-input sv-wb-entry-content" placeholder="回复内容" spellcheck="false" style="margin-top: var(--space-1-5)" />
-                <div class="flex items-center gap-2" style="margin-top: var(--space-1-5)">
-                  <button
-                    class="sv-btn ghost sv-btn-sm"
-                    :class="{ 'sv-btn-on': d.enabled }"
-                    title="启用:参与输入框快捷列表与 getqr 渲染"
-                    @click="d.enabled = !d.enabled"
-                  >
-                    {{ d.enabled ? '启用' : '停用' }}
+          <div v-else class="kd-qr-list">
+            <div
+              v-for="(d, i) in drafts"
+              :key="`qr-${d.id}-${i}`"
+              class="kd-qr-card"
+              :class="{ 'is-disabled': !d.enabled }"
+            >
+              <div class="kd-qr-head">
+                <button
+                  type="button"
+                  class="sv-btn ghost sv-btn-sm"
+                  :class="{ 'sv-btn-on': d.enabled }"
+                  title="启用:参与输入框快捷列表与 getqr 渲染"
+                  @click="d.enabled = !d.enabled"
+                >
+                  {{ d.enabled ? '启用' : '停用' }}
+                </button>
+                <button
+                  type="button"
+                  class="kd-qr-summary"
+                  :aria-expanded="isRowExpanded(d)"
+                  @click="toggleRowExpand(d.id)"
+                >
+                  <strong class="kd-qr-title">{{ d.label || d.name || '(未命名快捷回复)' }}</strong>
+                  <span class="kd-qr-preview">{{ d.content.trim() || '点击展开填写回复内容…' }}</span>
+                </button>
+                <div class="kd-qr-ops">
+                  <button type="button" class="sv-btn ghost sv-btn-sm" title="上移(排序)" :disabled="i === 0" @click="moveRow(i, -1)">↑</button>
+                  <button type="button" class="sv-btn ghost sv-btn-sm" title="下移(排序)" :disabled="i === drafts.length - 1" @click="moveRow(i, 1)">↓</button>
+                  <button type="button" class="sv-btn ghost sv-btn-sm" @click="toggleRowExpand(d.id)">
+                    {{ isRowExpanded(d) ? '收起 ▴' : '编辑 ▾' }}
                   </button>
+                </div>
+              </div>
+
+              <div v-show="isRowExpanded(d)" class="kd-qr-body">
+                <div class="kd-qr-name-pair">
+                  <input v-model="d.name" type="text" class="sv-input" placeholder="名称(name)" spellcheck="false" />
+                  <input v-model="d.label" type="text" class="sv-input" placeholder="显示标签(可选)" spellcheck="false" />
+                </div>
+                <textarea v-model="d.content" rows="3" class="sv-input" placeholder="回复内容" spellcheck="false" />
+                <div class="kd-qr-body-foot">
                   <select v-model.number="d.position" class="sv-wb-select" title="注入位置权重(酒馆 injection position;当前仅用于排序)">
                     <option :value="0">位置 0</option>
                     <option :value="1">位置 1</option>
@@ -280,23 +328,21 @@ async function load(): Promise<void> {
                     <option :value="3">位置 3</option>
                     <option :value="4">位置 4</option>
                   </select>
+                  <button type="button" class="sv-btn danger sv-btn-sm" title="删除" @click="removeRow(i)">删除</button>
                 </div>
-              </div>
-
-              <div class="sv-wb-ops" style="flex-shrink: 0">
-                <button class="sv-btn ghost sv-btn-sm" title="上移(排序)" :disabled="i === 0" @click="moveRow(i, -1)">↑</button>
-                <button class="sv-btn ghost sv-btn-sm" title="下移(排序)" :disabled="i === drafts.length - 1" @click="moveRow(i, 1)">↓</button>
-                <button class="sv-btn danger sv-btn-sm" title="删除" @click="removeRow(i)">✕</button>
               </div>
             </div>
           </div>
-          <div class="sv-wb-edit-foot">
-            <button class="sv-btn ghost sv-btn-sm" @click="addRow">＋ 新增</button>
-            <button class="sv-btn primary sv-btn-sm" :disabled="saving" @click="save">
-              {{ saving ? '保存中…' : '保存全部' }}
-            </button>
+
+          <div class="kd-qr-sticky-bar">
+            <div v-if="msg" class="sv-feedback sv-feedback-flex" :class="msg.kind">{{ msg.text }}</div>
+            <div class="kd-qr-sticky-actions">
+              <button type="button" class="sv-btn ghost" @click="addRow">＋ 新增</button>
+              <button type="button" class="sv-btn primary" :disabled="saving" @click="save">
+                {{ saving ? '保存中…' : '保存全部' }}
+              </button>
+            </div>
           </div>
-          <div v-if="msg" class="sv-feedback" :class="msg.kind">{{ msg.text }}</div>
         </div>
       </div>
 
@@ -306,3 +352,104 @@ async function load(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+.kd-qr-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.kd-qr-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-white);
+}
+.kd-qr-card.is-disabled {
+  opacity: 0.7;
+}
+.kd-qr-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2-5);
+}
+.kd-qr-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--sv-ink);
+}
+.kd-qr-title {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  flex: none;
+}
+.kd-qr-preview {
+  font-size: var(--text-xs);
+  color: var(--sv-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.kd-qr-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+.kd-qr-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2-5);
+  border-top: var(--bw-thin) solid var(--sv-line);
+}
+.kd-qr-name-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.kd-qr-body-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.kd-qr-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  box-shadow: var(--shadow-modal);
+}
+.kd-qr-sticky-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  .kd-qr-name-pair {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

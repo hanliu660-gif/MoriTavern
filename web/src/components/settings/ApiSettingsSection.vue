@@ -2,10 +2,11 @@
 // 设置区:API 设置(Base URL / Key / 模型选择 + 从 API 加载模型列表)。
 // 从 SettingsModal.vue 双模板合并而来:两分支内容一致,统一为 embedded 版本。
 // 状态由壳(SettingsModal)创建一次后经 prop 传入,保证与 ConnectionSection 共享同一份连接状态。
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useAppStore } from '../../store';
 import { storeToRefs } from 'pinia';
 import type { useApiSettings } from '../../composables/useApiSettings';
+import ModelPicker from '../ModelPicker.vue';
 
 const props = withDefaults(defineProps<{
   /** useApiSettings 的返回对象(壳共享实例) */
@@ -20,20 +21,15 @@ const {
   apiBaseUrl, apiKey, apiKeyMasked, hasApiKey, savingApi, apiFeedback,
   connInfo, models, switchingModel, refreshing, connecting, connFeedback,
   modelFeedback, connectionLoadError,
-  loadApiSettings, onBaseUrlBlur, saveApi, refreshModelList, onModelChange, doConnect,
+  loadApiSettings, onBaseUrlBlur, saveApi, refreshModelList, selectModel, doConnect,
 } = props.state;
 
 // 当前模型(修复原模板引用了未定义变量 model 的隐患:原实现运行时回退 connInfo?.model)
 const { model } = storeToRefs(useAppStore());
-const modelFilter = ref('');
 const allModels = computed(() => [...new Set([model.value, ...models.value])].filter(Boolean));
-const filteredModels = computed(() => {
-  const q = modelFilter.value.trim().toLowerCase();
-  if (!q) return allModels.value;
-  const matched = allModels.value.filter((m) => m.toLowerCase().includes(q));
-  if (model.value && !matched.includes(model.value)) matched.unshift(model.value);
-  return matched;
-});
+function onPickModel(value: string): void {
+  void selectModel(value);
+}
 
 onMounted(() => {
   void loadApiSettings();
@@ -67,30 +63,17 @@ onMounted(() => {
         />
       </div>
 
-      <!-- 模型选择（支持超过 12 个模型自动出现搜索过滤） -->
-      <div v-if="allModels.length > 12" class="sv-inp-row">
-        <label class="sv-inp-tag">筛选</label>
-        <input
-          v-model="modelFilter"
-          type="search"
-          class="sv-input"
-          placeholder="输入关键词筛选模型（如 deepseek / gemini / claude）"
-          spellcheck="false"
-        />
-      </div>
       <div class="sv-inp-row">
         <label class="sv-inp-tag">MODEL</label>
-        <select
-          class="sv-select"
-          :value="model || connInfo?.model || ''"
+        <ModelPicker
+          :model-value="model || connInfo?.model || ''"
+          :models="allModels"
           :disabled="switchingModel"
-          @change="onModelChange"
-        >
-          <option value="" disabled>— 选择模型 —</option>
-          <option v-for="m in filteredModels" :key="m" :value="m">
-            {{ m }}
-          </option>
-        </select>
+          placement="down"
+          form-field
+          placeholder="— 选择模型 —"
+          @select="onPickModel"
+        />
       </div>
 
       <!-- 合并操作行：保存 + 拉取模型 + 测试连接，不再单独拆一张只有两行的「后端连接」卡片 -->

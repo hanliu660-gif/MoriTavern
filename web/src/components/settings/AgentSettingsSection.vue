@@ -10,6 +10,7 @@ import * as api from '../../api';
 import { useAgentSettings } from '../../composables/useAgentSettings';
 import { useAgentPromptEditor } from '../../composables/useAgentPromptEditor';
 import { promptWarningText } from '../../utils/promptWarnings';
+import ModelPicker from '../ModelPicker.vue';
 
 withDefaults(defineProps<{
   /** 是否显示(embedded 模式按 activeSection 切换;standalone 恒 true) */
@@ -167,10 +168,15 @@ watch(appMode, async () => {
            此前字段可落盘但无 API/UI 通路、无消费点(死配置),本批次接线。 -->
       <div class="sv-inp-row">
         <label class="sv-inp-tag">变量生成模型</label>
-        <select v-model="mvuModel" class="sv-input" title="变量与状态栏两步生成使用的模型;留空 = 与正文共用同一模型">
-          <option value="">跟随正文模型(默认)</option>
-          <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
-        </select>
+        <ModelPicker
+          :model-value="mvuModel"
+          :models="modelOptions"
+          allow-empty
+          empty-label="跟随正文模型(默认)"
+          placement="auto"
+          form-field
+          @select="(m) => { mvuModel = m; }"
+        />
       </div>
       <div class="sv-inp-row">
         <label class="sv-inp-tag">变量生成温度</label>
@@ -224,70 +230,108 @@ watch(appMode, async () => {
         </p>
       </div>
 
-      <div class="sv-separator">
-        <div class="sv-field-label sub">
-          主 Agent 提示词(运行时，注入模型)
+      <details class="kd-ag-group">
+        <summary class="kd-ag-summary">
+          <span>主 Agent 提示词(运行时，注入模型)</span>
           <span class="sv-tag">{{ runtimePromptBadge }}</span>
+        </summary>
+        <div class="kd-ag-body">
+          <textarea
+            v-model="agentPromptMd"
+            rows="14"
+            class="sv-input sv-md-area"
+            :placeholder="runtimePromptPlaceholder"
+            spellcheck="false"
+          />
+          <p class="sv-note">
+            该文件按模式独立存储，切换模式会切换到对应文件：角色扮演用
+            <code>DATA_DIR/AGENTS_RUNTIME.md</code>（缺省为内置创作向文本），任务模式用
+            <code>DATA_DIR/AGENTS_RUNTIME.task.md</code>（<b>缺省为空 = 任务模式不额外注入</b>）。
+            保存后下一轮生成即生效。
+          </p>
+          <p class="sv-note">
+            内容会注入到对应模式 system 消息开头。角色扮演侧内含「角色定位 / 创作原则 / 工具使用原则 / 输出纪律」，
+            其中「工具使用原则」段只在<b>带工具的模式</b>(Agent / 自定义流程)下发——快速 / 深度模式没有工具调用能力，
+            该段由引擎整段省略，无需为此改文本。任务模式注入时会按任务目标展开
+            <code v-pre>{{char}}</code> / <code v-pre>{{user}}</code> / <code v-pre>{{lastUserMessage}}</code> 占位符，
+            并以不可信来源边界包裹；任务的执行者指令、世界书与「系统提示词」仍照常注入，不会因留空而丢失。
+          </p>
+          <p class="sv-note">
+            项目根 AGENTS.md 仅供开发 agent 使用，不在此编辑，也绝不会注入运行时模型。
+          </p>
+          <div class="sv-btn-row">
+            <button class="sv-btn primary sv-btn-fill" :disabled="mdSaving" @click="saveAgentPromptMd">
+              {{ mdSaving ? '保存中...' : '保存主 Agent 提示词' }}
+            </button>
+            <button class="sv-btn ghost sv-btn-fill" :disabled="mdLoading" @click="loadAgentPromptMd">
+              {{ mdLoading ? '加载中...' : '重新加载' }}
+            </button>
+            <div
+              v-if="mdMsg"
+              class="sv-feedback-flex"
+              :class="mdMsg.kind === 'ok' ? 'ok' : 'err'"
+            >{{ mdMsg.text }}</div>
+          </div>
         </div>
-        <textarea
-          v-model="agentPromptMd"
-          rows="14"
-          class="sv-input sv-md-area"
-          :placeholder="runtimePromptPlaceholder"
-          spellcheck="false"
-        />
-        <p class="sv-note">
-          该文件按模式独立存储，切换模式会切换到对应文件：角色扮演用
-          <code>DATA_DIR/AGENTS_RUNTIME.md</code>（缺省为内置创作向文本），任务模式用
-          <code>DATA_DIR/AGENTS_RUNTIME.task.md</code>（<b>缺省为空 = 任务模式不额外注入</b>）。
-          保存后下一轮生成即生效。
-        </p>
-        <p class="sv-note">
-          内容会注入到对应模式 system 消息开头。角色扮演侧内含「角色定位 / 创作原则 / 工具使用原则 / 输出纪律」，
-          其中「工具使用原则」段只在<b>带工具的模式</b>(Agent / 自定义流程)下发——快速 / 深度模式没有工具调用能力，
-          该段由引擎整段省略，无需为此改文本。任务模式注入时会按任务目标展开
-          <code v-pre>{{char}}</code> / <code v-pre>{{user}}</code> / <code v-pre>{{lastUserMessage}}</code> 占位符，
-          并以不可信来源边界包裹；任务的执行者指令、世界书与「系统提示词」仍照常注入，不会因留空而丢失。
-        </p>
-        <p class="sv-note">
-          项目根 AGENTS.md 仅供开发 agent 使用，不在此编辑，也绝不会注入运行时模型。
-        </p>
-        <div class="sv-btn-row">
-          <button class="sv-btn primary sv-btn-fill" :disabled="mdSaving" @click="saveAgentPromptMd">
-            {{ mdSaving ? '保存中...' : '保存主 Agent 提示词' }}
-          </button>
-          <button class="sv-btn ghost sv-btn-fill" :disabled="mdLoading" @click="loadAgentPromptMd">
-            {{ mdLoading ? '加载中...' : '重新加载' }}
-          </button>
-          <div
-            v-if="mdMsg"
-            class="sv-feedback-flex"
-            :class="mdMsg.kind === 'ok' ? 'ok' : 'err'"
-          >{{ mdMsg.text }}</div>
-        </div>
-      </div>
+      </details>
 
-      <div class="sv-separator">
-        <div class="sv-field-label sub">最终提示词预览（脱敏）</div>
-        <p class="sv-note">按 source / role / layer / order 展示。历史仅显示角色、长度与哈希，不返回聊天正文或 API Key。</p>
-        <button class="sv-btn ghost sv-btn-fill" :disabled="previewLoading" @click="loadPromptPreview">
-          {{ previewLoading ? '加载中...' : '刷新最终提示词预览' }}
-        </button>
-        <div v-if="previewError" class="sv-feedback err">{{ previewError }}</div>
-        <div v-if="promptPreview" class="sv-stack" style="margin-top: var(--space-2-5)">
-          <!-- 结构化告警(WB-E):后端只回码,文案在 utils/promptWarnings 单一出处映射 -->
-          <div v-for="code in promptPreview.warnings" :key="code" class="sv-feedback info">
-            {{ promptWarningText(code) }}
-          </div>
-          <div v-for="layer in promptPreview.layers" :key="`${layer.order}-${layer.source}`" class="sv-data-row">
-            <div class="info">
-              <b>#{{ layer.order }} · L{{ layer.layer }} · {{ layer.role }} · {{ layer.source }}</b>
-              <pre class="sv-code" style="white-space: pre-wrap; max-height: 180px; overflow: auto">{{ layer.content }}</pre>
+      <details class="kd-ag-group">
+        <summary class="kd-ag-summary">
+          <span>最终提示词预览（脱敏）</span>
+          <span class="kd-ag-meta">{{ promptPreview ? `${promptPreview.layers.length} 层` : '点击展开查看' }}</span>
+        </summary>
+        <div class="kd-ag-body">
+          <p class="sv-note">按 source / role / layer / order 展示。历史仅显示角色、长度与哈希，不返回聊天正文或 API Key。</p>
+          <button class="sv-btn ghost sv-btn-fill" :disabled="previewLoading" @click="loadPromptPreview">
+            {{ previewLoading ? '加载中...' : '刷新最终提示词预览' }}
+          </button>
+          <div v-if="previewError" class="sv-feedback err">{{ previewError }}</div>
+          <div v-if="promptPreview" class="sv-stack">
+            <!-- 结构化告警(WB-E):后端只回码,文案在 utils/promptWarnings 单一出处映射 -->
+            <div v-for="code in promptPreview.warnings" :key="code" class="sv-feedback info">
+              {{ promptWarningText(code) }}
             </div>
+            <div v-for="layer in promptPreview.layers" :key="`${layer.order}-${layer.source}`" class="sv-data-row">
+              <div class="info">
+                <b>#{{ layer.order }} · L{{ layer.layer }} · {{ layer.role }} · {{ layer.source }}</b>
+                <pre class="sv-code" style="white-space: pre-wrap; max-height: 180px; overflow: auto">{{ layer.content }}</pre>
+              </div>
+            </div>
+            <p class="sv-note">{{ promptPreview.note }}</p>
           </div>
-          <p class="sv-note">{{ promptPreview.note }}</p>
         </div>
-      </div>
+      </details>
     </div>
   </div>
 </template>
+
+<style scoped>
+.kd-ag-group {
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+}
+.kd-ag-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--sv-ink);
+  cursor: pointer;
+}
+.kd-ag-meta {
+  font-weight: 400;
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+}
+.kd-ag-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: 0 var(--space-3) var(--space-3);
+}
+</style>

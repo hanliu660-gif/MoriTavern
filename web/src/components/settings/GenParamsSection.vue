@@ -211,418 +211,429 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
           <p class="sv-note">超出上限时按时间裁剪最旧的历史消息(角色设定始终保留)。</p>
         </div>
       </template>
-      <template v-if="!isTaskMode">
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="聊天 AGENT 工具轮次上限">聊天 AGENT 工具轮次上限</label>
-          <input
-            v-model.number="maxToolRounds"
-            type="number"
-            min="1"
-            max="200"
-            step="1"
-            class="sv-input inject-num"
-            title="聊天 AGENT 模式工具循环轮次上限(每轮可执行多个工具调用;默认 32)。任务模式已取消默认轮次限制,本项不再生效"
-          />
-          <span class="sv-note">仅聊天 AGENT 生效（1-200，默认 32）；任务模式默认不限轮次</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="仅聊天侧生效">聊天工具历史保留轮数</label>
-          <input
-            v-model.number="toolHistoryKeepRounds"
-            type="number"
-            min="1"
-            max="32"
-            step="1"
-            class="sv-input inject-num"
-            title="仅聊天侧按此轮数处理工具历史；任务侧按输入预算做阶段压缩，不逐轮改写中段历史"
-          />
-          <span class="sv-note">仅聊天侧生效（1-32，默认 16）；任务侧不使用轮数裁剪</span>
-        </div>
-      </template>
-      <!-- 流程调用闸与节点默认上下文(A 批 A3/A4):三者都是**任务侧**设置,仅任务模式显示(P1-2) -->
-      <template v-if="isTaskMode">
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">流程调用深度</label>
-          <input
-            v-model.number="maxFlowCallDepth"
-            type="number"
-            min="1"
-            max="5"
-            step="1"
-            class="sv-input inject-num"
-            title="任务里节点用 run_flow 工具逐层调用流程的嵌套深度上限(1-5,默认 5);静态子流程(sub_flow_id)的嵌套上限另有 3 层的结构限制"
-          />
-          <span class="sv-note">任务侧：流程动态调用嵌套深度（1-5，默认 5）</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="每任务调用上限">每任务调用上限</label>
-          <input
-            v-model.number="maxFlowCallsPerTask"
-            type="number"
-            min="1"
-            max="64"
-            step="1"
-            class="sv-input inject-num"
-            title="单个任务内流程调用(run_flow)的次数上限(1-64,默认 64);达到后该任务不再允许新的流程调用"
-          />
-          <span class="sv-note">任务侧：单个任务的流程调用次数上限（1-64，默认 64）</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="节点默认上下文">节点默认上下文</label>
-          <input
-            v-model.number="defaultNodeMaxContext"
-            type="number"
-            min="0"
-            max="1048576"
-            step="1"
-            class="sv-input inject-num"
-            placeholder="0 = 不裁剪"
-            title="节点自己没写「上下文上限」时用的默认 token 上限(0 = 不裁剪,默认;否则 256-1048576);节点级配置优先"
-          />
-          <span class="sv-note"
-            >任务侧：节点未单独设置时的输入 token 上限（0 = 不裁剪，否则 256-1048576）</span
-          >
-        </div>
-      </template>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag" title="工具历史 token 预算">工具历史 token 预算</label>
-        <input
-          v-model.number="toolHistoryBudgetTokens"
-          type="number"
-          min="0"
-          max="1048576"
-          step="1024"
-          class="sv-input inject-num"
-          title="聊天侧限制工具历史；任务侧取非零值与上下文窗口较小者作为输入预算，80%触发阶段压缩。0只解除额外历史预算，不解除任务输入窗口"
-        />
-        <span class="sv-note"
-          >0 = 不额外收紧；否则 1024-1048576（默认 131072）。任务仍受输入窗口约束</span
-        >
-      </div>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag" title="单次生成 token 预算">单次生成 token 预算</label>
-        <input
-          v-model.number="sessionTokenBudget"
-          type="number"
-          min="0"
-          max="1000000000"
-          step="1024"
-          class="sv-input inject-num"
-          title="单次生成内工具循环累计 token(prompt+completion)上限;0 = 关闭(默认)。达到上限按下一项的动作处置"
-        />
-        <span class="sv-note">0 = 关闭；否则 1024-1000000000(默认 0)</span>
-      </div>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag">预算超限动作</label>
-        <select
-          v-model="sessionBudgetAction"
-          class="sv-select"
-          title="warn = 只在推理链提示一次并继续;stop = 提示后停止本轮工具循环(已生成正文与用量照常保留)"
-        >
-          <option value="warn">warn · 只提示</option>
-          <option value="stop">stop · 停止工具循环</option>
-        </select>
-        <span class="sv-note">默认 warn;stop 用于硬性控成本(长工具循环提前收尾)</span>
-      </div>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag" title="空转熔断次数下限">空转熔断次数下限</label>
-        <input
-          v-model.number="loopGuardSemanticMinCalls"
-          type="number"
-          min="0"
-          max="64"
-          step="1"
-          class="sv-input inject-num"
-          title="同一工具在窗口内被调用达到该次数、且输出实质无变化时熔断空转;0 = 关闭本闸门"
-        />
-        <span class="sv-note">0 = 关闭；否则 4-64(默认 12)</span>
-      </div>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag" title="空转熔断窗口 / 输出去重上限"
-          >空转熔断窗口 / 输出去重上限</label
-        >
-        <input
-          v-model.number="loopGuardSemanticWindow"
-          type="number"
-          min="4"
-          max="64"
-          step="1"
-          class="sv-input inject-num"
-          title="近多少次工具调用内做空转判定(默认 16)"
-        />
-        <input
-          v-model.number="loopGuardSemanticMaxDistinct"
-          type="number"
-          min="1"
-          max="8"
-          step="1"
-          class="sv-input inject-num"
-          title="窗口内同工具输出指纹去重后不超过该值即判空转(默认 2)"
-        />
-        <span class="sv-note">窗口 4-64(默认 16);去重上限 1-8(默认 2)</span>
-      </div>
-      <template v-if="isTaskMode">
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">步骤墙钟预算</label>
-          <input
-            v-model.number="taskStepBudgetSecs"
-            type="number"
-            min="0"
-            max="86400"
-            step="1"
-            class="sv-input inject-num"
-            title="任务模式**单步工具循环**的墙钟上限(秒):到点带着已有产出收尾并记完成,不判失败;0 = 关闭本闸门"
-          />
-          <span class="sv-note">任务侧：单步工具循环上限（默认 3600；0 = 关；建议 ≥300）</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">任务总预算</label>
-          <input
-            v-model.number="taskTotalBudgetSecs"
-            type="number"
-            min="0"
-            max="86400"
-            step="1"
-            class="sv-input inject-num"
-            title="任务模式:一次任务执行(含多步/多节点/多子目标)的总墙钟上限(秒):到点后不再启动新步骤,以已完成部分收尾并说明原因;0 = 关闭本闸门(默认关)"
-          />
-          <span class="sv-note">任务侧：整任务上限（默认 0 = 关；0 或 1-86400）</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">团队总预算</label>
-          <input
-            v-model.number="taskTeamBudgetSecs"
-            type="number"
-            :min="TASK_TEAM_BUDGET_MIN_SECS"
-            :max="TASK_TEAM_BUDGET_MAX_SECS"
-            step="60"
-            class="sv-input inject-num"
-            :disabled="teamBudgetInputDisabled"
-            title="团队模式:规划完成后的执行阶段总墙钟上限(秒);可调 600-1200,超过 1200 = 不限(不设团队闸门);从规划完成后起算"
-            @change="onTeamBudgetChange"
-          />
-          <label
-            style="display: flex; gap: var(--space-1-5); align-items: center; cursor: pointer"
-            title="不限团队执行阶段时长(等价于输入 0 或任意 >1200 的值)"
-          >
-            <input
-              type="checkbox"
-              :checked="teamBudgetUnlimited"
-              style="flex-shrink: 0"
-              @change="onTeamBudgetUnlimitedChange"
-            />
-            <span class="sv-note">不限</span>
-          </label>
-          <span class="sv-note"
-            >团队侧：执行阶段上限（600-1200 秒；超过 1200 或勾选「不限」= 不设限；默认 0 = 不限）</span
-          >
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">任务空闲超时</label>
-          <input
-            v-model.number="taskIdleTimeoutSecs"
-            type="number"
-            min="0"
-            max="86400"
-            step="1"
-            class="sv-input inject-num"
-            title="任务模式:运行中的任务连续该秒数既无模型调用也无事件时,由看守自动收尾(与手动停止同源,原因写入任务错误栏);0 = 关闭看守"
-          />
-          <span class="sv-note"
-            >任务侧：无活动自动收尾（默认 2400；0 = 关；下限 2101 = 命令上限 + 调用上限 + 1）</span
-          >
-        </div>
-        <div class="sv-inp-row">
-          <span class="sv-note">
-            任务模式不限轮次；实际停止条件 = 模型收尾 / 单步墙钟 / 空闲超时 / 语义或只读熔断 /
-            手动停止 / 总预算（可选）。
+      <!-- 1. 压缩与记忆（仅角色扮演显示，默认折叠，标题带核心摘要） -->
+      <details v-if="!isTaskMode" class="kd-gp-group">
+        <summary class="kd-gp-summary">
+          <span>上下文压缩与记忆</span>
+          <span class="kd-gp-meta">
+            {{ compactionMode }} · 保留 {{ compactionKeepRecent }} 条 · 记忆注入 {{ memoryInjectLimit }} 条
           </span>
-        </div>
-      </template>
-      <p v-else class="sv-note">
-        流程调用限制、节点上下文与任务墙钟预算仅任务模式使用，已在角色扮演模式下隐藏；如需调整请切到任务模式。
-      </p>
-      <!-- 压缩 + 记忆:仅角色扮演(聊天)消费,任务模式隐藏(TM-SET-3) -->
-      <template v-if="!isTaskMode">
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">压缩模式</label>
-          <select
-            v-model="compactionMode"
-            class="sv-select"
-            title="上下文压缩模式:off 不压缩 / manual 手动触发 / auto token 超阈值自动压缩"
-          >
-            <option value="off">off · 不压缩</option>
-            <option value="manual">manual · 手动触发</option>
-            <option value="auto">auto · 自动压缩</option>
-          </select>
-          <span class="sv-note"
-            >压缩较早对话为摘要(原文保留可恢复);manual 需在优化面板手动触发</span
-          >
-        </div>
-        <div>
-          <div class="sv-range-label">
-            压缩触发阈值
-            <span class="sv-range-val">{{ Math.round(compactionThreshold * 100) }}%</span>
+        </summary>
+        <div class="kd-gp-body">
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">压缩模式</label>
+            <select
+              v-model="compactionMode"
+              class="sv-select"
+              title="上下文压缩模式:off 不压缩 / manual 手动触发 / auto token 超阈值自动压缩"
+            >
+              <option value="off">off · 不压缩</option>
+              <option value="manual">manual · 手动触发</option>
+              <option value="auto">auto · 自动压缩</option>
+            </select>
+            <span class="sv-note">压缩较早对话为摘要(原文保留可恢复);manual 需在优化面板手动触发</span>
           </div>
-          <div class="sv-range-row">
+          <div>
+            <div class="sv-range-label">
+              压缩触发阈值
+              <span class="sv-range-val">{{ Math.round(compactionThreshold * 100) }}%</span>
+            </div>
+            <div class="sv-range-row">
+              <input
+                v-model.number="compactionThreshold"
+                type="range"
+                min="0.5"
+                max="0.95"
+                step="0.05"
+                class="sv-range"
+              />
+              <output>{{ Math.round(compactionThreshold * 100) }}%</output>
+            </div>
+            <div class="sv-range-hints"><span>50% · 更早压缩</span><span>95% · 更晚压缩</span></div>
+            <p class="sv-note">仅 auto 模式生效：历史 token 达到该占比时自动压缩。</p>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">压缩保留条数</label>
             <input
-              v-model.number="compactionThreshold"
-              type="range"
-              min="0.5"
-              max="0.95"
-              step="0.05"
-              class="sv-range"
+              v-model.number="compactionKeepRecent"
+              type="number"
+              min="2"
+              max="200"
+              step="1"
+              class="sv-input inject-num"
+              title="压缩后仍保留的最近消息条数(2-200;默认 4,越界由后端钳回默认)"
             />
-            <output>{{ Math.round(compactionThreshold * 100) }}%</output>
+            <span class="sv-note">压缩后保留的最近消息条数(2-200,默认 4)</span>
           </div>
-          <div class="sv-range-hints"><span>50% · 更早压缩</span><span>95% · 更晚压缩</span></div>
-          <p class="sv-note">仅 auto 模式生效：历史 token 达到该占比时自动压缩。</p>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">超长裁剪阈值</label>
+            <input
+              v-model.number="compactionSnipBytes"
+              type="number"
+              min="0"
+              max="1048576"
+              step="1"
+              class="sv-input inject-num"
+              title="snip 零成本裁剪的超长消息长度阈值(字节;0 = 禁用,上限 1MB;默认 8192)"
+            />
+            <span class="sv-note">超长消息裁剪阈值(字节；0 = 禁用，默认 8192)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">记忆蒸馏</label>
+            <label
+              class="kd-gp-check"
+              title="开启后允许在优化面板把当前会话蒸馏为角色跨会话记忆"
+            >
+              <input v-model="memoryDistillEnabled" type="checkbox" />
+              <span class="sv-note">开启跨会话记忆蒸馏(优化面板 → 记忆库)</span>
+            </label>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">记忆注入条数</label>
+            <input
+              v-model.number="memoryInjectLimit"
+              type="number"
+              min="0"
+              max="50"
+              step="1"
+              class="sv-input inject-num"
+              title="每次注入提示词的记忆条数上限(0-50;0 = 不注入,默认 8,越界由后端钳回默认)"
+            />
+            <span class="sv-note">注入提示词的记忆条数上限(0-50,默认 8)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">记忆字符预算</label>
+            <input
+              v-model.number="memoryInjectCharBudget"
+              type="number"
+              min="0"
+              max="20000"
+              step="100"
+              class="sv-input inject-num"
+              title="每次注入的记忆内容总字符预算(0-20000;0 = 不限制,默认 2000):按精选排序累积到预算即停"
+            />
+            <span class="sv-note">注入记忆的字符预算(0-20000,0 = 不限制，默认 2000)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">记忆容量上限</label>
+            <input
+              v-model.number="memoryMaxEntries"
+              type="number"
+              min="0"
+              max="10000"
+              step="10"
+              class="sv-input inject-num"
+              title="每角色记忆容量上限(0-10000;0 = 不淘汰,默认 200):超出后最低分条目置为已归档(不删除)"
+            />
+            <span class="sv-note">每角色记忆条数上限(0-10000,0 = 不限制，默认 200)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="剧情推演同步角色词条">剧情推演同步角色词条</label>
+            <label
+              class="kd-gp-check"
+              title="deep/agent 归档时把剧情变化写入角色绑定/卡内嵌世界书的绿灯(触发)词条;蓝灯(常驻)条目不改写、只新建绿灯条目。默认关闭，避免单次会话剧情污染角色卡内嵌世界书。"
+            >
+              <input v-model="worldbookSyncCharacterEnabled" type="checkbox" />
+              <span class="sv-note">归档步同步角色绑定与卡内嵌世界书(默认关，开启后会改写角色卡内嵌词条)</span>
+            </label>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="剧情推演同步全局词条">剧情推演同步全局词条</label>
+            <label
+              class="kd-gp-check"
+              title="deep/agent 归档时把剧情变化写入全局世界书(未绑定角色)的绿灯(触发)词条;蓝灯(常驻)条目不改写、只新建绿灯条目。可能影响多个角色,默认关闭。"
+            >
+              <input v-model="worldbookSyncGlobalEnabled" type="checkbox" />
+              <span class="sv-note">同上，作用范围为全局世界书(默认关)</span>
+            </label>
+          </div>
         </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">压缩保留条数</label>
-          <input
-            v-model.number="compactionKeepRecent"
-            type="number"
-            min="2"
-            max="200"
-            step="1"
-            class="sv-input inject-num"
-            title="压缩后仍保留的最近消息条数(2-200;默认 4,越界由后端钳回默认)"
-          />
-          <span class="sv-note">压缩后保留的最近消息条数(2-200,默认 4)</span>
+      </details>
+
+      <!-- 2. 工具循环与安全闸门（预算 / 轮次 / 空转熔断，默认折叠） -->
+      <details class="kd-gp-group">
+        <summary class="kd-gp-summary">
+          <span>工具循环与安全闸门</span>
+          <span class="kd-gp-meta">
+            工具历史 {{ toolHistoryBudgetTokens === 0 ? '不限' : toolHistoryBudgetTokens }} · 空转熔断 {{ loopGuardSemanticMinCalls === 0 ? '关' : `${loopGuardSemanticMinCalls} 次` }}
+          </span>
+        </summary>
+        <div class="kd-gp-body">
+          <template v-if="!isTaskMode">
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag" title="聊天 AGENT 工具轮次上限">聊天 AGENT 工具轮次上限</label>
+              <input
+                v-model.number="maxToolRounds"
+                type="number"
+                min="1"
+                max="200"
+                step="1"
+                class="sv-input inject-num"
+                title="聊天 AGENT 模式工具循环轮次上限(每轮可执行多个工具调用;默认 32)。任务模式已取消默认轮次限制,本项不再生效"
+              />
+              <span class="sv-note">仅聊天 AGENT 生效（1-200，默认 32）；任务模式默认不限轮次</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag" title="仅聊天侧生效">聊天工具历史保留轮数</label>
+              <input
+                v-model.number="toolHistoryKeepRounds"
+                type="number"
+                min="1"
+                max="32"
+                step="1"
+                class="sv-input inject-num"
+                title="仅聊天侧按此轮数处理工具历史；任务侧按输入预算做阶段压缩，不逐轮改写中段历史"
+              />
+              <span class="sv-note">仅聊天侧生效（1-32，默认 16）；任务侧不使用轮数裁剪</span>
+            </div>
+          </template>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="工具历史 token 预算">工具历史 token 预算</label>
+            <input
+              v-model.number="toolHistoryBudgetTokens"
+              type="number"
+              min="0"
+              max="1048576"
+              step="1024"
+              class="sv-input inject-num"
+              title="聊天侧限制工具历史；任务侧取非零值与上下文窗口较小者作为输入预算，80%触发阶段压缩。0只解除额外历史预算，不解除任务输入窗口"
+            />
+            <span class="sv-note">0 = 不额外收紧；否则 1024-1048576（默认 131072）。任务仍受输入窗口约束</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="单次生成 token 预算">单次生成 token 预算</label>
+            <input
+              v-model.number="sessionTokenBudget"
+              type="number"
+              min="0"
+              max="1000000000"
+              step="1024"
+              class="sv-input inject-num"
+              title="单次生成内工具循环累计 token(prompt+completion)上限;0 = 关闭(默认)。达到上限按下一项的动作处置"
+            />
+            <span class="sv-note">0 = 关闭；否则 1024-1000000000(默认 0)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">预算超限动作</label>
+            <select
+              v-model="sessionBudgetAction"
+              class="sv-select"
+              title="warn = 只在推理链提示一次并继续;stop = 提示后停止本轮工具循环(已生成正文与用量照常保留)"
+            >
+              <option value="warn">warn · 只提示</option>
+              <option value="stop">stop · 停止工具循环</option>
+            </select>
+            <span class="sv-note">默认 warn;stop 用于硬性控成本(长工具循环提前收尾)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="空转熔断次数下限">空转熔断次数下限</label>
+            <input
+              v-model.number="loopGuardSemanticMinCalls"
+              type="number"
+              min="0"
+              max="64"
+              step="1"
+              class="sv-input inject-num"
+              title="同一工具在窗口内被调用达到该次数、且输出实质无变化时熔断空转;0 = 关闭本闸门"
+            />
+            <span class="sv-note">0 = 关闭；否则 4-64(默认 12)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="空转熔断窗口 / 输出去重上限">空转熔断窗口 / 输出去重上限</label>
+            <input
+              v-model.number="loopGuardSemanticWindow"
+              type="number"
+              min="4"
+              max="64"
+              step="1"
+              class="sv-input inject-num"
+              title="近多少次工具调用内做空转判定(默认 16)"
+            />
+            <input
+              v-model.number="loopGuardSemanticMaxDistinct"
+              type="number"
+              min="1"
+              max="8"
+              step="1"
+              class="sv-input inject-num"
+              title="窗口内同工具输出指纹去重后不超过该值即判空转(默认 2)"
+            />
+            <span class="sv-note">窗口 4-64(默认 16);去重上限 1-8(默认 2)</span>
+          </div>
         </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">超长裁剪阈值</label>
-          <input
-            v-model.number="compactionSnipBytes"
-            type="number"
-            min="0"
-            max="1048576"
-            step="1"
-            class="sv-input inject-num"
-            title="snip 零成本裁剪的超长消息长度阈值(字节;0 = 禁用,上限 1MB;默认 8192)"
-          />
-          <span class="sv-note">超长消息裁剪阈值(字节；0 = 禁用，默认 8192)</span>
+      </details>
+
+      <!-- 3. 子代理与任务预算（默认折叠） -->
+      <details class="kd-gp-group">
+        <summary class="kd-gp-summary">
+          <span>{{ isTaskMode ? '流程调用、任务预算与子代理' : '子代理参数' }}</span>
+          <span class="kd-gp-meta">
+            深度 {{ subagentMaxDepth }} · 并发 {{ subagentMaxConcurrency }} · 结果上限 {{ subagentResultMaxChars }}
+          </span>
+        </summary>
+        <div class="kd-gp-body">
+          <template v-if="isTaskMode">
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">流程调用深度</label>
+              <input
+                v-model.number="maxFlowCallDepth"
+                type="number"
+                min="1"
+                max="5"
+                step="1"
+                class="sv-input inject-num"
+                title="任务里节点用 run_flow 工具逐层调用流程的嵌套深度上限(1-5,默认 5);静态子流程(sub_flow_id)的嵌套上限另有 3 层的结构限制"
+              />
+              <span class="sv-note">任务侧：流程动态调用嵌套深度（1-5，默认 5）</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag" title="每任务调用上限">每任务调用上限</label>
+              <input
+                v-model.number="maxFlowCallsPerTask"
+                type="number"
+                min="1"
+                max="64"
+                step="1"
+                class="sv-input inject-num"
+                title="单个任务内流程调用(run_flow)的次数上限(1-64,默认 64);达到后该任务不再允许新的流程调用"
+              />
+              <span class="sv-note">任务侧：单个任务的流程调用次数上限（1-64，默认 64）</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag" title="节点默认上下文">节点默认上下文</label>
+              <input
+                v-model.number="defaultNodeMaxContext"
+                type="number"
+                min="0"
+                max="1048576"
+                step="1"
+                class="sv-input inject-num"
+                placeholder="0 = 不裁剪"
+                title="节点自己没写「上下文上限」时用的默认 token 上限(0 = 不裁剪,默认;否则 256-1048576);节点级配置优先"
+              />
+              <span class="sv-note">任务侧：节点未单独设置时的输入 token 上限（0 = 不裁剪，否则 256-1048576）</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">步骤墙钟预算</label>
+              <input
+                v-model.number="taskStepBudgetSecs"
+                type="number"
+                min="0"
+                max="86400"
+                step="1"
+                class="sv-input inject-num"
+                title="任务模式**单步工具循环**的墙钟上限(秒):到点带着已有产出收尾并记完成,不判失败;0 = 关闭本闸门"
+              />
+              <span class="sv-note">任务侧：单步工具循环上限（默认 3600；0 = 关；建议 ≥300）</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">任务总预算</label>
+              <input
+                v-model.number="taskTotalBudgetSecs"
+                type="number"
+                min="0"
+                max="86400"
+                step="1"
+                class="sv-input inject-num"
+                title="任务模式:一次任务执行(含多步/多节点/多子目标)的总墙钟上限(秒):到点后不再启动新步骤,以已完成部分收尾并说明原因;0 = 关闭本闸门(默认关)"
+              />
+              <span class="sv-note">任务侧：整任务上限（默认 0 = 关；0 或 1-86400）</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">团队总预算</label>
+              <input
+                v-model.number="taskTeamBudgetSecs"
+                type="number"
+                :min="TASK_TEAM_BUDGET_MIN_SECS"
+                :max="TASK_TEAM_BUDGET_MAX_SECS"
+                step="60"
+                class="sv-input inject-num"
+                :disabled="teamBudgetInputDisabled"
+                title="团队模式:规划完成后的执行阶段总墙钟上限(秒);可调 600-1200,超过 1200 = 不限(不设团队闸门);从规划完成后起算"
+                @change="onTeamBudgetChange"
+              />
+              <label
+                class="kd-gp-check"
+                title="不限团队执行阶段时长(等价于输入 0 或任意 >1200 的值)"
+              >
+                <input
+                  type="checkbox"
+                  :checked="teamBudgetUnlimited"
+                  @change="onTeamBudgetUnlimitedChange"
+                />
+                <span class="sv-note">不限</span>
+              </label>
+              <span class="sv-note">团队侧：执行阶段上限（600-1200 秒；超过 1200 或勾选「不限」= 不设限；默认 0 = 不限）</span>
+            </div>
+            <div class="sv-inp-row">
+              <label class="sv-inp-tag">任务空闲超时</label>
+              <input
+                v-model.number="taskIdleTimeoutSecs"
+                type="number"
+                min="0"
+                max="86400"
+                step="1"
+                class="sv-input inject-num"
+                title="任务模式:运行中的任务连续该秒数既无模型调用也无事件时,由看守自动收尾(与手动停止同源,原因写入任务错误栏);0 = 关闭看守"
+              />
+              <span class="sv-note">任务侧：无活动自动收尾（默认 2400；0 = 关；下限 2101 = 命令上限 + 调用上限 + 1）</span>
+            </div>
+            <div class="sv-inp-row">
+              <span class="sv-note">
+                任务模式不限轮次；实际停止条件 = 模型收尾 / 单步墙钟 / 空闲超时 / 语义或只读熔断 / 手动停止 / 总预算（可选）。
+              </span>
+            </div>
+          </template>
+          <p v-else class="sv-note">
+            流程调用限制、节点上下文与任务墙钟预算仅任务模式使用，已在角色扮演模式下隐藏；如需调整请切到任务模式。
+          </p>
+          <p v-if="isTaskMode" class="sv-note">
+            最大上下文窗口、压缩与记忆参数仅角色扮演(聊天)使用，已在任务模式下隐藏；如需调整请切到角色扮演模式。
+          </p>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">子代理深度</label>
+            <input
+              v-model.number="subagentMaxDepth"
+              type="number"
+              min="1"
+              max="4"
+              step="1"
+              class="sv-input inject-num"
+              title="子智能体最大嵌套深度(1-4;默认 4,超限时提示主智能体直接处理)"
+            />
+            <span class="sv-note">子智能体嵌套深度上限(1-4,默认 4)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">子代理并发</label>
+            <input
+              v-model.number="subagentMaxConcurrency"
+              type="number"
+              min="1"
+              max="16"
+              step="1"
+              class="sv-input inject-num"
+              title="子智能体最大并发数(1-16;默认 16,占满时新派发被拒并提示稍后重试)"
+            />
+            <span class="sv-note">子智能体并发上限(1-16,默认 16)</span>
+          </div>
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag" title="子代理结果上限">子代理结果上限</label>
+            <input
+              v-model.number="subagentResultMaxChars"
+              type="number"
+              min="500"
+              max="8000"
+              step="100"
+              class="sv-input inject-num"
+              title="子智能体结果最大字符数(500-8000;默认 8000,超出截断并附原长尾注)"
+            />
+            <span class="sv-note">子智能体结果字符上限(500-8000,默认 8000)</span>
+          </div>
+          <p v-if="isTaskMode" class="sv-note">
+            子代理参数为全局设置(角色扮演与任务共用一份),修改立即对两者生效。
+          </p>
         </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">记忆蒸馏</label>
-          <label
-            style="display: flex; gap: var(--space-1-5); align-items: center; cursor: pointer"
-            title="开启后允许在优化面板把当前会话蒸馏为角色跨会话记忆"
-          >
-            <input v-model="memoryDistillEnabled" type="checkbox" style="flex-shrink: 0" />
-            <span class="sv-note">开启跨会话记忆蒸馏(优化面板 → 记忆库)</span>
-          </label>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">记忆注入条数</label>
-          <input
-            v-model.number="memoryInjectLimit"
-            type="number"
-            min="0"
-            max="50"
-            step="1"
-            class="sv-input inject-num"
-            title="每次注入提示词的记忆条数上限(0-50;0 = 不注入,默认 8,越界由后端钳回默认)"
-          />
-          <span class="sv-note">注入提示词的记忆条数上限(0-50,默认 8)</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">记忆字符预算</label>
-          <input
-            v-model.number="memoryInjectCharBudget"
-            type="number"
-            min="0"
-            max="20000"
-            step="100"
-            class="sv-input inject-num"
-            title="每次注入的记忆内容总字符预算(0-20000;0 = 不限制,默认 2000):按精选排序累积到预算即停"
-          />
-          <span class="sv-note">注入记忆的字符预算(0-20000,0 = 不限制，默认 2000)</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">记忆容量上限</label>
-          <input
-            v-model.number="memoryMaxEntries"
-            type="number"
-            min="0"
-            max="10000"
-            step="10"
-            class="sv-input inject-num"
-            title="每角色记忆容量上限(0-10000;0 = 不淘汰,默认 200):超出后最低分条目置为已归档(不删除)"
-          />
-          <span class="sv-note">每角色记忆条数上限(0-10000,0 = 不限制，默认 200)</span>
-        </div>
-        <!-- 剧情推演词条同步两档(RPFLOW-2):deep/agent 流程「归档步」改写世界书词条的放行开关。
-           拆两档是因为全局书常服务多个角色(默认关,影响面更大);仅聊天侧消费,随记忆组隐藏。 -->
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="剧情推演同步角色词条">剧情推演同步角色词条</label>
-          <label
-            style="display: flex; gap: var(--space-1-5); align-items: center; cursor: pointer"
-            title="deep/agent 归档时把剧情变化写入角色绑定/卡内嵌世界书的绿灯(触发)词条;蓝灯(常驻)条目不改写、只新建绿灯条目。默认关闭，避免单次会话剧情污染角色卡内嵌世界书。"
-          >
-            <input v-model="worldbookSyncCharacterEnabled" type="checkbox" style="flex-shrink: 0" />
-            <span class="sv-note">归档步同步角色绑定与卡内嵌世界书(默认关，开启后会改写角色卡内嵌词条)</span>
-          </label>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="剧情推演同步全局词条">剧情推演同步全局词条</label>
-          <label
-            style="display: flex; gap: var(--space-1-5); align-items: center; cursor: pointer"
-            title="deep/agent 归档时把剧情变化写入全局世界书(未绑定角色)的绿灯(触发)词条;蓝灯(常驻)条目不改写、只新建绿灯条目。可能影响多个角色,默认关闭。"
-          >
-            <input v-model="worldbookSyncGlobalEnabled" type="checkbox" style="flex-shrink: 0" />
-            <span class="sv-note">同上，作用范围为全局世界书(默认关)</span>
-          </label>
-        </div>
-      </template>
-      <p v-if="isTaskMode" class="sv-note">
-        最大上下文窗口、压缩与记忆参数仅角色扮演(聊天)使用，已在任务模式下隐藏；如需调整请切到角色扮演模式。
-      </p>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag">子代理深度</label>
-        <input
-          v-model.number="subagentMaxDepth"
-          type="number"
-          min="1"
-          max="4"
-          step="1"
-          class="sv-input inject-num"
-          title="子智能体最大嵌套深度(1-4;默认 4,超限时提示主智能体直接处理)"
-        />
-        <span class="sv-note">子智能体嵌套深度上限(1-4,默认 4)</span>
-      </div>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag">子代理并发</label>
-        <input
-          v-model.number="subagentMaxConcurrency"
-          type="number"
-          min="1"
-          max="16"
-          step="1"
-          class="sv-input inject-num"
-          title="子智能体最大并发数(1-16;默认 16,占满时新派发被拒并提示稍后重试)"
-        />
-        <span class="sv-note">子智能体并发上限(1-16,默认 16)</span>
-      </div>
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag" title="子代理结果上限">子代理结果上限</label>
-        <input
-          v-model.number="subagentResultMaxChars"
-          type="number"
-          min="500"
-          max="8000"
-          step="100"
-          class="sv-input inject-num"
-          title="子智能体结果最大字符数(500-8000;默认 8000,超出截断并附原长尾注)"
-        />
-        <span class="sv-note">子智能体结果字符上限(500-8000,默认 8000)</span>
-      </div>
-      <!-- 子代理三参数与回退快照为**全局字段**(TM-SET-3 直写扁平):两模式共用一份,
-           任务模式下编辑立即生效(此前经覆盖层是静默死写)。 -->
-      <p v-if="isTaskMode" class="sv-note">
-        子代理参数为全局设置(角色扮演与任务共用一份),修改立即对两者生效。
-      </p>
+      </details>
       <!-- 任务参数档位(TPROF-2):仅任务模式显示。档位是一次性批量写入的快捷方式,
            不是新的持久化字段;当前值匹配哪一档由 currentTaskTier 派生。
            UIFIX-8 重排:改前是「小标题 → 两行说明 → 三列挤一行的下拉 → 单独占一行的
@@ -661,11 +672,11 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
         </p>
         <div v-if="taskRecMsg" class="sv-feedback ok sv-feedback-flex">{{ taskRecMsg }}</div>
       </div>
-      <div class="sv-btn-row">
-        <button class="sv-btn ghost sv-btn-fill" :disabled="saveParams" @click="saveParamsNow">
+      <div class="kd-gp-sticky-bar">
+        <div v-if="paramsMsg" class="sv-feedback ok sv-feedback-flex">{{ paramsMsg }}</div>
+        <button class="sv-btn primary kd-gp-save-btn" :disabled="saveParams" @click="saveParamsNow">
           {{ saveParams ? '保存中...' : '保存为默认参数' }}
         </button>
-        <div v-if="paramsMsg" class="sv-feedback ok sv-feedback-flex">{{ paramsMsg }}</div>
       </div>
     </div>
   </div>
@@ -724,5 +735,60 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
 .sv-tier-current b {
   color: var(--sv-ink);
   font-weight: 800;
+}
+.kd-gp-group {
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+}
+.kd-gp-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--sv-ink);
+  cursor: pointer;
+}
+.kd-gp-meta {
+  font-weight: 400;
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+}
+.kd-gp-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: 0 var(--space-3) var(--space-3);
+}
+.kd-gp-check {
+  display: inline-flex;
+  gap: var(--space-1-5);
+  align-items: center;
+  cursor: pointer;
+}
+.kd-gp-check input {
+  flex-shrink: 0;
+}
+.kd-gp-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+  box-shadow: var(--shadow-modal);
+}
+.kd-gp-save-btn {
+  margin-left: auto;
 }
 </style>

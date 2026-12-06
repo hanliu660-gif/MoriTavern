@@ -207,7 +207,7 @@ describe('首启教程 · 带我去设置(浮条形态)', () => {
     await clickText(wrapper, '带我去设置');
 
     expect(store.settingsOpen).toBe(true);
-    expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'api' });
+    expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'connections' });
     expect(wrapper.find('.ob-bar').exists()).toBe(true);
     expect(wrapper.find('.sv-modal-mask').exists()).toBe(false);
     expect(wrapper.text()).toContain(
@@ -229,9 +229,9 @@ describe('首启教程 · 带我去设置(浮条形态)', () => {
   it('后续步骤的目标按步骤切换:分区型取 section,面板型取 panel', async () => {
     const { wrapper, store } = mountTour();
     await gotoNavStep(wrapper);
-    // s-api → api(section 型)
+    // s-api → connections(section 型)
     await clickText(wrapper, '带我去设置');
-    expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'api' });
+    expect(store.settingsNav?.request).toEqual({ kind: 'section', section: 'connections' });
     await clickText(wrapper, '继续教程');
     await clickText(wrapper, '下一步'); // s-sync
     await clickText(wrapper, '带我去设置');

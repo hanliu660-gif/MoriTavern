@@ -7,6 +7,7 @@ import { getSettings, refreshModels } from '../api/settings';
 import { getAuxApiConfig, saveAuxApiConfig, type AuxApiConfig } from '../api/auxApi';
 import { listPresets, type PresetLibraryMeta } from '../api/presets';
 import { filterModelOptions, getCachedModels, setCachedModels } from '../utils/modelListCache';
+import ModelPicker from './ModelPicker.vue';
 import {
   clearCompaction,
   consolidateCompaction,
@@ -517,16 +518,16 @@ watch(
 
       <div class="sv-inp-row">
         <label class="sv-inp-tag">副模型覆盖</label>
-        <select
+        <ModelPicker
           v-if="useModelSelect"
-          v-model="prefs.model_override"
-          class="sv-select"
-        >
-          <option value="">留空（使用所选连接默认模型）</option>
-          <option v-for="m in availableModels" :key="`cmp-m-${m}`" :value="m">
-            {{ m }}
-          </option>
-        </select>
+          :model-value="prefs.model_override"
+          :models="availableModels"
+          allow-empty
+          empty-label="留空（使用所选连接默认模型）"
+          placement="auto"
+          form-field
+          @select="(m) => { prefs.model_override = m; }"
+        />
         <input
           v-else
           v-model="prefs.model_override"

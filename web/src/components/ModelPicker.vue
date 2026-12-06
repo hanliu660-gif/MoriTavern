@@ -9,14 +9,31 @@ const props = withDefaults(defineProps<{
   modelValue: string;
   models: readonly string[];
   disabled?: boolean;
+  /** 移动端抽屉开关；未传时自动按视口宽度 <= 767px 判定 */
   narrow?: boolean;
+  /** 桌面端弹层方向：up（底栏聊天输入默认）/ down / auto（按视口余量自动翻转） */
+  placement?: 'up' | 'down' | 'auto';
+  /** 是否允许选择空值（如副 API 留空跟随连接默认） */
+  allowEmpty?: boolean;
+  /** allowEmpty 为 true 时的空值展示文案 */
+  emptyLabel?: string;
+  /** 未选模型时的触发按钮占位文案 */
+  placeholder?: string;
+  /** 表单模式：在桌面与移动端均保持与 .sv-select 一致的边框与高度 */
+  formField?: boolean;
 }>(), {
   disabled: false,
-  narrow: false,
+  narrow: undefined,
+  placement: 'up',
+  allowEmpty: false,
+  emptyLabel: '留空（跟随默认）',
+  placeholder: '— 模型 —',
+  formField: false,
 });
 
 const emit = defineEmits<{
   (e: 'select', value: string): void;
+  (e: 'update:modelValue', value: string): void;
 }>();
 
 const open = ref(false);
@@ -25,22 +42,58 @@ const highlightIdx = ref(0);
 const wrapRef = ref<HTMLElement | null>(null);
 const searchRef = ref<HTMLInputElement | null>(null);
 const listRef = ref<HTMLElement | null>(null);
+const autoNarrow = ref(typeof window !== 'undefined' ? window.innerWidth <= 767 : false);
+const effectiveNarrow = computed(() => (props.narrow !== undefined ? props.narrow : autoNarrow.value));
+const resolvedDirection = ref<'up' | 'down'>(props.placement === 'down' ? 'down' : 'up');
+
+interface PickerOption {
+  value: string;
+  label: string;
+  isEmpty?: boolean;
+}
 
 const allModels = computed(() =>
   [...new Set([props.modelValue, ...props.models].filter(Boolean))],
 );
 
-const filteredModels = computed(() => {
-  const q = query.value.trim().toLowerCase();
-  if (!q) return allModels.value;
-  return allModels.value.filter((m) => m.toLowerCase().includes(q));
+const allOptions = computed<PickerOption[]>(() => {
+  const list: PickerOption[] = allModels.value.map((m) => ({ value: m, label: m }));
+  if (props.allowEmpty) {
+    list.unshift({ value: '', label: props.emptyLabel, isEmpty: true });
+  }
+  return list;
 });
 
-const showSearch = computed(() => props.narrow || allModels.value.length > 6);
-const displayLabel = computed(() => props.modelValue || '— 模型 —');
+const filteredOptions = computed<PickerOption[]>(() => {
+  const q = query.value.trim().toLowerCase();
+  if (!q) return allOptions.value;
+  return allOptions.value.filter(
+    (o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q),
+  );
+});
+
+const showSearch = computed(() => effectiveNarrow.value || allModels.value.length > 6);
+const displayLabel = computed(() => {
+  if (props.modelValue) return props.modelValue;
+  if (props.allowEmpty) return props.emptyLabel;
+  return props.placeholder;
+});
+
+function computeDirection(): 'up' | 'down' {
+  if (props.placement === 'up' || props.placement === 'down') return props.placement;
+  const el = wrapRef.value;
+  if (!el || typeof window === 'undefined') return 'down';
+  const rect = el.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const spaceAbove = rect.top;
+  return spaceBelow >= 260 || spaceBelow >= spaceAbove ? 'down' : 'up';
+}
 
 function toggle(): void {
   if (props.disabled) return;
+  if (!open.value) {
+    resolvedDirection.value = computeDirection();
+  }
   open.value = !open.value;
 }
 
@@ -50,7 +103,9 @@ function close(): void {
 
 function pick(value: string): void {
   close();
-  if (value && value !== props.modelValue) {
+  if (!props.allowEmpty && !value) return;
+  if (value !== props.modelValue) {
+    emit('update:modelValue', value);
     emit('select', value);
   }
 }
@@ -67,23 +122,23 @@ watch(open, (isOpen) => {
     query.value = '';
     return;
   }
-  const idx = filteredModels.value.indexOf(props.modelValue);
+  const idx = filteredOptions.value.findIndex((o) => o.value === props.modelValue);
   highlightIdx.value = idx >= 0 ? idx : 0;
   void nextTick(() => {
     scrollActiveIntoView();
-    if (!props.narrow && showSearch.value) {
+    if (!effectiveNarrow.value && showSearch.value) {
       searchRef.value?.focus();
     }
   });
 });
 
-watch(filteredModels, (list) => {
+watch(filteredOptions, (list) => {
   if (highlightIdx.value >= list.length) highlightIdx.value = 0;
 });
 
 function onKeydown(e: KeyboardEvent): void {
   if (!open.value) return;
-  const list = filteredModels.value;
+  const list = filteredOptions.value;
   if (e.key === 'Escape') {
     e.preventDefault();
     close();
@@ -99,12 +154,12 @@ function onKeydown(e: KeyboardEvent): void {
   } else if (e.key === 'Enter') {
     e.preventDefault();
     const target = list[highlightIdx.value];
-    if (target) pick(target);
+    if (target) pick(target.value);
   }
 }
 
 function onDocPointerDown(e: PointerEvent): void {
-  if (!open.value || props.narrow) return;
+  if (!open.value || effectiveNarrow.value) return;
   const target = e.target as Node | null;
   if (target && !wrapRef.value?.contains(target)) close();
 }
@@ -115,6 +170,12 @@ function onAndroidBack(e: Event): void {
   close();
 }
 
+function onWindowResize(): void {
+  if (typeof window !== 'undefined') {
+    autoNarrow.value = window.innerWidth <= 767;
+  }
+}
+
 onMounted(() => {
   if (typeof document !== 'undefined') {
     document.addEventListener('pointerdown', onDocPointerDown);
@@ -122,6 +183,7 @@ onMounted(() => {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('kedai:back', onAndroidBack);
+    window.addEventListener('resize', onWindowResize);
   }
 });
 
@@ -132,6 +194,7 @@ onBeforeUnmount(() => {
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('kedai:back', onAndroidBack);
+    window.removeEventListener('resize', onWindowResize);
   }
 });
 </script>
@@ -141,11 +204,11 @@ onBeforeUnmount(() => {
     <button
       type="button"
       class="sv-model-select sv-mp-trigger"
-      :class="{ open, placeholder: !modelValue }"
+      :class="{ open, placeholder: !modelValue, 'is-form': formField }"
       :disabled="disabled"
       :aria-expanded="open"
       aria-haspopup="listbox"
-      :title="modelValue ? `当前模型：${modelValue}（点击切换）` : '选择模型'"
+      :title="modelValue ? `当前模型：${modelValue}（点击切换）` : displayLabel"
       @click="toggle"
     >
       <span class="sv-mp-label">{{ displayLabel }}</span>
@@ -154,11 +217,12 @@ onBeforeUnmount(() => {
       </svg>
     </button>
 
-    <!-- 桌面端：向上展开磨砂弹层 -->
+    <!-- 桌面端：磨砂弹层（按 placement / 视口余量自动向上或向下展开） -->
     <Transition name="sv-pop">
       <div
-        v-if="open && !narrow"
+        v-if="open && !effectiveNarrow"
         class="sv-mp-popover"
+        :class="{ 'is-down': resolvedDirection === 'down' }"
         role="listbox"
         aria-label="选择模型"
       >
@@ -168,7 +232,7 @@ onBeforeUnmount(() => {
             v-model="query"
             type="text"
             class="sv-mp-search"
-            placeholder="搜索模型…"
+            :placeholder="`搜索模型（共 ${allModels.length} 个）…`"
             aria-label="搜索模型"
           />
           <button
@@ -181,23 +245,23 @@ onBeforeUnmount(() => {
         </div>
         <div ref="listRef" class="sv-mp-list">
           <button
-            v-for="(m, i) in filteredModels"
-            :key="m"
+            v-for="(opt, i) in filteredOptions"
+            :key="opt.isEmpty ? '__empty__' : opt.value"
             type="button"
             role="option"
             class="sv-mp-item"
-            :class="{ active: m === modelValue, highlighted: i === highlightIdx }"
-            :aria-selected="m === modelValue"
-            :title="m"
+            :class="{ active: opt.value === modelValue, highlighted: i === highlightIdx, 'is-empty-opt': opt.isEmpty }"
+            :aria-selected="opt.value === modelValue"
+            :title="opt.label"
             @mouseenter="highlightIdx = i"
-            @click="pick(m)"
+            @click="pick(opt.value)"
           >
-            <span class="sv-mp-item-text">{{ m }}</span>
-            <svg v-if="m === modelValue" class="sv-mp-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <span class="sv-mp-item-text">{{ opt.label }}</span>
+            <svg v-if="opt.value === modelValue" class="sv-mp-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
-          <div v-if="filteredModels.length === 0" class="sv-mp-empty">
+          <div v-if="filteredOptions.length === 0" class="sv-mp-empty">
             {{ allModels.length === 0 ? '暂无可用模型，请先在设置中测试连接' : '没有匹配的模型' }}
           </div>
         </div>
@@ -208,7 +272,7 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <Transition name="sv-fade">
         <div
-          v-if="open && narrow"
+          v-if="open && effectiveNarrow"
           class="sv-mp-backdrop"
           aria-hidden="true"
           @click="close"
@@ -216,7 +280,7 @@ onBeforeUnmount(() => {
       </Transition>
       <Transition name="sv-sheet">
         <div
-          v-if="open && narrow"
+          v-if="open && effectiveNarrow"
           class="sv-mp-sheet"
           role="dialog"
           aria-modal="true"
@@ -226,7 +290,7 @@ onBeforeUnmount(() => {
           <div class="sv-mp-sheet-head">
             <div class="sv-mp-sheet-title-wrap">
               <strong class="sv-mp-sheet-title">选择模型</strong>
-              <span class="sv-mp-sheet-count sv-tnum">{{ filteredModels.length }} 个</span>
+              <span class="sv-mp-sheet-count sv-tnum">{{ filteredOptions.length }} 个</span>
             </div>
             <button type="button" class="sv-mp-sheet-close" aria-label="关闭" @click="close">✕</button>
           </div>
@@ -248,21 +312,21 @@ onBeforeUnmount(() => {
           </div>
           <div ref="listRef" class="sv-mp-list is-sheet" role="listbox">
             <button
-              v-for="m in filteredModels"
-              :key="m"
+              v-for="opt in filteredOptions"
+              :key="opt.isEmpty ? '__empty__' : opt.value"
               type="button"
               role="option"
               class="sv-mp-item is-sheet"
-              :class="{ active: m === modelValue }"
-              :aria-selected="m === modelValue"
-              @click="pick(m)"
+              :class="{ active: opt.value === modelValue, 'is-empty-opt': opt.isEmpty }"
+              :aria-selected="opt.value === modelValue"
+              @click="pick(opt.value)"
             >
-              <span class="sv-mp-item-text">{{ m }}</span>
-              <svg v-if="m === modelValue" class="sv-mp-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <span class="sv-mp-item-text">{{ opt.label }}</span>
+              <svg v-if="opt.value === modelValue" class="sv-mp-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </button>
-            <div v-if="filteredModels.length === 0" class="sv-mp-empty">
+            <div v-if="filteredOptions.length === 0" class="sv-mp-empty">
               {{ allModels.length === 0 ? '暂无可用模型，请先在设置中测试连接' : '没有匹配的模型' }}
             </div>
           </div>
@@ -337,6 +401,10 @@ onBeforeUnmount(() => {
 }
 
 /* 桌面端向上弹出列表 */
+.sv-model-select.is-form {
+  height: var(--control-h, 36px);
+  font-size: var(--text-sm);
+}
 .sv-mp-popover {
   position: absolute;
   left: 0;
@@ -351,6 +419,10 @@ onBeforeUnmount(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.sv-mp-popover.is-down {
+  top: calc(100% + var(--space-1-5));
+  bottom: auto;
 }
 .sv-mp-search-wrap {
   position: relative;
@@ -434,6 +506,11 @@ onBeforeUnmount(() => {
 .sv-mp-item.highlighted,
 .sv-mp-item:hover {
   background: var(--sv-pink-light);
+}
+.sv-mp-item.is-empty-opt {
+  color: var(--sv-ink-dim);
+  border-bottom: 1px dashed var(--sv-line);
+  margin-bottom: calc(var(--space-1) / 2);
 }
 .sv-mp-item.active {
   background: var(--sv-pink-light);
@@ -552,6 +629,15 @@ onBeforeUnmount(() => {
     box-shadow: none;
     background: var(--sv-pink-light);
     color: var(--sv-pink-deep);
+  }
+  .sv-model-select.is-form {
+    height: var(--control-h, 36px);
+    min-height: var(--control-h, 36px);
+    padding: 0 var(--space-2-5);
+    border: 1px solid var(--sv-line-strong);
+    background-color: var(--sv-white);
+    font-size: var(--text-sm);
+    color: var(--sv-ink);
   }
 }
 </style>

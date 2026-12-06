@@ -182,8 +182,8 @@ function goSettings(nav: SettingsNavRequest): void {
   }
 }
 
-/** 结束引导并直接跳到指定设置分区（如「配 API」或「局域网同步老数据」） */
-function finishAndOpenSection(section: 'api' | 'sync'): void {
+/** 结束引导并直接跳到指定设置分区（如「配连接与模型」或「局域网同步老数据」） */
+function finishAndOpenSection(section: 'connections' | 'sync'): void {
   openedSettingsByTour.value = false;
   finish();
   store.openSettingsAt(section);
@@ -368,8 +368,8 @@ useDialogFocus(modalMask, finish);
             需要查阅任意功能入口时，随时打开「综合设置 › 高级与关于 · 关于与教程」点击场景速查卡一键直达。
           </p>
           <div class="ob-done-actions">
-            <button type="button" class="sv-btn ghost" @click="finishAndOpenSection('api')">
-              去配置 API 与副模型
+            <button type="button" class="sv-btn ghost" @click="finishAndOpenSection('connections')">
+              去配置连接与默认模型
             </button>
             <button type="button" class="sv-btn ghost" @click="finishAndOpenSection('sync')">
               去局域网 / WebDAV 同步

@@ -117,8 +117,8 @@ const domains: Domain[] = [
   {
     key: 'conn', label: '连接与模型', dot: 'red',
     items: [
-      { type: 'section', key: 'api', label: 'API 与模型' },
       { type: 'section', key: 'connections', label: '连接配置' },
+      { type: 'section', key: 'api', label: '生成与预算' },
       { type: 'section', key: 'routeGuard', label: '防止谷歌PG路由' },
     ],
   },
@@ -229,7 +229,7 @@ const visibleDomains = computed<Domain[]>(() =>
 );
 
 const activeDomain = ref<string>('conn');
-const activeSection = ref<SectionKey>('api');
+const activeSection = ref<SectionKey>('connections');
 const modeSwitchRef = ref<HTMLElement | null>(null);
 const { thumbStyle: modeThumbStyle, hasThumb: modeHasThumb } = useSlidingIndicator(
   modeSwitchRef,
@@ -243,12 +243,10 @@ const switchingMode = computed(
 const targetModeLabel = computed(() => (store.appMode === 'task' ? '任务模式' : '角色扮演模式'));
 
 /**
- * 已并入其他分区的**旧分区键** → 现分区键(2026-11-07 设置分区合并)。
+ * 已并入其他分区的**旧分区键** → 现分区键。
  *
- * `model`(模型与生成)并入 `api`(现名「API 与模型」):生成参数与模型选择是同一件事,
- * 分成两个二级项只是让用户在两处来回跳。迁移只做**入口重定向**,不删数据、不动设置字段:
- * 教程历史落点、`uiPrefs.settingsNav` 里残留的目标、以及任何按旧键写死的深链接,
- * 都必须仍能落到内容上,而不是「设置打开了但空白」。
+ * `model`(旧「模型与生成」)重定向到 `api`(现名「生成与预算」，仅承载生成参数与安全预算；
+ * 所有 API 连接与默认模型统一收归 `connections`「连接配置」管理，消除重复表单)。
  */
 const RETIRED_SECTION_ALIAS: Partial<Record<string, SectionKey>> = { model: 'api' };
 

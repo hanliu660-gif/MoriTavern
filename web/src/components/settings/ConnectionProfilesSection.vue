@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// 设置区:连接配置(多套 API 连接:新增 / 编辑 / 删除 / 设为默认 / 启停 / 逐连接测试 /
-// 逐连接模型列表 / 清除密钥;任务模式默认连接选择 TM-SET-1:仅任务模式显示,切换即存)。
-// 状态由壳(SettingsModal)创建一次后经 prop 传入 —— 与 ApiSettingsSection 同范式。
+// 设置区:连接配置(顶部「默认连接与模型」速览 + 折叠多连接卡片 + 现代 ModelPicker 搜索选模 +
+// 低频项收纳 + 吸底保存条;任务模式默认连接 TM-SET-1 与全局默认副 API 同屏收口)。
 import { computed, onMounted, ref, watch } from 'vue';
 import {
   API_STYLE_LABELS,
@@ -12,6 +11,7 @@ import {
 } from '../../api/labels';
 import { useConnectionProfiles, type ConnectionDraft } from '../../composables/useConnectionProfiles';
 import SkeletonBlock from '../SkeletonBlock.vue';
+import ModelPicker from '../ModelPicker.vue';
 import { askConfirm, showToast } from '../../composables/useFeedback';
 import {
   getAuxApiConfig,
@@ -21,7 +21,7 @@ import {
   type AuxApiConfig,
 } from '../../api/auxApi';
 import { listPresets, type PresetLibraryMeta } from '../../api/presets';
-import { filterModelOptions, getCachedModels } from '../../utils/modelListCache';
+import { getCachedModels } from '../../utils/modelListCache';
 
 const props = withDefaults(
   defineProps<{
@@ -65,19 +65,14 @@ const {
   refreshModelsFor,
 } = profileState;
 
-/** 未登记的类型原样展示(与 labels.ts 的「未登记原样」语义一致) */
 const typeLabel = (t: string): string => CONNECTOR_TYPE_LABELS[t] ?? t;
-/** 未登记的方言原样展示(同上) */
 const apiStyleLabel = (s: string): string => API_STYLE_LABELS[s] ?? s;
 
-/** API KEY 输入框占位:清除待生效 / 已配置掩码 / 未配置 */
 const keyPlaceholder = (d: ConnectionDraft): string => {
   if (d.clearApiKey) return '将清除已配置密钥 · 保存后生效';
   return d.has_api_key ? `已配置 ${d.api_key_masked} · 留空保持现有` : '粘贴 API Key';
 };
 
-/** 清除已保存密钥(二次确认,与删除连接同款 confirm);再点一次撤销。
- *  置位后仍需点「保存连接配置」才真正生效 —— 与其它草稿字段同生命周期。 */
 async function requestClearKey(d: ConnectionDraft): Promise<void> {
   if (d.clearApiKey) {
     d.clearApiKey = false;
@@ -89,28 +84,84 @@ async function requestClearKey(d: ConnectionDraft): Promise<void> {
     confirmText: '清除',
     danger: true,
   });
-  if (!ok) {
-    return;
-  }
+  if (!ok) return;
   d.clearApiKey = true;
 }
 
-/** 该行已加载的模型列表:加载过或命中本地缓存即切换为真下拉选单,支持关键词过滤与手填切换 */
+// ===== 折叠状态管理：默认展开当前默认连接与新建草稿，多连接时一屏看清全部 =====
+const expandedKeys = ref<Record<string, boolean>>({});
+const initializedExpand = ref(false);
+
+function isRowExpanded(i: number): boolean {
+  if (drafts.value.length <= 1) return true;
+  const key = rowKey(i);
+  if (key in expandedKeys.value) return Boolean(expandedKeys.value[key]);
+  const d = drafts.value[i];
+  if (!d?.id) return true;
+  return activeIndex.value === i;
+}
+
+function toggleRowExpand(i: number): void {
+  const key = rowKey(i);
+  expandedKeys.value = { ...expandedKeys.value, [key]: !isRowExpanded(i) };
+}
+
+function setAllExpanded(open: boolean): void {
+  const next: Record<string, boolean> = {};
+  drafts.value.forEach((_, idx) => {
+    next[rowKey(idx)] = open;
+  });
+  expandedKeys.value = next;
+}
+
+const allExpanded = computed(() =>
+  drafts.value.length > 0 && drafts.value.every((_, idx) => isRowExpanded(idx)),
+);
+
+function onAddDraft(): void {
+  addDraft();
+  const idx = drafts.value.length - 1;
+  if (idx >= 0) {
+    expandedKeys.value = { ...expandedKeys.value, [rowKey(idx)]: true };
+  }
+}
+
+function onSelectDefaultIndex(idx: number): void {
+  const target = drafts.value[idx];
+  if (!target || !target.enabled) return;
+  setActive(idx);
+  expandedKeys.value = { ...expandedKeys.value, [rowKey(idx)]: true };
+}
+
+// ===== 顶部「当前默认连接与模型」速览卡 =====
+const resolvedDefaultIndex = computed<number>(() => {
+  if (activeIndex.value != null && drafts.value[activeIndex.value]) {
+    return activeIndex.value;
+  }
+  return drafts.value.findIndex((d) => d.enabled);
+});
+
+const defaultDraft = computed<ConnectionDraft | null>(() => {
+  const idx = resolvedDefaultIndex.value;
+  return idx >= 0 ? (drafts.value[idx] ?? null) : null;
+});
+
+function onHeroDefaultConnChange(e: Event): void {
+  const idx = Number((e.target as HTMLSelectElement).value);
+  if (Number.isInteger(idx) && idx >= 0) onSelectDefaultIndex(idx);
+}
+
+// ===== 模型列表与 ModelPicker =====
 const rowModels = (i: number): string[] => modelsByConn.value[rowKey(i)] ?? [];
 const manualModelRows = ref<Record<string, boolean>>({});
-const modelFilterByRow = ref<Record<string, string>>({});
 const useModelSelect = (i: number): boolean =>
   rowModels(i).length > 0 && !manualModelRows.value[rowKey(i)];
-const rowModelOptions = (i: number, current: string): string[] =>
-  filterModelOptions(rowModels(i), current, modelFilterByRow.value[rowKey(i)] ?? '');
-function setRowModelFilter(i: number, val: string): void {
-  const key = rowKey(i);
-  modelFilterByRow.value = { ...modelFilterByRow.value, [key]: val };
-}
+
 function toggleManualModel(i: number): void {
   const key = rowKey(i);
   manualModelRows.value = { ...manualModelRows.value, [key]: !manualModelRows.value[key] };
 }
+
 async function onRefreshModels(i: number): Promise<void> {
   await refreshModelsFor(i);
   if (rowModels(i).length > 0) {
@@ -119,7 +170,25 @@ async function onRefreshModels(i: number): Promise<void> {
   }
 }
 
-/** 任务默认连接引用悬空(已不存在/停用):运行期后端软回退默认连接,这里给出显式提示 */
+// ===== 高级区摘要（折叠时一眼看清是否配置了备用地址/特殊协议/能力位） =====
+function fallbackCount(d: ConnectionDraft): number {
+  if (!d.id) return 0;
+  return (fallbackTextByConn.value[d.id] ?? '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean).length;
+}
+
+function advancedSummary(d: ConnectionDraft): string {
+  const parts: string[] = [typeLabel(d.connector_type), apiStyleLabel(d.api_style)];
+  const fb = fallbackCount(d);
+  if (fb > 0) parts.push(`备用 ${fb} 条`);
+  const caps = CONNECTION_CAPABILITIES.filter((c) => d[c.key]).map((c) => c.label);
+  if (caps.length > 0) parts.push(caps.slice(0, 2).join('/') + (caps.length > 2 ? ` +${caps.length - 2}` : ''));
+  return parts.join(' · ');
+}
+
+/** 任务默认连接引用悬空(已不存在/停用) */
 const taskDefaultDangling = computed(() =>
   !!taskDefaultConnectionId.value
   && !drafts.value.some((d) => d.id === taskDefaultConnectionId.value && d.enabled),
@@ -142,25 +211,24 @@ const presetList = ref<PresetLibraryMeta[]>([]);
 const activePresetName = ref('');
 const auxDangling = computed(
   () =>
-    !!auxConfig.value.connection_id &&
-    !drafts.value.some((d) => d.id === auxConfig.value.connection_id && d.enabled),
+    !!auxConfig.value.connection_id
+    && !drafts.value.some((d) => d.id === auxConfig.value.connection_id && d.enabled),
 );
 
-/** 解析全局副 API 选定连接（或当前默认主连接）的缓存模型列表，避免手敲模型名 */
 const auxTargetConnIndex = computed<number>(() => {
   if (auxConfig.value.connection_id) {
     return drafts.value.findIndex((d) => d.id === auxConfig.value.connection_id);
   }
   return activeIndex.value ?? drafts.value.findIndex((d) => d.enabled);
 });
+
 const auxModelOptions = computed<string[]>(() => {
   const idx = auxTargetConnIndex.value;
   if (idx < 0) return [];
   const d = drafts.value[idx];
   const fromMem = modelsByConn.value[rowKey(idx)] ?? [];
   const fromCache = d?.id ? getCachedModels(d.id, d.base_url) : [];
-  const list = fromMem.length > 0 ? fromMem : fromCache;
-  return filterModelOptions(list, auxConfig.value.model_override, '');
+  return fromMem.length > 0 ? fromMem : fromCache;
 });
 const useAuxModelSelect = computed(() => auxModelOptions.value.length > 0 && !auxManualModel.value);
 
@@ -232,8 +300,23 @@ async function onSaveAuxConfig(): Promise<void> {
   }
 }
 
-// ===== 备用镜像地址（防 DNS 污染 / ECONNRESET / 524 自动无缝切备用域名） =====
+// ===== 备用镜像地址 & 未保存脏态检测 =====
 const fallbackTextByConn = ref<Record<string, string>>({});
+const savedSnapshot = ref('');
+
+function buildSnapshot(): string {
+  return JSON.stringify({
+    activeIndex: activeIndex.value,
+    drafts: drafts.value,
+    fallbacks: fallbackTextByConn.value,
+  });
+}
+
+function captureSnapshot(): void {
+  savedSnapshot.value = buildSnapshot();
+}
+
+const isDirty = computed(() => savedSnapshot.value !== '' && savedSnapshot.value !== buildSnapshot());
 
 async function loadFallbacks(): Promise<void> {
   try {
@@ -273,19 +356,33 @@ async function onSaveConnectionsAndFallbacks(): Promise<void> {
   } catch {
     // 主连接已保存成功，备用域名保存失败不阻塞主流程
   }
+  if (feedback.value?.kind !== 'err') {
+    captureSnapshot();
+  }
+}
+
+async function loadAll(): Promise<void> {
+  await Promise.all([load(), loadFallbacks()]);
+  if (!initializedExpand.value && drafts.value.length > 0) {
+    initializedExpand.value = true;
+    const defIdx = resolvedDefaultIndex.value;
+    if (defIdx >= 0) {
+      expandedKeys.value = { [rowKey(defIdx)]: true };
+    }
+  }
+  captureSnapshot();
 }
 
 onMounted(() => {
-  void load();
+  void loadAll();
   void loadAuxConfig();
-  void loadFallbacks();
   void loadPresetChoices();
 });
 
 watch(
   () => props.refreshTick,
   (tick, prev) => {
-    if (tick !== prev) void load();
+    if (tick !== prev) void loadAll();
   },
 );
 </script>
@@ -295,13 +392,115 @@ watch(
     <div class="sv-field-label"><span class="sv-supreme red" /> 连接配置</div>
     <div class="sv-stack">
       <SkeletonBlock v-if="loading" :lines="2" />
-      <div v-else-if="!drafts.length" class="sv-count">暂无连接，点「新增连接」添加一条。</div>
+      <div v-else-if="!drafts.length" class="sv-count">暂无连接，点下方「新增连接」添加一条。</div>
 
-      <div v-for="(d, i) in drafts" :key="d.id || 'new-' + i" class="sv-conn-card">
-        <!-- 卡头:默认单选并进标签格(若单选自成 flex 项,会把名称输入右推 23px、与下方字段列错位) -->
-        <div class="sv-inp-row sv-conn-head">
-          <label class="sv-inp-tag sv-conn-def" :for="`conn-default-${i}`"
-            >默认
+      <!-- 顶部「当前默认连接与模型」速览切换卡：一眼看清并直切主聊天连接与模型 -->
+      <section v-if="defaultDraft" class="kd-conn-hero" aria-label="当前默认连接与模型">
+        <div class="kd-conn-hero-head">
+          <div class="kd-conn-hero-title">
+            <span class="kd-conn-live-dot" aria-hidden="true" />
+            <strong>当前默认主模型</strong>
+            <span v-if="isDirty" class="kd-dirty-pill">待保存</span>
+          </div>
+          <div class="kd-conn-hero-ops">
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :disabled="testing[rowKey(resolvedDefaultIndex)]"
+              @click="testConnection(resolvedDefaultIndex)"
+            >
+              {{ testing[rowKey(resolvedDefaultIndex)] ? '测试中…' : '测试默认连接' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="kd-conn-hero-grid">
+          <label class="kd-conn-hero-field">
+            <span class="kd-conn-hero-label">默认连接</span>
+            <select
+              class="sv-select"
+              :value="resolvedDefaultIndex"
+              @change="onHeroDefaultConnChange"
+            >
+              <option
+                v-for="(d, idx) in drafts"
+                :key="`hero-conn-${d.id || idx}`"
+                :value="idx"
+                :disabled="!d.enabled"
+              >
+                {{ d.name || '(未命名)' }}{{ d.enabled ? '' : '（已停用）' }}
+              </option>
+            </select>
+          </label>
+
+          <div class="kd-conn-hero-field">
+            <span class="kd-conn-hero-label">默认模型</span>
+            <div class="kd-conn-model-row">
+              <ModelPicker
+                v-if="useModelSelect(resolvedDefaultIndex)"
+                :model-value="defaultDraft.model"
+                :models="rowModels(resolvedDefaultIndex)"
+                placement="down"
+                form-field
+                placeholder="— 选择默认模型 —"
+                @select="(m) => { if (defaultDraft) defaultDraft.model = m; }"
+              />
+              <input
+                v-else
+                v-model="defaultDraft.model"
+                type="text"
+                class="sv-input"
+                placeholder="输入模型名或点右侧拉取列表"
+                spellcheck="false"
+              />
+              <button
+                v-if="rowModels(resolvedDefaultIndex).length > 0"
+                type="button"
+                class="sv-btn ghost sv-btn-sm shrink-0"
+                @click="toggleManualModel(resolvedDefaultIndex)"
+              >{{ useModelSelect(resolvedDefaultIndex) ? '手填' : '列表' }}</button>
+              <button
+                type="button"
+                class="sv-btn ghost sv-btn-sm shrink-0"
+                :disabled="defaultDraft.connector_type === 'mock' || loadingModels[rowKey(resolvedDefaultIndex)]"
+                @click="onRefreshModels(resolvedDefaultIndex)"
+              >{{ loadingModels[rowKey(resolvedDefaultIndex)] ? '加载中…' : '刷新列表' }}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="kd-conn-hero-meta">
+          <span class="kd-conn-hero-url" :title="defaultDraft.base_url">
+            接口：{{ defaultDraft.base_url || '未填 BASE URL' }}
+          </span>
+          <span
+            v-if="testFeedback[rowKey(resolvedDefaultIndex)]"
+            class="sv-conn-test-result"
+            :class="testFeedback[rowKey(resolvedDefaultIndex)]?.kind"
+          >{{ testFeedback[rowKey(resolvedDefaultIndex)]?.text }}</span>
+        </div>
+      </section>
+
+      <!-- 连接池头：条数 + 全部展开/收起 -->
+      <div v-if="drafts.length > 0" class="kd-conn-list-head">
+        <span class="sv-field-label sub">全部连接（{{ drafts.length }} 条）</span>
+        <button
+          v-if="drafts.length > 1"
+          type="button"
+          class="sv-btn ghost sv-btn-sm"
+          @click="setAllExpanded(!allExpanded)"
+        >{{ allExpanded ? '全部收起' : '全部展开' }}</button>
+      </div>
+
+      <!-- 连接卡片列表：默认折叠成单行，展开显示核心 4 项 + 折叠高级区 -->
+      <div
+        v-for="(d, i) in drafts"
+        :key="d.id || 'new-' + i"
+        class="sv-conn-card"
+        :class="{ 'is-default': activeIndex === i, 'is-disabled': !d.enabled }"
+      >
+        <div class="kd-conn-summary">
+          <label class="sv-conn-def" :for="`conn-default-${i}`">
             <input
               :id="`conn-default-${i}`"
               type="radio"
@@ -309,171 +508,206 @@ watch(
               :checked="activeIndex === i"
               :disabled="!d.enabled"
               :title="d.enabled ? '设为默认连接' : '已停用的连接不能作为默认连接'"
-              @change="setActive(i)"
-          /></label>
-          <input
-            v-model="d.name"
-            type="text"
-            class="sv-input"
-            placeholder="连接名称"
-            spellcheck="false"
-          />
-          <label class="sv-inp-tag" :for="`conn-enabled-${i}`">启用</label>
-          <input :id="`conn-enabled-${i}`" v-model="d.enabled" type="checkbox" />
-          <button class="sv-btn danger" @click="requestRemove(i)">删除</button>
-        </div>
+              @change="onSelectDefaultIndex(i)"
+            />
+            <span>默认</span>
+          </label>
 
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">类型</label>
-          <select v-model="d.connector_type" class="sv-select">
-            <option v-for="t in CONNECTOR_TYPE_ORDER" :key="t" :value="t">
-              {{ typeLabel(t) }}
-            </option>
-          </select>
-        </div>
-
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag" title="接口方言:决定请求端点与流式协议;保存时按 BASE URL 端点后缀自动识别,此处可显式指定">接口格式</label>
-          <select v-model="d.api_style" class="sv-select">
-            <option v-for="s in API_STYLE_ORDER" :key="s" :value="s">
-              {{ apiStyleLabel(s) }}
-            </option>
-          </select>
-        </div>
-
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">BASE URL</label>
-          <input
-            v-model="d.base_url"
-            type="text"
-            class="sv-input"
-            placeholder="https://api.openai.com/v1"
-            spellcheck="false"
-          />
-        </div>
-
-        <div v-if="d.id" class="sv-inp-row sv-conn-fb-row">
-          <label class="sv-inp-tag" title="主地址遇到 DNS 污染、ECONNRESET 或 524/502 时，自动无缝切换下列备用镜像域名重试">备用地址</label>
-          <textarea
-            :value="getFallbackText(d.id)"
-            rows="2"
-            class="sv-textarea sv-conn-fb-input"
-            placeholder="可选，每行一个备用域名（如 https://gcli2.ggchan.dev/v1）"
-            spellcheck="false"
-            @input="setFallbackText(d.id, ($event.target as HTMLTextAreaElement).value)"
-          />
-        </div>
-
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">API KEY</label>
-          <input
-            v-model="d.api_key"
-            type="password"
-            class="sv-input"
-            :placeholder="keyPlaceholder(d)"
-            autocomplete="off"
-            spellcheck="false"
-            @input="d.clearApiKey = false"
-          />
-          <!-- 清除已保存密钥(2026-10-03 API 设置补全):仅已保存且配置过密钥的行可见;
-               置位后由「保存连接配置」提交 clear_api_key,未生效前可一键撤销 -->
           <button
-            v-if="d.has_api_key && d.id"
-            class="sv-btn danger"
-            :title="d.clearApiKey ? '撤销清除(尚未保存生效)' : '清除已保存的密钥,保存后生效'"
-            @click="requestClearKey(d)"
-          >{{ d.clearApiKey ? '撤销清除' : '清除' }}</button>
-        </div>
-
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">MODEL</label>
-          <select
-            v-if="useModelSelect(i)"
-            v-model="d.model"
-            class="sv-select"
+            type="button"
+            class="kd-conn-summary-main"
+            :aria-expanded="isRowExpanded(i)"
+            @click="toggleRowExpand(i)"
           >
-            <option value="" disabled>— 选择模型 —</option>
-            <option v-for="m in rowModelOptions(i, d.model)" :key="m" :value="m">
-              {{ m }}
-            </option>
-          </select>
-          <input
-            v-else
-            v-model="d.model"
-            type="text"
-            class="sv-input"
-            placeholder="模型名（可手填，或点「刷新模型」拉取并缓存列表）"
-            spellcheck="false"
-          />
-          <button
-            v-if="rowModels(i).length > 0"
-            class="sv-btn ghost"
-            :title="useModelSelect(i) ? '切换为手动输入模型名' : '切换为已缓存的模型下拉列表'"
-            @click="toggleManualModel(i)"
-          >{{ useModelSelect(i) ? '手填' : '列表' }}</button>
-          <button
-            class="sv-btn ghost"
-            :disabled="d.connector_type === 'mock' || loadingModels[rowKey(i)]"
-            title="向该连接的 API 拉取可用模型列表并自动缓存（下次打开无需重拉）"
-            @click="onRefreshModels(i)"
-          >{{ loadingModels[rowKey(i)] ? '加载中…' : rowModels(i).length > 0 ? '刷新列表' : '从 API 加载' }}</button>
-        </div>
+            <span class="kd-conn-name">{{ d.name.trim() || '(未命名连接)' }}</span>
+            <span v-if="activeIndex === i" class="kd-conn-badge-default">当前默认</span>
+            <span v-if="!d.enabled" class="kd-conn-badge-off">已停用</span>
+            <code class="kd-conn-model-pill" :title="d.model || '未设模型'">{{ d.model || '未设模型' }}</code>
+          </button>
 
-        <div v-if="useModelSelect(i) && rowModels(i).length > 12" class="sv-inp-row">
-          <label class="sv-inp-tag">筛选模型</label>
-          <input
-            :value="modelFilterByRow[rowKey(i)] ?? ''"
-            type="text"
-            class="sv-input"
-            :placeholder="`在已缓存的 ${rowModels(i).length} 个模型中按关键词过滤（如 gemini / deepseek）`"
-            spellcheck="false"
-            @input="setRowModelFilter(i, ($event.target as HTMLInputElement).value)"
-          />
-        </div>
-
-        <!-- 模型能力位(2026-10-02 视觉能力包 D1;2026-10-03 VISION-L6 收口:
-             结构化输出 / 中途系统插入已接入引擎消费,前缀续写仍为预留声明) -->
-        <div class="sv-inp-row sv-conn-caps">
-          <label class="sv-inp-tag">模型能力</label>
-          <div class="sv-conn-cap-list">
-            <label
-              v-for="cap in CONNECTION_CAPABILITIES"
-              :key="cap.key"
-              class="sv-conn-cap"
-              :class="{ reserved: cap.reserved }"
-              :title="cap.tip"
-            >
-              <input v-model="d[cap.key]" type="checkbox" />
-              <span>{{ cap.label }}</span>
+          <div class="kd-conn-summary-ops">
+            <label class="kd-conn-enable-toggle" :for="`conn-enabled-${i}`" title="启用或停用此连接">
+              <input :id="`conn-enabled-${i}`" v-model="d.enabled" type="checkbox" />
+              <span>启用</span>
             </label>
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              @click="toggleRowExpand(i)"
+            >{{ isRowExpanded(i) ? '收起 ▴' : '编辑 ▾' }}</button>
           </div>
         </div>
 
-        <!-- 逐连接测试(2026-10-03 API 设置补全):打参数化探测端点,不影响已生效连接器;
-             结果只在本卡展示(mock 连接也会直接回 ok,无需真实端点) -->
-        <div class="sv-inp-row sv-conn-test">
-          <button class="sv-btn ghost" :disabled="testing[rowKey(i)]" @click="testConnection(i)">
-            {{ testing[rowKey(i)] ? '测试中...' : '测试连接' }}
-          </button>
-          <span
-            v-if="testFeedback[rowKey(i)]"
-            class="sv-conn-test-result"
-            :class="testFeedback[rowKey(i)]?.kind"
-          >{{ testFeedback[rowKey(i)]?.text }}</span>
+        <!-- 展开主体：用 v-show 保留 DOM（兼容 SSR 单测），视觉上折叠卡仅占一行 -->
+        <div v-show="isRowExpanded(i)" class="kd-conn-body">
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">名称</label>
+            <input
+              v-model="d.name"
+              type="text"
+              class="sv-input"
+              placeholder="连接名称（如 哈基米官方 / DeepSeek 公益站）"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">BASE URL</label>
+            <input
+              v-model="d.base_url"
+              type="text"
+              class="sv-input"
+              placeholder="https://api.openai.com/v1"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">API KEY</label>
+            <input
+              v-model="d.api_key"
+              type="password"
+              class="sv-input"
+              :placeholder="keyPlaceholder(d)"
+              autocomplete="off"
+              spellcheck="false"
+              @input="d.clearApiKey = false"
+            />
+            <button
+              v-if="d.has_api_key && d.id"
+              type="button"
+              class="sv-btn danger sv-btn-sm"
+              :title="d.clearApiKey ? '撤销清除(尚未保存生效)' : '清除已保存的密钥,保存后生效'"
+              @click="requestClearKey(d)"
+            >{{ d.clearApiKey ? '撤销清除' : '清除' }}</button>
+          </div>
+
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">MODEL</label>
+            <ModelPicker
+              v-if="useModelSelect(i)"
+              :model-value="d.model"
+              :models="rowModels(i)"
+              placement="auto"
+              form-field
+              placeholder="— 选择模型 —"
+              @select="(m) => { d.model = m; }"
+            />
+            <input
+              v-else
+              v-model="d.model"
+              type="text"
+              class="sv-input"
+              placeholder="模型名（可手填，或点右侧拉取并缓存列表）"
+              spellcheck="false"
+            />
+            <button
+              v-if="rowModels(i).length > 0"
+              type="button"
+              class="sv-btn ghost sv-btn-sm shrink-0"
+              :title="useModelSelect(i) ? '切换为手动输入模型名' : '切换为已缓存的模型搜索列表'"
+              @click="toggleManualModel(i)"
+            >{{ useModelSelect(i) ? '手填' : '列表' }}</button>
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm shrink-0"
+              :disabled="d.connector_type === 'mock' || loadingModels[rowKey(i)]"
+              title="向该连接的 API 拉取可用模型列表并自动缓存（下次打开无需重拉）"
+              @click="onRefreshModels(i)"
+            >{{ loadingModels[rowKey(i)] ? '加载中…' : rowModels(i).length > 0 ? '刷新列表' : '从 API 加载' }}</button>
+          </div>
+
+          <!-- 低频项统一收纳：协议类型 / 接口格式 / 备用镜像地址 / 模型能力位 -->
+          <details class="kd-conn-adv">
+            <summary class="kd-conn-adv-summary">
+              <span>高级与能力</span>
+              <span class="kd-conn-adv-meta">{{ advancedSummary(d) }}</span>
+            </summary>
+            <div class="kd-conn-adv-body">
+              <div class="kd-conn-pair">
+                <div class="sv-inp-row">
+                  <label class="sv-inp-tag">类型</label>
+                  <select v-model="d.connector_type" class="sv-select">
+                    <option v-for="t in CONNECTOR_TYPE_ORDER" :key="t" :value="t">
+                      {{ typeLabel(t) }}
+                    </option>
+                  </select>
+                </div>
+                <div class="sv-inp-row">
+                  <label class="sv-inp-tag" title="接口方言:决定请求端点与流式协议;保存时按 BASE URL 端点后缀自动识别,此处可显式指定">接口格式</label>
+                  <select v-model="d.api_style" class="sv-select">
+                    <option v-for="s in API_STYLE_ORDER" :key="s" :value="s">
+                      {{ apiStyleLabel(s) }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div v-if="d.id" class="sv-inp-row sv-conn-fb-row">
+                <label class="sv-inp-tag" title="主地址遇到 DNS 污染、ECONNRESET 或 524/502 时，自动无缝切换下列备用镜像域名重试">备用地址</label>
+                <textarea
+                  :value="getFallbackText(d.id)"
+                  rows="2"
+                  class="sv-textarea sv-conn-fb-input"
+                  placeholder="可选，每行一个备用域名（如 https://gcli2.ggchan.dev/v1）"
+                  spellcheck="false"
+                  @input="setFallbackText(d.id, ($event.target as HTMLTextAreaElement).value)"
+                />
+              </div>
+
+              <div class="sv-inp-row sv-conn-caps">
+                <label class="sv-inp-tag">模型能力</label>
+                <div class="sv-conn-cap-list">
+                  <label
+                    v-for="cap in CONNECTION_CAPABILITIES"
+                    :key="cap.key"
+                    class="sv-conn-cap"
+                    :class="{ reserved: cap.reserved }"
+                    :title="cap.tip"
+                  >
+                    <input v-model="d[cap.key]" type="checkbox" />
+                    <span>{{ cap.label }}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <!-- 卡片底栏：左侧测速，右侧设为默认与删除（远离顶部启用开关防误触） -->
+          <div class="kd-conn-card-foot">
+            <div class="kd-conn-card-foot-left">
+              <button
+                type="button"
+                class="sv-btn ghost sv-btn-sm"
+                :disabled="testing[rowKey(i)]"
+                @click="testConnection(i)"
+              >
+                {{ testing[rowKey(i)] ? '测试中...' : '测试连接' }}
+              </button>
+              <span
+                v-if="testFeedback[rowKey(i)]"
+                class="sv-conn-test-result"
+                :class="testFeedback[rowKey(i)]?.kind"
+              >{{ testFeedback[rowKey(i)]?.text }}</span>
+            </div>
+            <div class="kd-conn-card-foot-right">
+              <button
+                v-if="activeIndex !== i && d.enabled"
+                type="button"
+                class="sv-btn ghost sv-btn-sm"
+                @click="onSelectDefaultIndex(i)"
+              >设为默认</button>
+              <button
+                type="button"
+                class="sv-btn danger sv-btn-sm"
+                @click="requestRemove(i)"
+              >删除</button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="sv-btn-row">
-        <button class="sv-btn ghost sv-btn-fill" :disabled="loading" @click="addDraft">
-          新增连接
-        </button>
-        <button class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="onSaveConnectionsAndFallbacks">
-          {{ saving ? '保存中...' : '保存连接配置' }}
-        </button>
-      </div>
-
-      <!-- 任务模式默认连接(TM-SET-1):仅任务模式显示。回退链:
-           逐任务/节点显式连接 → 本项 → 默认连接;引用失效时运行期软回退默认连接。 -->
+      <!-- 任务模式默认连接(TM-SET-1):仅任务模式显示 -->
       <div v-if="isTaskMode" class="sv-separator">
         <div class="sv-field-label sub">任务模式默认连接</div>
         <div class="sv-inp-row">
@@ -522,16 +756,16 @@ watch(
         </div>
         <div class="sv-inp-row">
           <label class="sv-inp-tag">快模型覆写</label>
-          <select
+          <ModelPicker
             v-if="useAuxModelSelect"
-            v-model="auxConfig.model_override"
-            class="sv-select"
-          >
-            <option value="">留空（使用所选连接默认模型）</option>
-            <option v-for="m in auxModelOptions" :key="`aux-m-${m}`" :value="m">
-              {{ m }}
-            </option>
-          </select>
+            :model-value="auxConfig.model_override"
+            :models="auxModelOptions"
+            allow-empty
+            empty-label="留空（使用所选连接默认模型）"
+            placement="auto"
+            form-field
+            @select="(m) => { auxConfig.model_override = m; }"
+          />
           <input
             v-else
             v-model="auxConfig.model_override"
@@ -589,106 +823,81 @@ watch(
         </template>
         密钥只写不回显，留空表示不修改已有密钥；要清除已保存的密钥，用「清除」按钮并保存。
       </p>
+
+      <!-- 吸底操作条：滚到任何位置都能随时新增或保存，带未保存变更提示 -->
+      <div class="kd-conn-sticky-bar">
+        <div class="kd-conn-sticky-status">
+          <span v-if="isDirty" class="kd-dirty-dot">● 有未保存修改</span>
+          <span v-else-if="feedback" class="sv-conn-test-result" :class="feedback.kind">{{ feedback.text }}</span>
+        </div>
+        <div class="kd-conn-sticky-actions">
+          <button type="button" class="sv-btn ghost" :disabled="loading" @click="onAddDraft">
+            ＋ 新增连接
+          </button>
+          <button
+            type="button"
+            class="sv-btn primary"
+            :disabled="saving || loading"
+            @click="onSaveConnectionsAndFallbacks"
+          >
+            {{ saving ? '保存中...' : '保存连接配置' }}
+          </button>
+        </div>
+      </div>
     </div>
-    <div v-if="feedback" class="sv-feedback" :class="feedback.kind">{{ feedback.text }}</div>
+    <div v-if="feedback && isDirty" class="sv-feedback" :class="feedback.kind">{{ feedback.text }}</div>
   </div>
 </template>
 
 <style scoped>
-/* 2026-09-27 UIFIX-1:`.sv-conn-card` 此前在样式表里**零定义**(模板引用 1 次、CSS 零命中),
-   卡片内 5 行 .sv-inp-row 因此零间距,相邻两行的 3px 黑边框直接相接(实测行间距 0/0/1/0px)
-   → 五行连成一整块「瓷砖」。这里给卡片真正的边界与呼吸:细边 + 白底 + 12px 内距,
-   与外层 .sv-field 的 3px 印刷黑外框构成「外重内轻」两级层次。 */
-.sv-conn-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-white);
-}
+.kd-conn-hero { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-pink-medium); background: var(--sv-surface-elevated); }
+.kd-conn-hero-head, .kd-conn-list-head, .kd-conn-card-foot, .kd-conn-adv-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.kd-conn-hero-title { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--sv-ink); }
+.kd-conn-live-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--sv-green-deep); flex: none; }
+.kd-dirty-pill, .kd-conn-badge-default { padding: 0 var(--space-1-5); border-radius: 999px; background: var(--sv-pink-light); color: var(--sv-pink-deep); font-size: var(--text-2xs); font-weight: 700; flex: none; }
+.kd-conn-badge-off { padding: 0 var(--space-1-5); border-radius: 999px; background: var(--sv-surface); color: var(--sv-ink-faint); font-size: var(--text-2xs); flex: none; }
+.kd-conn-hero-ops, .kd-conn-summary-ops, .kd-conn-card-foot-left, .kd-conn-card-foot-right, .kd-conn-sticky-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.kd-conn-hero-grid { display: grid; grid-template-columns: minmax(180px, 0.9fr) minmax(0, 1.3fr); gap: var(--space-2-5); align-items: end; }
+.kd-conn-hero-field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.kd-conn-hero-label { font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink-dim); }
+.kd-conn-model-row { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.kd-conn-hero-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-xs); color: var(--sv-ink-faint); }
+.kd-conn-hero-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-family: var(--font-mono); }
 
-/* 卡头:默认单选并进标签格后,名称输入与下方字段列同起点(.sv-inp-tag 的 72px + 10px gap)。
-   显式给 radio 尺寸:标签字号是 10px,原生控件不写死尺寸会被一起缩小。 */
-.sv-conn-def {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-.sv-conn-def input[type='radio'] {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  margin: 0;
-}
-/* 「启用」不是字段标签而是开关说明,卡头里不再占标签列宽(默认格仍走 .sv-inp-tag 的
-   96px 定宽以维持列对齐;本行的启用格回到内容宽,否则卡头会白多出 56px) */
-.sv-conn-head .sv-inp-tag:not(.sv-conn-def) {
-  flex-basis: auto;
-  min-width: 0;
-}
-
-/* 模型能力勾选组(2026-10-02 视觉能力包 D1):多行紧排;预留项降饱和并虚线提示,
-   与功能项(视觉输入 / 大图自动拆分)在观感上可区分。 */
-.sv-conn-caps {
-  align-items: flex-start;
-}
-.sv-conn-cap-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5) var(--space-4);
-  padding-top: 3px;
-}
-.sv-conn-cap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-size: 12px;
-  cursor: help;
-}
-.sv-conn-cap.reserved {
-  /* UIP-10:原 opacity .62 连勾选框一起压暗(12px 字 ≈4.0:1);改字色实降,勾选框不再变灰 */
-  color: var(--sv-ink-faint);
-}
-.sv-conn-cap.reserved span {
-  border-bottom: 1px dashed var(--sv-line-strong);
-}
-
-/* 按钮行:全局 `.sv-btn-fill` 让两个按钮各占半宽(本卡实测 342.3×44.1px 的黑白大方块)。
-   本组件内改为**内容宽 + 整行靠右**的动作条 —— 只在本卡生效,`.sv-btn-fill` 的其余 12 个
-   使用点(API 设置/模型与生成/MCP 等)不受影响;两个都留内容宽时若靠左会空出 480px 空洞。 */
-.sv-conn-section .sv-btn-row {
-  justify-content: flex-end;
-}
-.sv-conn-section .sv-btn-row .sv-btn-fill {
-  flex: 0 0 auto;
-}
-
-/* 逐连接测试行(2026-10-03 API 设置补全):结果文字与按钮同行,超长换行不挤压按钮。
-   配色复用全局 .sv-feedback 的 ok/err/info 三档变量,但这里不用块级反馈条——
-   结果是「本卡局部、临时性」的,块级条会打破卡片内 5+1 行的字段节奏。 */
-.sv-conn-test {
-  align-items: center;
-}
-.sv-conn-test .sv-btn {
-  flex: 0 0 auto;
-}
-.sv-conn-test-result {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
+.sv-conn-card { display: flex; flex-direction: column; border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-white); transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard); }
+.sv-conn-card.is-default { border-color: var(--sv-pink-deep); box-shadow: inset 3px 0 0 var(--sv-pink-deep); }
+.sv-conn-card.is-disabled { opacity: 0.72; }
+.kd-conn-summary { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); min-width: 0; }
+.sv-conn-def, .kd-conn-enable-toggle { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; font-size: var(--text-xs); color: var(--sv-ink-dim); cursor: pointer; }
+.sv-conn-def input[type='radio'] { flex: none; width: 14px; height: 14px; margin: 0; }
+.kd-conn-summary-main { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1-5); border: 0; padding: 0; background: transparent; text-align: left; cursor: pointer; color: var(--sv-ink); }
+.kd-conn-name { font-size: var(--text-sm); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.kd-conn-model-pill { padding: 0 var(--space-1-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface); color: var(--sv-ink-dim); font-size: var(--text-2xs); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.kd-conn-body { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3); border-top: var(--bw-thin) solid var(--sv-line); }
+.kd-conn-adv { border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface); }
+.kd-conn-adv-summary { padding: var(--space-2) var(--space-2-5); font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink-soft); cursor: pointer; }
+.kd-conn-adv-meta { font-weight: 400; color: var(--sv-ink-faint); font-size: var(--text-2xs); }
+.kd-conn-adv-body { display: flex; flex-direction: column; gap: var(--space-2-5); padding: 0 var(--space-2-5) var(--space-2-5); }
+.kd-conn-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
+.sv-conn-caps, .sv-conn-fb-row { align-items: flex-start; }
+.sv-conn-cap-list { display: flex; flex-wrap: wrap; gap: var(--space-1-5) var(--space-4); padding-top: var(--space-1); }
+.sv-conn-cap { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-xs); cursor: help; }
+.sv-conn-cap.reserved { color: var(--sv-ink-faint); }
+.sv-conn-cap.reserved span { border-bottom: 1px dashed var(--sv-line-strong); }
+.sv-conn-fb-input { flex: 1; min-width: 0; font-size: var(--text-xs); line-height: 1.45; resize: vertical; }
+.kd-conn-card-foot { padding-top: var(--space-2); border-top: var(--bw-thin) solid var(--sv-line); }
+.sv-conn-test-result { font-size: var(--text-xs); line-height: 1.5; overflow-wrap: anywhere; }
 .sv-conn-test-result.ok { color: var(--sv-green-deep); }
 .sv-conn-test-result.err { color: var(--sv-red); }
 .sv-conn-test-result.info { color: var(--sv-blue); }
-.sv-conn-fb-row { align-items: flex-start; }
-.sv-conn-fb-input {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  resize: vertical;
+
+.kd-conn-sticky-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); box-shadow: var(--shadow-modal); }
+.kd-conn-sticky-status { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); }
+.kd-dirty-dot { color: var(--sv-pink-deep); font-weight: 700; }
+.kd-conn-sticky-actions { margin-left: auto; }
+
+@media (max-width: 720px) {
+  .kd-conn-hero-grid, .kd-conn-pair { grid-template-columns: 1fr; }
+  .kd-conn-summary { flex-wrap: wrap; }
 }
 </style>

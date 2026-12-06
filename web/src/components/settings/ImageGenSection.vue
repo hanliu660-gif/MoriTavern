@@ -17,6 +17,7 @@ import {
 import { getSettings, refreshModels, testConnect, type ConnectionProbeParams } from '../../api/settings';
 import { showToast } from '../../composables/useFeedback';
 import { useSlidingIndicator } from '../../composables/useSlidingIndicator';
+import ModelPicker from '../ModelPicker.vue';
 const ImageGenStyleTab = defineAsyncComponent(() => import('./ImageGenStyleTab.vue'));
 const ImageGenGeekTab = defineAsyncComponent(() => import('./ImageGenGeekTab.vue'));
 
@@ -456,15 +457,15 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <div class="kd-ig-field">
                 <span>模型名</span>
                 <div class="kd-ig-combo">
-                  <select
+                  <ModelPicker
                     v-if="probeModels.length > 0 && !manualModelInput"
-                    v-model="selectedProfile.model"
-                    @change="markDirty"
-                  >
-                    <option v-for="m in [...new Set([selectedProfile.model, ...probeModels].filter(Boolean))]" :key="m" :value="m">
-                      {{ m }}
-                    </option>
-                  </select>
+                    :model-value="selectedProfile.model"
+                    :models="probeModels"
+                    placement="auto"
+                    form-field
+                    placeholder="— 选择生图模型 —"
+                    @select="(m) => { if (selectedProfile) { selectedProfile.model = m; markDirty(); } }"
+                  />
                   <input
                     v-else
                     v-model="selectedProfile.model"
@@ -690,16 +691,16 @@ const providerLabels: Record<ImageProviderKind, string> = {
             <div class="kd-ig-field">
               <span>副 API 专用模型（留空沿用连接默认）</span>
               <div class="kd-ig-combo">
-                <select
+                <ModelPicker
                   v-if="directorModels.length > 0 && !directorManualModel"
-                  v-model="draft.director.model_override"
-                  @change="markDirty"
-                >
-                  <option value="">（沿用该连接默认模型）</option>
-                  <option v-for="m in [...new Set([draft.director.model_override, ...directorModels].filter(Boolean))]" :key="m" :value="m">
-                    {{ m }}
-                  </option>
-                </select>
+                  :model-value="draft.director.model_override"
+                  :models="directorModels"
+                  allow-empty
+                  empty-label="（沿用该连接默认模型）"
+                  placement="auto"
+                  form-field
+                  @select="(m) => { if (draft) { draft.director.model_override = m; markDirty(); } }"
+                />
                 <input
                   v-else
                   v-model="draft.director.model_override"

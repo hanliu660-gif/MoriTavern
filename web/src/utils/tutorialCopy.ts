@@ -27,12 +27,12 @@ export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
   's-api': {
     title: '连上主模型与全局副 API',
     lines: [
-      '在「API 与模型」填入 BASE URL / API KEY / MODEL 并保存，同页下方可调温度、Top-P 与输出上限。',
+      '在「连接配置」填入 BASE URL / API KEY / MODEL 并保存，顶部速览卡可直接切换默认主模型；温度、上下文与预算参数可在「生成与预算」调节。',
       '多套模型可在「连接配置」集中管理，并把便宜快捷的模型设为「全局默认副 API」——配一次，记忆表、会话压缩、小手机与生图提词全部自动共用。',
       '使用公益站担心偷换模型或漂移时，可在「防止谷歌PG路由」开启检测与保缓存微扰。',
     ],
-    nav: { kind: 'section', section: 'api' },
-    navLabel: '连接与模型 · API 与模型',
+    nav: { kind: 'section', section: 'connections' },
+    navLabel: '连接与模型 · 连接配置',
     tourNote: '现在可以先填好主模型并测试连通；点右下角浮条「继续教程」即可随时回来。',
   },
   's-sync': {
@@ -127,8 +127,8 @@ export const ABOUT_SECTIONS: AboutSectionCopy[] = [
   {
     heading: '连接主模型、全局副 API 与路由体检',
     steps: ['s-api'],
-    nav: { kind: 'section', section: 'api' },
-    navLabel: '去配 API 与模型',
+    nav: { kind: 'section', section: 'connections' },
+    navLabel: '去配连接与模型',
   },
   {
     heading: '电脑 ↔ 手机多端增量同步',

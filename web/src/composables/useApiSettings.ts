@@ -210,8 +210,7 @@ export function useApiSettings(opts: { onSaved?: () => void } = {}) {
   }
 
   /** 运行时切换模型(立即生效) */
-  async function onModelChange(e: Event): Promise<void> {
-    const value = (e.target as HTMLSelectElement).value;
+  async function selectModel(value: string): Promise<void> {
     if (!value || value === model.value) return;
     switchingModel.value = true;
     modelFeedback.value = '';
@@ -225,10 +224,14 @@ export function useApiSettings(opts: { onSaved?: () => void } = {}) {
     }
   }
 
+  async function onModelChange(e: Event): Promise<void> {
+    await selectModel((e.target as HTMLSelectElement).value);
+  }
+
   return {
     apiBaseUrl, apiKey, apiKeyMasked, hasApiKey, savingApi, apiFeedback,
     connInfo, models, connecting, connFeedback, switchingModel, modelFeedback, refreshing,
     loadingConnection, connectionLoadError, modelsLoading,
-    loadApiSettings, onBaseUrlBlur, doConnect, saveApi, refreshModelList, onModelChange,
+    loadApiSettings, onBaseUrlBlur, doConnect, saveApi, refreshModelList, onModelChange, selectModel,
   };
 }

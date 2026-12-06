@@ -187,7 +187,7 @@ describe('SettingsHub 分区定位(新手教程「带我去设置」)', () => {
     await nextTick();
     const second = mount(SettingsHub);
     await nextTick();
-    expect(second.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
+    expect(second.find('.sv-hub-content-title').text()).toBe('连接与模型 · 连接配置');
   });
 
   it('连续两次请求同一分区都生效(nonce 递增,不因值相同被跳过)', async () => {
@@ -317,16 +317,17 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
    * 教程历史落点、`uiPrefs.settingsNav` 残留目标、按旧键写死的深链接都属于后者。
    * 缺 (b) 会让用户「设置打开了但停在默认分区」,比不合并更难自查。
    */
-  it('分区合并:API 与模型取代模型与生成,旧 model 键重定向到新分区', async () => {
+  it('分区拆分:连接配置为首屏且与生成与预算去重拆分,旧 model 键仍重定向到生成与预算', async () => {
     const { store, wrapper } = mountHub();
     const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    expect(labels.some((l) => l.includes('API 与模型'))).toBe(true);
+    expect(labels.some((l) => l.includes('连接配置'))).toBe(true);
+    expect(labels.some((l) => l.includes('生成与预算'))).toBe(true);
     expect(labels.some((l) => l.includes('模型与生成'))).toBe(false);
 
-    // 旧键定位:必须落到「连接与模型 · API 与模型」
+    // 旧键定位:必须落到「连接与模型 · 生成与预算」
     store.openSettingsAt('model');
     await nextTick();
-    expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · API 与模型');
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · 生成与预算');
   });
 
   it('P1-2:角色模式隐藏纯任务项(编码能力包)，任务模式隐藏角色专属项且不展示开发者仓库索引', async () => {

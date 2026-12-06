@@ -10,14 +10,11 @@
 // 加载失败语义同弹窗(自动重试一次 → 全局错误条手动重试,重开综合设置触发重新加载)。
 import { ref, watch } from 'vue';
 import { lazyModal } from '../asyncModal';
-import { useApiSettings } from '../composables/useApiSettings';
 import { usePromptInject } from '../composables/usePromptInject';
 import { useDataManager } from '../composables/useDataManager';
-import ApiSettingsSection from './settings/ApiSettingsSection.vue';
 
-const GenParamsSection = lazyModal(() => import('./settings/GenParamsSection.vue'), '设置区:模型与生成', 'settingsOpen');
-// 多套连接配置(批次 4):与「API 连接」区同属连接域,但管理的是连接列表
 const ConnectionProfilesSection = lazyModal(() => import('./settings/ConnectionProfilesSection.vue'), '设置区:连接配置', 'settingsOpen');
+const GenParamsSection = lazyModal(() => import('./settings/GenParamsSection.vue'), '设置区:生成与预算', 'settingsOpen');
 const RouteGuardSection = lazyModal(() => import('./settings/RouteGuardSection.vue'), '设置区:防止谷歌PG路由', 'settingsOpen');
 const AgentSettingsSection = lazyModal(() => import('./settings/AgentSettingsSection.vue'), '设置区:Agent 设置', 'settingsOpen');
 const AgentFlowSection = lazyModal(() => import('./settings/AgentFlowSection.vue'), '设置区:执行流程', 'settingsOpen');
@@ -46,18 +43,10 @@ const AboutSection = lazyModal(() => import('./settings/AboutSection.vue'), '设
 const props = withDefaults(defineProps<{
   activeSection?: string;
 }>(), {
-  activeSection: 'api',
+  activeSection: 'connections',
 });
 
 // ===== 跨 section 共享的业务状态(在壳创建一次,经 prop 传入,避免重复实例化导致状态分叉) =====
-// 连接配置页按需懒加载后自行实例化 useConnectionProfiles;两侧保存后通过回调/版本号互刷
-const connRefreshTick = ref(0);
-// API 设置区 + 后端连接区共享
-const apiSettings = useApiSettings({
-  onSaved: () => {
-    connRefreshTick.value += 1;
-  },
-});
 // 提示词注入区 + 预设导入导出区共享
 const promptInject = usePromptInject();
 // 数据管理区 + 界面区共享
@@ -83,18 +72,10 @@ watch(
   <!-- 仅渲染内容区,供 SettingsHub 嵌入(按 activeSection 切换显示;
        懒加载分区首次切到才挂载,挂载后常驻由 :show 控制显隐) -->
   <div class="sv-settings-embedded">
-    <!-- API 与模型(2026-11-07 分区合并):连接三段 + 生成参数同属一个分区。
-         「用哪个模型」(BASE URL / KEY / MODEL / 测试连接)与「怎么生成」(温度 / 输出上限 /
-         任务参数档位)是同一个决策面,分成两个二级项只会让用户改完模型再去找生成参数。
-         生效中的 `model` 分区键由 SettingsHub 的 RETIRED_SECTION_ALIAS 重定向到本分区。 -->
-    <ApiSettingsSection :state="apiSettings" :show="props.activeSection === 'api'" />
+    <!-- 连接配置(默认首屏):统一管理默认连接与模型、全部连接池与全局副 API，消除与生成参数的重复表单 -->
+    <ConnectionProfilesSection :show="props.activeSection === 'connections'" />
+    <!-- 生成与预算(key='api',旧 'model' 重定向至此):专注采样、上下文、压缩、预算与安全闸门 -->
     <GenParamsSection v-if="visitedSections.has('api')" :show="props.activeSection === 'api'" />
-    <ConnectionProfilesSection
-      v-if="visitedSections.has('connections')"
-      :show="props.activeSection === 'connections'"
-      :refresh-tick="connRefreshTick"
-      @saved="apiSettings.loadApiSettings()"
-    />
     <RouteGuardSection v-if="visitedSections.has('routeGuard')" :show="props.activeSection === 'routeGuard'" />
     <AgentSettingsSection v-if="visitedSections.has('agent')" :show="props.activeSection === 'agent'" />
     <AgentFlowSection v-if="visitedSections.has('flow')" :show="props.activeSection === 'flow'" />

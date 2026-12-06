@@ -57,4 +57,31 @@ describe('ModelPicker', () => {
 
     wrapper.unmount();
   });
+
+  it('表单模式支持向下弹出与 allowEmpty 清空选项', async () => {
+    const wrapper = mount(ModelPicker, {
+      props: {
+        modelValue: 'gpt-4o',
+        models,
+        narrow: false,
+        placement: 'down',
+        allowEmpty: true,
+        emptyLabel: '留空（使用连接默认）',
+        formField: true,
+      },
+    });
+
+    expect(wrapper.find('.sv-mp-trigger.is-form').exists()).toBe(true);
+    await wrapper.find('.sv-mp-trigger').trigger('click');
+    const popover = wrapper.find('.sv-mp-popover');
+    expect(popover.exists()).toBe(true);
+    expect(popover.classes()).toContain('is-down');
+    const items = wrapper.findAll('.sv-mp-item');
+    expect(items).toHaveLength(8);
+    expect(items[0].text()).toContain('留空（使用连接默认）');
+
+    await items[0].trigger('click');
+    expect(wrapper.emitted('select')).toEqual([['']]);
+    expect(wrapper.emitted('update:modelValue')).toEqual([['']]);
+  });
 });

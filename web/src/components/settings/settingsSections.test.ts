@@ -100,6 +100,7 @@ describe('ConnectionProfilesSection(连接配置区)', () => {
     state.activeIndex.value = 0;
     const html = await render(ConnectionProfilesSection, { state });
     expect(html).toContain('连接配置');
+    expect(html).toContain('当前默认主模型');
     expect(html).toContain('主连接');
     expect(html).toContain('****1111'); // 密钥只回显掩码
     expect(html).toContain('OpenAI 兼容'); // 类型文案来自 api/labels.ts
@@ -182,11 +183,11 @@ describe('ConnectionProfilesSection(连接配置区)', () => {
 describe('SettingsModal(壳 · 单模式)', () => {
   // IMPHUB 步骤 E:standalone 模态分支已删(生产无入口,原为旧深链接兜底),
   // 壳只保留供 SettingsHub 嵌入的一种形态。
-  it('只渲染内容区:无遮罩无头部,首屏分区可见', async () => {
-    const html = stripComments(await render(SettingsModal, { activeSection: 'api' }));
+  it('只渲染内容区:无遮罩无头部,首屏连接配置分区可见', async () => {
+    const html = stripComments(await render(SettingsModal, { activeSection: 'connections' }));
     expect(html).toContain('sv-settings-embedded');
     expect(html).not.toContain('sv-modal-mask');
-    expect(html).toContain('API 设置');
+    expect(html).toContain('连接配置');
     expect(html).not.toContain('预设导入 / 导出');
   });
 
@@ -204,14 +205,12 @@ describe('SettingsModal(壳 · 单模式)', () => {
     expect(html).toContain('「重连」即生效');
   });
 
-  it('API 分区含生成参数(2026-11-07 分区合并):连接三段与生成参数同屏', async () => {
+  it('生成与预算分区专注生成参数(不再重复渲染 API 设置表单)', async () => {
     const html = stripComments(await render(SettingsModal, { activeSection: 'api' }));
-    // 连接侧(API 设置 / 后端连接 / 生成参数)三块都在同一分区里
-    expect(html).toContain('API 设置');
-    expect(html).toContain('BASE URL');
+    expect(html).not.toContain('API 设置');
     expect(html).toContain('生成参数');
     expect(html).toContain('随机性(Temperature)');
-    // 合并后旧的 `model` 分区键不再单独挂载生成参数——它已被重定向到 api
+    // 旧的 `model` 分区键不再单独挂载生成参数——由 SettingsHub 重定向到 api
     const viaRetiredKey = stripComments(await render(SettingsModal, { activeSection: 'model' }));
     expect(viaRetiredKey).not.toContain('随机性(Temperature)');
   });
