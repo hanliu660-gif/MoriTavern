@@ -10,7 +10,8 @@ use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{err_status, validation};
 use crate::services::group_chat_service::{
-    avatar_basename, default_generation_mode, GroupChatConfig, GroupMemberView,
+    avatar_basename, default_generation_mode, default_merge_worldbooks, GroupChatConfig,
+    GroupMemberView,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -36,6 +37,12 @@ pub struct CreateGroupBody {
     /// 可选：直接选用指定成员卡的 first_mes 作为群聊开场白
     #[serde(default)]
     pub greeting_character_id: Option<String>,
+    /// 可选：独立群聊舞台背景/共同场景
+    #[serde(default)]
+    pub stage_prompt: String,
+    /// 是否合并各成员世界书（默认 true；混搭重型 RPG 卡时可关）
+    #[serde(default)]
+    pub merge_worldbooks: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +58,10 @@ pub struct UpdateGroupBody {
     pub next_speaker_id: Option<String>,
     #[serde(default)]
     pub muted_ids: Vec<String>,
+    #[serde(default)]
+    pub stage_prompt: Option<String>,
+    #[serde(default)]
+    pub merge_worldbooks: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -107,6 +118,8 @@ pub async fn list_groups(State(state): State<Arc<AppState>>) -> Response {
                 "generation_mode": g.generation_mode,
                 "member_ids": g.member_ids,
                 "muted_ids": g.muted_ids,
+                "stage_prompt": g.stage_prompt,
+                "merge_worldbooks": g.merge_worldbooks,
                 "next_speaker_id": g.next_speaker_id,
                 "last_speaker_id": g.last_speaker_id,
                 "updated_at": g.updated_at,
@@ -206,6 +219,8 @@ pub async fn create_group(
         next_speaker_id: None,
         last_speaker_id: None,
         muted_ids: body.muted_ids,
+        stage_prompt: body.stage_prompt,
+        merge_worldbooks: body.merge_worldbooks.unwrap_or_else(default_merge_worldbooks),
         updated_at: String::new(),
     };
     let saved = {
@@ -252,13 +267,17 @@ pub async fn update_group(
     Path(session_id): Path<String>,
     JsonBody(body): JsonBody<UpdateGroupBody>,
 ) -> Response {
-    let (prev_last, prev_mode) = {
+    let (prev_last, prev_mode, prev_stage, prev_merge_wb) = {
         let guard = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());
         let prev = guard.get(&session_id);
         (
             prev.as_ref().and_then(|g| g.last_speaker_id.clone()),
-            prev.map(|g| g.generation_mode)
+            prev.as_ref()
+                .map(|g| g.generation_mode.clone())
                 .unwrap_or_else(default_generation_mode),
+            prev.as_ref().map(|g| g.stage_prompt.clone()).unwrap_or_default(),
+            prev.map(|g| g.merge_worldbooks)
+                .unwrap_or_else(default_merge_worldbooks),
         )
     };
     let cfg = GroupChatConfig {
@@ -270,6 +289,8 @@ pub async fn update_group(
         next_speaker_id: body.next_speaker_id,
         last_speaker_id: prev_last,
         muted_ids: body.muted_ids,
+        stage_prompt: body.stage_prompt.unwrap_or(prev_stage),
+        merge_worldbooks: body.merge_worldbooks.unwrap_or(prev_merge_wb),
         updated_at: String::new(),
     };
     let res = {

@@ -66,12 +66,16 @@ describe('GroupChatModal', () => {
 
     expect(wrapper.find('.sv-btn-fill').attributes('disabled')).toBeUndefined();
 
-    // Mark c2 as 仅背景 (worldbook/background card) and create with default ensemble + append_disabled
+    // Mark c2 as 仅背景 (worldbook/background card), fill stage_prompt, toggle merge_worldbooks off
     const muteBtns = wrapper.findAll('.kd-gc-mute-btn');
     expect(muteBtns.length).toBe(2);
     await muteBtns[1].trigger('click');
     await flushPromises();
     expect(muteBtns[1].text()).toContain('仅背景');
+
+    await wrapper.find('#kd-gc-stage-create').setValue('午后甜品店包厢聚会');
+    await wrapper.find('.kd-gc-wb-toggle input[type="checkbox"]').setValue(false);
+    await flushPromises();
 
     await wrapper.find('.sv-btn-fill').trigger('click');
     await flushPromises();
@@ -81,6 +85,8 @@ describe('GroupChatModal', () => {
         muted_ids: ['c2'],
         strategy: 'ensemble',
         generation_mode: 'append_disabled',
+        stage_prompt: '午后甜品店包厢聚会',
+        merge_worldbooks: false,
       }),
     );
   });

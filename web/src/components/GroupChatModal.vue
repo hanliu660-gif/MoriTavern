@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Phase 4.1：多角色群聊创建与管理弹窗（新建群聊 / 群聊列表 / 管理当前群成员与发言策略）。
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { useDialogFocus } from '../composables/useDialogFocus';
@@ -16,7 +16,12 @@ import {
   type GroupGenerationMode,
   type GroupStrategy,
 } from '../api/phase4';
+import type { CharacterRecord } from '../api';
 import { showToast } from '../composables/useFeedback';
+
+const CharacterExtractModal = defineAsyncComponent(
+  () => import('./sidebar/CharacterExtractModal.vue'),
+);
 
 const store = useAppStore();
 const { characters, currentSessionId, currentCharacterId } = storeToRefs(store);
@@ -47,9 +52,18 @@ const generationMode = ref<GroupGenerationMode>('append_disabled');
 const greetingSource = ref<'auto' | 'member' | 'custom'>('auto');
 const greetingCharId = ref('');
 const customGreeting = ref('');
+const stagePrompt = ref('');
+const mergeWorldbooks = ref(true);
+const extractModalOpen = ref(false);
 // 转为单人聊：展开内联目标角色选择器（允许保留任意一位群成员）
 const convertOpen = ref(false);
 const keepCharacterId = ref('');
+
+function onExtractedCharacter(ch: CharacterRecord): void {
+  if (!selectedIds.value.includes(ch.id)) {
+    selectedIds.value = [...selectedIds.value, ch.id];
+  }
+}
 
 const canCreate = computed(() => selectedIds.value.length >= 2 && !busy.value);
 const selectedCharacters = computed(() =>
@@ -97,6 +111,8 @@ async function refresh(): Promise<void> {
       mutedIds.value = [...cur.group.muted_ids];
       strategy.value = cur.group.strategy;
       generationMode.value = cur.group.generation_mode ?? 'append_disabled';
+      stagePrompt.value = cur.group.stage_prompt ?? '';
+      mergeWorldbooks.value = cur.group.merge_worldbooks ?? true;
       keepCharacterId.value =
         cur.group.member_ids.find((id) => !cur.group?.muted_ids.includes(id)) ??
         cur.group.member_ids[0] ??
@@ -134,6 +150,8 @@ async function onCreateGroup(): Promise<void> {
       strategy: strategy.value,
       generation_mode: generationMode.value,
       muted_ids: mutedIds.value,
+      stage_prompt: stagePrompt.value.trim(),
+      merge_worldbooks: mergeWorldbooks.value,
       greeting: greetingSource.value === 'custom' ? customGreeting.value.trim() || undefined : undefined,
       greeting_character_id: pickedGreetingChar,
     });
@@ -163,6 +181,8 @@ async function onSaveCurrentGroup(): Promise<void> {
       strategy: strategy.value,
       generation_mode: generationMode.value,
       muted_ids: mutedIds.value,
+      stage_prompt: stagePrompt.value.trim(),
+      merge_worldbooks: mergeWorldbooks.value,
     });
     window.dispatchEvent(
       new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: currentSessionId.value } }),
@@ -300,6 +320,12 @@ onMounted(() => {
 
           <div class="kd-gc-pick-head">
             <strong>选择入群卡片（已选 {{ selectedIds.length }} 张，至少 2 张；世界观卡可点「仅背景」防抢话）</strong>
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm kd-gc-extract-btn"
+              :disabled="busy || characters.length === 0"
+              @click="extractModalOpen = true"
+            >从重型卡提取单人</button>
           </div>
           <div class="kd-gc-grid">
             <div
@@ -330,6 +356,21 @@ onMounted(() => {
                 @click="toggleMuted(c.id)"
               >{{ mutedIds.includes(c.id) ? '仅背景' : '在场' }}</button>
             </div>
+          </div>
+
+          <div class="kd-gc-stage-box">
+            <label class="kd-gc-stage-label" for="kd-gc-stage-create">群聊独立舞台与共同场景（可选，防止被某张重型卡原剧情绑架）</label>
+            <textarea
+              id="kd-gc-stage-create"
+              v-model="stagePrompt"
+              rows="2"
+              class="sv-textarea"
+              placeholder="例如：周末午后的甜品店包厢，大家刚忙完聚在一起闲聊……留空则由对话自然展开"
+            />
+            <label class="kd-gc-wb-toggle">
+              <input v-model="mergeWorldbooks" type="checkbox" />
+              <span>合并成员世界书（已自动过滤原卡 MVU 与数值状态栏；混搭重型 RPG 卡时可关闭，仅保留纯人设）</span>
+            </label>
           </div>
 
           <div class="kd-gc-greet">
@@ -411,6 +452,29 @@ onMounted(() => {
                 <option value="swap">单卡切换 · ST Swap</option>
               </select>
             </div>
+            <div class="kd-gc-stage-box">
+              <label class="kd-gc-stage-label" for="kd-gc-stage-edit">群聊独立舞台（可选）</label>
+              <textarea
+                id="kd-gc-stage-edit"
+                v-model="stagePrompt"
+                rows="2"
+                class="sv-textarea"
+                placeholder="填写共同场景或活动背景，留空则由对话自然推进"
+              />
+              <label class="kd-gc-wb-toggle">
+                <input v-model="mergeWorldbooks" type="checkbox" />
+                <span>合并成员世界书（自动过滤原卡 MVU 与数值规则；重型卡跨界混搭可关闭）</span>
+              </label>
+            </div>
+            <div class="kd-gc-pick-head">
+              <strong>群成员管理（已选 {{ selectedIds.length }} 张）</strong>
+              <button
+                type="button"
+                class="sv-btn ghost sv-btn-sm kd-gc-extract-btn"
+                :disabled="busy || characters.length === 0"
+                @click="extractModalOpen = true"
+              >从重型卡提取单人</button>
+            </div>
             <div class="kd-gc-grid">
               <div
                 v-for="c in characters"
@@ -474,6 +538,12 @@ onMounted(() => {
         </template>
       </div>
     </div>
+    <CharacterExtractModal
+      v-if="extractModalOpen"
+      :character="null"
+      @close="extractModalOpen = false"
+      @extracted="onExtractedCharacter"
+    />
   </div>
 </template>
 
@@ -530,8 +600,39 @@ onMounted(() => {
   gap: var(--space-3);
 }
 .kd-gc-pick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--sv-ink);
+}
+.kd-gc-extract-btn {
+  flex-shrink: 0;
+}
+.kd-gc-stage-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.kd-gc-stage-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--sv-ink);
+}
+.kd-gc-wb-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--sv-ink-soft);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.kd-gc-wb-toggle input {
+  margin-top: calc(var(--space-1) / 2);
+  flex-shrink: 0;
 }
 .kd-gc-grid {
   display: grid;
@@ -691,5 +792,39 @@ onMounted(() => {
   font-weight: 700;
   color: var(--sv-pink-deep);
   flex-shrink: 0;
+}
+@media (max-width: 767px) {
+  .kd-gc-modal .sv-modal-head {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .kd-gc-tabs {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .kd-gc-tab {
+    flex: 1;
+    min-height: 36px;
+    text-align: center;
+  }
+  .kd-gc-body .sv-inp-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kd-gc-grid {
+    grid-template-columns: 1fr;
+  }
+  .kd-gc-char,
+  .kd-gc-char-edit,
+  .kd-gc-row,
+  .kd-gc-extract-btn {
+    min-height: 44px;
+  }
+  .kd-gc-convert-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 </style>

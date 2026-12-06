@@ -442,4 +442,24 @@ describe('整页卡接管后的脚本失败提示口径', () => {
     const container = msg.querySelector('.status-card') as HTMLElement;
     expect(isCardOwnedByFrame(container)).toBe(false);
   });
+
+  it('通用收起/展开按钮可随时折叠和恢复角色卡界面 iframe', async () => {
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedCollapse'));
+    await harness.api.hydrate();
+    const card = document.querySelector('.sv-resource-card') as HTMLElement;
+    const btn = card.querySelector<HTMLButtonElement>('button[data-kd-resource-collapse="1"]');
+    const frame = harness.frames()[0];
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent?.trim()).toBe('收起');
+
+    btn!.click();
+    expect(card.dataset.kdCollapsed).toBe('1');
+    expect(btn!.textContent?.trim()).toBe('展开');
+    expect(frame.style.display).toBe('none');
+
+    btn!.click();
+    expect(card.dataset.kdCollapsed).toBe('');
+    expect(btn!.textContent?.trim()).toBe('收起');
+    expect(frame.style.display).toBe('');
+  });
 });

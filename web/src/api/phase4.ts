@@ -21,6 +21,8 @@ export interface GroupChatConfig {
   next_speaker_id: string | null;
   last_speaker_id: string | null;
   muted_ids: string[];
+  stage_prompt?: string;
+  merge_worldbooks?: boolean;
   updated_at: string;
 }
 
@@ -94,6 +96,8 @@ export async function createGroupChat(payload: {
   muted_ids?: string[];
   greeting?: string;
   greeting_character_id?: string;
+  stage_prompt?: string;
+  merge_worldbooks?: boolean;
 }): Promise<{
   session: { id: string; character_id: string; title: string };
   group: GroupChatConfig;
@@ -123,6 +127,8 @@ export async function updateGroupChat(
     generation_mode?: GroupGenerationMode;
     next_speaker_id?: string | null;
     muted_ids: string[];
+    stage_prompt?: string;
+    merge_worldbooks?: boolean;
   },
 ): Promise<{ group: GroupChatConfig; members: GroupMemberView[] }> {
   return request(`/group-chat/${encodeURIComponent(sessionId)}`, {

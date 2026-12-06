@@ -155,6 +155,7 @@ export function buildInlineCardHtml(seed: string): string {
     `<div class="sv-resource-card-head">` +
     `<span class="sv-resource-card-title">角色卡界面</span>` +
     `<span class="sv-resource-card-side">` +
+    `<button type="button" class="sv-resource-card-wide" data-kd-resource-collapse="1" aria-expanded="true">收起</button>` +
     `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
     `</span>` +
     `</div>` +
@@ -232,6 +233,7 @@ export function buildRemoteResourceHtml(url: string, seed?: string): string {
     `<div class="sv-resource-card-head">` +
     `<span class="sv-resource-card-title">角色卡资源界面</span>` +
     `<span class="sv-resource-card-side">` +
+    `<button type="button" class="sv-resource-card-wide" data-kd-resource-collapse="1" aria-expanded="true">收起</button>` +
     `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
     `<a class="sv-resource-card-open" href="${escUrl}" target="_blank" rel="noopener noreferrer">在新窗口打开</a>` +
     `</span>` +

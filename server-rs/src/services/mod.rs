@@ -22,6 +22,7 @@ pub mod cache_diagnostics;
 pub mod cache_guard;
 // characters.data_raw 读改写单一入口(防丢更新):世界书/脚本/契约三处共用
 pub(crate) mod character_data;
+pub mod character_extract;
 pub mod character_service;
 pub mod compaction_prefs;
 pub mod connection_fallback_service;

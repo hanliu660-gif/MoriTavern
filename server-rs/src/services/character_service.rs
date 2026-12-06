@@ -403,6 +403,101 @@ impl CharacterService {
         })
     }
 
+    /// 直接创建一张干净的单人角色卡（供「从重型卡提取单人角色」落库，支持继承原卡头像）。
+    pub fn create_clean_card(
+        &self,
+        card_json: &Value,
+        source_avatar_path: Option<&str>,
+    ) -> Result<CharacterRecord, String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let chara_name = card_json
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("提取角色")
+            .to_string();
+        let description = card_json
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let first_mes = card_json
+            .get("first_mes")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string);
+        let creator_notes = card_json
+            .get("creator_notes")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string);
+        let safe_stem: String = chara_name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+            .take(32)
+            .collect();
+        let file_name = format!(
+            "{}_{}.json",
+            if safe_stem.is_empty() { "extracted" } else { &safe_stem },
+            &id[..8]
+        );
+        let file_path = self.data_dir.join("characters").join(&file_name);
+        let json_str = serde_json::to_string_pretty(card_json).unwrap_or_else(|_| "{}".into());
+        std::fs::write(&file_path, json_str.as_bytes()).map_err(|e| format!("写角色文件失败: {e}"))?;
+
+        let avatar_path = source_avatar_path
+            .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_file())
+            .and_then(|src| {
+                let ext = std::path::Path::new(src)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or("png");
+                let dst = self.data_dir.join("avatars").join(format!("{id}.{ext}"));
+                std::fs::copy(src, &dst)
+                    .ok()
+                    .map(|_| dst.to_string_lossy().to_string())
+            });
+
+        let created_at = now_iso();
+        let derived = character_derived::compute_derived_json(card_json);
+        let conn = self.db.write();
+        conn.execute(
+            "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                id,
+                chara_name,
+                chara_name,
+                description,
+                file_path.to_string_lossy(),
+                avatar_path.as_deref(),
+                json_str,
+                created_at,
+                derived
+            ],
+        )
+        .map_err(|e| format!("写数据库失败: {e}"))?;
+
+        Ok(CharacterRecord {
+            id,
+            name: chara_name.clone(),
+            chara_name,
+            description,
+            file_path: file_path.to_string_lossy().to_string(),
+            avatar_path,
+            data_raw: Some(card_json.clone()),
+            first_mes,
+            alternate_greetings: None,
+            regex_scripts: None,
+            card_plugins: None,
+            creator: None,
+            character_version: None,
+            creator_notes,
+            created_at,
+        })
+    }
+
     /// 更新 chara_name / description / first_mes / alternate_greetings,同步写回 data_raw,保留其余。
     ///
     /// 读改写收口:`SELECT(列+data_raw) → 内存改 → UPDATE` 全部在**同一写锁事务**内完成。

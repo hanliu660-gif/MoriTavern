@@ -53,6 +53,14 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
                 .delete(characters::delete),
         )
         .route("/api/characters/{id}/export", get(characters::export_png))
+        .route(
+            "/api/characters/{id}/extract-candidates",
+            get(characters::extract_candidates),
+        )
+        .route(
+            "/api/characters/{id}/extract-single",
+            post(characters::extract_single),
+        )
         // 导入导出
         .route("/api/export/chat", get(import_export::export_chat))
         .route("/api/export/chat/clean", get(import_export::export_chat_clean))

@@ -1,15 +1,18 @@
 <script setup lang="ts">
 // 角色模式中栏:搜索 / 空态 / 角色列表 / 长按与右键菜单（C-2A，2026-10-25）。
 // 点击选中、长按等价右键；提示词编辑交给 CharacterPromptEditor，删除仍走 store action。
-import { computed, onUnmounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { askConfirm, showToast } from '../../composables/useFeedback';
 import CharacterPromptEditor from './CharacterPromptEditor.vue';
+import { listGroupChats, type GroupChatListItem, type GroupStrategy } from '../../api/phase4';
 import type { CharacterRecord } from '../../api';
 
+const CharacterExtractModal = defineAsyncComponent(() => import('./CharacterExtractModal.vue'));
+
 const store = useAppStore();
-const { filteredCharacters, characters, currentCharacterId, pinnedCharacterIds, characterSortMode } = storeToRefs(store);
+const { filteredCharacters, characters, currentCharacterId, currentSessionId, pinnedCharacterIds, characterSortMode } = storeToRefs(store);
 
 const pinnedSet = computed(() => new Set(pinnedCharacterIds.value));
 const SORT_LABELS: Record<'default' | 'name' | 'recent', string> = {
@@ -37,8 +40,65 @@ function openGroupChatModal(): void {
   store.openGroupChat();
 }
 
+// ===== 侧栏一等公民群聊列表（桌面 + 手机抽屉直达） =====
+const sidebarGroups = ref<GroupChatListItem[]>([]);
+const GROUP_STRATEGY_TAG: Record<GroupStrategy, string> = {
+  ensemble: '合写',
+  natural: '接话',
+  round_robin: '轮流',
+  manual: '点将',
+};
+
+const activeGroupSessionId = computed(() =>
+  sidebarGroups.value.some((g) => g.session_id === currentSessionId.value)
+    ? currentSessionId.value
+    : null,
+);
+
+const filteredGroups = computed(() => {
+  const q = store.searchQuery.trim().toLowerCase();
+  if (!q) return sidebarGroups.value;
+  return sidebarGroups.value.filter(
+    (g) =>
+      g.name.toLowerCase().includes(q) ||
+      g.members.some((m) => m.chara_name.toLowerCase().includes(q)),
+  );
+});
+
+async function loadSidebarGroups(): Promise<void> {
+  try {
+    sidebarGroups.value = await listGroupChats();
+  } catch {
+    sidebarGroups.value = [];
+  }
+}
+
+function onGroupsUpdated(): void {
+  void loadSidebarGroups();
+}
+
+async function onGroupClick(g: GroupChatListItem): Promise<void> {
+  try {
+    if (g.character_id) {
+      await store.selectCharacter(g.character_id);
+    }
+    await store.switchSession(g.session_id);
+    window.dispatchEvent(
+      new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: g.session_id } }),
+    );
+  } catch (e: unknown) {
+    showToast(`进入群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
+onMounted(() => {
+  void loadSidebarGroups();
+  window.addEventListener('kedai:group-chat-updated', onGroupsUpdated);
+});
+
 onUnmounted(() => {
   cancelLongPress();
+  window.removeEventListener('kedai:group-chat-updated', onGroupsUpdated);
 });
 
 /** 角色搜索框只读 store + action 写入;纯 UI 过滤草稿,无持久化。 */
@@ -72,8 +132,8 @@ const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE = 10;
 
 function openCtxMenuAt(x: number, y: number, c: CharacterRecord): void {
-  const clampedX = Math.min(x, window.innerWidth - 168);
-  const clampedY = Math.min(y, window.innerHeight - 96);
+  const clampedX = Math.min(x, window.innerWidth - 176);
+  const clampedY = Math.min(y, window.innerHeight - 176);
   ctxMenu.value = { x: clampedX, y: clampedY, char: c };
 }
 
@@ -135,11 +195,17 @@ function closeCtx(): void {
   suppressClick = false;
 }
 
-// ===== 编辑角色提示词 / 开场白 =====
+// ===== 编辑角色提示词 / 开场白 / 提取单人角色 =====
 const editingChar = ref<CharacterRecord | null>(null);
+const extractingChar = ref<CharacterRecord | null>(null);
 
 function openPromptEditor(c: CharacterRecord): void {
   editingChar.value = c;
+  closeCtx();
+}
+
+function openExtractModal(c: CharacterRecord): void {
+  extractingChar.value = c;
   closeCtx();
 }
 
@@ -207,11 +273,53 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto pr-1">
+      <section v-if="filteredGroups.length > 0" class="kd-sb-groups" aria-label="多角色群聊">
+        <div class="kd-sb-section-head">
+          <span class="kd-sb-section-title">群聊（{{ filteredGroups.length }}）</span>
+          <button
+            type="button"
+            class="kd-sb-section-act"
+            title="新建或管理群聊"
+            @click="openGroupChatModal"
+          >＋ 新建</button>
+        </div>
+        <button
+          v-for="g in filteredGroups"
+          :key="g.session_id"
+          type="button"
+          class="kd-sb-group-item"
+          :class="{ active: g.session_id === activeGroupSessionId }"
+          @click="onGroupClick(g)"
+        >
+          <span class="kd-sb-group-avs" aria-hidden="true">
+            <span
+              v-for="m in g.members.slice(0, 3)"
+              :key="m.id"
+              class="kd-sb-group-av"
+            >
+              <img v-if="m.avatar_file" :src="`/api/avatars/${encodeURIComponent(m.avatar_file)}`" alt="" />
+              <template v-else>{{ m.chara_name.charAt(0) }}</template>
+            </span>
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="sv-char-name-row">
+              <span class="sv-char-name">{{ g.name }}</span>
+              <span class="kd-sb-group-tag">{{ GROUP_STRATEGY_TAG[g.strategy] ?? '群聊' }}</span>
+            </span>
+            <span class="sv-char-desc">{{ g.members.map((m) => m.chara_name).join(' · ') }}</span>
+          </span>
+        </button>
+      </section>
+
+      <div v-if="filteredGroups.length > 0 && filteredCharacters.length > 0" class="kd-sb-section-head kd-sb-section-sep">
+        <span class="kd-sb-section-title">角色卡（{{ filteredCharacters.length }}）</span>
+      </div>
+
       <button
         v-for="c in filteredCharacters"
         :key="c.id"
         class="sv-char-item"
-        :class="{ active: c.id === currentCharacterId }"
+        :class="{ active: !activeGroupSessionId && c.id === currentCharacterId }"
         @click="onCharClick(c)"
         @contextmenu="openCtxMenu($event, c)"
         @touchstart.passive="onCharTouchStart($event, c)"
@@ -237,9 +345,9 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
            与任务历史空态的 01/02/03 三步引导同一套语气(次级灰 + 12px,不用装饰色块),
            内容归零时不重复——上面的「暂无角色」空态已经讲清楚了。 -->
       <p v-if="characters.length > 0 && !store.searchQuery.trim()" class="sv-char-empty">
-        更多角色可从下方「导入角色卡」继续添加 · 右键或长按可编辑提示词
+        更多角色可从下方「导入角色卡」继续添加 · 右键或长按可编辑提示词或提取单人角色
       </p>
-      <p v-else-if="characters.length > 0 && filteredCharacters.length === 0" class="sv-char-empty">没有匹配的角色</p>
+      <p v-else-if="characters.length > 0 && filteredCharacters.length === 0 && filteredGroups.length === 0" class="sv-char-empty">没有匹配的角色或群聊</p>
     </div>
 
     <!-- 角色操作菜单(编辑提示词 / 删除)。
@@ -256,6 +364,15 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
               <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
             </svg>
             编辑提示词
+          </button>
+          <button class="sv-ctx-item" @click="openExtractModal(ctxMenu.char)">
+            <svg viewBox="0 0 24 24">
+              <circle cx="9" cy="7" r="4" />
+              <path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2" />
+              <path d="M19 8v6" />
+              <path d="M16 11h6" />
+            </svg>
+            提取单人角色
           </button>
           <button class="sv-ctx-item" @click="togglePinChar(ctxMenu.char)">
             <svg viewBox="0 0 24 24">
@@ -283,6 +400,13 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
       v-if="editingChar"
       :character="editingChar"
       @close="editingChar = null"
+    />
+
+    <!-- 从重型/多角色卡提取干净单人角色弹窗 -->
+    <CharacterExtractModal
+      v-if="extractingChar"
+      :character="extractingChar"
+      @close="extractingChar = null"
     />
   </div>
 </template>
@@ -336,5 +460,109 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
   font-size: var(--text-xs);
   line-height: var(--lh-body);
   color: var(--sv-ink-faint);
+}
+.kd-sb-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.kd-sb-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-1-5);
+}
+.kd-sb-section-sep {
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: var(--bw-thin) dashed var(--sv-line);
+}
+.kd-sb-section-title {
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  color: var(--sv-ink-faint);
+  letter-spacing: 0.04em;
+}
+.kd-sb-section-act {
+  border: 0;
+  background: transparent;
+  padding: 0 var(--space-1);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--sv-pink-deep);
+  cursor: pointer;
+}
+.kd-sb-group-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid transparent;
+  background: var(--sv-surface);
+  color: var(--sv-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.kd-sb-group-item:hover {
+  border-color: var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+}
+.kd-sb-group-item.active {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
+.kd-sb-group-avs {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+}
+.kd-sb-group-av {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: var(--bw-thin) solid var(--sv-white);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: calc(var(--space-1-5) * -1);
+}
+.kd-sb-group-av:first-child {
+  margin-left: 0;
+}
+.kd-sb-group-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.kd-sb-group-tag {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-soft);
+  line-height: 1.4;
+}
+@media (max-width: 767px) {
+  .kd-sb-group-item {
+    min-height: 44px;
+  }
+  .kd-sb-section-act {
+    min-height: 32px;
+    padding: var(--space-1) var(--space-1-5);
+  }
 }
 </style>

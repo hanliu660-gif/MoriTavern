@@ -39,6 +39,13 @@ pub struct GroupChatConfig {
     pub last_speaker_id: Option<String>,
     #[serde(default)]
     pub muted_ids: Vec<String>,
+    /// 可选：独立群聊舞台背景/共同场景（不绑死在任何单张角色卡原剧情中）
+    #[serde(default)]
+    pub stage_prompt: String,
+    /// 是否合并各成员卡的内嵌/绑定世界书（默认 true，且始终自动过滤单卡 MVU/数值/状态栏系统条目；
+    /// 跨卡混搭重型 RPG 卡时可设为 false，仅保留纯人设与全局世界书）
+    #[serde(default = "default_merge_worldbooks")]
+    pub merge_worldbooks: bool,
     #[serde(default)]
     pub updated_at: String,
 }
@@ -49,6 +56,10 @@ fn default_strategy() -> String {
 
 pub fn default_generation_mode() -> String {
     "append_disabled".to_string()
+}
+
+pub fn default_merge_worldbooks() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,6 +174,7 @@ impl GroupChatService {
         } else {
             cfg.name = cfg.name.trim().chars().take(48).collect();
         }
+        cfg.stage_prompt = cfg.stage_prompt.trim().chars().take(1200).collect();
         cfg.updated_at = chrono::Utc::now().to_rfc3339();
         self.store.groups.insert(cfg.session_id.clone(), cfg.clone());
         self.save()?;
@@ -337,6 +349,8 @@ pub struct GroupStaticOverlay {
     pub extra_worldbook_members: Vec<CharacterRecord>,
     /// 追加到静态 `chara_desc` 的其余成员完整设定块（按固定成员顺序，跨轮零抖动）。
     pub static_cards_appendix: Option<String>,
+    /// 是否合并成员世界书（false 时仅保留纯人设与全局世界书，彻底隔离重型 RPG 原卡设定）。
+    pub merge_worldbooks: bool,
 }
 
 /// 解析群聊的静态前缀合并产物（仅群聊会话返回 Some，单人会话零开销返回 None）。
@@ -365,6 +379,7 @@ pub fn resolve_group_static_overlay(
             swap_character,
             extra_worldbook_members: Vec::new(),
             static_cards_appendix: None,
+            merge_worldbooks: cfg.merge_worldbooks,
         });
     }
 
@@ -380,7 +395,9 @@ pub fn resolve_group_static_overlay(
             continue;
         }
         if ch.id != primary_character_id {
-            extra_wb_members.push(ch.clone());
+            if cfg.merge_worldbooks {
+                extra_wb_members.push(ch.clone());
+            }
             let card_text = format_full_member_card(ch, is_muted);
             if is_muted {
                 bg_sections.push(card_text);
@@ -413,6 +430,7 @@ pub fn resolve_group_static_overlay(
         swap_character: None,
         extra_worldbook_members: extra_wb_members,
         static_cards_appendix,
+        merge_worldbooks: cfg.merge_worldbooks,
     })
 }
 
@@ -432,12 +450,18 @@ pub fn extend_group_worldbook_entries(
     for ch in extra_members {
         if let Some(raw) = ch.data_raw.as_ref() {
             for e in crate::parsing::world_book::character_book_entries(raw) {
+                if crate::services::character_extract::is_solo_rpg_system_entry(&e) {
+                    continue;
+                }
                 if seen.insert((e.comment.clone(), e.content.clone())) {
                     entries.push(e);
                 }
             }
         }
         for e in world_books.collect_entries_for_character(&ch.id) {
+            if crate::services::character_extract::is_solo_rpg_system_entry(&e) {
+                continue;
+            }
             if seen.insert((e.comment.clone(), e.content.clone())) {
                 entries.push(e);
             }
@@ -474,6 +498,12 @@ pub fn build_group_context_block(
             bg_names.join("、")
         ));
     }
+    if !cfg.stage_prompt.trim().is_empty() {
+        lines.push(format!("【群聊舞台与共同场景】\n{}", cfg.stage_prompt.trim()));
+    }
+    lines.push(
+        "【独立群聊舞台规则】本会话是独立的多角色跨卡群聊舞台。请以当前群聊剧情与共同场景为最高依据，自然融合各位在场角色的性格、外貌、称呼与口吻；不要强行套用某张单人卡自带的独有生存惩罚/状态栏/数值变量/固定单线剧情去覆盖其他角色，也不要把其他角色改写成某张卡的专属 NPC。".to_string()
+    );
 
     let mode = normalize_generation_mode(&cfg.generation_mode);
     // 在 swap 模式下，除当前发言者外的其他卡片未进静态前缀，给一行极简名单即可，避免串戏
@@ -671,6 +701,8 @@ mod tests {
             next_speaker_id: None,
             last_speaker_id: Some("c1".into()),
             muted_ids: vec!["c2".into()],
+            stage_prompt: String::new(),
+            merge_worldbooks: true,
             updated_at: String::new(),
         };
 
@@ -708,12 +740,16 @@ mod tests {
                 next_speaker_id: None,
                 last_speaker_id: None,
                 muted_ids: vec!["c3".into()],
+                stage_prompt: "海边夏令营的星空露台，大家围坐在一起吃烧烤。".into(),
+                merge_worldbooks: false,
                 updated_at: String::new(),
             })
             .unwrap();
         assert_eq!(saved.member_ids.len(), 3);
         assert_eq!(saved.strategy, "ensemble");
         assert_eq!(saved.generation_mode, "append_disabled");
+        assert!(!saved.merge_worldbooks);
+        assert!(saved.stage_prompt.contains("海边夏令营"));
 
         let reloaded = load_group_for_session(dir.path(), "s-group").unwrap();
         assert_eq!(reloaded.name, "学园修罗场");
@@ -723,11 +759,13 @@ mod tests {
             sample_char("c2", "矢车菊", "协会会长"),
             sample_char("c3", "现代世界观", "世界观规则设定卡"),
         ];
-        // ensemble 模式下，未点将时生成群像同屏指令，并把静音卡清晰标为背景设定卡
+        // ensemble 模式下，未点将时生成群像同屏指令，并把静音卡清晰标为背景设定卡，且注入独立舞台规则
         let ensemble_block = build_group_context_block(&reloaded, None, &members, "千夏");
         assert!(ensemble_block.contains("群像同屏演出指令"));
         assert!(ensemble_block.contains("静音/背景设定卡"));
         assert!(ensemble_block.contains("现代世界观"));
+        assert!(ensemble_block.contains("独立群聊舞台规则"));
+        assert!(ensemble_block.contains("海边夏令营"));
 
         // 显式点将后切为单角色聚光指令
         let speaker = pick_group_speaker(&reloaded, "", &members).unwrap();
@@ -749,5 +787,30 @@ mod tests {
 
         let bg_text = format_full_member_card(&ch, true);
         assert!(bg_text.contains("背景与世界观设定卡"));
+    }
+
+    #[test]
+    fn group_worldbook_merge_filters_solo_rpg_system_entries() {
+        let dir = TempDataDir::new("group-wb-filter");
+        let db = std::sync::Arc::new(
+            crate::models::db::Db::open(&dir.join("kedai.db"), &dir).unwrap(),
+        );
+        let wb_svc = crate::services::world_book_service::WorldBookService::new(db);
+        let mut heavy = sample_char("c_heavy", "某重型RPG", "世界观简介");
+        heavy.data_raw = Some(serde_json::json!({
+            "data": {
+                "character_book": {
+                    "entries": [
+                        { "uid": 1, "comment": "[InitVar]初始化", "content": "P点=5", "constant": true, "enabled": true },
+                        { "uid": 2, "comment": "[mvu_update]变量更新规则", "content": "每次更新数值", "constant": true, "enabled": true },
+                        { "uid": 3, "comment": "星宫澪", "content": "温柔粉发少女，擅长照顾同伴", "constant": true, "enabled": true }
+                    ]
+                }
+            }
+        }));
+        let mut entries = Vec::new();
+        extend_group_worldbook_entries(&mut entries, &[heavy], &wb_svc);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].comment, "星宫澪");
     }
 }

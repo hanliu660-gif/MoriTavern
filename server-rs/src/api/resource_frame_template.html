@@ -1124,7 +1124,7 @@ function installParentShim() {
         // 沙箱宿主只认带 channel/nonce 的 height 消息，此处直接桥接，做到 16ms 即时伸缩不卡顿。
         if (msg && typeof msg === 'object' && msg.type === 'resizeIframe') {
           var rh = Number(msg.height);
-          if (Number.isFinite(rh) && rh >= 48) {
+          if (Number.isFinite(rh) && rh >= 32) {
             var rounded = Math.round(rh);
             lastHeight = rounded;
             kdPost({ type: 'height', height: rounded });

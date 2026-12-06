@@ -183,16 +183,20 @@ impl AgentEngine {
             if !chara_desc.trim().is_empty() { chara_desc.push_str("\n\n"); }
             chara_desc.push_str(extra_cards);
         }
-        // 世界书注入:主卡(或 swap 发言卡)内嵌 character_book + 独立世界书 + 群聊合并成员世界书
+        // 世界书注入:主卡(或 swap 发言卡)内嵌 character_book + 独立世界书 + 群聊合并成员世界书（群聊自动过滤单卡 MVU/数值锁）
+        let group_merge_wb = group_overlay.as_ref().map(|g| g.merge_worldbooks);
         let mut entries = Vec::new();
-        if let Some(raw) = eff_char.and_then(|c| c.data_raw.as_ref()) {
-            entries.extend(crate::parsing::world_book::character_book_entries(raw));
+        if group_merge_wb != Some(false) {
+            if let Some(raw) = eff_char.and_then(|c| c.data_raw.as_ref()) {
+                entries.extend(crate::parsing::world_book::character_book_entries(raw));
+            }
         }
         let extra_wb_members = group_overlay.map(|g| g.extra_worldbook_members).unwrap_or_default();
         let world_entries_for_char = {
             let world_books = self.world_books.clone();
+            let wb_char_id = if group_merge_wb == Some(false) { String::new() } else { eff_char_id };
             crate::models::data_activity::spawn_blocking(move || {
-                let mut out = world_books.collect_entries_for_character(&eff_char_id);
+                let mut out = world_books.collect_entries_for_character(&wb_char_id);
                 crate::services::group_chat_service::extend_group_worldbook_entries(&mut out, &extra_wb_members, &world_books);
                 out
             })
@@ -200,6 +204,9 @@ impl AgentEngine {
             .unwrap_or_default()
         };
         entries.extend(world_entries_for_char);
+        if group_merge_wb.is_some() {
+            entries.retain(|e| !crate::services::character_extract::is_solo_rpg_system_entry(e));
+        }
         // 酒馆助手变量树:会话级持久化;空则从 [InitVar] 条目初始化并落库
         if rctx.assistant_vars.is_empty() {
             *rctx.assistant_vars = collect_init_vars(&entries);

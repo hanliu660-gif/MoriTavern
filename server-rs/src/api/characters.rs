@@ -323,6 +323,161 @@ pub async fn export_png(State(state): State<Arc<AppState>>, Path(id): Path<Strin
     }
 }
 
+#[derive(Deserialize)]
+pub struct ExtractSingleBody {
+    pub target_name: String,
+    #[serde(default = "default_true_extract")]
+    pub inherit_avatar: bool,
+}
+
+fn default_true_extract() -> bool {
+    true
+}
+
+/// GET /api/characters/{id}/extract-candidates — 零开销扫描重型/多角色卡内可提取的人物候选清单
+pub async fn extract_candidates(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Response {
+    let svc = state.characters.clone();
+    let found = match state.db_call(move || svc.get(&id)).await {
+        Ok(v) => v,
+        Err(e) => return db_err(&e),
+    };
+    let Some(ch) = found else {
+        return err_status("角色卡不存在", StatusCode::NOT_FOUND);
+    };
+    let candidates = crate::services::character_extract::scan_character_candidates(&ch);
+    Json(json!({
+        "ok": true,
+        "source_name": ch.chara_name,
+        "candidates": candidates,
+    }))
+    .into_response()
+}
+
+/// POST /api/characters/{id}/extract-single — 从重型/多角色卡提取一位干净独立的单人角色卡
+pub async fn extract_single(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    JsonBody(body): JsonBody<ExtractSingleBody>,
+) -> Response {
+    let target_name = body.target_name.trim().to_string();
+    if target_name.is_empty() || target_name.chars().count() > 24 {
+        return err_status("请填写 1~24 字的目标角色名", StatusCode::BAD_REQUEST);
+    }
+    let svc = state.characters.clone();
+    let source = match state.db_call(move || svc.get(&id)).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return err_status("源角色卡不存在", StatusCode::NOT_FOUND),
+        Err(e) => return db_err(&e),
+    };
+
+    let (sys_prompt, user_prompt) =
+        crate::services::character_extract::build_extract_character_prompt(&source, &target_name);
+    let sw = crate::services::background_llm::resolve_background_framing(
+        &state.config.data_dir,
+        &state.prompt_inject,
+        &target_name,
+        "用户",
+    );
+    let msgs = crate::services::background_llm::build_background_sandwich(
+        &sw,
+        &sys_prompt,
+        &user_prompt,
+        "严格只输出一个合法 JSON 对象，包含 name/description/personality/scenario/first_mes，不要输出思考标签或任何额外说明。",
+    );
+
+    // 优先走全局副 API（若已配置），否则复用当前主连接
+    let (cid_owned, m_ov_owned) =
+        crate::services::aux_api_service::effective_aux_target(&state.config.data_dir, "", "");
+    let conn = {
+        let profile = {
+            let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+            if !cid_owned.is_empty() {
+                s.connections.iter().find(|c| c.id == cid_owned).cloned()
+            } else if !m_ov_owned.is_empty() {
+                let active_id = s.active_connection_id.as_deref().unwrap_or("");
+                s.connections
+                    .iter()
+                    .find(|c| c.id == active_id)
+                    .or_else(|| s.connections.iter().find(|c| c.enabled))
+                    .cloned()
+            } else {
+                None
+            }
+        };
+        if let Some(mut p) = profile {
+            if !m_ov_owned.is_empty() {
+                p.id = format!("{}::extract::{}", p.id, m_ov_owned);
+                p.model = m_ov_owned;
+            }
+            state.engine.connector_pool.connector_for(&p)
+        } else {
+            state.engine.connector.read().await.clone()
+        }
+    };
+    if conn.type_name() != "mock" && conn.model().trim().is_empty() {
+        return err_status("未配置可用模型，请先在连接设置中配置模型", StatusCode::BAD_REQUEST);
+    }
+
+    let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
+    let params = crate::models::types::GenerationParams {
+        temperature: 0.4,
+        top_p: 0.9,
+        max_tokens: 2048,
+        stop: None,
+        tools: Vec::new(),
+        max_tool_rounds: None,
+        tool_choice: crate::models::types::ToolChoice::None,
+        connection_id: None,
+        parallel_tool_calls: None,
+        step_budget: None,
+        semantic_guard: None,
+        response_format: None,
+        focused_action: false,
+        reasoning_effort: None,
+    };
+    let chunks = match conn.generate(&msgs, params, abort_rx).await {
+        Ok(c) => c,
+        Err(e) => return err_status(format!("提取单人角色失败: {e}"), StatusCode::BAD_GATEWAY),
+    };
+    let mut raw_text = String::new();
+    for ch in chunks {
+        if let crate::models::types::LlmStreamChunk::Token(t) = ch {
+            raw_text.push_str(&t);
+        }
+    }
+    if let Some(reason) = crate::services::background_llm::detect_upstream_refusal(&raw_text) {
+        return err_status(reason, StatusCode::BAD_GATEWAY);
+    }
+    let cleaned = crate::services::background_llm::sanitize_background_output(&raw_text);
+    let spec = match crate::services::character_extract::parse_extracted_spec(&cleaned, &target_name) {
+        Ok(s) => s,
+        Err(e) => return err_status(e, StatusCode::BAD_GATEWAY),
+    };
+    let card_json =
+        crate::services::character_extract::build_clean_v2_card_json(&spec, &source.chara_name);
+    let src_avatar = if body.inherit_avatar {
+        source.avatar_path.clone()
+    } else {
+        None
+    };
+    let chars_svc = state.characters.clone();
+    match state
+        .db_call(move || chars_svc.create_clean_card(&card_json, src_avatar.as_deref()))
+        .await
+    {
+        Ok(Ok(created)) => (
+            StatusCode::CREATED,
+            Json(json!({ "ok": true, "character": created })),
+        )
+            .into_response(),
+        Ok(Err(e)) => err_status(e, StatusCode::INTERNAL_SERVER_ERROR),
+        Err(e) => db_err(&e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_boundary, parse_multipart};

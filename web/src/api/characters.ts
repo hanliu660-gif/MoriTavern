@@ -27,3 +27,30 @@ export async function updateCharacter(
 export async function deleteCharacter(id: string): Promise<void> {
   await request<void>(`/characters/${id}`, { method: 'DELETE' });
 }
+
+export interface ExtractCandidate {
+  name: string;
+  preview: string;
+  source_entries: number;
+  char_len: number;
+}
+
+export async function getCharacterExtractCandidates(id: string): Promise<{
+  source_name: string;
+  candidates: ExtractCandidate[];
+}> {
+  const res = await request<{ ok: boolean; source_name: string; candidates: ExtractCandidate[] }>(
+    `/characters/${encodeURIComponent(id)}/extract-candidates`,
+  );
+  return { source_name: res.source_name, candidates: res.candidates ?? [] };
+}
+
+export async function extractSingleCharacter(
+  id: string,
+  payload: { target_name: string; inherit_avatar?: boolean },
+): Promise<{ character: CharacterRecord }> {
+  return request<{ ok: boolean; character: CharacterRecord }>(
+    `/characters/${encodeURIComponent(id)}/extract-single`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}

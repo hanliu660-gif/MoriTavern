@@ -415,13 +415,17 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       if (text) console.warn(`[资源页脚本] ${what}: ${text}`);
       return;
     }
+    if (m.type === 'collapse') {
+      const card = entry.frame.closest<HTMLElement>('[data-kd-resource="1"]');
+      if (card) setCardCollapsed(card, true);
+      return;
+    }
     if (m.type === 'height') {
       // 整页卡是自然高度的长页,固定 520px 会截断;按文档上报的高度自适应。
-      // 宽屏态由 CSS flex 撑满,不受这里的 inline height 影响(裁剪在 48~4000 之外的异常值)。
-      // 下限取 48 而非 120:空/收起的折叠面板(行为选项)内容只有一行标题,
-      // 抬高下限会让它在气泡里留一大片空白。
+      // 宽屏态由 CSS flex 撑满,不受这里的 inline height 影响(裁剪在 32~4000 之外的异常值)。
+      // 下限取 32:收起的折叠面板(如思维链折叠条)内容仅一行标题,确保能完整缩回。
       const h = Number((m as { height?: unknown }).height);
-      if (Number.isFinite(h) && h >= 48) {
+      if (Number.isFinite(h) && h >= 32) {
         const clamped = Math.min(Math.round(h), 4000);
         if (entry.frame.dataset.kdContentHeight !== String(clamped)) {
           entry.frame.dataset.kdContentHeight = String(clamped);
@@ -706,16 +710,42 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     }
   }
 
+  /** 收起/展开整张角色卡界面卡片(零全局 CSS 改动:直接切换 iframe 与说明区显示态) */
+  function setCardCollapsed(card: HTMLElement, collapsed: boolean): void {
+    card.dataset.kdCollapsed = collapsed ? '1' : '';
+    if (collapsed && card.dataset.kdWide === '1') {
+      card.dataset.kdWide = '';
+      const wideBtn = card.querySelector<HTMLElement>('[data-kd-resource-wide="1"]');
+      if (wideBtn) wideBtn.textContent = '宽屏';
+    }
+    const frame = card.querySelector<HTMLElement>('[data-kd-resource-frame="1"]');
+    const note = card.querySelector<HTMLElement>('.sv-resource-card-note');
+    if (frame) frame.style.display = collapsed ? 'none' : '';
+    if (note) note.style.display = collapsed ? 'none' : '';
+    const btn = card.querySelector<HTMLElement>('[data-kd-resource-collapse="1"]');
+    if (btn) {
+      btn.textContent = collapsed ? '展开' : '收起';
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+  }
+
   /**
-   * 资源卡片宽屏切换(吸血鬼卡等的游戏界面为全屏设计):作者页往父文档注入撑满
-   * 样式在沙箱下必抛 SecurityError(模板已装 parent shim 让作者页切入宽屏态),
-   * 视口撑满由宿主侧把整卡 fixed 撑满补足。走消息画布上的事件委托,重渲染不丢。
+   * 资源卡片宽屏与收起/展开点击委托(挂在消息画布,v-html 重渲染不丢)。
    */
   function onWideClick(e: MouseEvent): void {
-    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-kd-resource-wide="1"]');
+    const target = e.target as HTMLElement;
+    const collapseBtn = target.closest<HTMLElement>('[data-kd-resource-collapse="1"]');
+    if (collapseBtn && opts.scrollArea.value?.contains(collapseBtn)) {
+      const card = collapseBtn.closest<HTMLElement>('[data-kd-resource="1"]');
+      if (!card) return;
+      setCardCollapsed(card, card.dataset.kdCollapsed !== '1');
+      return;
+    }
+    const btn = target.closest<HTMLElement>('[data-kd-resource-wide="1"]');
     if (!btn || !opts.scrollArea.value?.contains(btn)) return;
     const card = btn.closest<HTMLElement>('[data-kd-resource="1"]');
     if (!card) return;
+    if (card.dataset.kdCollapsed === '1') setCardCollapsed(card, false);
     const wide = card.dataset.kdWide !== '1';
     card.dataset.kdWide = wide ? '1' : '';
     btn.textContent = wide ? '退出宽屏' : '宽屏';
