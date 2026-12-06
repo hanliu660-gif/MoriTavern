@@ -31,6 +31,11 @@ vi.mock('../api', async (importOriginal) => {
     importAgentFlows: vi.fn(),
     exportBundle: vi.fn(),
     listSkills: vi.fn(),
+    detectLocalStInstalls: vi.fn().mockResolvedValue([]),
+    listPresets: vi.fn().mockResolvedValue({ ok: true, active_id: null, presets: [] }),
+    listAllSessions: vi.fn().mockResolvedValue([]),
+    listCharacters: vi.fn().mockResolvedValue([]),
+    listWorldBooks: vi.fn().mockResolvedValue([]),
   };
 });
 vi.mock('../exportFile', () => ({ downloadBlob: vi.fn() }));
@@ -122,7 +127,7 @@ describe('ImportBundleModal(综合导入)', () => {
     expect(text).toContain('②自定义执行流程');
     expect(text).toContain('共 1 项');
     // 勾选默认全选 → 执行按钮计数 2 段
-    expect(text).toContain('开始导入(2 段)');
+    expect(text).toContain('开始导入（2 段）');
   });
 
   it('逐段执行:调对应 API 并在回执逐条列出;替换类先二次确认', async () => {
@@ -167,7 +172,7 @@ describe('ImportBundleModal(综合导入)', () => {
     expect(mocked.importAgentFlows).toHaveBeenCalledTimes(1); // 失败之后没有提前中断
     const text = wrapper.text();
     expect(text).toContain('技能导入炸了');
-    expect(text).toContain('1 段成功,1 段失败');
+    expect(text).toContain('1 段成功，1 段失败');
     expect(wrapper.findAll('.impb-status.failed').length).toBe(1);
     expect(wrapper.findAll('.impb-status.ok').length).toBe(1);
   });
@@ -219,11 +224,11 @@ describe('ImportBundleModal(综合导出)', () => {
     });
     const { wrapper } = await mountModal();
     // 切到导出页签
-    const exportTab = wrapper.findAll('button').find((b) => b.text() === '导出');
+    const exportTab = wrapper.findAll('button').find((b) => b.text().includes('导出（Kedai + ST）'));
     await exportTab?.trigger('click');
     // 取消勾选 ①,只留 flows
     await wrapper.find('#impb-exp-preset_entries').setValue(false);
-    const btn = wrapper.findAll('button').find((b) => b.text().includes('导出综合导出件'));
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('导出 Kedai 综合导出件'));
     await btn?.trigger('click');
     await Promise.resolve();
     await Promise.resolve();
@@ -241,7 +246,7 @@ describe('ImportBundleModal(综合导出)', () => {
     const { store, wrapper } = await mountModal();
     store.appMode = 'task';
     await Promise.resolve();
-    const exportTab = wrapper.findAll('button').find((b) => b.text() === '导出');
+    const exportTab = wrapper.findAll('button').find((b) => b.text().includes('导出（Kedai + ST）'));
     await exportTab?.trigger('click');
     expect(wrapper.find('#impb-exp-preset_entries').exists()).toBe(false);
     expect(wrapper.find('#impb-exp-regex_scripts').exists()).toBe(false);

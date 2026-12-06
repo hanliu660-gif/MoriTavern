@@ -625,7 +625,7 @@ export function parseImportBundle(
         key: 'preset_entries',
         label: SECTION_LABELS.preset_entries,
         count: prompts.length,
-        summary: `酒馆预设(${prompts.length} 个条目;楼层替换 / 追加可选,导入后切复杂模式)`,
+        summary: `酒馆预设（${prompts.length} 个条目；导入为原生 ST 预设，保留 12 锚点）`,
         option: 'preset',
         payload: {
           format: 'st_preset',
@@ -773,4 +773,4 @@ export function parseImportBundle(
 
 /** 帮助文案:文件选择区下方的支持范围说明(组件与测试共用一处文案) */
 export const IMPORT_FILE_HINT =
-  '支持:综合导出件(bundle v1)、酒馆预设、kedai 注入配置、流程 JSON、技能 JSON、插件 JSON、.md/.txt 文本提示词。';
+  '支持：角色卡（PNG / CHARX / JSON）、聊天记录（.jsonl）、世界书、酒馆预设、独立正则、快速回复 QR、Persona、Kedai 综合导出件（bundle v1）、流程、技能、插件与 .md/.txt 文本。';

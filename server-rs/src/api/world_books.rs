@@ -129,6 +129,65 @@ pub async fn entries(State(state): State<Arc<AppState>>, Path(id): Path<String>)
     }
 }
 
+/// GET /api/world-books/{id}/export — 导出 SillyTavern 原生世界书 JSON(`{ "entries": { ... } }`)
+pub async fn export_world_book(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(rec) = state.world_books.get(&id) else {
+        return not_found("世界书不存在");
+    };
+    let parsed: serde_json::Value = rec
+        .data_raw
+        .unwrap_or_else(|| json!({ "entries": {} }));
+    let payload = if parsed.get("entries").is_some() {
+        parsed
+    } else if parsed.is_array() {
+        let mut map = serde_json::Map::new();
+        if let Some(arr) = parsed.as_array() {
+            for (idx, item) in arr.iter().enumerate() {
+                map.insert(idx.to_string(), item.clone());
+            }
+        }
+        json!({ "entries": map })
+    } else {
+        json!({ "entries": {} })
+    };
+    let body = serde_json::to_vec_pretty(&payload).unwrap_or_else(|_| b"{\"entries\":{}}".to_vec());
+    let ascii_name: String = rec
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = ascii_name.trim_matches('_');
+    let file_name = if stem.is_empty() {
+        format!("worldbook-{id}.json")
+    } else {
+        format!("{stem}.json")
+    };
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{file_name}\""),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 /// PUT /api/world-books/{id}/entries — 叠加回写条目(内容/关键词/正则/常驻/激发/位置)
 ///
 /// 语义(WBCONC 提交 2):`entries` 叠加、`removed` 显式删除;未列出且未 removed 的条目

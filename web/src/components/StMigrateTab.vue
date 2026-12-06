@@ -1,0 +1,400 @@
+<script setup lang="ts">
+// SillyTavern 一键扫描与迁入页签（本机目录自动探测 / 手动路径 / 官方备份 ZIP）。
+// 只读扫描源目录，绝不读取 secrets.json，跳过 backups/ 与 thumbnails/。
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useAppStore } from '../store';
+import * as api from '../api';
+import type {
+  DetectedStInstall,
+  MigrateCategoryReceipt,
+  StMigrateOptions,
+  StMigrateReport,
+  StScanReport,
+} from '../api';
+
+const store = useAppStore();
+
+const sourceMode = ref<'local' | 'zip'>('local');
+const detecting = ref(false);
+const installs = ref<DetectedStInstall[]>([]);
+const manualPath = ref('');
+const selectedUser = ref('');
+const zipFile = ref<File | null>(null);
+const zipInput = ref<HTMLInputElement | null>(null);
+const zipDragging = ref(false);
+
+const scanning = ref(false);
+const importing = ref(false);
+const scan = ref<StScanReport | null>(null);
+const report = ref<StMigrateReport | null>(null);
+const feedback = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+const options = reactive<StMigrateOptions>({
+  characters: true,
+  chats: true,
+  worldbooks: true,
+  presets: true,
+  regex_scripts: true,
+  quick_replies: true,
+  personas: true,
+  conflict: 'skip',
+});
+
+interface CategoryCardDef {
+  key: 'characters' | 'chats' | 'worldbooks' | 'presets' | 'regex_scripts' | 'quick_replies' | 'personas';
+  label: string;
+  desc: string;
+}
+
+const CATEGORIES: readonly CategoryCardDef[] = [
+  { key: 'characters', label: '角色卡', desc: 'PNG / CHARX / JSON，含内嵌世界书与头像' },
+  { key: 'worldbooks', label: '世界书', desc: '还原 charLore 角色绑定与全局启用状态' },
+  { key: 'chats', label: '聊天记录', desc: '.jsonl 无损保留 swipes、swipe_id 与扩展元数据' },
+  { key: 'presets', label: 'ST 原生预设', desc: '仅 Chat Completion，保留 12 锚点与采样参数' },
+  { key: 'regex_scripts', label: '全局正则', desc: 'settings.json 内的显示层与提示词正则' },
+  { key: 'quick_replies', label: '快速回复 QR', desc: 'QuickReplies v2 快捷词与开关状态' },
+  { key: 'personas', label: '人设面具', desc: 'Persona 设定及角色专属锁定关系' },
+];
+
+const selectedCount = computed(() => {
+  if (!scan.value) return 0;
+  let total = 0;
+  for (const c of CATEGORIES) {
+    if (options[c.key]) total += scan.value[c.key].count;
+  }
+  return total;
+});
+
+async function runDetect(): Promise<void> {
+  detecting.value = true;
+  feedback.value = null;
+  try {
+    installs.value = await api.detectLocalStInstalls();
+    if (installs.value.length > 0 && !manualPath.value) {
+      manualPath.value = installs.value[0].root_path;
+      selectedUser.value = installs.value[0].default_user;
+    }
+  } catch (e) {
+    feedback.value = { kind: 'err', text: `自动探测失败：${(e as Error).message}` };
+  } finally {
+    detecting.value = false;
+  }
+}
+
+function pickInstall(inst: DetectedStInstall): void {
+  manualPath.value = inst.root_path;
+  selectedUser.value = inst.default_user;
+  void runLocalScan();
+}
+
+async function runLocalScan(): Promise<void> {
+  const path = manualPath.value.trim();
+  if (!path || scanning.value) return;
+  scanning.value = true;
+  feedback.value = null;
+  report.value = null;
+  try {
+    const res = await api.scanLocalSt(path, selectedUser.value || undefined);
+    scan.value = res;
+    selectedUser.value = res.active_user;
+  } catch (e) {
+    scan.value = null;
+    feedback.value = { kind: 'err', text: `扫描失败：${(e as Error).message}` };
+  } finally {
+    scanning.value = false;
+  }
+}
+
+async function handleZipFile(file: File): Promise<void> {
+  zipFile.value = file;
+  scanning.value = true;
+  feedback.value = null;
+  report.value = null;
+  try {
+    scan.value = await api.scanStBackupZip(file);
+  } catch (e) {
+    scan.value = null;
+    feedback.value = { kind: 'err', text: `ZIP 扫描失败：${(e as Error).message}` };
+  } finally {
+    scanning.value = false;
+  }
+}
+
+function onZipPicked(e: Event): void {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (f) void handleZipFile(f);
+}
+
+function onZipDrop(e: DragEvent): void {
+  zipDragging.value = false;
+  const f = e.dataTransfer?.files?.[0];
+  if (f) void handleZipFile(f);
+}
+
+async function refreshStoresAfterImport(res: StMigrateReport): Promise<void> {
+  const tasks: Promise<unknown>[] = [];
+  if (res.characters.imported > 0) tasks.push(store.loadCharacters(false));
+  if (res.worldbooks.imported > 0) tasks.push(store.loadWorldBooks());
+  if (res.presets.imported > 0) tasks.push(store.loadPromptInject());
+  if (res.regex_scripts.imported > 0) tasks.push(store.loadRegexScripts());
+  if (res.quick_replies.imported > 0) tasks.push(store.loadQuickReplies());
+  if (res.chats.imported > 0 && store.currentCharacterId) {
+    tasks.push(store.loadSessions(store.currentCharacterId));
+  }
+  await Promise.allSettled(tasks);
+}
+
+async function runImport(): Promise<void> {
+  if (!scan.value || importing.value) return;
+  importing.value = true;
+  feedback.value = null;
+  report.value = null;
+  try {
+    const payload: StMigrateOptions = { ...options };
+    const res =
+      sourceMode.value === 'zip' && zipFile.value
+        ? await api.importStBackupZip(zipFile.value, payload)
+        : await api.importLocalSt(manualPath.value.trim(), payload, selectedUser.value || undefined);
+    report.value = res;
+    await refreshStoresAfterImport(res);
+    const totalImported = CATEGORIES.reduce((sum, c) => sum + res[c.key].imported, 0);
+    const totalFailed = CATEGORIES.reduce((sum, c) => sum + res[c.key].failed, 0);
+    feedback.value =
+      totalFailed > 0
+        ? { kind: 'err', text: `迁入完成：成功 ${totalImported} 项，失败 ${totalFailed} 项，详见下方回执。` }
+        : { kind: 'ok', text: `迁入完成：已导入 ${totalImported} 项 SillyTavern 资产，源目录零改动。` };
+  } catch (e) {
+    feedback.value = { kind: 'err', text: `迁入失败：${(e as Error).message}` };
+  } finally {
+    importing.value = false;
+  }
+}
+
+function receiptLine(r: MigrateCategoryReceipt): string {
+  const parts = [`导入 ${r.imported}`];
+  if (r.skipped > 0) parts.push(`跳过 ${r.skipped}`);
+  if (r.failed > 0) parts.push(`失败 ${r.failed}`);
+  return parts.join(' · ');
+}
+
+onMounted(() => {
+  void runDetect();
+});
+</script>
+
+<template>
+  <div class="stm-root">
+    <!-- 安全承诺与来源切换 -->
+    <div class="stm-banner">
+      <div class="stm-pill-bar">
+        <button
+          type="button"
+          class="stm-pill"
+          :class="{ active: sourceMode === 'local' }"
+          @click="sourceMode = 'local'"
+        >
+          本机 SillyTavern 目录
+        </button>
+        <button
+          type="button"
+          class="stm-pill"
+          :class="{ active: sourceMode === 'zip' }"
+          @click="sourceMode = 'zip'"
+        >
+          官方备份 ZIP（跨设备 / 手机）
+        </button>
+      </div>
+      <span class="stm-safe-badge">只读源目录 · 绝不读取 secrets.json</span>
+    </div>
+
+    <!-- 来源 A：本机目录 -->
+    <div v-if="sourceMode === 'local'" class="stm-card">
+      <div class="stm-card-head">
+        <b>扫描本机 SillyTavern</b>
+        <button type="button" class="sv-btn ghost sm" :disabled="detecting" @click="runDetect">
+          {{ detecting ? '探测中…' : '重新探测' }}
+        </button>
+      </div>
+
+      <div v-if="installs.length > 0" class="stm-detected-list">
+        <button
+          v-for="inst in installs"
+          :key="inst.root_path"
+          type="button"
+          class="stm-detected-item"
+          :class="{ active: manualPath === inst.root_path }"
+          @click="pickInstall(inst)"
+        >
+          <span class="stm-detected-path">{{ inst.root_path }}</span>
+          <span class="stm-detected-meta">用户：{{ inst.users.join('、') }}</span>
+        </button>
+      </div>
+      <p v-else class="sv-note stm-zero-margin">
+        未自动探测到常见路径；请粘贴你的 SillyTavern 根目录或 data/default-user 目录路径。
+      </p>
+
+      <div class="stm-path-row">
+        <input
+          v-model="manualPath"
+          type="text"
+          class="sv-input stm-path-input"
+          placeholder="例如：D:\SillyTavern 或 D:\SillyTavern\data\default-user"
+          @keydown.enter="runLocalScan"
+        />
+        <button
+          type="button"
+          class="sv-btn primary"
+          :disabled="scanning || !manualPath.trim()"
+          @click="runLocalScan"
+        >
+          {{ scanning ? '扫描中…' : '只读扫描' }}
+        </button>
+      </div>
+
+      <div v-if="scan && scan.users.length > 1" class="sv-inp-row">
+        <label class="sv-inp-tag">切换酒馆账号</label>
+        <select v-model="selectedUser" class="sv-select" @change="runLocalScan">
+          <option v-for="u in scan.users" :key="u" :value="u">{{ u }}</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- 来源 B：官方备份 ZIP -->
+    <div v-else class="stm-card">
+      <div
+        class="stm-dropzone"
+        :class="{ dragging: zipDragging }"
+        @dragover.prevent="zipDragging = true"
+        @dragleave.prevent="zipDragging = false"
+        @drop.prevent="onZipDrop"
+        @click="zipInput?.click()"
+      >
+        <b>{{ zipFile ? zipFile.name : '拖拽或点击选择 ST 官方备份 ZIP' }}</b>
+        <span class="sv-note stm-zero-margin">
+          支持 SillyTavern「用户设置 → 备份（default-user-*.zip）」，最大 256MB；自动跳过 secrets.json 与 backups/。
+        </span>
+        <button type="button" class="sv-btn primary sm" :disabled="scanning">
+          {{ scanning ? '正在解压预览…' : zipFile ? '更换 ZIP 文件' : '选择备份 ZIP' }}
+        </button>
+      </div>
+      <input
+        ref="zipInput"
+        type="file"
+        accept=".zip,application/zip,application/x-zip-compressed"
+        class="hidden"
+        @change="onZipPicked"
+      />
+    </div>
+
+    <!-- 扫描预览清单 -->
+    <template v-if="scan">
+      <div class="stm-scan-meta">
+        <span>已解析目录：{{ scan.resolved_user_dir }}</span>
+        <div class="stm-conflict-row">
+          <label class="sv-note stm-zero-margin">同名冲突：</label>
+          <select v-model="options.conflict" class="sv-select sm">
+            <option value="skip">跳过同名项（推荐，防重复）</option>
+            <option value="copy">保留为新副本</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="stm-grid">
+        <label
+          v-for="cat in CATEGORIES"
+          :key="cat.key"
+          class="stm-cat"
+          :class="{ checked: options[cat.key], empty: scan[cat.key].count === 0 }"
+        >
+          <div class="stm-cat-top">
+            <input v-model="options[cat.key]" type="checkbox" :disabled="scan[cat.key].count === 0" />
+            <b>{{ cat.label }}</b>
+            <span class="stm-cat-count">{{ scan[cat.key].count }} 项</span>
+          </div>
+          <span class="stm-cat-desc">{{ cat.desc }}</span>
+          <span v-if="scan[cat.key].conflicts > 0" class="stm-cat-warn">
+            {{ scan[cat.key].conflicts }} 项与现有名称重复
+          </span>
+          <span v-else-if="scan[cat.key].items.length > 0" class="stm-cat-preview">
+            {{ scan[cat.key].items.slice(0, 3).join('、') }}{{ scan[cat.key].count > 3 ? '…' : '' }}
+          </span>
+        </label>
+      </div>
+
+      <div v-if="scan.warnings.length > 0 || scan.unmatched_chats.length > 0" class="stm-warnings">
+        <p v-for="(w, i) in scan.warnings" :key="`w-${i}`" class="sv-note stm-zero-margin">· {{ w }}</p>
+        <p v-if="scan.unmatched_chats.length > 0" class="sv-note stm-zero-margin">
+          · 有 {{ scan.unmatched_chats.length }} 份聊天记录未匹配到角色卡，将在迁入时安全跳过。
+        </p>
+      </div>
+
+      <div class="stm-sticky-bar">
+        <span class="sv-note stm-zero-margin">
+          已选 {{ selectedCount }} 项资产，按依赖顺序（角色卡 → 世界书 → 聊天 → 预设/正则/QR/人设）安全落库
+        </span>
+        <button
+          type="button"
+          class="sv-btn primary"
+          :disabled="importing || selectedCount === 0"
+          @click="runImport"
+        >
+          {{ importing ? '正在迁入…' : `一键迁入（${selectedCount} 项）` }}
+        </button>
+      </div>
+    </template>
+
+    <div v-if="feedback" class="sv-feedback" :class="feedback.kind === 'err' ? 'err' : 'ok'">
+      {{ feedback.text }}
+    </div>
+
+    <!-- 迁入回执 -->
+    <div v-if="report" class="stm-receipt">
+      <div class="sv-field-label"><span class="sv-supreme yellow" /> 迁入回执</div>
+      <div v-for="cat in CATEGORIES" :key="`rec-${cat.key}`" class="stm-receipt-row">
+        <b>{{ cat.label }}</b>
+        <span>{{ receiptLine(report[cat.key]) }}</span>
+      </div>
+      <p v-for="(w, i) in report.warnings" :key="`rw-${i}`" class="sv-note stm-zero-margin">
+        · {{ w }}
+      </p>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.stm-root { display: flex; flex-direction: column; gap: var(--space-3); }
+.stm-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.stm-pill-bar { display: inline-flex; padding: var(--space-0-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-paper); gap: var(--space-1); }
+.stm-pill { border: 0; background: transparent; padding: var(--space-1-5) var(--space-3); border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 600; color: var(--sv-ink-dim); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.stm-pill.active { background: var(--sv-ink); color: var(--sv-white); }
+.stm-safe-badge { font-size: var(--text-2xs); font-weight: 600; padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-paper); color: var(--sv-ink-dim); }
+.stm-card { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-3); background: var(--sv-white); display: flex; flex-direction: column; gap: var(--space-2-5); }
+.stm-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-sm); }
+.stm-detected-list { display: flex; flex-direction: column; gap: var(--space-1-5); }
+.stm-detected-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-sm); background: var(--sv-paper); cursor: pointer; text-align: left; }
+.stm-detected-item.active { border-color: var(--sv-ink); background: var(--sv-white); }
+.stm-detected-path { font-size: var(--text-xs); font-weight: 600; word-break: break-all; }
+.stm-detected-meta { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
+.stm-path-row { display: flex; gap: var(--space-2); align-items: center; }
+.stm-path-input { flex: 1; min-width: 0; }
+.stm-dropzone { border: var(--bw-thin) dashed var(--sv-line); border-radius: var(--radius-md); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); cursor: pointer; background: var(--sv-paper); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.stm-dropzone.dragging { border-color: var(--sv-ink); background: var(--sv-white); }
+.stm-scan-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); color: var(--sv-ink-dim); }
+.stm-conflict-row { display: flex; align-items: center; gap: var(--space-1-5); }
+.stm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-2); }
+.stm-cat { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-2-5); display: flex; flex-direction: column; gap: var(--space-1); background: var(--sv-white); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out); }
+.stm-cat.checked { border-color: var(--sv-ink); }
+.stm-cat.empty { opacity: 0.55; cursor: default; }
+.stm-cat-top { display: flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-sm); }
+.stm-cat-count { margin-left: auto; font-size: var(--text-2xs); font-weight: 600; color: var(--sv-ink-dim); }
+.stm-cat-desc { font-size: var(--text-2xs); color: var(--sv-ink-dim); line-height: 1.4; }
+.stm-cat-preview { font-size: var(--text-2xs); color: var(--sv-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stm-cat-warn { font-size: var(--text-2xs); color: var(--sv-red); }
+.stm-warnings { border-left: var(--bw-thin) solid var(--sv-line); padding-left: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+.stm-sticky-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-white); }
+.stm-receipt { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1-5); background: var(--sv-paper); }
+.stm-receipt-row { display: flex; justify-content: space-between; font-size: var(--text-xs); }
+.stm-zero-margin { margin: 0; }
+</style>

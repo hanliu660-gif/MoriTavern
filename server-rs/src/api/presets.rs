@@ -26,7 +26,9 @@ use crate::api::json_body::JsonBody;
 use crate::api::{err_with_code, not_found, validation, ErrorCode};
 use crate::parsing::macros::MacroCtx;
 use crate::parsing::preset::extract_st_preset_regex_scripts;
-use crate::parsing::st_preset::{parse_st_preset_native, AuthorNoteConfig, StPresetDocument};
+use crate::parsing::st_preset::{
+    export_st_preset_native, parse_st_preset_native, AuthorNoteConfig, StPresetDocument,
+};
 use crate::services::prompt_inject_service::InjectMode;
 
 const MAX_PRESET_BYTES: usize = 30 * 1024 * 1024;
@@ -58,6 +60,57 @@ pub async fn get_preset(
         Ok(entry) => Json(json!({ "ok": true, "preset": entry })).into_response(),
         Err(e) => not_found(e),
     }
+}
+
+/// GET /api/presets/{id}/export — 导出 SillyTavern 原生 Chat Completion 预设 JSON(可直接放回 OpenAI Settings/)
+pub async fn export_preset(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let entry = {
+        let lib = state
+            .preset_library
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match lib.get(&id) {
+            Ok(e) => e,
+            Err(err) => return not_found(err),
+        }
+    };
+    let exported = export_st_preset_native(&entry.document);
+    let body = serde_json::to_vec_pretty(&exported).unwrap_or_else(|_| b"{}".to_vec());
+    let ascii_name: String = entry
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = ascii_name.trim_matches('_');
+    let file_name = if stem.is_empty() {
+        format!("preset-{id}.json")
+    } else {
+        format!("{stem}.json")
+    };
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{file_name}\""),
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// POST /api/presets/import:支持 multipart/form-data(file/name/activate/import_regex)或 application/json

@@ -1,13 +1,9 @@
 <script setup lang="ts">
-// 综合导入 / 综合导出弹窗(IMPHUB 步骤 C,2026-10-09)。
-//
-// 导入:选文件 → 嗅探/解析(utils/importBundle 纯函数)→ 预览(每段勾选 + 摘要 +
-// 段级策略 + 模式过滤说明 + 替换类确认)→ 逐段执行 → 统一回执(§2.1.4)。
-// 导出:选段(默认全选当前模式可用段)→ GET /api/export/bundle → 下载 bundle v1。
-//
-// 逐段独立执行、失败隔离:一段 failed 不阻断其余段(结果逐条列出,不合并成一句)。
-// 「预先知道要重渲染」的状态刷新(流程库/技能/注入配置/全局正则)在各段成功后立即做。
-import { computed, ref } from 'vue';
+// 综合导入 / SillyTavern 一键迁入 / 双向导出弹窗（3 页签现代化架构）。
+// 页签一：一键迁入 ST（本机目录只读探测 / 官方备份 ZIP）
+// 页签二：文件拖拽导入（Kedai bundle v1 + 7 类 ST 独立文件宽进嗅探 + 逐段回执）
+// 页签三：导出（Kedai bundle v1 + ST 7 类原生双向导出）
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { useDialogFocus } from '../composables/useDialogFocus';
@@ -26,9 +22,17 @@ import {
   mergeRegexEntries,
   parseImportBundle,
 } from '../utils/importBundle';
+import {
+  type StStandaloneAsset,
+  sniffStBinaryFile,
+  sniffStChatJsonl,
+  sniffStJsonAsset,
+} from '../utils/stFileSniffer';
+const StMigrateTab = defineAsyncComponent(() => import('./StMigrateTab.vue'));
+const StNativeExportPanel = defineAsyncComponent(() => import('./StNativeExportPanel.vue'));
 
 const store = useAppStore();
-const { appMode } = storeToRefs(store);
+const { appMode, characters, currentCharacterId } = storeToRefs(store);
 
 const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
@@ -36,80 +40,237 @@ const close = (): void => {
 };
 useDialogFocus(modalMask, close);
 
-// ===== 页签 =====
-const tab = ref<'import' | 'export'>('import');
+// ===== 3 页签 =====
+type ModalTab = 'st-migrate' | 'import' | 'export';
+const tab = ref<ModalTab>(appMode.value === 'task' ? 'import' : 'st-migrate');
 
-// ===== 导入页签状态 =====
+// ===== 文件拖拽导入页签状态 =====
 const fileInput = ref<HTMLInputElement | null>(null);
+const fileDragging = ref(false);
 const pickedName = ref('');
-/** 原始文件:导入成功后归档到 <root>/imports/(用户可见的「综合导入文件」目录) */
 const pickedFile = ref<File | null>(null);
+const pickedText = ref('');
 const parsed = ref<ParsedBundle | null>(null);
+const standalone = ref<StStandaloneAsset | null>(null);
+const targetCharId = ref('');
 const parseError = ref('');
-/** 每段勾选(缺省全选;键为段键) */
 const selected = ref<Record<string, boolean>>({});
-/** ① 段策略:替换(默认,带确认)/ 追加 */
 const presetStrategy = ref<'replace' | 'append'>('replace');
-/** ① 段酒馆预设严格顺序白名单:开启时未列入 prompt_order 的孤立条目默认停用(与 ST 行为一致) */
 const presetStrictOrder = ref(true);
-/** ② 段冲突:新增副本(默认)/ 覆盖同 id(不可逆,执行前二次确认) */
 const flowConflict = ref<'rename' | 'replace'>('rename');
-/** ⑥ 段策略:替换(默认,带确认)/ 追加(按 name+find_regex 去重) */
 const regexStrategy = ref<'replace' | 'append'>('replace');
 const running = ref(false);
 const results = ref<ImportSectionResult[]>([]);
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-/** 已勾选且当前模式可用的段(段序固定) */
-const chosenSections = computed(() => (parsed.value?.sections ?? []).filter((s) => selected.value[s.key]));
+const chosenSections = computed(() =>
+  (parsed.value?.sections ?? []).filter((s) => selected.value[s.key]),
+);
 
-async function onFilePicked(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file) return;
-  pickedFile.value = file;
+function resetImportState(): void {
   parsed.value = null;
+  standalone.value = null;
+  pickedText.value = '';
   parseError.value = '';
   results.value = [];
   msg.value = null;
+}
+
+function preselectTargetCharacter(hintName?: string): void {
+  if (hintName) {
+    const lower = hintName.toLowerCase();
+    const matched = characters.value.find(
+      (c) => c.chara_name.toLowerCase() === lower || c.name.toLowerCase() === lower,
+    );
+    if (matched) {
+      targetCharId.value = matched.id;
+      return;
+    }
+  }
+  targetCharId.value = currentCharacterId.value || characters.value[0]?.id || '';
+}
+
+async function processPickedFile(file: File): Promise<void> {
+  pickedFile.value = file;
+  pickedName.value = file.name;
+  resetImportState();
   try {
+    // 1. 二进制 ST 角色卡（.png / .charx）直接识别，不尝试 UTF-8 解析
+    const binAsset = sniffStBinaryFile(file.name);
+    if (binAsset) {
+      standalone.value = binAsset;
+      return;
+    }
+
     const text = await file.text();
-    // .md/.txt 原样按文本导入(歧义显式化:作为运行时提示词,不做猜测);其余必须能 JSON 解析
+    pickedText.value = text;
+
+    // 2. ST 聊天记录 .jsonl（兼容移动端改名 .json / .txt）
+    const chatAsset = sniffStChatJsonl(text, file.name);
+    if (chatAsset) {
+      if (characters.value.length === 0) await store.loadCharacters(false);
+      preselectTargetCharacter(chatAsset.kind === 'chat_jsonl' ? chatAsset.charName : '');
+      standalone.value = chatAsset;
+      return;
+    }
+
     const isText = /\.(md|txt)$/i.test(file.name);
     let data: unknown = text;
     if (!isText) {
       try {
         data = JSON.parse(text);
       } catch {
-        throw new Error('文件不是有效的 JSON');
+        throw new Error('文件不是有效的 JSON 或 .jsonl 聊天记录');
       }
     }
+
+    // 3. 优先走 ST 独立资产嗅探（正则数组 / 单条正则 / QR / Persona / 世界书 / 角色卡 JSON），
+    //    避免被 parseImportBundle 的泛化规则（如裸数组→技能）误判。
+    if (!isText) {
+      const stJson = sniffStJsonAsset(data, file.name);
+      if (stJson) {
+        if (stJson.kind === 'worldbook' && characters.value.length === 0) {
+          await store.loadCharacters(false);
+        }
+        standalone.value = stJson;
+        return;
+      }
+    }
+
+    // 4. Kedai bundle v1 / 酒馆预设 / 流程 / 技能 / 插件 / .md 提示词
     const out = parseImportBundle(data, appMode.value, { fileName: file.name });
     parsed.value = out;
-    pickedName.value = file.name;
     selected.value = Object.fromEntries(out.sections.map((s) => [s.key, true]));
     if (out.sections.length === 0) {
-      msg.value = { kind: 'err', text: '该文件在当前模式下没有可导入的段(见下方说明)' };
+      msg.value = { kind: 'err', text: '该文件在当前模式下没有可导入的段（见下方说明）。' };
     }
   } catch (err) {
     parseError.value = (err as Error).message;
   }
 }
 
-/** 替换类动作的一次性确认文案(说清哪些段会被替换;取消 = 什么都不做) */
+async function onFilePicked(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (file) await processPickedFile(file);
+}
+
+async function onFileDrop(e: DragEvent): Promise<void> {
+  fileDragging.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (file) await processPickedFile(file);
+}
+
+/** 执行独立 ST 资产导入 */
+async function runStandaloneImport(): Promise<void> {
+  const asset = standalone.value;
+  const file = pickedFile.value;
+  if (!asset || !file || running.value) return;
+  running.value = true;
+  msg.value = null;
+  results.value = [];
+  try {
+    switch (asset.kind) {
+      case 'character_binary':
+      case 'character_json': {
+        const rec = await api.uploadCharacter(file);
+        await store.loadCharacters(false);
+        results.value = [
+          { section: '角色卡', status: 'ok', summary: `已导入角色「${rec.chara_name || rec.name}」`, errors: [] },
+        ];
+        msg.value = { kind: 'ok', text: `角色卡「${rec.chara_name || rec.name}」导入成功。` };
+        break;
+      }
+      case 'chat_jsonl': {
+        if (!targetCharId.value) throw new Error('请先选择该聊天记录所属的目标角色');
+        const title = `ST 导入 · ${file.name.replace(/\.(jsonl|json|txt)$/i, '')}`;
+        const sess = await api.createSession(targetCharId.value, title);
+        const res = await api.importChatJsonl(sess.id, pickedText.value);
+        if (store.currentCharacterId === targetCharId.value) {
+          await store.loadSessions(targetCharId.value);
+        }
+        results.value = [
+          { section: '聊天记录', status: 'ok', summary: `已新建会话并导入 ${res.imported} 条消息`, errors: [] },
+        ];
+        msg.value = { kind: 'ok', text: `聊天记录导入成功（共 ${res.imported} 条消息）。` };
+        break;
+      }
+      case 'worldbook': {
+        const rec = await api.uploadWorldBook(file, targetCharId.value || undefined);
+        await store.loadWorldBooks();
+        results.value = [
+          { section: '世界书', status: 'ok', summary: `已导入世界书「${rec.name}」`, errors: [] },
+        ];
+        msg.value = { kind: 'ok', text: `世界书「${rec.name}」导入成功。` };
+        break;
+      }
+      case 'regex_scripts': {
+        if (regexStrategy.value === 'append') {
+          const current = await api.getRegexScripts();
+          const { merged, added } = mergeRegexEntries(current, asset.items);
+          const res = await store.saveRegexScripts(merged);
+          msg.value = { kind: 'ok', text: `已追加 ${added} 条正则（全局库共 ${res.count} 条）。` };
+        } else {
+          const ok = await askConfirm({
+            title: '确认替换全局正则库',
+            message: '当前选择「替换全局正则库」，原有全局正则将被覆盖，确定继续？',
+            confirmText: '继续导入',
+            danger: true,
+          });
+          if (!ok) {
+            running.value = false;
+            return;
+          }
+          const res = await store.saveRegexScripts(asset.items);
+          msg.value = { kind: 'ok', text: `已替换全局正则库（共 ${res.count} 条）。` };
+        }
+        break;
+      }
+      case 'quick_replies': {
+        let added = 0;
+        for (const item of asset.items) {
+          await api.createQuickReply(item);
+          added += 1;
+        }
+        await store.loadQuickReplies();
+        msg.value = { kind: 'ok', text: `已导入 ${added} 条 SillyTavern 快速回复。` };
+        break;
+      }
+      case 'personas': {
+        const res = await api.importUserPersonaStJson(asset.raw);
+        msg.value = {
+          kind: 'ok',
+          text: `已导入 ${res.imported} 张人设面具${res.skipped > 0 ? `（跳过 ${res.skipped} 张同名面具）` : ''}。`,
+        };
+        break;
+      }
+    }
+  } catch (e) {
+    const rawErr = (e as Error).message || String(e);
+    const pngHint =
+      asset.kind === 'character_binary' && file.name.toLowerCase().endsWith('.png')
+        ? '（若该 PNG 经微信、QQ 或网盘预览图二次压缩，内嵌角色元数据会被剥离，请改用原图文件）'
+        : '';
+    msg.value = { kind: 'err', text: `导入失败：${rawErr}${pngHint}` };
+  } finally {
+    running.value = false;
+  }
+}
+
 function replaceConfirmText(sections: ImportSection[]): string | null {
   const parts: string[] = [];
   for (const s of sections) {
-    if (s.key === 'preset_entries' && presetStrategy.value === 'replace') parts.push('①预设条目(替换全部楼层)');
-    if (s.key === 'flows' && flowConflict.value === 'replace') parts.push('②执行流程(覆盖同 id 流程)');
-    if (s.key === 'regex_scripts' && regexStrategy.value === 'replace') parts.push('⑥预设正则(替换全局正则库)');
+    if (s.key === 'preset_entries' && s.payload.format === 'kedai_inject' && presetStrategy.value === 'replace') {
+      parts.push('①预设条目（替换全部楼层）');
+    }
+    if (s.key === 'flows' && flowConflict.value === 'replace') parts.push('②执行流程（覆盖同 id 流程）');
+    if (s.key === 'regex_scripts' && regexStrategy.value === 'replace') parts.push('⑥预设正则（替换全局正则库）');
   }
   if (parts.length === 0) return null;
-  return `本次导入包含替换操作:${parts.join('、')}。替换不可撤销,确定继续?`;
+  return `本次导入包含替换操作：${parts.join('、')}。替换不可撤销，确定继续？`;
 }
 
-/** 单段执行(失败隔离:异常在此收成 failed 回执,不向外抛) */
 async function runSection(section: ImportSection): Promise<ImportSectionResult> {
   const base = { section: section.key as string, errors: [] as string[] };
   try {
@@ -118,7 +279,6 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
         const p = section.payload;
         if (p.format === 'st_preset') {
           const file = new File([p.text], p.fileName || 'preset.json', { type: 'application/json' });
-          // 统一走原生多预设库接口（保留 12 个 ST 锚点与预设库条目；附带正则由 ⑥ 预设正则段独立勾选控制）
           const res = await api.importPresetFile(file, { activate: true });
           await store.loadPromptInject();
           return {
@@ -132,23 +292,19 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
           const merged = appendFloors(current, p.config);
           const saved = await api.savePromptInject(merged);
           await store.loadPromptInject();
-          return { ...base, status: 'ok', summary: `已追加楼层(库内共 ${saved.floors.length} 条)` };
+          return { ...base, status: 'ok', summary: `已追加楼层（库内共 ${saved.floors.length} 条）` };
         }
         const saved = await api.savePromptInject(p.config);
         await store.loadPromptInject();
         return {
           ...base,
           status: 'ok',
-          summary: `已替换注入配置(${saved.floors.length} 条楼层,${saved.mode === 'simple' ? '简单' : '复杂'}模式)`,
+          summary: `已替换注入配置（${saved.floors.length} 条楼层，${saved.mode === 'simple' ? '简单' : '复杂'}模式）`,
         };
       }
       case 'flows': {
         const onConflict = flowConflict.value === 'replace' ? ('replace' as const) : undefined;
-        const report = await store.importAgentFlows(
-          section.payload.flows,
-          section.payload.rootId,
-          onConflict,
-        );
+        const report = await store.importAgentFlows(section.payload.flows, section.payload.rootId, onConflict);
         return { ...base, status: 'ok', summary: importReportMessage(report) };
       }
       case 'prompts': {
@@ -157,30 +313,27 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
         const mode = isTask ? '任务' : '角色扮演';
         const variant = isTask ? p.system.task : p.system.roleplay;
         const wrote: string[] = [];
-        // 空串语义 = 未自定义(不覆盖本机;契约与后端导出件注释同源)
         if (variant) {
           await store.saveSettings({ agent_system_prompt: variant });
-          wrote.push(`系统提示词(${mode})`);
+          wrote.push(`系统提示词（${mode}）`);
         }
-        // 运行时主提示词自 RTSPLIT-1 起**按模式两份文件**:各写各的,互不覆盖。
-        // 此前恒写角色扮演那份,任务侧的内容永远进不了任务 system。
         if (p.runtime) {
           await api.saveAgentPromptMd(p.runtime, 'roleplay');
-          wrote.push('运行时主提示词(角色扮演)');
+          wrote.push('运行时主提示词（角色扮演）');
         }
         if (p.runtimeTask) {
           await api.saveAgentPromptMd(p.runtimeTask, 'task');
-          wrote.push('运行时主提示词(任务)');
+          wrote.push('运行时主提示词（任务）');
         }
         if (wrote.length === 0) {
-          return { ...base, status: 'skipped', summary: '段内为空(空串 = 未自定义),未覆盖本机' };
+          return { ...base, status: 'skipped', summary: '段内为空（空串 = 未自定义），未覆盖本机' };
         }
         return { ...base, status: 'ok', summary: `已写入 ${wrote.join(' + ')}` };
       }
       case 'skills': {
         const res = await api.importSkills(section.payload);
         await store.loadSkills();
-        return { ...base, status: 'ok', summary: `已导入 ${res.imported} 个技能(同名覆盖)` };
+        return { ...base, status: 'ok', summary: `已导入 ${res.imported} 个技能（同名覆盖）` };
       }
       case 'regex_scripts': {
         if (regexStrategy.value === 'append') {
@@ -190,28 +343,24 @@ async function runSection(section: ImportSection): Promise<ImportSectionResult> 
           return {
             ...base,
             status: 'ok',
-            summary: `已追加 ${added} 条正则(库内共 ${res.count} 条${res.skipped ? `,跳过 ${res.skipped} 条无效` : ''})`,
+            summary: `已追加 ${added} 条正则（库内共 ${res.count} 条${res.skipped ? `，跳过 ${res.skipped} 条无效` : ''}）`,
           };
         }
         const res = await store.saveRegexScripts(section.payload);
         return {
           ...base,
           status: 'ok',
-          summary: `已替换全局正则库(${res.count} 条${res.skipped ? `,跳过 ${res.skipped} 条无效` : ''})`,
+          summary: `已替换全局正则库（${res.count} 条${res.skipped ? `，跳过 ${res.skipped} 条无效` : ''}）`,
         };
       }
       case 'plugins': {
         const res = await api.importPluginTools(section.payload);
-        return {
-          ...base,
-          status: 'ok',
-          summary: `已导入 ${res.imported} 个插件(已注册 ${res.loaded} 个)`,
-        };
+        return { ...base, status: 'ok', summary: `已导入 ${res.imported} 个插件（已注册 ${res.loaded} 个）` };
       }
     }
   } catch (e) {
     const text = (e as Error).message || String(e);
-    return { ...base, status: 'failed', summary: `失败:${text}`, errors: [text] };
+    return { ...base, status: 'failed', summary: `失败：${text}`, errors: [text] };
   }
 }
 
@@ -220,7 +369,7 @@ async function runImport(): Promise<void> {
   if (!bundle || running.value) return;
   const chosen = chosenSections.value;
   if (chosen.length === 0) {
-    msg.value = { kind: 'err', text: '未勾选任何段' };
+    msg.value = { kind: 'err', text: '未勾选任何段。' };
     return;
   }
   const confirmText = replaceConfirmText(chosen);
@@ -236,7 +385,6 @@ async function runImport(): Promise<void> {
   running.value = true;
   msg.value = null;
   results.value = [];
-  // 模式不适用 / 未知段先行登记 skipped(不发送),再逐段执行
   const skipped: ImportSectionResult[] = bundle.skipped.map((s) => ({
     section: s.key,
     status: 'skipped' as const,
@@ -250,29 +398,26 @@ async function runImport(): Promise<void> {
   results.value = [...skipped, ...executed];
   const failed = executed.filter((r) => r.status === 'failed').length;
   const okCount = executed.filter((r) => r.status === 'ok').length;
-  // 原始文件留档:只在至少一段导入成功时写,失败不影响导入结果,但要在回执里可见
   let archiveNote = '';
   if (okCount > 0 && pickedFile.value) {
     try {
       await api.archiveImportFile(pickedFile.value);
     } catch {
-      archiveNote = '(原始文件归档失败)';
+      archiveNote = '（原始文件归档失败）';
     }
   }
-  msg.value = failed > 0
-    ? { kind: 'err', text: `导入完成:${okCount} 段成功,${failed} 段失败(见下方回执)${archiveNote}` }
-    : { kind: 'ok', text: `导入完成:${okCount} 段成功${archiveNote}` };
+  msg.value =
+    failed > 0
+      ? { kind: 'err', text: `导入完成：${okCount} 段成功，${failed} 段失败（见下方回执）${archiveNote}` }
+      : { kind: 'ok', text: `导入完成：${okCount} 段成功${archiveNote}` };
   running.value = false;
 }
 
-// ===== 导出页签状态 =====
-/** 导出勾选(默认全选;任务模式下 ①⑥ 不渲染也不导出) */
+// ===== 导出页签状态（Kedai bundle v1） =====
 const exportSelected = ref<Record<string, boolean>>(
   Object.fromEntries(SECTION_KEYS.map((k) => [k, true])),
 );
 const exporting = ref(false);
-
-/** 导出页签可见段(任务模式隐藏角色扮演专属段) */
 const exportableSections = computed(() =>
   SECTION_KEYS.filter((k) => appMode.value !== 'task' || !ROLEPLAY_ONLY_SECTIONS.has(k)),
 );
@@ -281,14 +426,13 @@ async function runExport(): Promise<void> {
   if (exporting.value) return;
   const keys = exportableSections.value.filter((k) => exportSelected.value[k]);
   if (keys.length === 0) {
-    msg.value = { kind: 'err', text: '未勾选任何段' };
+    msg.value = { kind: 'err', text: '未勾选任何段。' };
     return;
   }
   exporting.value = true;
   msg.value = null;
   try {
     const { bundle, warnings } = await api.exportBundle(appMode.value);
-    // 选段在客户端做(后端恒回当前模式全段;段序按 SECTION_KEYS 重建以保契约)
     const sections: Record<string, unknown> = {};
     for (const k of keys) {
       if (bundle.sections[k] !== undefined) sections[k] = bundle.sections[k];
@@ -298,11 +442,12 @@ async function runExport(): Promise<void> {
       `kedai-bundle-${new Date().toISOString().slice(0, 10)}.json`,
       new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' }),
     );
-    msg.value = warnings.length > 0
-      ? { kind: 'ok', text: `已导出(跳过 ${warnings.length} 个解析失败的插件文件)` }
-      : { kind: 'ok', text: '已导出' };
+    msg.value =
+      warnings.length > 0
+        ? { kind: 'ok', text: `已导出（跳过 ${warnings.length} 个解析失败的插件文件）。` }
+        : { kind: 'ok', text: '已导出 Kedai 综合导出件。' };
   } catch (e) {
-    msg.value = { kind: 'err', text: `导出失败:${(e as Error).message}` };
+    msg.value = { kind: 'err', text: `导出失败：${(e as Error).message}` };
   } finally {
     exporting.value = false;
   }
@@ -314,43 +459,117 @@ async function runExport(): Promise<void> {
     <div class="sv-modal lg">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 综合导入 / 导出
+          <span class="sv-supreme pink" /> 迁移与导入导出中心
         </h2>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>
 
       <div class="sv-modal-body">
-        <!-- 页签 -->
-        <div class="sv-mode" style="margin-bottom: var(--space-3)">
-          <button :class="{ active: tab === 'import' }" @click="tab = 'import'">导入</button>
-          <button :class="{ active: tab === 'export' }" @click="tab = 'export'">导出</button>
+        <!-- 3 页签分段胶囊 -->
+        <div class="impb-tabs">
+          <button
+            v-if="appMode !== 'task'"
+            type="button"
+            class="impb-tab"
+            :class="{ active: tab === 'st-migrate' }"
+            @click="tab = 'st-migrate'"
+          >
+            一键迁入 ST
+          </button>
+          <button
+            type="button"
+            class="impb-tab"
+            :class="{ active: tab === 'import' }"
+            @click="tab = 'import'"
+          >
+            文件拖拽导入
+          </button>
+          <button
+            type="button"
+            class="impb-tab"
+            :class="{ active: tab === 'export' }"
+            @click="tab = 'export'"
+          >
+            导出（Kedai + ST）
+          </button>
         </div>
 
-        <!-- ===== 导入页签 ===== -->
+        <!-- ===== 页签 1：一键迁入 SillyTavern ===== -->
+        <StMigrateTab v-if="appMode !== 'task' && tab === 'st-migrate'" />
+
+        <!-- ===== 页签 2：文件拖拽导入 ===== -->
         <div v-show="tab === 'import'" class="sv-stack">
-          <div class="sv-data-row">
-            <div class="info">
-              <b>选择文件</b>
-              <span>一个文件可包含多段(预设条目/执行流程/提示词/技能/预设正则/插件),导入前可逐段预览勾选</span>
-            </div>
-            <button class="sv-btn primary" @click="fileInput?.click()">选择文件</button>
+          <div
+            class="impb-dropzone"
+            :class="{ dragging: fileDragging }"
+            @dragover.prevent="fileDragging = true"
+            @dragleave.prevent="fileDragging = false"
+            @drop.prevent="onFileDrop"
+            @click="fileInput?.click()"
+          >
+            <b>{{ pickedName || '拖拽文件到此处，或点击选择任意 ST / Kedai 文件' }}</b>
+            <span class="sv-note impb-summary">{{ IMPORT_FILE_HINT }}</span>
+            <button type="button" class="sv-btn primary sm">选择文件</button>
           </div>
-          <input
-            ref="fileInput"
-            type="file"
-            accept=".json,.md,.txt,application/json,text/plain,text/markdown"
-            class="hidden"
-            @change="onFilePicked"
-          />
-          <p class="sv-note">{{ IMPORT_FILE_HINT }}</p>
+          <!-- 宽进文件选择：不限制严苛 MIME，避免 Android 浏览器将 .jsonl 置灰无法选取 -->
+          <input ref="fileInput" type="file" class="hidden" @change="onFilePicked" />
+
           <div v-if="parseError" class="sv-feedback err">解析失败：{{ parseError }}</div>
 
-          <template v-if="parsed">
-            <div class="sv-note">
-              来源：{{ parsed.source }}{{ pickedName ? `(文件 ${pickedName})` : '' }}
+          <!-- 独立 ST 资产预览卡 -->
+          <div v-if="standalone" class="impb-section">
+            <div class="impb-head">
+              <b>已识别 SillyTavern 文件</b>
+              <span class="impb-count">{{ standalone.fileName }}</span>
+            </div>
+            <p class="sv-note impb-summary">{{ standalone.summary }}</p>
+
+            <div v-if="standalone.kind === 'chat_jsonl'" class="sv-inp-row">
+              <label class="sv-inp-tag">归属角色卡</label>
+              <select v-model="targetCharId" class="sv-select">
+                <option value="">请选择目标角色卡</option>
+                <option v-for="c in characters" :key="c.id" :value="c.id">
+                  {{ c.chara_name || c.name }}
+                </option>
+              </select>
             </div>
 
-            <!-- 段预览:勾选 + 摘要 + 段级策略 -->
+            <div v-else-if="standalone.kind === 'worldbook'" class="sv-inp-row">
+              <label class="sv-inp-tag">绑定方式</label>
+              <select v-model="targetCharId" class="sv-select">
+                <option value="">全局世界书（不绑定单个角色）</option>
+                <option v-for="c in characters" :key="c.id" :value="c.id">
+                  绑定到角色：{{ c.chara_name || c.name }}
+                </option>
+              </select>
+            </div>
+
+            <div v-else-if="standalone.kind === 'regex_scripts'" class="sv-inp-row">
+              <label class="sv-inp-tag">导入方式</label>
+              <select v-model="regexStrategy" class="sv-select">
+                <option value="append">追加到全局正则库（按名称+查找式去重）</option>
+                <option value="replace">替换全局正则库</option>
+              </select>
+            </div>
+
+            <div class="sv-btn-row">
+              <button
+                type="button"
+                class="sv-btn primary sv-btn-fill"
+                :disabled="running || (standalone.kind === 'chat_jsonl' && !targetCharId)"
+                @click="runStandaloneImport"
+              >
+                {{ running ? '导入中…' : '立即导入' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Kedai bundle / 预设 / 流程 / 技能 / 插件段预览 -->
+          <template v-if="parsed">
+            <div class="sv-note">
+              来源：{{ parsed.source }}{{ pickedName ? `（文件 ${pickedName}）` : '' }}
+            </div>
+
             <div v-for="s in parsed.sections" :key="s.key" class="impb-section">
               <label class="impb-head" :for="`impb-sel-${s.key}`">
                 <input :id="`impb-sel-${s.key}`" v-model="selected[s.key]" type="checkbox" />
@@ -359,10 +578,10 @@ async function runExport(): Promise<void> {
               </label>
               <p class="sv-note impb-summary">{{ s.summary }}</p>
               <div v-if="s.option === 'preset'" class="sv-stack">
-                <div class="sv-inp-row">
+                <div v-if="s.key === 'preset_entries' && s.payload.format !== 'st_preset'" class="sv-inp-row">
                   <label class="sv-inp-tag">导入方式</label>
                   <select v-model="presetStrategy" class="sv-select">
-                    <option value="replace">替换现有全部楼层(默认)</option>
+                    <option value="replace">替换现有全部楼层（默认）</option>
                     <option value="append">追加到现有楼层之后</option>
                   </select>
                 </div>
@@ -377,77 +596,81 @@ async function runExport(): Promise<void> {
               <div v-else-if="s.option === 'flows'" class="sv-inp-row">
                 <label class="sv-inp-tag">冲突处理</label>
                 <select v-model="flowConflict" class="sv-select">
-                  <option value="rename">新增副本(同 id 分配新 id;默认)</option>
-                  <option value="replace">覆盖同 id 流程(不可逆)</option>
+                  <option value="rename">新增副本（同 id 分配新 id；默认）</option>
+                  <option value="replace">覆盖同 id 流程（不可逆）</option>
                 </select>
               </div>
               <div v-else-if="s.option === 'regex'" class="sv-inp-row">
                 <label class="sv-inp-tag">导入方式</label>
                 <select v-model="regexStrategy" class="sv-select">
-                  <option value="replace">替换全局正则库(默认)</option>
-                  <option value="append">追加(按名称+查找式去重)</option>
+                  <option value="replace">替换全局正则库（默认）</option>
+                  <option value="append">追加（按名称+查找式去重）</option>
                 </select>
               </div>
             </div>
 
-            <!-- 模式不适用 / 未知段说明(不发送,回执记 skipped) -->
             <div v-if="parsed.skipped.length" class="impb-skipped">
-              <p
-                v-for="(s, i) in parsed.skipped"
-                :key="`${s.key}-${i}`"
-                class="sv-note"
-              >
+              <p v-for="(s, i) in parsed.skipped" :key="`${s.key}-${i}`" class="sv-note">
                 「{{ s.label }}」不导入：{{ s.reason }}
               </p>
             </div>
 
             <div class="sv-btn-row">
               <button
+                type="button"
                 class="sv-btn primary sv-btn-fill"
                 :disabled="running || chosenSections.length === 0"
                 @click="runImport"
               >
-                {{ running ? '导入中...' : `开始导入(${chosenSections.length} 段)` }}
+                {{ running ? '导入中…' : `开始导入（${chosenSections.length} 段）` }}
               </button>
             </div>
           </template>
 
           <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
 
-          <!-- 统一回执(§2.1.4:逐段 status/summary;失败隔离可见) -->
           <div v-if="results.length" class="impb-results">
             <div class="sv-field-label"><span class="sv-supreme yellow" /> 导入回执</div>
             <div v-for="r in results" :key="r.section + r.summary" class="impb-result">
-              <span class="impb-status" :class="r.status">{{ r.status === 'ok' ? '成功' : r.status === 'skipped' ? '跳过' : '失败' }}</span>
-              <span class="impb-result-name">{{ SECTION_LABELS[r.section as keyof typeof SECTION_LABELS] ?? r.section }}</span>
+              <span class="impb-status" :class="r.status">
+                {{ r.status === 'ok' ? '成功' : r.status === 'skipped' ? '跳过' : '失败' }}
+              </span>
+              <span class="impb-result-name">
+                {{ SECTION_LABELS[r.section as keyof typeof SECTION_LABELS] ?? r.section }}
+              </span>
               <span class="impb-result-text">{{ r.summary }}</span>
             </div>
           </div>
         </div>
 
-        <!-- ===== 导出页签 ===== -->
+        <!-- ===== 页签 3：导出（Kedai + ST） ===== -->
         <div v-show="tab === 'export'" class="sv-stack">
-          <p class="sv-note">
-            导出为综合导出件(bundle v1):勾选要包含的段。当前模式：{{ appMode === 'task' ? '任务(①预设条目 / ⑥预设正则 不适用)' : '角色扮演' }}。
+          <div class="sv-field-label">
+            <span class="sv-supreme pink" /> Kedai 综合导出件（bundle v1）
+          </div>
+          <p class="sv-note impb-summary">
+            当前模式：{{ appMode === 'task' ? '任务（①预设条目 / ⑥预设正则 不适用）' : '角色扮演' }}；不含 API 连接与密钥。
           </p>
-          <label
-            v-for="k in exportableSections"
-            :key="k"
-            class="impb-head"
-            :for="`impb-exp-${k}`"
-          >
-            <input :id="`impb-exp-${k}`" v-model="exportSelected[k]" type="checkbox" />
-            <b>{{ SECTION_LABELS[k] }}</b>
-          </label>
+          <div class="impb-exp-grid">
+            <label
+              v-for="k in exportableSections"
+              :key="k"
+              class="impb-head"
+              :for="`impb-exp-${k}`"
+            >
+              <input :id="`impb-exp-${k}`" v-model="exportSelected[k]" type="checkbox" />
+              <b>{{ SECTION_LABELS[k] }}</b>
+            </label>
+          </div>
           <div class="sv-btn-row">
-            <button class="sv-btn primary sv-btn-fill" :disabled="exporting" @click="runExport">
-              {{ exporting ? '导出中...' : '导出综合导出件(JSON)' }}
+            <button type="button" class="sv-btn primary sv-btn-fill" :disabled="exporting" @click="runExport">
+              {{ exporting ? '导出中…' : '导出 Kedai 综合导出件（JSON）' }}
             </button>
           </div>
-          <p class="sv-note">
-            导出件含 ②执行流程 / ⑤技能 / ⑦插件 / ③④提示词等段；不含 API 连接与密钥，节点上的连接引用跨机后需重选。
-          </p>
           <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
+
+          <!-- ST 7 类原生双向导出 -->
+          <StNativeExportPanel v-if="appMode !== 'task'" />
         </div>
       </div>
 
@@ -459,68 +682,23 @@ async function runExport(): Promise<void> {
 </template>
 
 <style scoped>
-/* 段预览行(MAINTENANCE D-5:新增组件样式不进 style.css,写 scoped) */
-.impb-section {
-  border: var(--bw-thin) solid var(--sv-line);
-  padding: var(--space-2-5) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  background: var(--sv-white);
-}
-.impb-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  cursor: pointer;
-  font-size: var(--text-sm);
-}
-.impb-count {
-  margin-left: auto;
-  font-size: var(--text-2xs);
-  color: var(--sv-ink-faint);
-}
-.impb-summary {
-  margin: 0;
-}
-.impb-skipped {
-  border-left: var(--bw-thin) solid var(--sv-line);
-  padding-left: var(--space-3);
-}
-.impb-skipped .sv-note {
-  margin: 0;
-}
-.impb-results {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-.impb-result {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-}
-.impb-status {
-  flex: none;
-  font-size: var(--text-2xs);
-  padding: 1px var(--space-1-5);
-  border: var(--bw-thin) solid var(--sv-line);
-}
-.impb-status.ok {
-  background: var(--sv-ink);
-  color: var(--sv-white);
-  border-color: var(--sv-ink);
-}
-.impb-status.failed {
-  color: var(--sv-red);
-  border-color: var(--sv-red);
-}
-.impb-result-name {
-  flex: none;
-  color: var(--sv-ink-dim);
-}
-.impb-result-text {
-  min-width: 0;
-}
+.impb-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-paper); margin-bottom: var(--space-3); }
+.impb-tab { flex: 1; min-width: 120px; border: 0; background: transparent; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 600; color: var(--sv-ink-dim); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.impb-tab.active { background: var(--sv-ink); color: var(--sv-white); }
+.impb-dropzone { border: var(--bw-thin) dashed var(--sv-line); border-radius: var(--radius-md); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); background: var(--sv-paper); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.impb-dropzone.dragging { border-color: var(--sv-ink); background: var(--sv-white); }
+.impb-section { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-2-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1-5); background: var(--sv-white); }
+.impb-head { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); }
+.impb-count { margin-left: auto; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
+.impb-summary { margin: 0; }
+.impb-skipped { border-left: var(--bw-thin) solid var(--sv-line); padding-left: var(--space-3); }
+.impb-skipped .sv-note { margin: 0; }
+.impb-exp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-2); }
+.impb-results { display: flex; flex-direction: column; gap: var(--space-1-5); }
+.impb-result { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-sm); }
+.impb-status { flex: none; font-size: var(--text-2xs); padding: var(--space-0-5) var(--space-1-5); border: var(--bw-thin) solid var(--sv-line); }
+.impb-status.ok { background: var(--sv-ink); color: var(--sv-white); border-color: var(--sv-ink); }
+.impb-status.failed { color: var(--sv-red); border-color: var(--sv-red); }
+.impb-result-name { flex: none; color: var(--sv-ink-dim); }
+.impb-result-text { min-width: 0; }
 </style>

@@ -32,3 +32,4 @@ export * from './undo';
 export * from './exec';
 export * from './computerUse';
 export * from './dataLocation';
+export * from './stMigrate';

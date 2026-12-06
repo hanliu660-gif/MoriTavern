@@ -1,0 +1,536 @@
+// SillyTavern 只读数据源（本地目录自动探测 / 路径解析 / 官方备份 ZIP 过滤解压）
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::parsing::card_containers::read_zip_entries_filtered;
+
+use super::DetectedStInstall;
+
+/// ST 备份 ZIP 单条目上限(32 MiB)与累计解压上限(256 MiB)
+pub const MAX_ST_ZIP_ENTRY_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_ST_ZIP_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+
+/// 统一只读数据源抽象：本机目录 或 ZIP 内存映像
+pub enum StSource {
+    LocalDir {
+        root_label: String,
+        user_dir: PathBuf,
+        users: Vec<String>,
+        active_user: String,
+    },
+    ZipFiles {
+        label: String,
+        prefix: String,
+        files: HashMap<String, Vec<u8>>,
+        skipped_secrets: bool,
+        skipped_backups: usize,
+    },
+}
+
+pub(crate) struct RawFileEntry {
+    /// 相对资产子目录的文件名（如 `Seraphina.png`）
+    pub(crate) rel_name: String,
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// 安全红线：判断相对路径是否属于必须跳过的敏感/噪音目录或文件
+pub fn is_blocked_or_noise_path(rel_path: &str) -> bool {
+    let lower = rel_path.replace('\\', "/").to_lowercase();
+    let trimmed = lower.trim_start_matches('/');
+    if trimmed.ends_with("secrets.json")
+        || trimmed.ends_with("/.env")
+        || trimmed == ".env"
+    {
+        return true;
+    }
+    for seg in trimmed.split('/') {
+        if matches!(
+            seg,
+            "backups" | "thumbnails" | ".git" | "node_modules" | "cache"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 过滤 ZIP 解压路径：仅允许 7 类 ST 资产 + settings.json，且拒绝 secrets/backups/thumbnails
+fn is_wanted_st_zip_entry(rel_path: &str) -> bool {
+    if is_blocked_or_noise_path(rel_path) {
+        return false;
+    }
+    let norm = rel_path.replace('\\', "/");
+    let lower = norm.to_lowercase();
+    if lower.ends_with("/settings.json") || lower == "settings.json" {
+        return true;
+    }
+    let wanted_dirs = [
+        "characters/",
+        "chats/",
+        "worlds/",
+        "openai settings/",
+        "quickreplies/",
+    ];
+    wanted_dirs
+        .iter()
+        .any(|d| lower.starts_with(d) || lower.contains(&format!("/{d}")))
+}
+
+/// 从 `config.yaml` 提取自定义 `dataRoot:`（轻量只读解析，零新依赖）
+fn parse_config_yaml_data_root(root: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(root.join("config.yaml")).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || !trimmed.starts_with("dataRoot:") {
+            continue;
+        }
+        let val = trimmed
+            .trim_start_matches("dataRoot:")
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
+        if val.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(val);
+        return Some(if p.is_absolute() { p } else { root.join(p) });
+    }
+    None
+}
+
+fn looks_like_st_user_dir(dir: &Path) -> bool {
+    dir.join("characters").is_dir()
+        || dir.join("worlds").is_dir()
+        || dir.join("OpenAI Settings").is_dir()
+        || dir.join("chats").is_dir()
+        || dir.join("settings.json").is_file()
+}
+
+/// 解析用户提供的路径（支持 ST 根目录 / `data` 目录 / `data/<user>` 用户目录 / 旧版 `public` 目录）
+pub fn open_local_st_source(
+    raw_path: &str,
+    requested_user: Option<&str>,
+) -> Result<StSource, String> {
+    let trimmed = raw_path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Err("请填写 SillyTavern 目录路径".into());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.exists() || !path.is_dir() {
+        return Err(format!("目录不存在或无法访问：{trimmed}"));
+    }
+
+    // 情况 1：用户直接指向 `data/<user>` 或旧版 `public`
+    if looks_like_st_user_dir(&path) && !path.join("data").is_dir() {
+        let active = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("default-user")
+            .to_string();
+        return Ok(StSource::LocalDir {
+            root_label: path.to_string_lossy().to_string(),
+            user_dir: path,
+            users: vec![active.clone()],
+            active_user: active,
+        });
+    }
+
+    // 情况 2：ST 根目录(含 config.yaml 或 data/) 或 data/ 目录本身
+    let data_root = if let Some(custom) = parse_config_yaml_data_root(&path) {
+        if custom.is_dir() {
+            custom
+        } else {
+            path.join("data")
+        }
+    } else if path.join("data").is_dir() {
+        path.join("data")
+    } else {
+        path.clone()
+    };
+
+    let mut users = Vec::new();
+    if let Ok(entries) = fs::read_dir(&data_root) {
+        for ent in entries.flatten() {
+            let p = ent.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name.starts_with('_') {
+                continue;
+            }
+            if looks_like_st_user_dir(&p) {
+                users.push(name);
+            }
+        }
+    }
+    users.sort();
+
+    if !users.is_empty() {
+        let active = requested_user
+            .map(str::trim)
+            .filter(|u| !u.is_empty() && users.iter().any(|x| x == u))
+            .map(ToString::to_string)
+            .or_else(|| {
+                users
+                    .iter()
+                    .find(|u| u.as_str() == "default-user")
+                    .cloned()
+            })
+            .unwrap_or_else(|| users[0].clone());
+        let user_dir = data_root.join(&active);
+        return Ok(StSource::LocalDir {
+            root_label: path.to_string_lossy().to_string(),
+            user_dir,
+            users,
+            active_user: active,
+        });
+    }
+
+    // 情况 3：极旧版 SillyTavern（用户数据在 public/ 下）
+    let legacy_public = path.join("public");
+    if looks_like_st_user_dir(&legacy_public) {
+        return Ok(StSource::LocalDir {
+            root_label: path.to_string_lossy().to_string(),
+            user_dir: legacy_public,
+            users: vec!["public".into()],
+            active_user: "public".into(),
+        });
+    }
+
+    Err("未在该目录下检测到 SillyTavern 用户数据（characters / worlds / chats / OpenAI Settings / settings.json）".into())
+}
+
+/// 打开 ST 官方备份 ZIP（如 `default-user-*.zip`），解压前直接跳过 secrets/backups/thumbnails
+pub fn open_zip_st_source(buf: &[u8], file_name: &str) -> Result<StSource, String> {
+    let mut skipped_secrets = false;
+    let mut skipped_backups = 0usize;
+    let files = read_zip_entries_filtered(
+        buf,
+        MAX_ST_ZIP_ENTRY_BYTES,
+        MAX_ST_ZIP_TOTAL_BYTES,
+        |path| {
+            let lower = path.to_lowercase();
+            if lower.ends_with("secrets.json") || lower.ends_with("/.env") || lower == ".env" {
+                skipped_secrets = true;
+                return false;
+            }
+            if lower.split('/').any(|s| s == "backups") {
+                skipped_backups += 1;
+                return false;
+            }
+            is_wanted_st_zip_entry(path)
+        },
+    )?;
+
+    if files.is_empty() {
+        return Err("ZIP 内未发现可识别的 SillyTavern 数据文件（characters / worlds / chats / OpenAI Settings / QuickReplies / settings.json）".into());
+    }
+
+    let prefix = detect_zip_user_prefix(&files);
+    Ok(StSource::ZipFiles {
+        label: file_name.to_string(),
+        prefix,
+        files,
+        skipped_secrets,
+        skipped_backups,
+    })
+}
+
+fn detect_zip_user_prefix(files: &HashMap<String, Vec<u8>>) -> String {
+    let anchors = [
+        "characters/",
+        "chats/",
+        "worlds/",
+        "OpenAI Settings/",
+        "QuickReplies/",
+        "settings.json",
+    ];
+    for path in files.keys() {
+        for a in anchors {
+            if path == a || path.starts_with(a) {
+                return String::new();
+            }
+            let needle = format!("/{a}");
+            if let Some(idx) = path.find(&needle) {
+                return format!("{}/", &path[..idx]);
+            }
+        }
+    }
+    String::new()
+}
+
+/// 自动探测本机常见的 SillyTavern 安装目录（100% 只读）
+pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        let h = PathBuf::from(home);
+        candidates.push(h.join("SillytavernLauncher").join("SillyTavern"));
+        candidates.push(h.join("SillyTavern"));
+        for sub in ["Desktop", "Documents", "Downloads"] {
+            let dir = h.join(sub);
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.is_dir() {
+                        let name = ent.file_name().to_string_lossy().to_lowercase();
+                        if name.contains("sillytavern") || name.contains("酒馆") {
+                            candidates.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    for drive in ['C', 'D', 'E', 'F'] {
+        let root = PathBuf::from(format!("{drive}:\\"));
+        if let Ok(rd) = fs::read_dir(&root) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.is_dir() {
+                    let name = ent.file_name().to_string_lossy().to_lowercase();
+                    if name.contains("sillytavern") || name == "st" {
+                        candidates.push(p);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for cand in candidates {
+        let Ok(canon) = fs::canonicalize(&cand) else {
+            continue;
+        };
+        if !seen.insert(canon.clone()) {
+            continue;
+        }
+        if let Ok(StSource::LocalDir {
+            root_label,
+            user_dir,
+            users,
+            active_user,
+        }) = open_local_st_source(&canon.to_string_lossy(), None)
+        {
+            let layout = if active_user == "public" {
+                "legacy-public".into()
+            } else {
+                "data-user".into()
+            };
+            let data_root = user_dir
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| root_label.clone());
+            out.push(DetectedStInstall {
+                root_path: root_label,
+                data_root,
+                users,
+                default_user: active_user,
+                layout,
+            });
+        }
+    }
+    out
+}
+
+impl StSource {
+    pub(crate) fn label(&self) -> String {
+        match self {
+            StSource::LocalDir { root_label, .. } => root_label.clone(),
+            StSource::ZipFiles { label, .. } => label.clone(),
+        }
+    }
+
+    pub(crate) fn resolved_dir(&self) -> String {
+        match self {
+            StSource::LocalDir { user_dir, .. } => user_dir.to_string_lossy().to_string(),
+            StSource::ZipFiles { label, prefix, .. } => {
+                if prefix.is_empty() {
+                    format!("zip://{label}")
+                } else {
+                    format!("zip://{label}/{prefix}")
+                }
+            }
+        }
+    }
+
+    pub(crate) fn users_info(&self) -> (Vec<String>, String) {
+        match self {
+            StSource::LocalDir {
+                users, active_user, ..
+            } => (users.clone(), active_user.clone()),
+            StSource::ZipFiles { prefix, .. } => {
+                let u = prefix
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("default-user")
+                    .to_string();
+                (vec![u.clone()], u)
+            }
+        }
+    }
+
+    pub(crate) fn detect_skipped_noise(&self) -> (bool, usize) {
+        match self {
+            StSource::LocalDir { user_dir, .. } => {
+                let has_secrets = user_dir.join("secrets.json").is_file();
+                let backups_count = fs::read_dir(user_dir.join("backups"))
+                    .ok()
+                    .map(|rd| rd.flatten().filter(|e| e.path().is_file()).count())
+                    .unwrap_or(0);
+                (has_secrets, backups_count)
+            }
+            StSource::ZipFiles {
+                skipped_secrets,
+                skipped_backups,
+                ..
+            } => (*skipped_secrets, *skipped_backups),
+        }
+    }
+
+    pub(crate) fn read_settings_json(&self) -> Option<Value> {
+        let bytes = match self {
+            StSource::LocalDir { user_dir, .. } => fs::read(user_dir.join("settings.json")).ok()?,
+            StSource::ZipFiles { prefix, files, .. } => {
+                let key = format!("{prefix}settings.json");
+                files
+                    .get(&key)
+                    .or_else(|| {
+                        files
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+                            .map(|(_, v)| v)
+                    })?
+                    .clone()
+            }
+        };
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// 列出指定一层子目录的文件（支持大小写无关目录名，自动跳过噪音/敏感文件）
+    pub(crate) fn list_subdir_files(&self, subdir: &str, exts: &[&str]) -> Vec<RawFileEntry> {
+        let mut out = Vec::new();
+        match self {
+            StSource::LocalDir { user_dir, .. } => {
+                let target = user_dir.join(subdir);
+                if let Ok(rd) = fs::read_dir(&target) {
+                    for ent in rd.flatten() {
+                        let p = ent.path();
+                        if !p.is_file() {
+                            continue;
+                        }
+                        let name = ent.file_name().to_string_lossy().to_string();
+                        if !matches_ext(&name, exts) || is_blocked_or_noise_path(&name) {
+                            continue;
+                        }
+                        if let Ok(bytes) = fs::read(&p) {
+                            out.push(RawFileEntry {
+                                rel_name: name,
+                                bytes,
+                            });
+                        }
+                    }
+                }
+            }
+            StSource::ZipFiles { prefix, files, .. } => {
+                let want_prefix = format!("{prefix}{subdir}/").to_lowercase();
+                for (path, bytes) in files {
+                    let lower = path.to_lowercase();
+                    if !lower.starts_with(&want_prefix) {
+                        continue;
+                    }
+                    let rest = &path[want_prefix.len()..];
+                    if rest.contains('/') || !matches_ext(rest, exts) {
+                        continue;
+                    }
+                    out.push(RawFileEntry {
+                        rel_name: rest.to_string(),
+                        bytes: bytes.clone(),
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.rel_name.cmp(&b.rel_name));
+        out
+    }
+
+    /// 列出 `chats/<CharFolder>/*.jsonl`（仅两层结构，跳过 backups）
+    pub(crate) fn list_chat_files(&self) -> Vec<(String, String, Vec<u8>)> {
+        let mut out = Vec::new();
+        match self {
+            StSource::LocalDir { user_dir, .. } => {
+                let chats_root = user_dir.join("chats");
+                if let Ok(rd) = fs::read_dir(&chats_root) {
+                    for ent in rd.flatten() {
+                        let folder_path = ent.path();
+                        if !folder_path.is_dir() {
+                            continue;
+                        }
+                        let folder = ent.file_name().to_string_lossy().to_string();
+                        if is_blocked_or_noise_path(&folder) {
+                            continue;
+                        }
+                        if let Ok(sub) = fs::read_dir(&folder_path) {
+                            for f in sub.flatten() {
+                                let fp = f.path();
+                                if !fp.is_file() {
+                                    continue;
+                                }
+                                let fname = f.file_name().to_string_lossy().to_string();
+                                if !matches_ext(&fname, &["jsonl"]) {
+                                    continue;
+                                }
+                                if let Ok(bytes) = fs::read(&fp) {
+                                    out.push((folder.clone(), fname, bytes));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            StSource::ZipFiles { prefix, files, .. } => {
+                let want_prefix = format!("{prefix}chats/").to_lowercase();
+                for (path, bytes) in files {
+                    let lower = path.to_lowercase();
+                    if !lower.starts_with(&want_prefix) {
+                        continue;
+                    }
+                    let rest = &path[want_prefix.len()..];
+                    let mut segs = rest.splitn(2, '/');
+                    let Some(folder) = segs.next() else { continue };
+                    let Some(fname) = segs.next() else { continue };
+                    if fname.contains('/') || !matches_ext(fname, &["jsonl"]) {
+                        continue;
+                    }
+                    out.push((folder.to_string(), fname.to_string(), bytes.clone()));
+                }
+            }
+        }
+        out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        out
+    }
+}
+
+pub(crate) fn matches_ext(name: &str, exts: &[&str]) -> bool {
+    let lower = name.to_lowercase();
+    exts.iter().any(|e| lower.ends_with(&format!(".{e}")))
+}
+
+pub(crate) fn stem_of(file_name: &str) -> String {
+    Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(file_name)
+        .trim()
+        .to_string()
+}

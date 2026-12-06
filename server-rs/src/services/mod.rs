@@ -70,6 +70,8 @@ pub mod session_fork;
 pub mod session_service;
 pub mod settings_service;
 pub mod skill_service;
+// SillyTavern 一键扫描与迁入(只读扫描本地目录/官方备份 ZIP + 7 类有序落库)
+pub mod st_migrate;
 pub mod task_service;
 // 任务核心契约(批次 B 依赖倒置):执行器终态值类型,先于 task_engine 定义
 pub(crate) mod task_core;

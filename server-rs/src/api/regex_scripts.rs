@@ -25,6 +25,34 @@ pub async fn get_regex_scripts(State(state): State<Arc<AppState>>) -> Response {
     Json(json!({ "ok": true, "scripts": scripts })).into_response()
 }
 
+/// GET /api/regex-scripts/export — 导出 SillyTavern 原生驼峰格式正则数组 JSON
+pub async fn export_regex_scripts(State(state): State<Arc<AppState>>) -> Response {
+    let scripts = state
+        .regex
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .scripts
+        .clone();
+    let exported = crate::parsing::regex_script::export_st_regex_scripts(&scripts);
+    let body = serde_json::to_vec_pretty(&exported).unwrap_or_else(|_| b"[]".to_vec());
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"kedai-regex-scripts.json\"".to_string(),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 /// PUT /api/regex-scripts:全量替换全局正则库。
 /// 入参收 `{scripts: [...]}` 与裸数组两种顶层形态;条目逐项归一,取不到查找模式的
 /// 条目跳过并在 `skipped` 里如实回报(不整单拒绝——同 prompt-inject 的宽进口径)。

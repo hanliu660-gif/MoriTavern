@@ -2,8 +2,9 @@
 use crate::api::app_state::AppState;
 use crate::api::{
     contract_history, contracts, image_gen, kaleido, memory_tables, presets, prompt_inject,
-    quick_replies, regex_scripts, route_guard, user_persona, world_books,
+    quick_replies, regex_scripts, route_guard, st_migrate, user_persona, world_books,
 };
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, patch, post, put};
 use axum::Router;
 use std::sync::Arc;
@@ -21,6 +22,7 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/world-books/{id}",
             put(world_books::update).delete(world_books::delete),
         )
+        .route("/api/world-books/{id}/export", get(world_books::export_world_book))
         .route(
             "/api/world-books/{id}/entries",
             get(world_books::entries)
@@ -72,6 +74,7 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
                 .put(presets::update_preset)
                 .delete(presets::delete_preset),
         )
+        .route("/api/presets/{id}/export", get(presets::export_preset))
         .route("/api/presets/{id}/activate", post(presets::activate_preset))
         .route(
             "/api/presets/{id}/apply-sampling",
@@ -83,6 +86,8 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             get(user_persona::get).put(user_persona::update),
         )
         .route("/api/user-persona/binding", put(user_persona::update_binding))
+        .route("/api/user-persona/export", get(user_persona::export_st))
+        .route("/api/user-persona/import", post(user_persona::import_st))
         // 路由体检与保缓存反指纹微扰配置
         .route(
             "/api/route-guard/config",
@@ -93,10 +98,27 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/regex-scripts",
             get(regex_scripts::get_regex_scripts).put(regex_scripts::update_regex_scripts),
         )
-        // 快速回复(Quick Replies):getqr 的渲染数据源 + 管理 CRUD
+        .route(
+            "/api/regex-scripts/export",
+            get(regex_scripts::export_regex_scripts),
+        )
+        // 快速回复(Quick Replies):getqr 的渲染数据源 + 管理 CRUD + ST v2 原生导出
         .route(
             "/api/quick-replies",
             get(quick_replies::list).post(quick_replies::create),
+        )
+        .route("/api/quick-replies/export", get(quick_replies::export_st))
+        // SillyTavern 一键扫描与迁入(本地目录只读探测/扫描/迁入 + 256MB 官方备份 ZIP)
+        .route("/api/st-migrate/detect", get(st_migrate::detect))
+        .route("/api/st-migrate/scan", post(st_migrate::scan_local))
+        .route("/api/st-migrate/import", post(st_migrate::import_local))
+        .route(
+            "/api/st-migrate/scan-zip",
+            post(st_migrate::scan_zip).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
+        .route(
+            "/api/st-migrate/import-zip",
+            post(st_migrate::import_zip).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
         )
         .route(
             "/api/quick-replies/{id}",

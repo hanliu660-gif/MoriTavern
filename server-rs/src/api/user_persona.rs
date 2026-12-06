@@ -3,12 +3,16 @@
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{err_with_code, validation, ErrorCode};
-use crate::services::user_persona_service::UserPersonaConfig;
+use crate::parsing::st_persona::{export_st_personas_json, parse_st_personas_json};
+use crate::services::user_persona_service::{
+    UserPersonaConfig, UserPersonaItem, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PERSONAS,
+};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::sync::Arc;
 
 /// 响应线格式:`{ ok, config }`。GET 即使 enabled=false 也返回已存文本,
@@ -92,6 +96,134 @@ pub async fn update_binding(
             err_with_code(
                 ErrorCode::Internal,
                 "保存失败,详情见服务端日志",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    }
+}
+
+/// GET /api/user-persona/export — 导出 SillyTavern Persona Management 可直接 Restore 的 JSON
+pub async fn export_st(State(state): State<Arc<AppState>>) -> Response {
+    let cfg = state
+        .user_persona
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .clone();
+    let items: Vec<(String, String, String)> = if cfg.personas.is_empty() {
+        if !cfg.name.trim().is_empty() || !cfg.description.trim().is_empty() {
+            vec![(
+                "default".to_string(),
+                cfg.name.clone(),
+                cfg.description.clone(),
+            )]
+        } else {
+            Vec::new()
+        }
+    } else {
+        cfg.personas
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone(), p.description.clone()))
+            .collect()
+    };
+    let exported = export_st_personas_json(&items, &cfg.default_persona_id);
+    let body = serde_json::to_vec_pretty(&exported).unwrap_or_else(|_| b"{}".to_vec());
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"kedai-personas.json\"".to_string(),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// POST /api/user-persona/import — 导入 SillyTavern Persona JSON(`personas_*.json` 或 `settings.json`)
+pub async fn import_st(
+    State(state): State<Arc<AppState>>,
+    JsonBody(raw): JsonBody<serde_json::Value>,
+) -> Response {
+    let parsed = match parse_st_personas_json(&raw) {
+        Ok(p) => p,
+        Err(e) => return validation(e),
+    };
+    if parsed.items.is_empty() {
+        return validation("未解析到任何有效人设面具");
+    }
+    let svc = state.user_persona.clone();
+    let result = state
+        .db_call(move || {
+            let mut guard = svc.lock().unwrap_or_else(|e| e.into_inner());
+            let mut next = guard.get().clone();
+            let mut imported = 0usize;
+            let mut skipped = 0usize;
+            let mut default_id: Option<String> = None;
+            for item in &parsed.items {
+                if next.personas.len() >= MAX_PERSONAS {
+                    skipped += 1;
+                    continue;
+                }
+                let clean_name: String = item.name.trim().chars().take(MAX_NAME_CHARS).collect();
+                let clean_desc: String = item
+                    .description
+                    .trim()
+                    .chars()
+                    .take(MAX_DESCRIPTION_CHARS)
+                    .collect();
+                if let Some(existing) = next
+                    .personas
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&clean_name))
+                {
+                    if parsed.default_avatar.as_deref() == Some(item.avatar_key.as_str()) {
+                        default_id = Some(existing.id.clone());
+                    }
+                    skipped += 1;
+                    continue;
+                }
+                let id = format!("st-{}", next.personas.len() + 1);
+                if parsed.default_avatar.as_deref() == Some(item.avatar_key.as_str()) {
+                    default_id = Some(id.clone());
+                }
+                next.personas.push(UserPersonaItem {
+                    id,
+                    name: clean_name,
+                    description: clean_desc,
+                    visual_tags: String::new(),
+                });
+                imported += 1;
+            }
+            if imported > 0 {
+                next.enabled = true;
+                if let Some(did) = default_id {
+                    next.default_persona_id = did;
+                }
+                guard.set(next)?;
+            }
+            Ok::<_, String>((imported, skipped, guard.get().clone()))
+        })
+        .await;
+    match result {
+        Ok(Ok((imported, skipped, config))) => Json(json!({
+            "ok": true,
+            "imported": imported,
+            "skipped": skipped,
+            "config": config,
+        }))
+        .into_response(),
+        Ok(Err(e)) => validation(e),
+        Err(e) => {
+            tracing::error!(error = %e, "导入 ST 人设面具失败");
+            err_with_code(
+                ErrorCode::Internal,
+                "导入人设失败,详情见服务端日志",
                 StatusCode::INTERNAL_SERVER_ERROR,
             )
         }

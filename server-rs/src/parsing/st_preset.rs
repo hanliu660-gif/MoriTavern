@@ -578,6 +578,121 @@ fn extract_sampling(obj: &Map<String, Value>) -> StSamplingParams {
     }
 }
 
+/// 将 Kedai 无损 `StPresetDocument` 导出为 SillyTavern `OpenAI Settings/*.json` 原生格式。
+/// 保留全部 12 锚点、prompts[] 扩展字段、prompt_order(character_id=100001) 与非空采样参数。
+pub fn export_st_preset_native(doc: &StPresetDocument) -> Value {
+    let mut root = doc.raw_extra.clone();
+    // 写入采样与格式参数
+    let s = &doc.sampling;
+    if let Some(v) = s.temperature {
+        root.insert("temperature".into(), Value::from(v));
+    }
+    if let Some(v) = s.top_p {
+        root.insert("top_p".into(), Value::from(v));
+    }
+    if let Some(v) = s.top_k {
+        root.insert("top_k".into(), Value::from(v));
+    }
+    if let Some(v) = s.min_p {
+        root.insert("min_p".into(), Value::from(v));
+    }
+    if let Some(v) = s.frequency_penalty {
+        root.insert("frequency_penalty".into(), Value::from(v));
+    }
+    if let Some(v) = s.presence_penalty {
+        root.insert("presence_penalty".into(), Value::from(v));
+    }
+    if let Some(v) = s.repetition_penalty {
+        root.insert("repetition_penalty".into(), Value::from(v));
+    }
+    if let Some(v) = s.openai_max_tokens {
+        root.insert("openai_max_tokens".into(), Value::from(v));
+    }
+    if let Some(v) = s.openai_max_context {
+        root.insert("openai_max_context".into(), Value::from(v));
+    }
+    root.insert("squash_system_messages".into(), Value::Bool(s.squash_system_messages));
+    root.insert("pin_examples".into(), Value::Bool(s.pin_examples));
+    root.insert("continue_prefill".into(), Value::Bool(s.continue_prefill));
+    if let Some(ref v) = s.continue_postfix {
+        root.insert("continue_postfix".into(), Value::String(v.clone()));
+    }
+    if let Some(ref v) = s.wi_format {
+        root.insert("wi_format".into(), Value::String(v.clone()));
+    }
+    if let Some(ref v) = s.scenario_format {
+        root.insert("scenario_format".into(), Value::String(v.clone()));
+    }
+    if let Some(ref v) = s.personality_format {
+        root.insert("personality_format".into(), Value::String(v.clone()));
+    }
+    if let Some(ref v) = s.new_chat_prompt {
+        root.insert("new_chat_prompt".into(), Value::String(v.clone()));
+    }
+    if let Some(ref v) = s.new_example_chat_prompt {
+        root.insert("new_example_chat_prompt".into(), Value::String(v.clone()));
+    }
+    if let Some(ref v) = s.impersonation_prompt {
+        root.insert("impersonation_prompt".into(), Value::String(v.clone()));
+    }
+
+    let prompts: Vec<Value> = doc
+        .prompts
+        .iter()
+        .map(|item| {
+            let mut m = item.extra.clone();
+            m.insert("identifier".into(), Value::String(item.identifier.clone()));
+            m.insert("name".into(), Value::String(item.name.clone()));
+            m.insert("role".into(), Value::String(item.role.clone()));
+            m.insert("content".into(), Value::String(item.content.clone()));
+            m.insert("system_prompt".into(), Value::Bool(item.system_prompt));
+            m.insert("marker".into(), Value::Bool(item.marker));
+            m.insert("enabled".into(), Value::Bool(item.enabled));
+            m.insert("injection_position".into(), Value::from(item.injection_position));
+            if let Some(d) = item.injection_depth {
+                m.insert("injection_depth".into(), Value::from(d));
+            }
+            m.insert("injection_order".into(), Value::from(item.injection_order));
+            m.insert("forbid_overrides".into(), Value::Bool(item.forbid_overrides));
+            if !item.injection_trigger.is_empty() {
+                m.insert(
+                    "injection_trigger".into(),
+                    Value::Array(
+                        item.injection_trigger
+                            .iter()
+                            .cloned()
+                            .map(Value::String)
+                            .collect(),
+                    ),
+                );
+            }
+            Value::Object(m)
+        })
+        .collect();
+    root.insert("prompts".into(), Value::Array(prompts));
+
+    let order_entries: Vec<Value> = doc
+        .prompt_order
+        .iter()
+        .map(|e| {
+            serde_json::json!({
+                "identifier": e.identifier,
+                "enabled": e.enabled,
+            })
+        })
+        .collect();
+    root.insert(
+        "prompt_order".into(),
+        serde_json::json!([
+            {
+                "character_id": 100001,
+                "order": order_entries,
+            }
+        ]),
+    );
+    Value::Object(root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,5 +744,25 @@ mod tests {
         assert_eq!(doc.sampling.temperature, Some(0.85));
         assert_eq!(doc.sampling.top_p, Some(0.92));
         assert_eq!(doc.sampling.openai_max_tokens, Some(2048));
+
+        // 原生导出往返验证：保留 100001 prompt_order、采样参数、绝对深度定位
+        let exported = export_st_preset_native(&doc);
+        let exported_str = serde_json::to_string(&exported).unwrap();
+        let reparsed = parse_st_preset_native(&exported_str, None).unwrap();
+        assert_eq!(reparsed.sampling.temperature, Some(0.85));
+        assert_eq!(reparsed.sampling.top_p, Some(0.92));
+        assert_eq!(reparsed.sampling.openai_max_tokens, Some(2048));
+        assert_eq!(
+            reparsed
+                .prompt_order
+                .iter()
+                .map(|e| e.identifier.as_str())
+                .collect::<Vec<_>>(),
+            vec!["main", "chatHistory", "abs1", "prefill"]
+        );
+        let reparsed_abs = reparsed.prompts.iter().find(|p| p.identifier == "abs1").unwrap();
+        assert_eq!(reparsed_abs.injection_position, INJECTION_POSITION_ABSOLUTE);
+        assert_eq!(reparsed_abs.injection_depth, Some(2));
+        assert_eq!(reparsed_abs.injection_order, 50);
     }
 }

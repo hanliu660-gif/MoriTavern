@@ -109,8 +109,17 @@ pub fn strip_charx_asset_prefix(uri: &str) -> Option<&str> {
         .or_else(|| t.strip_prefix("__asset:"))
 }
 
-/// 读取 CHARX ZIP 容器中的所有文件(Stored=0 与 Deflate=8),含 Zip Slip 与 Zip Bomb 防护。
-fn read_zip_entries(buf: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
+/// 按路径过滤器读取 ZIP 容器中的条目(Stored=0 与 Deflate=8),含 Zip Slip 与 Zip Bomb 防护。
+/// 不命中的条目在解压前直接跳过(避免 ST 备份 ZIP 中的 backups/、thumbnails/、secrets.json 占用内存)。
+pub fn read_zip_entries_filtered<F>(
+    buf: &[u8],
+    max_entry_bytes: usize,
+    max_total_bytes: usize,
+    mut keep: F,
+) -> Result<HashMap<String, Vec<u8>>, String>
+where
+    F: FnMut(&str) -> bool,
+{
     let mut files = HashMap::new();
     let mut total_bytes = 0usize;
 
@@ -144,22 +153,36 @@ fn read_zip_entries(buf: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
                     continue;
                 }
                 let Some(safe_path) = sanitize_zip_entry_path(&raw_name) else {
-                    return Err(format!("CHARX 包含不安全路径(已拦截): {raw_name}"));
+                    return Err(format!("ZIP 包含不安全路径(已拦截): {raw_name}"));
                 };
-                if uncomp_size > MAX_CHARX_ENTRY_BYTES {
-                    return Err(format!("CHARX 单个条目超过 16MB 上限: {safe_path}"));
+                if !keep(&safe_path) {
+                    continue;
                 }
-                let data = extract_local_entry(buf, local_offset, method, comp_size)?;
+                if uncomp_size > max_entry_bytes {
+                    return Err(format!(
+                        "ZIP 单个条目超过上限({} MB): {safe_path}",
+                        max_entry_bytes / (1024 * 1024)
+                    ));
+                }
+                let data = extract_local_entry(buf, local_offset, method, comp_size, max_entry_bytes)?;
                 total_bytes = total_bytes.saturating_add(data.len());
-                if total_bytes > MAX_CHARX_TOTAL_BYTES {
-                    return Err("CHARX 累计解压体积超过 64MB 上限".into());
+                if total_bytes > max_total_bytes {
+                    return Err(format!(
+                        "ZIP 累计解压体积超过上限({} MB)",
+                        max_total_bytes / (1024 * 1024)
+                    ));
                 }
                 files.insert(safe_path, data);
             }
             return Ok(files);
         }
     }
-    Err("CHARX 文件不是有效的 ZIP 归档(缺少 Central Directory)".into())
+    Err("文件不是有效的 ZIP 归档(缺少 Central Directory)".into())
+}
+
+/// 读取 CHARX ZIP 容器中的所有文件(Stored=0 与 Deflate=8),含 Zip Slip 与 Zip Bomb 防护。
+fn read_zip_entries(buf: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
+    read_zip_entries_filtered(buf, MAX_CHARX_ENTRY_BYTES, MAX_CHARX_TOTAL_BYTES, |_| true)
 }
 
 fn find_eocd(buf: &[u8]) -> Option<usize> {
@@ -185,36 +208,37 @@ fn extract_local_entry(
     local_offset: usize,
     method: u16,
     comp_size: usize,
+    max_entry_bytes: usize,
 ) -> Result<Vec<u8>, String> {
     if local_offset + 30 > buf.len() || buf[local_offset..local_offset + 4] != ZIP_LOCAL_SIG {
-        return Err("CHARX 本地文件头损坏".into());
+        return Err("ZIP 本地文件头损坏".into());
     }
     let name_len = read_u16_le(buf, local_offset + 26) as usize;
     let extra_len = read_u16_le(buf, local_offset + 28) as usize;
     let data_start = local_offset + 30 + name_len + extra_len;
     let data_end = data_start.saturating_add(comp_size);
     if data_end > buf.len() {
-        return Err("CHARX 条目数据越界".into());
+        return Err("ZIP 条目数据越界".into());
     }
     let slice = &buf[data_start..data_end];
     match method {
         0 => {
-            if slice.len() > MAX_CHARX_ENTRY_BYTES {
-                return Err("CHARX 条目超过 16MB 上限".into());
+            if slice.len() > max_entry_bytes {
+                return Err("ZIP 条目超过大小上限".into());
             }
             Ok(slice.to_vec())
         }
         8 => {
-            let mut dec = DeflateDecoder::new(slice).take((MAX_CHARX_ENTRY_BYTES + 1) as u64);
+            let mut dec = DeflateDecoder::new(slice).take((max_entry_bytes + 1) as u64);
             let mut out = Vec::new();
             dec.read_to_end(&mut out)
-                .map_err(|e| format!("CHARX Deflate 解压失败: {e}"))?;
-            if out.len() > MAX_CHARX_ENTRY_BYTES {
-                return Err("CHARX 条目解压后超过 16MB 上限".into());
+                .map_err(|e| format!("ZIP Deflate 解压失败: {e}"))?;
+            if out.len() > max_entry_bytes {
+                return Err("ZIP 条目解压后超过大小上限".into());
             }
             Ok(out)
         }
-        other => Err(format!("CHARX 不支持的压缩方式: {other}")),
+        other => Err(format!("ZIP 不支持的压缩方式: {other}")),
     }
 }
 

@@ -64,3 +64,62 @@ pub async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> 
         Ok(false) => not_found("快速回复不存在"),
     }
 }
+
+/// GET /api/quick-replies/export — 导出 SillyTavern QuickReplies v2 JSON(`{ version: 2, qrList: [...] }`)
+pub async fn export_st(State(state): State<Arc<AppState>>) -> Response {
+    let svc = state.quick_replies.clone();
+    let list = match state.db_call(move || svc.list(false)).await {
+        Ok(v) => v,
+        Err(e) => return db_err(&e),
+    };
+    let qr_list: Vec<serde_json::Value> = list
+        .iter()
+        .enumerate()
+        .map(|(idx, q)| {
+            json!({
+                "id": idx + 1,
+                "icon": "",
+                "showLabel": false,
+                "label": if q.label.trim().is_empty() { q.name.as_str() } else { q.label.as_str() },
+                "title": q.name,
+                "message": q.content,
+                "contextList": [],
+                "preventAutoExecute": true,
+                "isHidden": !q.enabled,
+                "executeOnStartup": false,
+                "executeOnUser": false,
+                "executeOnAi": false,
+                "executeOnChatChange": false,
+                "executeOnGroupMemberDraft": false,
+                "executeOnNewChat": false,
+                "automationId": "",
+            })
+        })
+        .collect();
+    let payload = json!({
+        "version": 2,
+        "name": "Kedai Quick Replies",
+        "disableSend": false,
+        "placeBeforeInput": false,
+        "injectInput": false,
+        "color": "rgba(0, 0, 0, 0)",
+        "onlyBorderColor": false,
+        "qrList": qr_list,
+    });
+    let body = serde_json::to_vec_pretty(&payload).unwrap_or_else(|_| b"{}".to_vec());
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"kedai-quick-replies.json\"".to_string(),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}

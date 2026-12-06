@@ -451,3 +451,34 @@ fn placement_constants_and_stringified_legacy_fields() {
         "cmd"
     );
 }
+
+#[test]
+fn export_st_regex_scripts_roundtrip_preserves_camel_case_fields() {
+    let raw = json!({
+        "id": "r-rt",
+        "scriptName": "去思考标签",
+        "findRegex": "/<think>[\\s\\S]*?<\\/think>/gi",
+        "replaceString": "",
+        "trimStrings": ["  "],
+        "placement": [2, 6],
+        "disabled": false,
+        "markdownOnly": true,
+        "promptOnly": false,
+        "substituteRegex": 2,
+        "minDepth": 1,
+        "maxDepth": 5
+    });
+    let norm = normalize_script(&raw).expect("应成功归一");
+    let exported = export_st_regex_scripts(&[norm.clone()]);
+    let arr = exported.as_array().expect("导出应为数组");
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["scriptName"], "去思考标签");
+    assert_eq!(arr[0]["findRegex"], "/<think>[\\s\\S]*?<\\/think>/gi");
+    assert_eq!(arr[0]["disabled"], false);
+    assert_eq!(arr[0]["markdownOnly"], true);
+    assert_eq!(arr[0]["substituteRegex"], 2);
+    assert_eq!(arr[0]["minDepth"], 1);
+    assert_eq!(arr[0]["maxDepth"], 5);
+    let reparsed = normalize_script(&arr[0]).expect("导出 JSON 应可无损回导");
+    assert_eq!(reparsed, norm);
+}

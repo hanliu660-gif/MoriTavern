@@ -580,6 +580,44 @@ where
     out
 }
 
+/// 导出为 SillyTavern 原生 camelCase 正则脚本 JSON 对象。
+pub fn to_st_regex_json(s: &RegexScript) -> Value {
+    let mut m = serde_json::Map::new();
+    m.insert("id".into(), Value::String(s.id.clone()));
+    m.insert("scriptName".into(), Value::String(s.script_name.clone()));
+    m.insert("findRegex".into(), Value::String(s.find_regex.clone()));
+    m.insert("replaceString".into(), Value::String(s.replace_string.clone()));
+    m.insert(
+        "trimStrings".into(),
+        Value::Array(s.trim_strings.iter().cloned().map(Value::String).collect()),
+    );
+    m.insert(
+        "placement".into(),
+        Value::Array(s.placement.iter().map(|&p| Value::from(p)).collect()),
+    );
+    m.insert("disabled".into(), Value::Bool(!s.enabled));
+    m.insert("markdownOnly".into(), Value::Bool(s.markdown_only));
+    m.insert("promptOnly".into(), Value::Bool(s.prompt_only));
+    m.insert("runOnEdit".into(), Value::Bool(false));
+    m.insert("substituteRegex".into(), Value::from(s.substitute_regex));
+    if let Some(d) = s.min_depth {
+        m.insert("minDepth".into(), Value::from(d));
+    } else {
+        m.insert("minDepth".into(), Value::Null);
+    }
+    if let Some(d) = s.max_depth {
+        m.insert("maxDepth".into(), Value::from(d));
+    } else {
+        m.insert("maxDepth".into(), Value::Null);
+    }
+    Value::Object(m)
+}
+
+/// 批量导出为 ST 正则 JSON 数组。
+pub fn export_st_regex_scripts(scripts: &[RegexScript]) -> Value {
+    Value::Array(scripts.iter().map(to_st_regex_json).collect())
+}
+
 #[cfg(test)]
 #[path = "regex_script_tests.rs"]
 mod tests;
