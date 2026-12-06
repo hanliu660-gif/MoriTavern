@@ -6,36 +6,36 @@
 // 3. styles/darkContrast.test.ts 维持同源双向与 WCAG AA 对比度校验。
 
 export const DARK_THEME_TOKENS: Record<string, string> = {
-  /* ===== 基底:森屿深夜松林(默认暗色) ===== */
-  '--sv-paper': '#0f1613',
-  '--sv-surface': '#15201c',
-  '--sv-surface-elevated': '#1c2924',
-  '--sv-white': '#21312b',
+  /* ===== 基底:壁炉深夜酒馆(森屿木屋默认暗色) ===== */
+  '--sv-paper': '#191410',
+  '--sv-surface': '#211a14',
+  '--sv-surface-elevated': '#2a2119',
+  '--sv-white': '#30261d',
   /* 重块(代码块/暗底标识) */
-  '--sv-block-bg': '#18241f',
-  '--sv-block-fg': '#eef4ef',
+  '--sv-block-bg': '#130e0a',
+  '--sv-block-fg': '#f3e9d6',
 
-  /* ===== 结构:温润月雾浅字 ===== */
-  '--sv-ink': '#edf3ee',
-  '--sv-ink-supreme': '#f8fbf8',
-  '--sv-ink-soft': '#c7d6cc',
-  '--sv-ink-dim': '#9ab0a2',
-  '--sv-ink-faint': '#89a092',
-  '--sv-line': '#24352e',
-  '--sv-line-strong': '#344c42',
-  '--sv-line-soft': '#1c2a24',
+  /* ===== 结构:温润烛光羊皮浅字 ===== */
+  '--sv-ink': '#f0e6d4',
+  '--sv-ink-supreme': '#fbf4e6',
+  '--sv-ink-soft': '#d2c3aa',
+  '--sv-ink-dim': '#b4a186',
+  '--sv-ink-faint': '#a18d71',
+  '--sv-line': '#382c21',
+  '--sv-line-strong': '#52402f',
+  '--sv-line-soft': '#2b2219',
 
-  /* ===== 强调色阶:森屿玉绿微光 + 方案 D 语义三元组 ===== */
-  '--sv-pink': '#1e3a2f',
-  '--sv-pink-light': '#172d24',
-  '--sv-pink-medium': '#2e5948',
-  '--sv-pink-deep': '#62c29d',
-  '--sv-pink-dark': '#8dd9bc',
-  '--sv-pink-deep-rgb': '98, 194, 157',
-  '--sv-accent-fg': '#081912',
-  '--sv-user-bg': '#1a3328',
-  '--sv-user-fg': '#edf7f1',
-  '--sv-user-border': '#2e5745',
+  /* ===== 强调色阶:壁炉暖琥珀拉丝金 + 方案 D 语义三元组 ===== */
+  '--sv-pink': '#3d2e1b',
+  '--sv-pink-light': '#2b2114',
+  '--sv-pink-medium': '#6b4e27',
+  '--sv-pink-deep': '#dfb156',
+  '--sv-pink-dark': '#f0cb7e',
+  '--sv-pink-deep-rgb': '223, 177, 86',
+  '--sv-accent-fg': '#1c1205',
+  '--sv-user-bg': '#292218',
+  '--sv-user-fg': '#f3e8d2',
+  '--sv-user-border': '#59462d',
 
   /* ===== 语义色:明度抬至深底高可读 ===== */
   '--sv-red': '#f05a54',

@@ -115,7 +115,7 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
     }
   });
 
-  it('额外压暗令牌只给深色档、键都在白名单内,且目前只有纯黑用', () => {
+  it('额外压暗令牌(若有)只给深色档且键均在白名单内', () => {
     for (const p of nonDefault) {
       const extras = p.tokens?.darkExtras;
       if (!extras) continue;
@@ -124,10 +124,6 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
         expect(value, `${p.id} 的额外令牌 ${key} 没有值`).toBeTruthy();
       }
     }
-    expect(
-      nonDefault.filter((p) => p.tokens?.darkExtras).map((p) => p.id),
-      '额外压暗令牌目前只为极简纯黑 OLED(zen 深色档)设计',
-    ).toEqual(['zen']);
   });
 
   it('对比度达标:正文 ≥ 7:1、次要文字 ≥ 4.5:1、重块 ≥ 4.5:1、方案 D 强调与用户气泡全部达标', () => {
@@ -146,45 +142,12 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
     }
   });
 
-  it('纯黑(zen 深色档):画布 #000,且任何"面/块"令牌都不亮(不允许出现刺眼块)', () => {
-    const oled = PALETTES.find((p) => p.id === 'zen');
-    expect(oled, '缺少极简纯黑配色 zen').toBeDefined();
-    const dark = tokensOf(oled as PaletteDefinition, 'dark');
-    const extras = (oled as PaletteDefinition).tokens?.darkExtras ?? {};
-    expect(dark['--sv-paper']).toBe('#000000');
-
-    /** 这些令牌决定"面/块/线"的亮度;一旦偏亮就是纯黑画布上刺眼的那一块。
-     *  正文色(--sv-ink/--sv-block-fg)与按钮文字不在此列:它们是字形,不是面。 */
-    const FILL_TOKENS = [
-      '--sv-paper',
-      '--sv-surface',
-      '--sv-surface-elevated',
-      '--sv-white',
-      '--sv-block-bg',
-      '--sv-line',
-      '--sv-line-strong',
-      '--sv-pink',
-      '--sv-pink-light',
-      '--sv-pink-medium',
-      '--sv-ink-supreme',
-      '--sv-red',
-      '--sv-yellow',
-      '--sv-green',
-      '--sv-orange',
-      '--sv-purple',
-    ];
-    const extraValues: TokenRecord = extras;
-    for (const token of FILL_TOKENS) {
-      const value = dark[token] ?? extraValues[token];
-      expect(value, `纯黑缺 ${token}`).toBeTruthy();
-      const lum = luminance(value as string);
-      expect(lum, `${token}=${value} 在纯黑上过亮(相对亮度 ${lum.toFixed(2)} > 0.55)`).toBeLessThanOrEqual(0.55);
-    }
-
-    // 纯白是纯黑模式的头号刺眼源:任何令牌都不许等于 #ffffff
-    for (const [token, value] of [...Object.entries(dark), ...Object.entries(extras)]) {
-      expect(value.toLowerCase(), `纯黑配色的 ${token} 是纯白`).not.toBe('#ffffff');
-    }
+  it('保留经典深海液态玻璃(glass)深色档的星辉蓝黑基底与高对比', () => {
+    const glass = PALETTES.find((p) => p.id === 'glass');
+    expect(glass, '缺少保留世界观 glass').toBeDefined();
+    const dark = tokensOf(glass as PaletteDefinition, 'dark');
+    expect(dark['--sv-paper']).toBe('#0b1120');
+    expect(dark['--sv-pink-deep']).toBe('#38bdf8');
   });
 });
 

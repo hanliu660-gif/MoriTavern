@@ -1,17 +1,14 @@
-// worlds/index.ts —— 六大跨次元世界观按需懒加载样式调度器
+// worlds/index.ts —— 四大重拟物世界观按需懒加载样式调度器
 //
-// 每套世界观的结构、材质与专属 60fps 动效独立拆成轻量 CSS 文件；
-// 只有当用户激活对应世界观时才按需动态 import()，避免未启用世界观挤占首屏体积，
-// 且 Vite 会自动将每套样式编成独立极小 chunk 并永久缓存。
+// 聚焦 4 套高辨识实体材质世界观（森屿木屋 / 实体合成器 / 重浮雕陶瓷 / 晨露晶透），
+// 每套均内置日光浅色 + 护眼深色双态材质，按需动态 import() 零首屏冗余。
 
 const WORLD_LOADERS: Readonly<Record<string, () => Promise<unknown>>> = {
   mori: () => import('./mori.css'),
-  glass: () => import('./glass.css'),
-  proun: () => import('./proun.css'),
-  cathedral: () => import('./cathedral.css'),
+  synth: () => import('./synth.css'),
   clay: () => import('./clay.css'),
-  book: () => import('./book.css'),
-  zen: () => import('./zen.css'),
+  aqua: () => import('./aqua.css'),
+  glass: () => import('./glass.css'),
 };
 
 const loaded = new Set<string>();

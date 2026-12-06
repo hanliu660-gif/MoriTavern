@@ -5,36 +5,36 @@
    暗色段由 tools/generate-tokens.mjs 从 web/src/theme/darkTokens.ts 同源生成。
    ============================================================================ */
 :root {
-  /* ===== 基底:森屿晨露默认(暖象牙纸面 × 鼠尾草森绿 × 新拟物 2.0 触感) ===== */
-  --sv-paper: #f3f5ee;
-  --sv-surface: #e6ece2;
-  --sv-surface-elevated: #fbfaf5;
-  --sv-white: #fdfcf8;
+  /* ===== 基底:森屿木屋默认(胡桃木 × 缝线皮革 × 装订厚羊皮纸 × 拉丝黄铜) ===== */
+  --sv-paper: #f4ebd8;
+  --sv-surface: #e8dcc2;
+  --sv-surface-elevated: #faf4e6;
+  --sv-white: #fcf8ee;
 
-  /* 「重块」语义对(代码块/暗底标识保留深松墨绿块) */
-  --sv-block-bg: #1e2d26;
-  --sv-block-fg: #f3f7f2;
+  /* 「重块」语义对(代码块/暗底标识保留深胡桃墨块) */
+  --sv-block-bg: #221811;
+  --sv-block-fg: #f5ebd8;
 
-  /* ===== 结构:温润松炭绿墨色阶 ===== */
-  --sv-ink: #1b2822;
-  --sv-ink-supreme: #101b16;
-  --sv-ink-soft: #31443b;
-  --sv-ink-dim: #465b51;
-  --sv-ink-faint: #51665c;
-  --sv-line: #d4dfd2;
-  --sv-line-strong: #b7c8b6;
+  /* ===== 结构:温润胡桃墨色阶 ===== */
+  --sv-ink: #241a12;
+  --sv-ink-supreme: #140d08;
+  --sv-ink-soft: #433223;
+  --sv-ink-dim: #574331;
+  --sv-ink-faint: #634d39;
+  --sv-line: #d4c3a3;
+  --sv-line-strong: #b89f74;
 
-  /* ===== 强调色阶(保留 --sv-pink* 兼容全仓,默认森屿鼠尾草绿) ===== */
-  --sv-pink: #d8eadf;
-  --sv-pink-light: #e8f3ec;
-  --sv-pink-medium: #8ec1a7;
-  --sv-pink-deep: #286650;
-  --sv-pink-dark: #1d513f;
+  /* ===== 强调色阶(保留 --sv-pink* 兼容全仓,默认复古拉丝古铜金) ===== */
+  --sv-pink: #ebd9b4;
+  --sv-pink-light: #f3e8ce;
+  --sv-pink-medium: #cfa85c;
+  --sv-pink-deep: #7a5212;
+  --sv-pink-dark: #5e3d0a;
   /* 方案 D:强调色上的高可读前景 + 柔和用户气泡三元组 */
   --sv-accent-fg: #ffffff;
-  --sv-user-bg: #dfece3;
-  --sv-user-fg: #152b22;
-  --sv-user-border: #b6d1bf;
+  --sv-user-bg: #e7dec7;
+  --sv-user-fg: #21170e;
+  --sv-user-border: #bfa87e;
 
   /* ===== 功能语义色 ===== */
   --sv-red: #c9352c;
@@ -60,8 +60,8 @@
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
 
   /* ===== 几何与线框梯度(液态玻璃默认柔和圆角;各世界观在 worlds/*.css 独立覆写) ===== */
-  --radius: 14px;
-  --sv-pink-deep-rgb: 40, 102, 80;
+  --radius: 12px;
+  --sv-pink-deep-rgb: 122, 82, 18;
 
   --bw: 1px;
   --bw-heavy: 1.5px;
@@ -165,30 +165,30 @@
 /* @generated:dark-tokens:start - 单一真相源: web/src/theme/darkTokens.ts */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --sv-paper: #0f1613;
-  --sv-surface: #15201c;
-  --sv-surface-elevated: #1c2924;
-  --sv-white: #21312b;
-  --sv-block-bg: #18241f;
-  --sv-block-fg: #eef4ef;
-  --sv-ink: #edf3ee;
-  --sv-ink-supreme: #f8fbf8;
-  --sv-ink-soft: #c7d6cc;
-  --sv-ink-dim: #9ab0a2;
-  --sv-ink-faint: #89a092;
-  --sv-line: #24352e;
-  --sv-line-strong: #344c42;
-  --sv-line-soft: #1c2a24;
-  --sv-pink: #1e3a2f;
-  --sv-pink-light: #172d24;
-  --sv-pink-medium: #2e5948;
-  --sv-pink-deep: #62c29d;
-  --sv-pink-dark: #8dd9bc;
-  --sv-pink-deep-rgb: 98, 194, 157;
-  --sv-accent-fg: #081912;
-  --sv-user-bg: #1a3328;
-  --sv-user-fg: #edf7f1;
-  --sv-user-border: #2e5745;
+  --sv-paper: #191410;
+  --sv-surface: #211a14;
+  --sv-surface-elevated: #2a2119;
+  --sv-white: #30261d;
+  --sv-block-bg: #130e0a;
+  --sv-block-fg: #f3e9d6;
+  --sv-ink: #f0e6d4;
+  --sv-ink-supreme: #fbf4e6;
+  --sv-ink-soft: #d2c3aa;
+  --sv-ink-dim: #b4a186;
+  --sv-ink-faint: #a18d71;
+  --sv-line: #382c21;
+  --sv-line-strong: #52402f;
+  --sv-line-soft: #2b2219;
+  --sv-pink: #3d2e1b;
+  --sv-pink-light: #2b2114;
+  --sv-pink-medium: #6b4e27;
+  --sv-pink-deep: #dfb156;
+  --sv-pink-dark: #f0cb7e;
+  --sv-pink-deep-rgb: 223, 177, 86;
+  --sv-accent-fg: #1c1205;
+  --sv-user-bg: #292218;
+  --sv-user-fg: #f3e8d2;
+  --sv-user-border: #59462d;
   --sv-red: #f05a54;
   --sv-red-deep: #ff8580;
   --sv-blue: #6ea0f5;

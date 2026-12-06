@@ -1,0 +1,181 @@
+/* ============================================================================
+   worlds/synth.css —— ② 实体合成器（Teenage Engineering / Braun 硬件工作台）
+   ----------------------------------------------------------------------------
+   浅色：阳极氧化浅雾拉丝铝机身 + 荧光绿 OLED 点阵仪表屏 + 4px 机械键帽 + TE 亮橙发射键；
+   深色：黑曜石哑光黑铝合成器（OP-XY Dark）+ 深黑荧光 OLED 屏 + 黑曜石切角键帽。
+   ============================================================================ */
+
+:root[data-palette='synth'] {
+  --radius: 8px;
+}
+
+/* 机身底板：细拉丝金属纹 */
+html[data-palette='synth']:not([data-theme='dark']) body {
+  background-color: #d6d8d1;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #e4e6e0 0%, #cfd2ca 100%);
+  background-attachment: fixed;
+}
+
+html[data-palette='synth'][data-theme='dark'] body {
+  background-color: #0d0f0e;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #161918 0%, #0d0f0e 100%);
+  background-attachment: fixed;
+}
+
+@media (min-width: 768px) {
+  html[data-palette='synth'] .sv-body {
+    padding: var(--space-3);
+    gap: var(--space-3);
+    background: transparent;
+  }
+
+  html[data-palette='synth']:not([data-theme='dark']) .sv-sidebar,
+  html[data-palette='synth']:not([data-theme='dark']) .sv-main {
+    border-radius: 12px;
+    border: 1px solid #a9aca3;
+    background: linear-gradient(180deg, #eceee8 0%, #dfe2db 100%);
+    box-shadow: inset 0 1px 0 #fff, 0 6px 16px rgba(0, 0, 0, 0.12);
+  }
+
+  html[data-palette='synth'][data-theme='dark'] .sv-sidebar,
+  html[data-palette='synth'][data-theme='dark'] .sv-main {
+    border-radius: 12px;
+    border: 1px solid #353b38;
+    background: linear-gradient(180deg, #1b1e1d 0%, #131514 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 24px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* 凹陷复古荧光 OLED 点阵仪表屏（Token 统计槽 & 顶栏统计） */
+html[data-palette='synth'] .sv-token-cell {
+  background-color: #101513;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.03) 50%, rgba(0, 0, 0, 0.36) 50%);
+  background-size: 100% 3px;
+  border: 2px solid #2a2f2d;
+  border-radius: 8px;
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+html[data-palette='synth'][data-theme='dark'] .sv-token-cell {
+  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.95), 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html[data-palette='synth'] .sv-token-cell b {
+  color: #5ef2a8;
+  font-family: var(--font-mono);
+  text-shadow: 0 0 8px rgba(94, 242, 168, 0.55);
+}
+html[data-palette='synth'] .sv-token-cell span {
+  color: #8ab89f;
+}
+
+/* 4px 物理行程实体机械键帽 */
+html[data-palette='synth'] .sv-btn.primary,
+html[data-palette='synth'] .sv-btn-send {
+  background: linear-gradient(180deg, #ff7a29 0%, #e55306 100%);
+  color: #fff;
+  border-color: #a63a00;
+  font-weight: 800;
+  text-shadow: 0 -1px 0 rgba(110, 30, 0, 0.45);
+  box-shadow: 0 4px 0 #943200, 0 6px 12px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 224, 195, 0.65);
+}
+
+html[data-palette='synth'][data-theme='dark'] .sv-btn.primary,
+html[data-palette='synth'][data-theme='dark'] .sv-btn-send {
+  background: linear-gradient(180deg, #ff8842 0%, #eb5c12 100%);
+  color: #170900;
+  text-shadow: none;
+  box-shadow: 0 4px 0 #7a2900, 0 7px 14px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 224, 195, 0.55);
+}
+
+html[data-palette='synth']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger),
+html[data-palette='synth']:not([data-theme='dark']) .sv-char-item {
+  background: linear-gradient(180deg, #f8f9f5 0%, #dfe2da 100%);
+  border-color: #a7aaa0;
+  box-shadow: 0 3px 0 #9b9e95, 0 5px 8px rgba(0, 0, 0, 0.14), inset 0 1px 0 #fff;
+}
+
+html[data-palette='synth'][data-theme='dark'] .sv-btn:not(.primary):not(.danger),
+html[data-palette='synth'][data-theme='dark'] .sv-char-item {
+  background: linear-gradient(180deg, #2b302d 0%, #1e2220 100%);
+  border-color: #3f4642;
+  color: #e6ebe7;
+  box-shadow: 0 3px 0 #090b0a, 0 6px 12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+html[data-palette='synth'] .sv-char-item.active {
+  background: linear-gradient(180deg, #232826 0%, #171a19 100%);
+  border-color: #ff7a29;
+  color: #eef3ef;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 122, 41, 0.4);
+}
+html[data-palette='synth'] .sv-char-item.active .sv-char-name { color: #f4f7f5; }
+html[data-palette='synth'] .sv-char-item.active .sv-char-desc { color: #a7b4ac; }
+
+html:not([data-motion='reduced'])[data-palette='synth'] .sv-btn:active {
+  transform: translateY(3px);
+}
+
+/* 凹陷机身输入槽与模式轨道 */
+html[data-palette='synth']:not([data-theme='dark']) .sv-composer-card,
+html[data-palette='synth']:not([data-theme='dark']) .sv-appmode,
+html[data-palette='synth']:not([data-theme='dark']) .sv-search {
+  background: #cfd2ca;
+  border-color: #9ea298;
+  box-shadow: inset 0 3px 7px rgba(0, 0, 0, 0.2), 0 1px 0 #fff;
+}
+
+html[data-palette='synth'][data-theme='dark'] .sv-composer-card,
+html[data-palette='synth'][data-theme='dark'] .sv-appmode,
+html[data-palette='synth'][data-theme='dark'] .sv-search {
+  background: #0e100f;
+  border-color: #2f3532;
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-palette='synth']:not([data-theme='dark']) .sv-topbar {
+  background: linear-gradient(180deg, #e5e7e0 0%, #d5d8d0 100%);
+  border-bottom: 1px solid #aaada4;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+html[data-palette='synth'][data-theme='dark'] .sv-topbar {
+  background: linear-gradient(180deg, #212523 0%, #171a18 100%);
+  border-bottom: 1px solid #353b38;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* 空态首屏：拉丝金属面板 + 荧光绿 OLED 点阵状态槽 */
+html[data-palette='synth']:not([data-theme='dark']) .mori-hero,
+html[data-palette='synth']:not([data-theme='dark']) .mori-deck-card,
+html[data-palette='synth']:not([data-theme='dark']) .mori-cast {
+  background: linear-gradient(180deg, #f0f2ec 0%, #e1e4dc 100%);
+  border-color: #a7aaa0;
+  box-shadow: inset 0 1px 0 #fff, 0 4px 10px rgba(0, 0, 0, 0.1);
+}
+
+html[data-palette='synth'][data-theme='dark'] .mori-hero,
+html[data-palette='synth'][data-theme='dark'] .mori-deck-card,
+html[data-palette='synth'][data-theme='dark'] .mori-cast {
+  background: linear-gradient(180deg, #222624 0%, #171a19 100%);
+  border-color: #363c39;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 18px rgba(0, 0, 0, 0.52);
+}
+
+html[data-palette='synth'] .mori-deck-well {
+  background-color: #101513;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.025) 50%, rgba(0, 0, 0, 0.34) 50%);
+  background-size: 100% 3px;
+  border: 2px solid #2b312e;
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.88), 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+html[data-palette='synth'] .mori-deck-val {
+  color: #5ef2a8;
+  font-family: var(--font-mono);
+  text-shadow: 0 0 8px rgba(94, 242, 168, 0.45);
+}
+html[data-palette='synth'] .mori-deck-sub {
+  color: #8cb79f;
+}

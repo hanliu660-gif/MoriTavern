@@ -40,6 +40,8 @@ vi.mock('../chatMessageScriptScheduler', () => ({
 
 import { useAppStore } from '../store';
 import ChatWindow from './ChatWindow.vue';
+import ChatEmptyStage from './ChatEmptyStage.vue';
+void ChatEmptyStage;
 
 function mountWindow() {
   setActivePinia(createPinia());

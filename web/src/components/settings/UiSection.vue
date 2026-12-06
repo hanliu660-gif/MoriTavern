@@ -123,7 +123,7 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
       <div class="sv-data-row sv-palette-row">
         <div class="info">
           <b>主题世界观</b>
-          <span>七套独立材质、结构与字体风格（默认森屿晨露 / 液态玻璃 / 至上构成 / 教堂彩窗 / 软陶拟态 2.0 / 纸质书页 / 极简 OLED），均支持浅色与深色双态切换。</span>
+          <span>五套精选世界观（森屿木屋 / 实体合成器 / 重浮雕陶瓷 / 晨露晶透 / 深海液态玻璃），每套均精调日光浅色与护眼黑夜模式。</span>
         </div>
         <div class="sv-palette-grid">
           <button

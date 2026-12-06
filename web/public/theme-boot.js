@@ -59,20 +59,25 @@
     /* 非 Android 或旧壳静默跳过 */
   }
 
-  /* 七大跨次元世界观首帧引导(默认 mori 森屿晨露不挂属性,走 tokens.css 基底):与 palettes.ts 逐字一致 */
+  /* 五大精选世界观首帧引导(默认 mori 森屿木屋不挂属性,走 tokens.css 基底):与 palettes.ts 逐字一致 */
   var PALETTE_KEY = 'kedai.palette.v1';
-  var PALETTE_IDS = ['glass', 'proun', 'cathedral', 'clay', 'book', 'zen'];
+  var PALETTE_IDS = ['synth', 'clay', 'aqua', 'glass'];
   var LEGACY_MAP = {
     default: 'mori',
-    aurora: 'glass',
-    mist: 'glass',
+    book: 'mori',
+    cathedral: 'mori',
+    sage: 'mori',
+    celadon: 'mori',
+    amber: 'mori',
+    oat: 'mori',
+    proun: 'synth',
+    zen: 'synth',
+    oled: 'synth',
     iris: 'clay',
     mauve: 'clay',
-    celadon: 'book',
-    sage: 'mori',
-    amber: 'cathedral',
-    oat: 'cathedral',
-    oled: 'zen',
+    glass: 'glass',
+    aurora: 'glass',
+    mist: 'glass',
   };
   try {
     var rawPalette = window.localStorage.getItem(PALETTE_KEY);

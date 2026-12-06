@@ -93,7 +93,7 @@ const VERBOSE = process.argv.includes('--verbose');
  */
 const LINE_BASELINE = {
   'style.css': 41,
-  'styles/palettes.css': 340, /* 2026-12-06 新增森屿晨露 mori 为默认基底,原液态玻璃 glass 转为独立世界观自动生成(+51 行) */
+  'styles/palettes.css': 245, /* 2026-12-06 精选 5 大世界观(mori 默认基底 + synth/clay/aqua/glass 双态生成,仍低于原 285 基线) */
   'styles/tokens.css': 219,   /* 2026-12-05 液态玻璃默认基底明/暗同源生成 */
   'styles/base.css': 101,
   'styles/shell.css': 830,

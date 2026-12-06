@@ -1,166 +1,295 @@
 /* ============================================================================
-   worlds/mori.css —— 森屿晨露默认世界观（晨露纸本 × 新拟物 2.0 触感浮雕）
+   worlds/mori.css —— ① 森屿木屋（胡桃木 × 缝线森绿皮革 × 装订羊皮纸 × 拉丝黄铜）
    ----------------------------------------------------------------------------
-   与 MoriTavern「晨露暖金森屿书页」图标一脉相承：
-   - 浅色：温润象牙纸面 + 晨露鼠尾草光晕 + 1px 顶光亮边微浮雕 + 暖金萤火微芒；
-   - 深色：深夜松林墨绿 + 柔和玉绿高光 + 暖琥珀微芒，护眼零刺目；
-   - 60fps 零卡顿：纯 CSS 渐层与合成层微动效，不给滚动气泡挂高开销 blur。
+   浅色：日光胡桃木框 + 缝线深森绿皮革侧栏 + 装订厚羊皮纸正文 + 3D 压铸黄铜主按键；
+   深色：黑胡桃深夜壁炉酒馆 + 炭绿暗纹皮革侧栏 + 护眼炭褐夜纸 + 烛光暖琥珀黄铜键。
    ============================================================================ */
 
 :root:not([data-palette]),
 :root[data-palette='mori'] {
-  --radius: 14px;
-  --mori-gold: #d9a441;
-  --mori-spec-light: rgba(255, 255, 255, 0.78);
-  --mori-spec-dark: rgba(255, 255, 255, 0.08);
-  --mori-raise-light: 0 2px 6px rgba(27, 40, 34, 0.07), 0 1px 2px rgba(27, 40, 34, 0.05), inset 0 1px 0 var(--mori-spec-light);
-  --mori-raise-dark: 0 4px 12px rgba(3, 8, 6, 0.42), inset 0 1px 0 var(--mori-spec-dark);
-  --mori-sunk-light: inset 0 2px 4px rgba(27, 40, 34, 0.09), inset 0 -1px 0 rgba(255, 255, 255, 0.72);
-  --mori-sunk-dark: inset 0 2px 5px rgba(2, 6, 5, 0.52), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --radius: 11px;
+  --mori-paper-tex: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
 }
 
-/* 晨露日光微晕（浅）/ 深夜松林微光（深） */
+/* 胡桃木书桌外底（浅：暖胡桃木；深：黑胡桃夜木） */
 html:not([data-palette]):not([data-theme='dark']) body,
 html[data-palette='mori']:not([data-theme='dark']) body {
-  background-color: #f0f3eb;
+  background-color: #2c1d13;
   background-image:
-    radial-gradient(56% 52% at 10% 6%, rgba(235, 232, 198, 0.48), transparent 68%),
-    radial-gradient(52% 48% at 88% 14%, rgba(169, 211, 189, 0.36), transparent 68%),
-    radial-gradient(48% 46% at 50% 94%, rgba(217, 164, 65, 0.10), transparent 72%);
+    repeating-linear-gradient(90deg, rgba(255, 224, 180, 0.022) 0 2px, transparent 2px 10px),
+    linear-gradient(155deg, #422c1e 0%, #2d1d13 55%, #1e130c 100%);
   background-attachment: fixed;
 }
 
 html:not([data-palette])[data-theme='dark'] body,
 html[data-palette='mori'][data-theme='dark'] body {
-  background-color: #0e1512;
+  background-color: #100b08;
   background-image:
-    radial-gradient(52% 48% at 14% 8%, rgba(64, 146, 114, 0.16), transparent 68%),
-    radial-gradient(48% 46% at 86% 18%, rgba(217, 164, 65, 0.08), transparent 68%),
-    radial-gradient(50% 48% at 52% 94%, rgba(36, 94, 73, 0.14), transparent 70%);
+    repeating-linear-gradient(90deg, rgba(255, 210, 150, 0.014) 0 2px, transparent 2px 12px),
+    radial-gradient(60% 45% at 20% 0%, rgba(168, 102, 34, 0.14), transparent 70%),
+    linear-gradient(160deg, #1a120c 0%, #100b08 65%, #0a0705 100%);
   background-attachment: fixed;
 }
 
-/* 桌面端：双书页感轻浮岛（纸本留白 + 细腻实体边界） */
+/* 桌面端：胡桃木框内嵌缝线皮革侧栏 + 装订厚羊皮纸正文页 */
 @media (min-width: 768px) {
   html:not([data-palette]) .sv-body,
   html[data-palette='mori'] .sv-body {
     padding: var(--space-3);
-    gap: var(--space-3);
+    gap: 0;
     background: transparent;
   }
 
   html:not([data-palette]) .sv-sidebar,
-  html[data-palette='mori'] .sv-sidebar,
+  html[data-palette='mori'] .sv-sidebar {
+    border-radius: 14px 0 0 14px;
+    border: 1px solid #101b14;
+    position: relative;
+  }
+
   html:not([data-palette]) .sv-main,
   html[data-palette='mori'] .sv-main {
-    border-radius: 18px;
-    border: 1px solid var(--sv-line-strong);
-  }
-
-  html:not([data-palette]):not([data-theme='dark']) .sv-sidebar,
-  html[data-palette='mori']:not([data-theme='dark']) .sv-sidebar {
-    background: rgba(236, 242, 232, 0.92);
-    box-shadow: 0 10px 28px rgba(27, 40, 34, 0.07), inset 0 1px 0 var(--mori-spec-light);
-  }
-
-  html:not([data-palette]):not([data-theme='dark']) .sv-main,
-  html[data-palette='mori']:not([data-theme='dark']) .sv-main {
-    background: rgba(251, 250, 245, 0.94);
-    box-shadow: 0 12px 32px rgba(27, 40, 34, 0.08), inset 0 1px 0 var(--mori-spec-light);
-  }
-
-  html:not([data-palette])[data-theme='dark'] .sv-sidebar,
-  html[data-palette='mori'][data-theme='dark'] .sv-sidebar {
-    background: rgba(21, 32, 28, 0.94);
-    box-shadow: 0 12px 30px rgba(2, 6, 5, 0.45), inset 0 1px 0 var(--mori-spec-dark);
-  }
-
-  html:not([data-palette])[data-theme='dark'] .sv-main,
-  html[data-palette='mori'][data-theme='dark'] .sv-main {
-    background: rgba(16, 24, 21, 0.96);
-    box-shadow: 0 14px 36px rgba(2, 6, 5, 0.52), inset 0 1px 0 var(--mori-spec-dark);
+    border-radius: 0 14px 14px 0;
+    border-left: 0;
   }
 }
 
-/* 新拟物 2.0 触感控件：1px 高光亮边 + 短投影，按下轻沉 */
-html:not([data-palette]):not([data-theme='dark']) .sv-btn,
-html[data-palette='mori']:not([data-theme='dark']) .sv-btn,
-html:not([data-palette]):not([data-theme='dark']) .sv-char-item,
-html[data-palette='mori']:not([data-theme='dark']) .sv-char-item {
-  box-shadow: var(--mori-raise-light);
+/* 缝线森绿皮革侧栏（明暗均保持温润暗绿皮革，内部文字高对比米白） */
+html:not([data-palette]) .sv-sidebar,
+html[data-palette='mori'] .sv-sidebar {
+  background-color: #1f3328;
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.34) 15%, transparent 16%),
+    radial-gradient(rgba(255, 255, 255, 0.04) 15%, transparent 16%),
+    linear-gradient(180deg, #274032 0%, #1a2c22 100%);
+  background-size: 6px 6px, 6px 6px, 100% 100%;
+  background-position: 0 0, 3px 3px, 0 0;
+  color: #f3ead8;
+  box-shadow: inset 0 1px 0 rgba(255, 234, 186, 0.18), inset -8px 0 18px rgba(0, 0, 0, 0.44);
 }
 
-html:not([data-palette])[data-theme='dark'] .sv-btn,
-html[data-palette='mori'][data-theme='dark'] .sv-btn,
-html:not([data-palette])[data-theme='dark'] .sv-char-item,
-html[data-palette='mori'][data-theme='dark'] .sv-char-item {
-  box-shadow: var(--mori-raise-dark);
+html:not([data-palette])[data-theme='dark'] .sv-sidebar,
+html[data-palette='mori'][data-theme='dark'] .sv-sidebar {
+  background-color: #131e18;
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.45) 15%, transparent 16%),
+    radial-gradient(rgba(255, 255, 255, 0.03) 15%, transparent 16%),
+    linear-gradient(180deg, #192820 0%, #101914 100%);
+  box-shadow: inset 0 1px 0 rgba(223, 177, 86, 0.14), inset -8px 0 20px rgba(0, 0, 0, 0.65);
 }
 
-html:not([data-palette]):not([data-theme='dark']) .sv-token-cell,
-html[data-palette='mori']:not([data-theme='dark']) .sv-token-cell,
-html:not([data-palette]):not([data-theme='dark']) .sv-appmode,
-html[data-palette='mori']:not([data-theme='dark']) .sv-appmode,
-html:not([data-palette]):not([data-theme='dark']) .sv-search,
-html[data-palette='mori']:not([data-theme='dark']) .sv-search {
-  box-shadow: var(--mori-sunk-light);
+html:not([data-palette]) .sv-sidebar::before,
+html[data-palette='mori'] .sv-sidebar::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 1px dashed rgba(218, 178, 96, 0.28);
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 0;
 }
 
-html:not([data-palette])[data-theme='dark'] .sv-token-cell,
-html[data-palette='mori'][data-theme='dark'] .sv-token-cell,
-html:not([data-palette])[data-theme='dark'] .sv-appmode,
-html[data-palette='mori'][data-theme='dark'] .sv-appmode,
-html:not([data-palette])[data-theme='dark'] .sv-search,
-html[data-palette='mori'][data-theme='dark'] .sv-search {
-  box-shadow: var(--mori-sunk-dark);
+/* 皮革侧栏内的浅字、凹陷仪表井与立体角色卡匣 */
+html:not([data-palette]) .sv-sidebar .sv-brand h1,
+html[data-palette='mori'] .sv-sidebar .sv-brand h1,
+html:not([data-palette]) .sv-sidebar .sv-token-cell b,
+html[data-palette='mori'] .sv-sidebar .sv-token-cell b,
+html:not([data-palette]) .sv-sidebar .sv-char-name,
+html[data-palette='mori'] .sv-sidebar .sv-char-name {
+  color: #f6eedb;
 }
 
-/* 浮动输入岛：柔和实体卡片 + 聚焦暖金萤火微光 */
+html:not([data-palette]) .sv-sidebar .sv-token-cell span,
+html[data-palette='mori'] .sv-sidebar .sv-token-cell span,
+html:not([data-palette]) .sv-sidebar .sv-char-desc,
+html[data-palette='mori'] .sv-sidebar .sv-char-desc,
+html:not([data-palette]) .sv-sidebar .sv-side-hint,
+html[data-palette='mori'] .sv-sidebar .sv-side-hint {
+  color: #c2d2c6;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-token-cell,
+html[data-palette='mori'] .sv-sidebar .sv-token-cell,
+html:not([data-palette]) .sv-sidebar .sv-appmode,
+html[data-palette='mori'] .sv-sidebar .sv-appmode,
+html:not([data-palette]) .sv-sidebar .sv-search,
+html[data-palette='mori'] .sv-sidebar .sv-search {
+  background: rgba(11, 20, 15, 0.72);
+  border-color: rgba(8, 14, 10, 0.9);
+  color: #f3ead8;
+  box-shadow: inset 0 3px 7px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 232, 185, 0.14);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-appmode button,
+html[data-palette='mori'] .sv-sidebar .sv-appmode button {
+  color: #cddbd0;
+}
+html:not([data-palette]) .sv-sidebar .sv-appmode button.active,
+html[data-palette='mori'] .sv-sidebar .sv-appmode button.active {
+  color: #231604;
+  background: linear-gradient(180deg, #e8c878 0%, #c69638 55%, #a17420 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 250, 224, 0.75);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-char-item,
+html[data-palette='mori'] .sv-sidebar .sv-char-item {
+  background: linear-gradient(180deg, rgba(48, 76, 60, 0.85) 0%, rgba(30, 50, 39, 0.92) 100%);
+  border-color: rgba(84, 128, 102, 0.45);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-char-item.active,
+html[data-palette='mori'] .sv-sidebar .sv-char-item.active {
+  background: linear-gradient(180deg, rgba(64, 98, 77, 0.95) 0%, rgba(39, 66, 50, 0.98) 100%);
+  border-color: #d9ae55;
+  box-shadow: 0 0 0 1px rgba(217, 174, 85, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.36);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-conn,
+html[data-palette='mori'] .sv-sidebar .sv-conn {
+  background: rgba(11, 20, 15, 0.75);
+  border-color: rgba(217, 174, 85, 0.32);
+  color: #ebdcb8;
+}
+
+/* 主正文页：装订厚羊皮纸（浅）/ 烛光炭褐夜纸（深） */
+html:not([data-palette]):not([data-theme='dark']) .sv-main,
+html[data-palette='mori']:not([data-theme='dark']) .sv-main {
+  background-color: #f4ebd8;
+  background-image:
+    var(--mori-paper-tex),
+    linear-gradient(90deg, #cbb896 0%, #e7dac0 2%, #f5edd9 7%, #f7f0df 60%, #ecdfc5 97%, #d9c7a6 100%);
+  border: 1px solid #9d8560;
+  box-shadow: inset 4px 0 12px rgba(68, 45, 20, 0.16), 3px 0 0 #e7dbc2, 4px 0 0 #9f8a68, 7px 0 0 #ded0b4;
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-main,
+html[data-palette='mori'][data-theme='dark'] .sv-main {
+  background-color: #191410;
+  background-image:
+    var(--mori-paper-tex),
+    linear-gradient(90deg, #100c09 0%, #18130f 3%, #1c1611 10%, #1d1712 65%, #16110d 97%, #0f0b08 100%);
+  border: 1px solid #3c2e21;
+  box-shadow: inset 5px 0 14px rgba(0, 0, 0, 0.65), 3px 0 0 #231b14, 4px 0 0 #3f3022;
+}
+
+/* 顶部黄铜压条栏 */
+html:not([data-palette]):not([data-theme='dark']) .sv-topbar,
+html[data-palette='mori']:not([data-theme='dark']) .sv-topbar {
+  background: linear-gradient(180deg, #efe3ca 0%, #e3d2b0 100%);
+  border-bottom: 1px solid #bfa77c;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 240, 0.78), 0 2px 6px rgba(60, 38, 14, 0.1);
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-topbar,
+html[data-palette='mori'][data-theme='dark'] .sv-topbar {
+  background: linear-gradient(180deg, #251d16 0%, #1d1610 100%);
+  border-bottom: 1px solid #443425;
+  box-shadow: inset 0 1px 0 rgba(223, 177, 86, 0.12), 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* 3D 压铸拉丝黄铜主按钮（实体 3px 下沉键程） */
+html:not([data-palette]) .sv-btn.primary,
+html[data-palette='mori'] .sv-btn.primary,
+html:not([data-palette]) .sv-btn-send,
+html[data-palette='mori'] .sv-btn-send {
+  background: linear-gradient(180deg, #e7c675 0%, #c69638 52%, #9e711f 100%);
+  color: #241706;
+  border-color: #755110;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255, 245, 210, 0.42);
+  box-shadow: 0 3px 0 #66450c, 0 6px 12px rgba(24, 14, 4, 0.32), inset 0 1px 1px rgba(255, 250, 220, 0.72);
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-btn.primary,
+html[data-palette='mori'][data-theme='dark'] .sv-btn.primary,
+html:not([data-palette])[data-theme='dark'] .sv-btn-send,
+html[data-palette='mori'][data-theme='dark'] .sv-btn-send {
+  background: linear-gradient(180deg, #e5bc66 0%, #be8c2e 55%, #946818 100%);
+  color: #1c1104;
+  border-color: #6b490c;
+  box-shadow: 0 3px 0 #573a07, 0 6px 14px rgba(0, 0, 0, 0.55), inset 0 1px 1px rgba(255, 242, 200, 0.55);
+}
+
+html:not([data-palette]):not([data-theme='dark']) .sv-btn.ghost,
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn.ghost,
+html:not([data-palette]):not([data-theme='dark']) .sv-btn:not(.primary):not(.danger),
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger) {
+  background: linear-gradient(180deg, #faf4e6 0%, #e7d9bc 100%);
+  border-color: #b59d74;
+  color: #362718;
+  box-shadow: 0 2px 0 #a38a61, 0 4px 8px rgba(45, 28, 10, 0.14), inset 0 1px 0 #fff;
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-btn.ghost,
+html[data-palette='mori'][data-theme='dark'] .sv-btn.ghost,
+html:not([data-palette])[data-theme='dark'] .sv-btn:not(.primary):not(.danger),
+html[data-palette='mori'][data-theme='dark'] .sv-btn:not(.primary):not(.danger) {
+  background: linear-gradient(180deg, #32271e 0%, #241c15 100%);
+  border-color: #54412f;
+  color: #ebdcb8;
+  box-shadow: 0 2px 0 #140e09, 0 4px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 232, 185, 0.14);
+}
+
+html:not([data-motion='reduced']):not([data-palette]) .sv-btn:active,
+html:not([data-motion='reduced'])[data-palette='mori'] .sv-btn:active {
+  transform: translateY(2px);
+}
+
+/* 凹陷复古墨水池输入槽 */
 html:not([data-palette]):not([data-theme='dark']) .sv-composer-card,
 html[data-palette='mori']:not([data-theme='dark']) .sv-composer-card {
-  background: var(--sv-white);
-  border-color: var(--sv-line-strong);
-  box-shadow: 0 6px 20px rgba(27, 40, 34, 0.08), inset 0 1px 0 var(--mori-spec-light);
+  background: #efe3c8;
+  border-color: #baa278;
+  box-shadow: inset 0 3px 8px rgba(72, 48, 18, 0.2), 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 html:not([data-palette])[data-theme='dark'] .sv-composer-card,
 html[data-palette='mori'][data-theme='dark'] .sv-composer-card {
-  background: var(--sv-surface-elevated);
-  border-color: var(--sv-line-strong);
-  box-shadow: 0 8px 24px rgba(2, 6, 5, 0.48), inset 0 1px 0 var(--mori-spec-dark);
+  background: #140f0b;
+  border-color: #4a3928;
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.72), 0 1px 0 rgba(223, 177, 86, 0.12);
 }
 
 html:not([data-palette]) .sv-composer-card:focus-within,
 html[data-palette='mori'] .sv-composer-card:focus-within {
   border-color: var(--sv-pink-deep);
-  box-shadow: 0 0 0 3px rgba(var(--sv-pink-deep-rgb), 0.14), 0 8px 22px rgba(217, 164, 65, 0.12);
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.28), 0 0 0 3px rgba(var(--sv-pink-deep-rgb), 0.22);
 }
 
-/* 按压物理微沉（受 reduced-motion 尊重） */
-html:not([data-motion='reduced']):not([data-palette]) .sv-btn:active,
-html:not([data-motion='reduced'])[data-palette='mori'] .sv-btn:active {
-  transform: translateY(1px);
+/* 空态首屏：装订羊皮纸封面卡、凹陷墨水仪井与皮革压边角色卡 */
+html:not([data-palette]):not([data-theme='dark']) .mori-hero,
+html[data-palette='mori']:not([data-theme='dark']) .mori-hero,
+html:not([data-palette]):not([data-theme='dark']) .mori-deck-card,
+html[data-palette='mori']:not([data-theme='dark']) .mori-deck-card,
+html:not([data-palette]):not([data-theme='dark']) .mori-cast,
+html[data-palette='mori']:not([data-theme='dark']) .mori-cast {
+  background: linear-gradient(180deg, #faf3e4 0%, #efe2c8 100%);
+  border-color: #bca37a;
+  box-shadow: 0 6px 16px rgba(56, 36, 14, 0.12), inset 0 1px 0 rgba(255, 253, 245, 0.85);
 }
 
-/* 激活角色卡：左侧森屿鼠尾草印条 + 暖金微光 */
-html:not([data-palette]) .sv-char-item.active,
-html[data-palette='mori'] .sv-char-item.active {
-  border-color: var(--sv-pink-medium);
-  background: var(--sv-pink-light);
+html:not([data-palette])[data-theme='dark'] .mori-hero,
+html[data-palette='mori'][data-theme='dark'] .mori-hero,
+html:not([data-palette])[data-theme='dark'] .mori-deck-card,
+html[data-palette='mori'][data-theme='dark'] .mori-deck-card,
+html:not([data-palette])[data-theme='dark'] .mori-cast,
+html[data-palette='mori'][data-theme='dark'] .mori-cast {
+  background: linear-gradient(180deg, #271f18 0%, #1d1611 100%);
+  border-color: #4a3928;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(223, 177, 86, 0.14);
 }
 
-/* 主操作按钮：顶部细高光 + 萤火质感 */
-html:not([data-palette]) .sv-btn.primary,
-html[data-palette='mori'] .sv-btn.primary,
-html:not([data-palette]) .sv-btn-send,
-html[data-palette='mori'] .sv-btn-send {
-  box-shadow: 0 3px 10px rgba(var(--sv-pink-deep-rgb), 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+html:not([data-palette]):not([data-theme='dark']) .mori-deck-well,
+html[data-palette='mori']:not([data-theme='dark']) .mori-deck-well {
+  background: #e7d8ba;
+  border-color: #baa279;
+  box-shadow: inset 0 2px 6px rgba(68, 45, 16, 0.18), 0 1px 0 rgba(255, 252, 244, 0.72);
 }
 
-/* AI 气泡在默认气泡态下呈温润象牙纸卡；开启剧场模式则自动隐去外框 */
-html:not([data-palette]):not([data-theme='dark']):not([data-chat-style='theater']) .sv-msg.assistant .sv-msg-bubble,
-html[data-palette='mori']:not([data-theme='dark']):not([data-chat-style='theater']) .sv-msg.assistant .sv-msg-bubble {
-  background: var(--sv-white);
-  border-color: var(--sv-line);
-  box-shadow: 0 2px 8px rgba(27, 40, 34, 0.05), inset 0 1px 0 var(--mori-spec-light);
+html:not([data-palette])[data-theme='dark'] .mori-deck-well,
+html[data-palette='mori'][data-theme='dark'] .mori-deck-well {
+  background: #130e0a;
+  border-color: #3d2e20;
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.72), 0 1px 0 rgba(223, 177, 86, 0.1);
 }

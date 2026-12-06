@@ -24,6 +24,7 @@ import ChatInput from './ChatInput.vue';
 import ChatMessageItem from './ChatMessageItem.vue';
 import DeferredHtmlBar from './DeferredHtmlBar.vue';
 import ChatTopbar from './ChatTopbar.vue';
+import ChatEmptyStage from './ChatEmptyStage.vue';
 import RenderPanelHost from './RenderPanelHost.vue';
 const CardScriptButtonsBar = defineAsyncComponent(() => import('./CardScriptButtonsBar.vue'));
 const GreetingPickerModal = defineAsyncComponent(() => import('./GreetingPickerModal.vue'));
@@ -35,31 +36,16 @@ const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
-  regexScripts, characters, sessions, model, connStatus,
+  regexScripts, sessions,
 } = storeToRefs(store);
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
 const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
-const quickStartCharacters = computed(() => characters.value.slice(0, 3));
 
 /** 会话标题放在正文页眉，不与顶栏的角色名混排。 */
 const currentSessionTitle = computed(
   () => sessions.value.find((s) => s.id === currentSessionId.value)?.title || '当前会话',
 );
-
-/** 连接状态中文(与侧栏同一套语义;空态给用户一个可判断的连接事实) */
-const connectionLabel = computed(() => {
-  switch (connStatus.value) {
-    case 'ok': return '已连接';
-    case 'fail': return '未连接';
-    default: return '检测中';
-  }
-});
-
-/** 无角色时,导入入口在 Sidebar;空态按钮经事件触发同一 file input(不复制导入逻辑) */
-function requestCharacterImport(): void {
-  window.dispatchEvent(new Event('kedai:open-character-import'));
-}
 
 /** 回顶/回底浮钮与智能吸底态:离底 ≤80px 自动跟滚,用户上滚自动松手 */
 const showScrollButton = ref(false);
@@ -111,12 +97,6 @@ function scrollToTop(): void {
     scrollArea.value.scrollTop = 0;
     requestAnimationFrame(() => { if (scrollArea.value) { scrollArea.value.scrollTop = 0; updateScrollButton(); } });
   });
-}
-
-/** 角色头像 URL(空态快捷卡用;与聊天头像同一路径规则) */
-function charAvatar(c: { avatar_path?: string | null }): string | null {
-  if (!c.avatar_path) return null;
-  return `/api/avatars/${c.avatar_path.split(/[\\/]/).pop()}`;
 }
 
 /** 错误条「重试」锚点:最后一条**已落库**用户消息(与服务端重发校验口径一致,见 resendMessage) */
@@ -483,96 +463,7 @@ function bindRowRef(id: number, target: unknown): void {
     <!-- 舞台:消息/空态在墨石暖白纸面上(z-index 1) -->
     <div class="sv-stage">
       <RenderPanelHost ref="panelHost" transparent>
-        <div v-if="messages.length === 0 && !loadingHistory" class="sv-start">
-          <div class="sv-start-grid">
-            <div class="sv-start-copy">
-              <div class="sv-start-kicker">
-                <span class="sq" />角色扮演<span class="sv-start-kicker-en">ROLEPLAY</span>
-              </div>
-              <h2 class="sv-start-title">
-                {{ currentCharacter ? `和 ${currentCharacterName} 开始对话` : '先选一个角色' }}
-              </h2>
-              <p class="sv-start-desc">
-                {{ currentCharacter
-                  ? '输入消息开始，或先确认连接与模型。角色与模式可随时切换。'
-                  : '从左侧角色列表选择，或点击「导入角色卡」开始。' }}
-              </p>
-
-              <dl class="sv-start-meta" aria-label="当前连接与会话">
-                <div class="sv-start-meta-item">
-                  <dt>模型</dt>
-                  <dd>{{ model || '未配置' }}</dd>
-                </div>
-                <div class="sv-start-meta-item">
-                  <dt>连接</dt>
-                  <dd>{{ connectionLabel }}</dd>
-                </div>
-                <div class="sv-start-meta-item">
-                  <dt>会话</dt>
-                  <dd class="sv-tnum">{{ sessions.length }} 个</dd>
-                </div>
-              </dl>
-
-              <div class="sv-start-actions">
-                <button
-                  v-if="!characters.length"
-                  type="button"
-                  class="sv-btn primary sv-btn-sm"
-                  @click="requestCharacterImport"
-                >导入角色卡</button>
-                <button
-                  v-else
-                  type="button"
-                  class="sv-btn primary sv-btn-sm"
-                  @click="store.settingsOpen = true"
-                >连接与模型</button>
-                <button
-                  type="button"
-                  class="sv-btn ghost sv-btn-sm"
-                  :disabled="!currentCharacterId"
-                  @click="store.newSession()"
-                >新建会话</button>
-              </div>
-              <p class="sv-start-hint">默认快速模式直接对话；切换到深思 / AGENT 模式可启用推理与工具调用。</p>
-            </div>
-
-            <aside class="sv-start-cast" aria-labelledby="sv-cast-head">
-              <div id="sv-cast-head" class="sv-start-cast-head">
-                <span>角色索引</span>
-                <span class="sv-start-cast-count sv-tnum">
-                  {{ quickStartCharacters.length }} / {{ characters.length }}
-                </span>
-              </div>
-              <ol v-if="quickStartCharacters.length" class="sv-start-chars">
-                <li v-for="(c, i) in quickStartCharacters" :key="c.id">
-                  <button
-                    type="button"
-                    class="sv-start-char"
-                    :class="{ active: c.id === currentCharacterId }"
-                    @click="store.selectCharacter(c.id)"
-                  >
-                    <span class="sv-start-char-idx sv-tnum">{{ i + 1 }}</span>
-                    <span class="sv-avatar small char">
-                      <img v-if="charAvatar(c)" :src="charAvatar(c)!" alt="" />
-                      <template v-else>{{ c.chara_name.charAt(0) }}</template>
-                    </span>
-                    <span class="sv-start-char-body">
-                      <span class="sv-start-char-name">{{ c.chara_name }}</span>
-                      <span class="sv-start-char-desc">{{ c.description || '无提示词' }}</span>
-                    </span>
-                    <span class="sv-start-char-arrow" aria-hidden="true">→</span>
-                  </button>
-                </li>
-              </ol>
-              <div v-else class="sv-start-cast-empty">
-                <span class="sv-start-cast-mark" aria-hidden="true" />
-                <p>还没有角色卡</p>
-                <p>从左侧「导入角色卡」开始，或点上方按钮选择文件。</p>
-              </div>
-              <p class="sv-start-cast-note">选择角色后，开场白会自动进入对话。</p>
-            </aside>
-          </div>
-        </div>
+        <ChatEmptyStage v-if="messages.length === 0 && !loadingHistory" />
 
         <!-- 有消息时只展示会话与条数；角色留在顶栏，模型留在输入区。 -->
         <div v-else class="sv-chat-masthead">
@@ -703,226 +594,6 @@ function bindRowRef(id: number, target: unknown): void {
 .sv-scroll-bottom:hover { background: var(--sv-pink-light); box-shadow: var(--shadow-hover); }
 .sv-scroll-bottom:active { box-shadow: var(--shadow-press); transform: translate(2px, 2px); }
 
-/* ===== 空态:两栏「编辑部开场」 =====
-   左栏是介绍与下一步,右栏是角色索引;顶线 2px + 编号 + 箭头,
-   不再堆叠彩块/盒中盒。环境层从背后透出,文字仍在白场实色上。 */
-.sv-start {
-  position: relative;
-  max-width: 1060px;
-  margin: clamp(var(--space-8), 8vh, calc(var(--space-8) * 3)) auto 0;
-  padding: 0 0 var(--space-5);
-  border-top: var(--bw) solid var(--sv-ink);
-  background: transparent;
-  box-shadow: none;
-}
-.sv-start::before {
-  content: '';
-  position: absolute;
-  right: 6px;
-  top: 26px;
-  width: 18px;
-  height: 18px;
-  background: var(--sv-ink-supreme);
-}
-.sv-start-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
-  gap: clamp(var(--space-8), 5vw, calc(var(--space-8) * 2));
-  align-items: start;
-}
-.sv-start-copy { min-width: 0; }
-.sv-start-kicker {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.18em;
-  color: var(--sv-ink-dim);
-  text-transform: uppercase;
-}
-.sv-start-kicker .sq { width: 10px; height: 10px; background: var(--sv-red); display: inline-block; flex: none; }
-.sv-start-kicker-en { margin-left: var(--space-1); color: var(--sv-ink-faint); letter-spacing: 0.2em; }
-.sv-start-title {
-  margin: var(--space-4) 0 var(--space-3);
-  font: 620 var(--text-2xl)/var(--lh-tight) var(--font-reading-title);
-  overflow-wrap: anywhere;
-  line-break: strict;
-  text-wrap: balance;
-}
-.sv-start-desc {
-  max-width: 32em;
-  margin: 0;
-  font: 400 var(--text-md)/var(--lh-prose) var(--font-reading-body);
-  color: var(--sv-ink-dim);
-  line-break: strict;
-  text-wrap: pretty;
-}
-.sv-start-meta {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: var(--space-5) 0 0;
-  border-top: 1px solid var(--sv-line-strong);
-  border-bottom: 1px solid var(--sv-line-strong);
-}
-.sv-start-meta-item {
-  min-width: 0;
-  padding: var(--space-2-5) var(--space-3) var(--space-2-5) 0;
-  border-right: 1px solid var(--sv-line);
-}
-.sv-start-meta-item:last-child { border-right: none; padding-right: 0; }
-.sv-start-meta dt {
-  font-size: var(--text-2xs);
-  letter-spacing: 0.14em;
-  color: var(--sv-ink-faint);
-  text-transform: uppercase;
-}
-.sv-start-meta dd {
-  margin: var(--space-1) 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--sv-ink);
-}
-.sv-start-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-5); }
-.sv-start-hint {
-  max-width: 52ch;
-  margin: var(--space-4) 0 0;
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--sv-line);
-  font-size: var(--text-xs);
-  line-height: var(--lh-body);
-  color: var(--sv-ink-faint);
-}
-
-/* 右栏:角色索引(列表行,不是三张盒子卡) */
-.sv-start-cast {
-  min-width: 0;
-  border-top: var(--bw) solid var(--sv-ink);
-  padding-top: var(--space-2-5);
-}
-.sv-start-cast-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding-bottom: var(--space-2-5);
-  border-bottom: 1px solid var(--sv-line-strong);
-  font-size: var(--text-2xs);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: var(--sv-ink-soft);
-  text-transform: uppercase;
-}
-.sv-start-cast-count { color: var(--sv-ink-faint); font-variant-numeric: tabular-nums; }
-.sv-start-chars { list-style: none; margin: 0; padding: 0; }
-.sv-start-chars li { margin: 0; }
-/* UIFIX-8 角色索引:序号提到海报级、头像 40px、箭头仅 hover/选中显示(原序号只有
-   11px,所谓「大号数字」名不副实);选中态由整行淡粉改为白底 + 左黑线,淡粉铺满会
-   像一块色块压过名字本身。 */
-.sv-start-char {
-  display: grid;
-  grid-template-columns: 30px 40px minmax(0, 1fr) 16px;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 68px;
-  padding: var(--space-2-5) 0;
-  border: none;
-  border-bottom: 1px solid var(--sv-line);
-  background: transparent;
-  color: var(--sv-ink);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
-}
-/* 悬停与选中同一套「被点名」的表达:白底 + 左侧 2px 黑线(取代整行淡粉色块) */
-.sv-start-char:hover,
-.sv-start-char.active {
-  background: var(--sv-white);
-  box-shadow: inset 2px 0 0 var(--sv-ink);
-}
-.sv-start-char-idx {
-  align-self: start;
-  padding-top: var(--space-1);
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  line-height: 1;
-  color: var(--sv-ink-faint);
-  transition: color var(--dur-fast) var(--ease-standard);
-}
-.sv-start-char:hover .sv-start-char-idx,
-.sv-start-char.active .sv-start-char-idx { color: var(--sv-ink); }
-.sv-start-char .sv-avatar { width: 40px; height: 40px; font-size: var(--text-md); }
-/* 选中时的头像标识:外扩 2px 黑框 + 粉色外圈光晕,头像本体维持黑底白字。
-   **刻意不复用「反色」**:content.css 对 `.sv-avatar.char` 有 `color: #fff !important`
-   (黑底白字的双保险,5 处之一),而组件 scoped 禁 `!important`(门禁基线 0)——
-   任何改 color 的尝试都不可能生效,首版实测就变成了白底白字的空方框。 */
-.sv-start-char.active .sv-avatar.char {
-  outline: var(--bw) solid var(--sv-ink);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 var(--space-1) var(--sv-pink);
-}
-.sv-start-char-body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.sv-start-char-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-md);
-  font-weight: 900;
-}
-.sv-start-char-desc {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--sv-ink-faint);
-}
-/* 箭头只暗示可点、不是信息:常态隐去,悬停/选中才出现 */
-.sv-start-char-arrow {
-  font-size: var(--text-base);
-  color: var(--sv-ink-faint);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard);
-}
-.sv-start-char:hover .sv-start-char-arrow { opacity: 1; color: var(--sv-ink); transform: translateX(3px); }
-.sv-start-char.active .sv-start-char-arrow { opacity: 1; color: var(--sv-ink); }
-.sv-start-cast-empty {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-5) 0;
-  color: var(--sv-ink-faint);
-}
-.sv-start-cast-empty p { margin: 0; font-size: var(--text-sm); }
-.sv-start-cast-empty p:first-of-type { color: var(--sv-ink); font-weight: 700; }
-.sv-start-cast-mark {
-  position: relative;
-  width: 18px;
-  height: 18px;
-  margin-bottom: var(--space-2);
-  background: var(--sv-ink-supreme);
-}
-.sv-start-cast-mark::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  top: 14px;
-  width: 26px;
-  height: 3px;
-  background: var(--sv-red);
-  transform: rotate(-38deg);
-  transform-origin: left center;
-}
-.sv-start-cast-note {
-  margin: var(--space-3) 0 0;
-  font-size: var(--text-xs);
-  line-height: var(--lh-body);
-  color: var(--sv-ink-faint);
-}
-
 /* 页眉与角色正文共用左侧槽位；计数留在右边，长题名可完整折行。 */
 .sv-chat-masthead {
   display: grid;
@@ -961,70 +632,9 @@ function bindRowRef(id: number, target: unknown): void {
 }
 .sv-chat-masthead-meta { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1099px) {
-  .sv-start-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
-  .sv-start-cast { max-width: 560px; }
-}
-@media (max-width: 900px) {
-  .sv-start::before { display: none; }
-}
 @media (max-width: 767px) {
-  /* 手机版观感(2026-11-06 第二遍):把桌面「编辑部」的粗横线/三栏表格收成一条
-     安静的元信息,并用 16px 页边距与 20–32px 的段落节奏换呼吸感。目标不是把
-     桌面版缩小,而是让手机首屏只留「角色名 → 一句说明 → 一个主动作 → 角色索引」。 */
   .sv-roleplay-view { --chat-avatar-size: var(--space-6); --chat-avatar-gap: var(--space-2); }
   .sv-stage :deep(.sv-canvas) { padding: var(--space-3) var(--space-3-5) var(--space-6); }
-  .sv-start { margin: 0; padding: 0 0 var(--space-6); border-top: 0; }
-  .sv-start-grid { gap: var(--space-8); }
-  .sv-start-kicker { margin-top: var(--space-1); }
-  .sv-start-title { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-xl); }
-  .sv-start-desc { max-width: 34ch; }
-  /* 三栏表格改为一行元信息:不再给「模型/连接/会话」各画一格 */
-  .sv-start-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
-    margin-top: var(--space-5);
-    border: 0;
-  }
-  .sv-start-meta-item {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-1-5);
-    min-width: 0;
-    padding: 0;
-    border: 0;
-  }
-  .sv-start-meta-item:nth-child(2),
-  .sv-start-meta-item:nth-child(3) { grid-column: auto; border-top: none; padding-right: 0; }
-  .sv-start-meta dt { font-size: var(--text-2xs); letter-spacing: 0.08em; }
-  .sv-start-meta dd { margin: 0; font-size: var(--text-xs); font-weight: 700; }
-  /* 两个动作并排、各占一半:主次由黑白面区分,不再靠边框大小 */
-  .sv-start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2-5); margin-top: var(--space-6); }
-  .sv-start-actions .sv-btn { width: 100%; min-height: 46px; }
-  /* 计算器提示是低频信息,手机首屏不承担;桌面保留 */
-  .sv-start-hint { display: none; }
-  .sv-start-cast {
-    margin-top: var(--space-8);
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--sv-line-strong);
-  }
-  .sv-start-cast-head { padding-bottom: var(--space-2); }
-  .sv-start-char { min-height: 64px; padding: var(--space-3) 0; }
-  /* 序号回到「列表编号」:手机不再用海报级 display 数字,改 12px 正文数字,
-     在 30px 列内右对齐、与头像中线对齐;模板也已去掉 01 前缀。 */
-  .sv-start-char-idx {
-    align-self: center;
-    justify-self: end;
-    width: 20px;
-    padding-top: 0;
-    font-family: var(--font-body);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: 0;
-  }
-  .sv-start-cast-note { display: none; }
   .sv-chat-masthead { margin-bottom: var(--space-4); padding-inline-start: 0; padding-block-end: var(--space-2); }
   .sv-chat-masthead-title { font-size: var(--text-xl); }
   .sv-chat-masthead-meta { font-size: var(--text-xs); }
