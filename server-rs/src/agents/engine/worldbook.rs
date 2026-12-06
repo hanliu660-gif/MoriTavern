@@ -57,6 +57,9 @@ pub(crate) struct WorldScanOptions<'a> {
     pub regex_macros: Option<crate::parsing::regex_script::RegexMacroCtx<'a>>,
     /// 缓存护盾：非 constant 关键词触发且原位为 before_char(0)/after_char(1) 的条目自动改挂尾部 @D1
     pub route_triggered_wb_to_tail: bool,
+    /// 缓存护盾：稳定 @D(pos=4) 与作者注邻位(ANTop=2/ANBottom=3) 深度注入——
+    /// 纯静态蓝灯常驻条目自动提到 after_char 静态前缀，动态或深层 @D>=2 锚定历史末尾 @D0
+    pub stabilize_at_depth: bool,
 }
 
 impl Default for WorldScanOptions<'_> {
@@ -69,8 +72,39 @@ impl Default for WorldScanOptions<'_> {
             prompt_regex: &[],
             regex_macros: None,
             route_triggered_wb_to_tail: false,
+            stabilize_at_depth: false,
         }
     }
+}
+
+/// 判定世界书条目原文是否含每轮动态宏或 EJS 模板脚本（此类条目不可提到静态前缀，只能留在尾部）。
+fn world_entry_has_dynamic_content(raw: &str) -> bool {
+    if raw.contains("<%") {
+        return true;
+    }
+    let lower = raw.to_ascii_lowercase();
+    [
+        "{{getvar",
+        "{{xbgetvar",
+        "{{getglobalvar",
+        "{{xbgetglobalvar",
+        "{{format_message_variable",
+        "{{lastusermessage",
+        "{{lastmessage",
+        "{{lastcharmessage",
+        "{{input",
+        "{{time}}",
+        "{{date}}",
+        "{{weekday}}",
+        "{{isotime}}",
+        "{{isodate}}",
+        "{{idle_duration}}",
+        "{{random",
+        "{{roll",
+        "{{pick",
+    ]
+    .iter()
+    .any(|m| lower.contains(m))
 }
 
 /// 世界书收集结果(6 层规范 + ST 八档桶):按注入位置分为两组——
@@ -252,11 +286,20 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                 activated_raw_for_buckets.push((idx, after_re.clone()));
                 let formatted = world_entry_text(&e.comment, &after_re, true);
                 let inj = if e.position == 4 {
-                    WorldInjection::entry_at_depth(
-                        WorldInjection::from_entry(e, "system"),
-                        formatted,
-                        e.depth,
-                    )
+                    if opts.stabilize_at_depth && !world_entry_has_dynamic_content(&e.content) {
+                        WorldInjection::entry(WorldInjection::from_entry(e, "system"), formatted)
+                    } else {
+                        let eff_depth = if opts.stabilize_at_depth && e.depth >= 2 {
+                            0
+                        } else {
+                            e.depth
+                        };
+                        WorldInjection::entry_at_depth(
+                            WorldInjection::from_entry(e, "system"),
+                            formatted,
+                            eff_depth,
+                        )
+                    }
                 } else {
                     WorldInjection::entry(WorldInjection::from_entry(e, "system"), formatted)
                 };
@@ -470,10 +513,15 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         let e = &entries[idx];
         let formatted = world_entry_text(&e.comment, &rendered, true);
         let inj = if e.position == 4 {
+            let eff_depth = if opts.stabilize_at_depth && e.depth >= 2 {
+                0
+            } else {
+                e.depth
+            };
             WorldInjection::entry_at_depth(
                 WorldInjection::from_entry(e, "system"),
                 formatted,
-                e.depth,
+                eff_depth,
             )
         } else {
             WorldInjection::entry(WorldInjection::from_entry(e, "user"), formatted)
@@ -515,27 +563,46 @@ pub(crate) fn collect_world_text_grouped_with_opts(
             );
             continue;
         }
+        // 缓存护盾（@D / ANTop / ANBottom 稳态化）：
+        // 1) 纯静态蓝灯常驻条目（不含动态宏/EJS）若原本挂在 ANTop(2)/ANBottom(3)/@D(4)，
+        //    自动提到 after_char 静态系统前缀，彻底杜绝每轮随历史滑动炸穿 Prompt Cache；
+        // 2) 动态或绿灯触发的 @D >= 2 条目压到历史末尾 @D0（位于 historyEnd/破限之前）。
+        if opts.stabilize_at_depth
+            && e.constant
+            && matches!(e.position, 2 | 3 | 4)
+            && !world_entry_has_dynamic_content(&e.content)
+        {
+            buckets.after_char.insert(0, text);
+            continue;
+        }
         match e.position {
             0 => buckets.before_char.insert(0, text),
             1 => buckets.after_char.insert(0, text),
             2 => buckets.an_top.insert(0, text),
             3 => buckets.an_bottom.insert(0, text),
-            4 => buckets.at_depth.insert(
-                0,
-                super::messages::st_assemble::DepthInjectItem {
-                    source_id: format!("wi-{}", e.id),
-                    source_name: if e.comment.trim().is_empty() {
-                        format!("世界书 #{}", e.id)
-                    } else {
-                        e.comment.clone()
+            4 => {
+                let eff_depth = if opts.stabilize_at_depth && e.depth >= 2 {
+                    0
+                } else {
+                    e.depth.max(0) as u32
+                };
+                buckets.at_depth.insert(
+                    0,
+                    super::messages::st_assemble::DepthInjectItem {
+                        source_id: format!("wi-{}", e.id),
+                        source_name: if e.comment.trim().is_empty() {
+                            format!("世界书 #{}", e.id)
+                        } else {
+                            e.comment.clone()
+                        },
+                        role: WorldInjection::from_entry(e, "system"),
+                        content: text,
+                        depth: eff_depth,
+                        order: e.order.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                        kind: "absolute",
                     },
-                    role: WorldInjection::from_entry(e, "system"),
-                    content: text,
-                    depth: e.depth.max(0) as u32,
-                    order: e.order.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                    kind: "absolute",
-                },
-            ),
+                );
+            }
             5 => buckets.em_top.insert(0, text),
             6 => buckets.em_bottom.insert(0, text),
             7 => {

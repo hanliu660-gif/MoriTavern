@@ -331,3 +331,87 @@ fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered
     assert!(idx_recall < idx_close);
     assert!(idx_close < idx_prefill);
 }
+
+#[test]
+fn stabilize_at_depth_clamps_sliding_absolute_and_author_note_to_tail_zero() {
+    use super::st_assemble::assemble_st_preset_with_opts;
+
+    let preset_json = r#"{
+        "name": "深度稳态测试",
+        "prompts": [
+            { "identifier": "main", "name": "主词", "role": "system", "content": "固定前缀", "system_prompt": true },
+            { "identifier": "abs_d4", "name": "中段插入", "role": "system", "content": "SLIDING_D4", "injection_position": 1, "injection_depth": 4, "injection_order": 50 },
+            { "identifier": "jailbreak", "name": "破限", "role": "system", "content": "TAIL_JB", "system_prompt": true }
+        ],
+        "prompt_order": [
+            { "character_id": 100001, "order": [
+                { "identifier": "main", "enabled": true },
+                { "identifier": "chatHistory", "enabled": true },
+                { "identifier": "abs_d4", "enabled": true },
+                { "identifier": "jailbreak", "enabled": true }
+            ] }
+        ]
+    }"#;
+    let doc = parse_st_preset_native(preset_json, None).unwrap();
+    let history = vec![
+        ("assistant".to_string(), "H0".to_string()),
+        ("user".to_string(), "H1".to_string()),
+        ("assistant".to_string(), "H2".to_string()),
+        ("user".to_string(), "H3".to_string()),
+        ("assistant".to_string(), "H4".to_string()),
+        ("user".to_string(), "H5".to_string()),
+    ];
+    let an = AuthorNoteConfig {
+        enabled: true,
+        content: "AN_D4".to_string(),
+        depth: 4,
+        role: "system".to_string(),
+        interval: 1,
+        position: "in_chat".to_string(),
+    };
+    let mut vars = HashMap::new();
+    let mut mctx = MacroCtx {
+        character_name: "C",
+        character_description: "",
+        user_name: "U",
+        user_description: "",
+        personality: "",
+        scenario: "",
+        mes_example: "",
+        user_input: "H5",
+        history: &history,
+        vars: &mut vars,
+        assistant_vars: None,
+        scopes: None,
+    };
+    let input = StAssembleInput {
+        doc: &doc,
+        card: CardTexts { description: "", personality: "", scenario: "", mes_example: "" },
+        card_system_prompt: None,
+        card_post_history: None,
+        persona: PersonaTexts { user_name: "U", user_description: "", block: None },
+        world_before: &[],
+        world_after: &[],
+        world_em_top: &[],
+        world_em_bottom: &[],
+        world_an_top: &[],
+        world_an_bottom: &[],
+        world_at_depth: &[],
+        world_outlets: None,
+        author_note: Some(&an),
+        history: &history,
+        history_images: &[],
+        chat_id: None,
+        model: None,
+        banned_hint: None,
+        control_prompts: &[],
+    };
+
+    let (msgs, _) = assemble_st_preset_with_opts(&input, &mut mctx, true);
+    let texts: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
+    // 整个 H0..H5 保持连续完整不插队！SLIDING_D4 与 AN_D4 均落在 H5 之后、TAIL_JB 之前
+    assert_eq!(&texts[0..7], &["固定前缀", "H0", "H1", "H2", "H3", "H4", "H5"]);
+    assert!(texts[7..].contains(&"SLIDING_D4"));
+    assert!(texts[7..].contains(&"AN_D4"));
+    assert_eq!(*texts.last().unwrap(), "TAIL_JB");
+}

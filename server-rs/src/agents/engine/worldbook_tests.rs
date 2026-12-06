@@ -634,3 +634,50 @@ fn eight_position_buckets_outlet_desc_and_world_info_regex() {
     // delay=3 在 user_turn=1 时不得激活
     assert!(grouped.triggered.is_empty());
 }
+
+#[test]
+fn stabilize_at_depth_hoists_static_constant_an_and_d4_but_clamps_dynamic_and_triggered() {
+    let mut static_an = entry("角色B", vec![], "纯静态角色B设定", true, true);
+    static_an.id = 1;
+    static_an.position = 3; // ANBottom
+    static_an.depth = 4;
+
+    let mut static_d4 = entry("主角A", vec![], "纯静态主角A设定", true, true);
+    static_d4.id = 2;
+    static_d4.position = 4; // @D4
+    static_d4.depth = 4;
+
+    let mut dynamic_d4 = entry("动态状态", vec![], "当前好感度：{{getvar::affection}}", true, true);
+    dynamic_d4.id = 3;
+    dynamic_d4.position = 4; // @D4 但含动态宏，不可提到静态前缀！
+    dynamic_d4.depth = 4;
+
+    let mut trig_d4 = entry("触发设定", vec!["触发"], "绿灯触发设定", false, true);
+    trig_d4.id = 4;
+    trig_d4.position = 4; // @D4 触发条目
+    trig_d4.depth = 4;
+
+    let history = vec![message("user", "触发一下")];
+    let mut vars = AssistantVars::new();
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let grouped = collect_world_text_grouped_with_opts(
+        &[static_an, static_d4, dynamic_d4, trig_d4],
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            stabilize_at_depth: true,
+            ..Default::default()
+        },
+    );
+
+    // 1) 纯静态常驻 ANBottom(3) 与 @D4(4) 全部进入 after_char 静态前缀，不再落入滑动区
+    assert!(grouped.st_buckets.an_bottom.is_empty());
+    assert!(grouped.st_buckets.after_char.iter().any(|s| s.contains("纯静态角色B设定")));
+    assert!(grouped.st_buckets.after_char.iter().any(|s| s.contains("纯静态主角A设定")));
+    // 2) 动态宏常驻条目与绿灯触发 @D4 均不进静态前缀，而是压到 depth=0（历史末尾）
+    assert!(!grouped.st_buckets.after_char.iter().any(|s| s.contains("好感度")));
+    assert_eq!(grouped.st_buckets.at_depth.len(), 2);
+    for d in &grouped.st_buckets.at_depth {
+        assert_eq!(d.depth, 0, "动态或触发型 @D>=2 应压到 depth=0: {:?}", d.source_id);
+    }
+}

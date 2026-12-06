@@ -39,6 +39,10 @@ pub struct CacheGuardConfig {
     /// 将位于 chatHistory 之后的静态规则（文风/格式/思考等，不含破限与动态宏）前置到历史前，大幅提升前缀缓存命中率
     #[serde(default = "default_true")]
     pub hoist_static_post_rules: bool,
+    /// 稳定 `@D` / 作者注（ANTop/ANBottom）深度注入：纯静态蓝灯常驻条目自动提到 after_char 静态前缀，
+    /// 动态或深层 `@D >= 2` 条目锚定到历史末尾 `@D0`，彻底避免每轮在历史中段滑动炸穿前缀缓存
+    #[serde(default = "default_true")]
+    pub stabilize_at_depth: bool,
 }
 
 impl Default for CacheGuardConfig {
@@ -48,6 +52,7 @@ impl Default for CacheGuardConfig {
             route_triggered_wb_to_tail: true,
             depth_regex_bucket_stride: default_stride(),
             hoist_static_post_rules: true,
+            stabilize_at_depth: true,
         }
     }
 }
@@ -367,6 +372,7 @@ mod tests {
             route_triggered_wb_to_tail: true,
             depth_regex_bucket_stride: 12,
             hoist_static_post_rules: true,
+            stabilize_at_depth: true,
         };
         // min_depth=1 不分桶，立即生效
         assert_eq!(effective_regex_depth(24, 26, Some(1), None, &cfg), 1);

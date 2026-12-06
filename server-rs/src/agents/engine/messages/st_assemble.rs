@@ -92,6 +92,18 @@ pub fn assemble_st_preset<'a>(
     input: &StAssembleInput<'a>,
     mctx: &mut MacroCtx<'_>,
 ) -> (Vec<LlmMessage>, Vec<AssembledMessagePreview>) {
+    assemble_st_preset_with_opts(input, mctx, false)
+}
+
+/// 带缓存护盾 `@D` 稳态化选项的 ST 原生预设装配器：
+/// `stabilize_at_depth = true` 时，将 `ABSOLUTE` 预设项、世界书 `@D` 与 `in_chat` 作者注中
+/// `depth >= 2` 的滑动深度统一锚定到 `depth = 0`（`chatHistory` 末尾、`historyEnd`/破限之前），
+/// 防止每轮对话在历史中段滑动打穿 Prompt Cache。
+pub fn assemble_st_preset_with_opts<'a>(
+    input: &StAssembleInput<'a>,
+    mctx: &mut MacroCtx<'_>,
+    stabilize_at_depth: bool,
+) -> (Vec<LlmMessage>, Vec<AssembledMessagePreview>) {
     let prompt_by_id: HashMap<&str, &StPromptItem> = input
         .doc
         .prompts
@@ -354,12 +366,17 @@ pub fn assemble_st_preset<'a>(
         if expanded.trim().is_empty() {
             continue;
         }
+        let eff_depth = if stabilize_at_depth && depth >= 2 {
+            0
+        } else {
+            depth
+        };
         depth_items.push(DepthInjectItem {
             source_id: item.identifier.clone(),
             source_name: item.name.clone(),
             role: normalize_role(&item.role).to_string(),
             content: expanded,
-            depth,
+            depth: eff_depth,
             order: item.injection_order,
             kind: "absolute",
         });
@@ -369,12 +386,17 @@ pub fn assemble_st_preset<'a>(
     for wi in input.world_at_depth {
         let expanded = expand_macros_with_ext(&wi.content, mctx, &base_ext(None), false);
         if !expanded.trim().is_empty() {
+            let eff_depth = if stabilize_at_depth && wi.depth >= 2 {
+                0
+            } else {
+                wi.depth
+            };
             depth_items.push(DepthInjectItem {
                 source_id: wi.source_id.clone(),
                 source_name: wi.source_name.clone(),
                 role: normalize_role(&wi.role).to_string(),
                 content: expanded,
-                depth: wi.depth,
+                depth: eff_depth,
                 order: wi.order,
                 kind: wi.kind,
             });
@@ -388,7 +410,12 @@ pub fn assemble_st_preset<'a>(
     if has_in_chat_an {
         let an_text = build_an_text(mctx);
         if !an_text.trim().is_empty() {
-            let depth = an_active.map(|a| a.depth).unwrap_or(4);
+            let raw_depth = an_active.map(|a| a.depth).unwrap_or(4);
+            let depth = if stabilize_at_depth && raw_depth >= 2 {
+                0
+            } else {
+                raw_depth
+            };
             let role = an_active
                 .map(|a| normalize_role(&a.role))
                 .unwrap_or("system");
@@ -971,6 +998,7 @@ pub(in crate::agents::engine) fn assemble_for_engine(
     assistant_vars: &mut crate::parsing::assistant::AssistantVars,
     scopes: &mut crate::parsing::scopes::ScopeVars,
     hoist_static_post_rules: bool,
+    stabilize_at_depth: bool,
 ) -> (Vec<LlmMessage>, usize, Option<usize>, Option<usize>) {
     let b = &ctx.world_st_buckets;
     let mut mctx = MacroCtx {
@@ -1023,7 +1051,7 @@ pub(in crate::agents::engine) fn assemble_for_engine(
         },
         control_prompts: &[],
     };
-    let (mut msgs, mut previews) = assemble_st_preset(&input, &mut mctx);
+    let (mut msgs, mut previews) = assemble_st_preset_with_opts(&input, &mut mctx, stabilize_at_depth);
     let post_start = if hoist_static_post_rules {
         apply_static_post_hoist(&mut msgs, &mut previews, doc)
     } else {

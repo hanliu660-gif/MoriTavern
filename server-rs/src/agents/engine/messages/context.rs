@@ -376,6 +376,7 @@ impl AgentEngine {
                     regex_macros: Some(regex_macro_ctx),
                     route_triggered_wb_to_tail: cache_guard.enabled
                         && cache_guard.route_triggered_wb_to_tail,
+                    stabilize_at_depth: cache_guard.enabled && cache_guard.stabilize_at_depth,
                 },
             )
         };
@@ -679,6 +680,7 @@ impl AgentEngine {
                 rctx.assistant_vars,
                 &mut scopes_guard,
                 cg.enabled && cg.hoist_static_post_rules,
+                cg.enabled && cg.stabilize_at_depth,
             )
         } else {
             let (m, pt) = build_llm_messages_with_card(
@@ -961,9 +963,16 @@ impl AgentEngine {
                     {
                         let expanded = expand_macros(&an.content, &mut depth_mctx);
                         if !expanded.trim().is_empty() {
+                            let cg = crate::services::cache_guard::load(&self.compaction_data_dir());
+                            let eff_depth = if cg.enabled && cg.stabilize_at_depth && an.depth >= 2
+                            {
+                                0
+                            } else {
+                                an.depth as usize
+                            };
                             all_insertions.push((
                                 InjectInsertion::Depth {
-                                    depth: an.depth as usize,
+                                    depth: eff_depth,
                                     role: an.role.clone(),
                                 },
                                 expanded,

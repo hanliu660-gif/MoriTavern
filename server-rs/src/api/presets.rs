@@ -19,7 +19,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::agents::engine::messages::st_assemble::{assemble_st_preset, StAssembleInput};
+use crate::agents::engine::messages::st_assemble::StAssembleInput;
 use crate::api::app_state::AppState;
 use crate::api::characters::{parse_boundary, parse_multipart};
 use crate::api::json_body::JsonBody;
@@ -526,10 +526,16 @@ pub async fn preview_assembled_messages(
     }
     let mut avars = crate::parsing::assistant::collect_init_vars(&wb_entries);
     let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut avars);
-    let world_buckets = crate::agents::engine::worldbook::collect_world_text_grouped_with(
+    let cg = crate::services::cache_guard::load(&state.config.data_dir);
+    let world_buckets = crate::agents::engine::worldbook::collect_world_text_grouped_with_opts(
         &wb_entries,
         &msg_records,
         &mut rctx,
+        crate::agents::engine::worldbook::WorldScanOptions {
+            route_triggered_wb_to_tail: cg.enabled && cg.route_triggered_wb_to_tail,
+            stabilize_at_depth: cg.enabled && cg.stabilize_at_depth,
+            ..Default::default()
+        },
     )
     .st_buckets;
     let banned = state
@@ -598,8 +604,12 @@ pub async fn preview_assembled_messages(
         },
         control_prompts: &[],
     };
-    let (mut msgs, mut previews) = assemble_st_preset(&input, &mut mctx);
-    let cg = crate::services::cache_guard::load(&state.config.data_dir);
+    let (mut msgs, mut previews) =
+        crate::agents::engine::messages::st_assemble::assemble_st_preset_with_opts(
+            &input,
+            &mut mctx,
+            cg.enabled && cg.stabilize_at_depth,
+        );
     if cg.enabled && cg.hoist_static_post_rules {
         crate::agents::engine::messages::st_assemble::apply_static_post_hoist(
             &mut msgs,
