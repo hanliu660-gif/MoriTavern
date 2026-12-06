@@ -32,7 +32,7 @@ const props = withDefaults(
   },
 );
 
-const FALLBACK_VERSION = '0.4.6';
+const FALLBACK_VERSION = '0.4.7';
 const version = ref(FALLBACK_VERSION);
 onMounted(async () => {
   try {

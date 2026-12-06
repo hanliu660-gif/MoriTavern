@@ -9,7 +9,7 @@
 免装 Termux · 免折腾插件 · 5 套高质感实体皮肤 · Windows & Android 双端原生运行
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v0.4.6-2ea072)](https://github.com/hanliu660-gif/MoriTavern/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.4.7-2ea072)](https://github.com/hanliu660-gif/MoriTavern/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-lightgrey)](https://ota.huyasi.top/mori/)
 [![Stack](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Vue%203%20%2B%20Tauri%202-orange)](#技术栈与本地构建)
 
