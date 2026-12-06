@@ -81,7 +81,8 @@
         "prompt.pinned.identifiers",
         "prompt.anchor.code",
         "prompt.extension.inject",
-        "prompt.context.instruct"
+        "prompt.context.instruct",
+        "prompt.community.group_chat_and_cache"
       ]
     },
     "variable": {
@@ -121,7 +122,8 @@
         "sandbox.event.table",
         "sandbox.render.flow",
         "sandbox.height.vh",
-        "sandbox.community.hud_and_ext_html"
+        "sandbox.community.hud_and_ext_html",
+        "sandbox.community.mobile_and_render_depth"
       ]
     },
     "mvu": {
@@ -151,16 +153,16 @@
     }
   },
   "stats": {
-    "total_entries": 74,
+    "total_entries": 76,
     "by_status": {
-      "match": 26,
-      "partial": 36,
+      "match": 27,
+      "partial": 37,
       "missing": 2,
       "differs": 10
     },
     "by_priority": {
       "P0": 61,
-      "P1": 13,
+      "P1": 15,
       "P2": 0
     }
   }

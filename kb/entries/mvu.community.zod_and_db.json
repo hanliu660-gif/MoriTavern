@@ -15,6 +15,8 @@
     },
     "runtime_resilience": {
       "malformed_json_repair": "生产级变量/表格插件对 LLM 输出的缺失引号、尾逗号、未闭合括号等畸形 JSON/JSONPatch 先走自动修复链再解析，而非直接丢弃整轮更新。",
+      "stringified_array_coercion": "部分模型（如 GLM 系）常把 Schema 要求为字符串数组的字段输出成带引号的 JSON 字符串，触发 Zod 报错（期望数组却收到字符串），运行时需对数组槽位做安全的二次 JSON 解析纠错。",
+      "extra_model_update_guard": "使用副模型解析 <UpdateVariable> 时，若遭遇空回、网络中断或上游风控拦截，易出现「更新命令无效」、余额花光归零回弹或尾条补丁截断导致整楼作废，需具备风控拒答识别与单条补丁隔离容错。",
       "snapshot_rollback": "当更新块发生严重解析失败或结构破坏（如整树被覆盖为非对象/关键键丢失）时，自动回滚到上一有效楼层快照并给出可见提示，防止脏状态向后续回合雪崩传播。"
     },
     "compatibility_warnings": [
@@ -28,9 +30,11 @@
       "web/src/sandbox/lodash-zod-shim.ts:207-320",
       "server-rs/src/parsing/assistant/patch.rs:54-113",
       "server-rs/src/parsing/assistant/patch.rs:131-265",
-      "server-rs/src/parsing/assistant/initvar.rs:16-63"
+      "server-rs/src/parsing/assistant/initvar.rs:16-63",
+      "server-rs/src/services/memory_table_service.rs:1-80",
+      "server-rs/src/services/background_llm.rs:1-90"
     ],
-    "note": "Kedai 已提供沙箱 registerMvuSchema 与链式 z 轻桩（lodash-zod-shim.ts），后端支持 [InitVar] 三格式与 <UpdateVariable> 的 JSONPatch/_.set 双格式及围栏剥离；但 z 轻桩不做严格 min/max/regex 拦截，patch.rs 仅用 serde_json 严格解析无自动畸形 JSON 修复与严重失败快照回滚，也无原生数据库表格状态轨及 tool-calling/反截断冲突防护。"
+    "note": "Kedai 已具备 MVU 沙箱 z 轻桩、[InitVar]/<UpdateVariable> 解析、独立记忆表格轨（memory_table_service）与副模型风控拦截识别（background_llm）；但 patch.rs 尚未实现畸形 JSON 自动修复、字符串数组类型自动纠错、单条补丁容错隔离与严重失败快照回滚。"
   },
   "sources": [
     {
@@ -50,5 +54,5 @@
     "mvu.initvar.merge",
     "mvu.updatevariable.commands"
   ],
-  "updated": "2026-12-04"
+  "updated": "2026-12-06"
 }

@@ -1,0 +1,46 @@
+{
+  "id": "sandbox.community.mobile_and_render_depth",
+  "domain": "sandbox",
+  "title": "社区实践：移动端防杀后台续传、窄屏自适应与前端渲染深度限制",
+  "priority": "P1",
+  "authority": "community",
+  "spec": {
+    "summary": "类脑与棱镜社区移动端用户最高频的痛点是安卓切后台被系统强杀丢字、长对话多前端卡同时存活导致手机卡顿/内存暴涨，以及重前端浮层/状态栏在窄屏上遮挡正文。",
+    "mobile_survival_requirements": [
+      "杀后台续传与保活：安卓切后台或息屏易杀前端 WebView 与子进程，理想客户端需后端独立跑生成、前台重连按序续拉不丢字，并辅以前台保活与生成完成系统通知。",
+      "窄屏防遮挡：手机窄屏下角色卡浮层、选项栏与弹窗必须有最小触控高度与全屏/胶囊收缩态，同时宿主应为所有角色卡 iframe 提供统一的收起/展开控制，避免无内置关闭按钮的面板永久占屏。"
+    ],
+    "render_depth_and_conflict_guard": [
+      "渲染深度上限：社区答疑标准建议将 HTML/iframe 前端渲染深度限制在最近 3~5 楼，远古楼层退化为纯文本或折叠占位，防止几十个沙箱 iframe 同时挂载导致移动端掉帧与 OOM。",
+      "渲染冲突自查要点：多套状态栏美化正则同时启用会互相破坏 DOM；开启类似「处理原始消息」的模板选项容易把 HTML 标签转义破坏；重前端卡片内联折叠（details）展开/收起需即时同步 iframe 高度。"
+    ]
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "web/src/composables/useResourceFrames.ts:45-95",
+      "web/src/inlineCardRegistry.ts:130-190",
+      "server-rs/src/api/resource_frame_template.html:160-240",
+      "web/src/composables/useKeepAlive.ts:1-45"
+    ],
+    "note": "Kedai 已支持按 seq 断线续拉、useKeepAlive 保活事件、所有角色卡 iframe 通用收起/展开按钮、details 即时高度同步与窄屏响应式抽屉；但尚未提供「仅最近 N 楼渲染 HTML/iframe」的渲染深度开关，也尚未补齐安卓端生成完成系统推送通知。"
+  },
+  "sources": [
+    {
+      "kind": "community",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（答疑区渲染自查 / 类酒馆与agent项目区）",
+      "ref": "https://discord.com/channels/1134557553011998840"
+    },
+    {
+      "kind": "community",
+      "name": "Prism//棱镜（软件园区 / 移动端实测反馈）",
+      "ref": "https://discord.com/channels/1461731450058575986"
+    }
+  ],
+  "related": [
+    "sandbox.community.hud_and_ext_html",
+    "sandbox.height.vh",
+    "sandbox.render.flow"
+  ],
+  "updated": "2026-12-06"
+}

@@ -1,0 +1,52 @@
+{
+  "id": "prompt.community.group_chat_and_cache",
+  "domain": "prompt",
+  "title": "社区实践：多角色群聊舞台隔离、合卡缓存稳定与预设/API 解耦",
+  "priority": "P1",
+  "authority": "community",
+  "spec": {
+    "summary": "中文酒馆与类酒馆前端社区对多角色群聊和长对话省钱的核心诉求集中在三点：卡片合并与世界书隔离防止重型 RPG 单卡劫持群聊、静态前缀锁死以保住上游 Prefix Cache 命中率、以及聊天补全预设与模型连接彻底解耦。",
+    "group_chat_conventions": {
+      "generation_modes": [
+        "append_disabled（缓存最优）：固定成员顺序合并全部成员卡与世界书进静态前缀，静音/背景卡仅提供世界观不发言。",
+        "append：仅合并未静音的在场成员卡与世界书。",
+        "swap：每轮仅加载当前发言单卡与其世界书，最省 Token 但会切换前缀。"
+      ],
+      "heavy_rpg_anti_hijack": "中文社区大量重型多角色 RPG 卡内置数十条常驻 MVU/状态栏/数值/生存惩罚规则，直接拉进跨卡群聊会绑架其他角色。需要：1) 群聊自动过滤单卡 MVU/数值/状态栏系统条目；2) 提供独立舞台背景与成员世界书开关；3) 支持从多角色重型卡零开销扫描人物并蒸馏提取为干净单人卡。",
+      "preset_api_decoupling": "聊天文风/破限预设与 API 渠道连接必须解耦，切换模型渠道或临时换模型不得覆写文风预设。"
+    },
+    "prefix_cache_rules": [
+      "所有跨轮不变的成员设定、世界书与合写模式群聊舞台规则必须固定放置在 chatHistory 之前的静态前缀中，严禁每轮在最新用户消息前重复移动静态段，否则会导致上一条用户消息失效缓存。",
+      "主流 DeepSeek 等渠道存在 2048 tokens 左右的前缀缓存起跳门槛；精简双卡在前两轮若 chatHistory 之前总长度未满 2048，缓存会从历史累积越过门槛后的下一轮开始稳定命中。"
+    ]
+  },
+  "kedai": {
+    "status": "match",
+    "evidence": [
+      "server-rs/src/services/group_chat_service.rs:24-48",
+      "server-rs/src/services/group_chat_service.rs:345-445",
+      "server-rs/src/services/group_chat_service.rs:475-525",
+      "server-rs/src/services/character_extract.rs:16-66",
+      "server-rs/src/agents/engine/messages/context.rs:174-210"
+    ],
+    "note": "Kedai 已完整实现 ST 三档 generation_mode、同屏合写策略、静态前缀固化群聊规则、群聊自动过滤单卡 MVU/数值系统条目、merge_worldbooks 开关、独立舞台 stage_prompt、重型卡提取单人角色，以及预设库与 API 连接完全解耦。"
+  },
+  "sources": [
+    {
+      "kind": "community",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（类酒馆与agent项目区：Luker/TauriTavern 社区反馈）",
+      "ref": "https://discord.com/channels/1134557553011998840"
+    },
+    {
+      "kind": "community",
+      "name": "Prism//棱镜（软件园区 / 写卡与群聊实践）",
+      "ref": "https://discord.com/channels/1461731450058575986"
+    }
+  ],
+  "related": [
+    "prompt.injection.two_modes",
+    "prompt.slot.assignment",
+    "mvu.community.zod_and_db"
+  ],
+  "updated": "2026-12-06"
+}
