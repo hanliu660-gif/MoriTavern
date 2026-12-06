@@ -163,12 +163,14 @@ describe('C3 沙箱 Lodash 扩展子集 + registerMvuSchema / Zod 桩', () => {
       });
       const parsed = schema.parse({ items: { sword: '2', potion: '5' } });
       const chained = _(parsed.items).entries().sortBy((p) => p[0]).takeRight(1).fromPairs().value();
+      const joined = _({ a: 1, b: 2 }).keys().join('、');
       const target = { stat: { hp: 80 } };
       _.update(target, 'stat.hp', (v) => _.clamp((v || 0) + 30, 0, 100));
       const useDemo = ds('demo-store', () => ({ count: 7 }));
       const waited = await wu(() => true, 200);
       globalThis.__modern = {
         chained,
+        joined,
         hp: target.stat.hp,
         storeCount: useDemo().count,
         hasCreatePinia: typeof cp === 'function' && typeof piniaNs.defineStore === 'function',
@@ -180,6 +182,7 @@ describe('C3 沙箱 Lodash 扩展子集 + registerMvuSchema / Zod 桩', () => {
     expect(messages.filter((m) => m.type === 'error')).toHaveLength(0);
     expect(ctx.__modern).toEqual({
       chained: { sword: 2 },
+      joined: 'a、b',
       hp: 100,
       storeCount: 7,
       hasCreatePinia: true,

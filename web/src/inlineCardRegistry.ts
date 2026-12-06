@@ -131,13 +131,16 @@ export function restoreInlineCardCaptures(
   return out;
 }
 
-/** 检出「整页脚本卡」:替换串是一份完整 HTML 文档(<html>/<!DOCTYPE>/<head>)且自带 <script> */
+/** 检出「整页脚本卡」:替换串是一份完整 HTML 文档(<html>/<!DOCTYPE>/<head>)或现代 Vue/Pinia 状态栏且自带 <script> */
 export function isScriptedPageDocument(replaceString: string): boolean {
   if (!replaceString) return false;
   const s = stripDocumentFence(replaceString);
   if (!/<script\b/i.test(s)) return false;
   const head = s.slice(0, 4000);
-  return /<html\b/i.test(head) || /<!doctype\s+html/i.test(head) || /<head\b/i.test(head);
+  if (/<html\b/i.test(head) || /<!doctype\s+html/i.test(head) || /<head\b/i.test(head)) {
+    return true;
+  }
+  return /\b(?:Vue\.createApp|createPinia|async-wait-until)\b/.test(s);
 }
 
 /** 整页卡的稳定 nonce(壳的 src 与文档登记的键同源) */

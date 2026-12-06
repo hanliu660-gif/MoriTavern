@@ -20,6 +20,13 @@ import {
 } from '../render';
 import { renderMarkdown, renderMarkdownWithHtml, renderUserMarkdown, stripHtmlComments } from '../markdown';
 import { isRenderCodeBlock } from '../renderPanel';
+import {
+  buildInlineCardHtml,
+  inlineCardNonce,
+  isScriptedPageDocument,
+  registerInlineCard,
+  stripDocumentFence,
+} from '../inlineCardRegistry';
 import { formatFencedYamlCards } from '../utils/htmlCompat';
 import { messageHtmlCache, buildMessageRenderKey } from '../renderCache';
 import { useUserPersona } from '../composables/useUserPersona';
@@ -394,6 +401,11 @@ function renderMessageHtml(text: string, scopeId: string, depth: number): string
   if (!props.deferHeavyHtml) {
     const resourceUrl = extractBodyLoadUrl(text);
     if (resourceUrl) return buildRemoteResourceHtml(resourceUrl, scopeId);
+    if (props.renderHtml && props.scriptAuthorized && isScriptedPageDocument(text)) {
+      const shellSeed = `msg-direct-${scopeId}`;
+      registerInlineCard(inlineCardNonce(shellSeed), stripDocumentFence(text));
+      return buildInlineCardHtml(shellSeed);
+    }
     if (isRenderCodeBlock(text)) return buildRenderPanelHtml(text, scopeId);
   }
   const placement = props.m.role === 'user' ? 1 : 2;

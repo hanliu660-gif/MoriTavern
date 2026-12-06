@@ -124,6 +124,7 @@ pub(crate) async fn sandbox_document() -> Response {
 /// 本页用 DOM 重建(appendChild)触发脚本执行(document.write 会丢失 module script)。
 pub(crate) async fn resource_frame_document() -> Response {
     const HTML: &str = include_str!("resource_frame_template.html");
+    let body = inject_vendor_vue(HTML);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -131,7 +132,7 @@ pub(crate) async fn resource_frame_document() -> Response {
             header::CACHE_CONTROL,
             "no-store, no-cache, must-revalidate, max-age=0",
         )
-        .body(axum::body::Body::from(HTML))
+        .body(axum::body::Body::from(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 

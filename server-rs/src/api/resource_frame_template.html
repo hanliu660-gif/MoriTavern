@@ -584,12 +584,56 @@ function installStGlobals(bootMsg) {
       },
       generate: function () { return __kdSendVirtualComposer(); },
       saveSettingsDebounced: function () {},
+      saveMetadata: function () { return Promise.resolve(); },
+      substituteParams: function (text) { return typeof window.substitudeMacros === 'function' ? window.substitudeMacros(text) : String(text == null ? '' : text); },
+      executeSlashCommands: function (cmd) { return typeof window.triggerSlash === 'function' ? window.triggerSlash(cmd) : Promise.resolve(''); },
+      callPopup: function (html) { try { return Promise.resolve(confirm(String(html == null ? '' : html))); } catch (e) { return Promise.resolve(false); } },
+      registerMacro: function () {},
       getContext: function () { return stCtx; },
     };
     var stApi = { getContext: function () { return stCtx; }, saveSettingsDebounced: function () {} };
     try {
       Object.defineProperty(window, 'SillyTavern', { configurable: true, enumerable: true, get: function () { return stApi; } });
     } catch (e) { window.SillyTavern = stApi; }
+  }
+  if (!window.toastr) {
+    window.toastr = {
+      info: function (msg) { console.info('[kd-toastr]', msg); },
+      success: function (msg) { console.info('[kd-toastr]', msg); },
+      warning: function (msg) { console.warn('[kd-toastr]', msg); },
+      error: function (msg) { console.error('[kd-toastr]', msg); },
+      remove: function () {},
+      clear: function () {},
+      options: {},
+    };
+  }
+  if (typeof window.eventOnButton !== 'function') {
+    window.eventOnButton = function (name, cb) {
+      return typeof window.eventOn === 'function' ? window.eventOn('script_button_' + String(name == null ? '' : name), cb) : function () {};
+    };
+  }
+  if (typeof window.substitudeMacros !== 'function') {
+    window.substitudeMacros = function (text) {
+      var raw = typeof text === 'string' ? text : String(text == null ? '' : text);
+      if (!raw || raw.indexOf('{{') < 0) return raw;
+      return raw.replace(/\{\{\s*([^}]+?)\s*\}\}/g, function (m, expr) {
+        var k = String(expr || '').trim();
+        var kl = k.toLowerCase();
+        if (kl === 'lastmessageid') return String(typeof window.getLastMessageId === 'function' ? (window.getLastMessageId() || -1) : -1);
+        if (kl === 'user') return '用户';
+        if (kl === 'char') return (bootMsg && bootMsg.charData && bootMsg.charData.name) || '';
+        return m;
+      });
+    };
+    window.substituteMacros = window.substitudeMacros;
+  }
+  if (window.TavernHelper) {
+    if (typeof window.TavernHelper.eventOnButton !== 'function') window.TavernHelper.eventOnButton = window.eventOnButton;
+    if (typeof window.TavernHelper.substitudeMacros !== 'function') window.TavernHelper.substitudeMacros = window.substitudeMacros;
+    if (typeof window.TavernHelper.substituteMacros !== 'function') window.TavernHelper.substituteMacros = window.substitudeMacros;
+    if (typeof window.TavernHelper.injectPrompts !== 'function') window.TavernHelper.injectPrompts = function (p) { return Promise.resolve(Array.isArray(p) ? p : []); };
+    if (typeof window.TavernHelper.uninjectPrompts !== 'function') window.TavernHelper.uninjectPrompts = function () { return Promise.resolve(); };
+    if (typeof window.TavernHelper.getPreset !== 'function') window.TavernHelper.getPreset = function () { return { prompts: [], prompt_order: [] }; };
   }
 }
 
@@ -1022,10 +1066,266 @@ function installLodashLite() {
     },
     isEqual: function (a, b) {
       try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return a === b; }
+    },
+    clamp: function (num, lo, hi) {
+      var n = Number(num);
+      if (arguments.length <= 2) { var mx = Number(lo); return n > mx ? mx : n; }
+      var a = Number(lo), b = Number(hi);
+      return n < a ? a : (n > b ? b : n);
+    },
+    update: function (o, p, fn) {
+      var cur = _.get(o, p);
+      return _.set(o, p, typeof fn === 'function' ? fn(cur) : cur);
+    },
+    entries: function (o) { return o && typeof o === 'object' ? Object.entries(o) : []; },
+    toPairs: function (o) { return o && typeof o === 'object' ? Object.entries(o) : []; },
+    fromPairs: function (pairs) {
+      var out = {};
+      if (Array.isArray(pairs)) { for (var i = 0; i < pairs.length; i++) { var p = pairs[i]; if (Array.isArray(p) && p.length >= 1) out[p[0]] = p[1]; } }
+      return out;
+    },
+    keys: function (o) { return o && typeof o === 'object' ? Object.keys(o) : []; },
+    values: function (o) { return o && typeof o === 'object' ? Object.values(o) : []; },
+    pickBy: function (o, fn) {
+      var pred = typeof fn === 'function' ? fn : Boolean, out = {};
+      if (o && typeof o === 'object') { Object.keys(o).forEach(function (k) { if (pred(o[k], k)) out[k] = o[k]; }); }
+      return out;
+    },
+    omitBy: function (o, fn) {
+      var pred = typeof fn === 'function' ? fn : Boolean, out = {};
+      if (o && typeof o === 'object') { Object.keys(o).forEach(function (k) { if (!pred(o[k], k)) out[k] = o[k]; }); }
+      return out;
+    },
+    sortBy: function (col, iter) {
+      var arr = Array.isArray(col) ? col.slice() : (col && typeof col === 'object' ? Object.values(col) : []);
+      var fn = typeof iter === 'function' ? iter : (typeof iter === 'string' ? function (x) { return _.get(x, iter); } : function (x) { return x; });
+      return arr.sort(function (a, b) { var ka = fn(a), kb = fn(b); return ka === kb ? 0 : (ka < kb ? -1 : 1); });
+    },
+    take: function (arr, n) { return Array.isArray(arr) ? arr.slice(0, Math.max(0, Number(n === undefined ? 1 : n) || 0)) : []; },
+    takeRight: function (arr, n) {
+      if (!Array.isArray(arr)) return [];
+      var k = Math.max(0, Number(n === undefined ? 1 : n) || 0);
+      return k === 0 ? [] : arr.slice(-k);
+    },
+    isEmpty: function (v) {
+      if (v == null) return true;
+      if (Array.isArray(v) || typeof v === 'string') return v.length === 0;
+      if (typeof v === 'object') return Object.keys(v).length === 0;
+      return true;
+    },
+    isNil: function (v) { return v == null; },
+    isPlainObject: function (v) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+      var proto = Object.getPrototypeOf(v);
+      return proto === null || proto === Object.prototype;
     }
   };
-  window._ = _;
-  window.lodash = _;
+  function makeChain(val, explicit) {
+    var ret = function (v) { return explicit ? makeChain(v, true) : v; };
+    return {
+      value: function () { return val; },
+      valueOf: function () { return val; },
+      toString: function () { return String(val == null ? '' : val); },
+      entries: function () { return makeChain(_.entries(val), explicit); },
+      toPairs: function () { return makeChain(_.entries(val), explicit); },
+      fromPairs: function () { return makeChain(_.fromPairs(val), explicit); },
+      keys: function () { return makeChain(_.keys(val), explicit); },
+      values: function () { return makeChain(_.values(val), explicit); },
+      map: function (fn) { return makeChain(Array.isArray(val) ? val.map(fn) : _.keys(val).map(function (k) { return fn(val[k], k); }), explicit); },
+      filter: function (fn) { return makeChain(Array.isArray(val) ? val.filter(fn) : _.values(val).filter(fn), explicit); },
+      pickBy: function (fn) { return makeChain(_.pickBy(val, fn), explicit); },
+      omitBy: function (fn) { return makeChain(_.omitBy(val, fn), explicit); },
+      sortBy: function (fn) { return makeChain(_.sortBy(val, fn), explicit); },
+      take: function (n) { return makeChain(_.take(val, n), explicit); },
+      takeRight: function (n) { return makeChain(_.takeRight(val, n), explicit); },
+      join: function (sep) { return ret(Array.isArray(val) ? val.join(sep === undefined ? ',' : sep) : String(val == null ? '' : val)); },
+      uniq: function () { return makeChain(_.uniq(val), explicit); },
+      compact: function () { return makeChain(Array.isArray(val) ? val.filter(Boolean) : [], explicit); },
+      flatten: function () { return makeChain(Array.isArray(val) ? val.flat() : [], explicit); },
+      reverse: function () { return makeChain(Array.isArray(val) ? val.slice().reverse() : [], explicit); },
+      size: function () { return ret(Array.isArray(val) || typeof val === 'string' ? val.length : (val && typeof val === 'object' ? Object.keys(val).length : 0)); },
+      first: function () { return ret(Array.isArray(val) ? val[0] : undefined); },
+      head: function () { return ret(Array.isArray(val) ? val[0] : undefined); },
+      last: function () { return ret(Array.isArray(val) ? val[val.length - 1] : undefined); },
+      forEach: function (fn) { if (Array.isArray(val)) val.forEach(fn); else if (val && typeof val === 'object') Object.keys(val).forEach(function (k) { fn(val[k], k); }); return makeChain(val, explicit); }
+    };
+  }
+  _.chain = function (val) { return makeChain(val, true); };
+  var callableLodash = function (val) { return makeChain(val, false); };
+  Object.keys(_).forEach(function (k) { callableLodash[k] = _[k]; });
+  window._ = callableLodash;
+  window.lodash = callableLodash;
+}
+
+// ---- Zod v4 轻量垫片(兼容 tavern_helper_template 的 z.z.object / partialRecord / coerce / transform) ----
+function installZodLite() {
+  if (window.z && typeof window.z.object === 'function') {
+    if (!window.z.z) { try { window.z.z = window.z; } catch (e) {} }
+    return;
+  }
+  function makeZod(kind, meta) {
+    var cfg = Object.assign({ kind: kind, transforms: [], hasDefault: false, defaultVal: undefined, hasCatch: false, catchVal: undefined, coerce: null, shape: null, optional: false, nullable: false }, meta || {});
+    function derive(patch) { return makeZod(cfg.kind, Object.assign({}, cfg, { transforms: cfg.transforms.slice() }, patch)); }
+    function evalVal(v) {
+      var val = v;
+      if (val === undefined && cfg.hasDefault) val = typeof cfg.defaultVal === 'function' ? cfg.defaultVal() : JSON.parse(JSON.stringify(cfg.defaultVal));
+      if (val === undefined) { if (cfg.optional || cfg.kind === 'any' || cfg.kind === 'unknown' || cfg.kind === 'undefined') return val; throw new Error('Expected ' + cfg.kind); }
+      if (val === null) { if (cfg.nullable || cfg.kind === 'any' || cfg.kind === 'unknown' || cfg.kind === 'null') return val; throw new Error('Expected ' + cfg.kind); }
+      if (cfg.coerce === 'number') val = Number(val);
+      else if (cfg.coerce === 'string') val = String(val);
+      else if (cfg.coerce === 'boolean') val = Boolean(val);
+      if (cfg.kind === 'object' && cfg.shape && val && typeof val === 'object' && !Array.isArray(val)) {
+        var res = Object.assign({}, val);
+        Object.keys(cfg.shape).forEach(function (k) {
+          var sub = cfg.shape[k];
+          if (sub && typeof sub.parse === 'function' && (k in res || (sub._def && sub._def.hasDefault))) res[k] = sub.parse(res[k]);
+        });
+        val = res;
+      } else if (cfg.kind === 'record' && val && typeof val === 'object' && !Array.isArray(val)) {
+        var vs = cfg.val || cfg.key;
+        var rout = {};
+        Object.keys(val).forEach(function (k) { rout[k] = (vs && typeof vs.parse === 'function') ? vs.parse(val[k]) : val[k]; });
+        val = rout;
+      } else if (cfg.kind === 'array' && Array.isArray(val) && cfg.item && typeof cfg.item.parse === 'function') {
+        val = val.map(function (it) { return cfg.item.parse(it); });
+      }
+      for (var i = 0; i < cfg.transforms.length; i++) val = cfg.transforms[i](val);
+      return val;
+    }
+    var node = {
+      _def: cfg, shape: cfg.shape || undefined, options: cfg.options || undefined,
+      default: function (d) { return derive({ hasDefault: true, defaultVal: d }); },
+      prefault: function (d) { return derive({ hasDefault: true, defaultVal: d }); },
+      optional: function () { return derive({ optional: true }); },
+      nullable: function () { return derive({ nullable: true }); },
+      nullish: function () { return derive({ optional: true, nullable: true }); },
+      min: function () { return derive({}); }, max: function () { return derive({}); }, int: function () { return derive({}); },
+      positive: function () { return derive({}); }, nonnegative: function () { return derive({}); }, finite: function () { return derive({}); },
+      nonempty: function () { return derive({}); }, regex: function () { return derive({}); }, trim: function () { return derive({}); },
+      transform: function (fn) { return derive({ transforms: typeof fn === 'function' ? cfg.transforms.concat([fn]) : cfg.transforms }); },
+      describe: function () { return derive({}); }, meta: function () { return derive({}); }, brand: function () { return derive({}); },
+      readonly: function () { return derive({}); }, refine: function () { return derive({}); }, superRefine: function () { return derive({}); },
+      pipe: function (o) { return o && typeof o.parse === 'function' ? o : derive({}); },
+      catch: function (c) { return derive({ hasCatch: true, catchVal: c }); },
+      or: function () { return derive({}); }, and: function () { return derive({}); },
+      array: function () { return makeZod('array', { item: node }); },
+      extend: function (extra) { return derive({ shape: Object.assign({}, cfg.shape || {}, extra || {}) }); },
+      merge: function (o) { return derive({ shape: Object.assign({}, cfg.shape || {}, (o && o.shape) || {}) }); },
+      partial: function () { return derive({}); }, passthrough: function () { return derive({}); }, strict: function () { return derive({}); },
+      parse: function (v) { try { return evalVal(v); } catch (e) { if (cfg.hasCatch) return typeof cfg.catchVal === 'function' ? cfg.catchVal(e) : cfg.catchVal; throw e; } },
+      safeParse: function (v) { try { return { success: true, data: node.parse(v) }; } catch (error) { return { success: false, error: error }; } },
+      parseAsync: function (v) { return Promise.resolve().then(function () { return node.parse(v); }); },
+      safeParseAsync: function (v) { return Promise.resolve().then(function () { return node.safeParse(v); }); }
+    };
+    return node;
+  }
+  var zRaw = {
+    object: function (s) { return makeZod('object', { shape: s || {} }); },
+    strictObject: function (s) { return makeZod('object', { shape: s || {} }); },
+    looseObject: function (s) { return makeZod('object', { shape: s || {} }); },
+    string: function () { return makeZod('string'); },
+    number: function () { return makeZod('number'); },
+    int: function () { return makeZod('number'); },
+    boolean: function () { return makeZod('boolean'); },
+    array: function (it) { return makeZod('array', { item: it }); },
+    record: function (k, v) { return makeZod('record', v ? { key: k, val: v } : { key: null, val: k }); },
+    partialRecord: function (k, v) { return makeZod('record', v ? { key: k, val: v } : { key: null, val: k }); },
+    enum: function (vals) { var n = makeZod('enum', { options: vals || [] }); return n; },
+    nativeEnum: function (e) { return makeZod('nativeEnum', { enum: e }); },
+    union: function (o) { return makeZod('union', { options: o || [] }); },
+    discriminatedUnion: function (k, o) { return makeZod('union', { key: k, options: o || [] }); },
+    literal: function (v) { return makeZod('literal', { value: v }); },
+    tuple: function (it) { return makeZod('tuple', { items: it || [] }); },
+    any: function () { return makeZod('any'); }, unknown: function () { return makeZod('unknown'); },
+    null: function () { return makeZod('null'); }, undefined: function () { return makeZod('undefined'); },
+    void: function () { return makeZod('void'); }, never: function () { return makeZod('never'); }, date: function () { return makeZod('date'); },
+    preprocess: function (fn, sc) { return makeZod('preprocess', { transforms: typeof fn === 'function' ? [fn, function (x) { return sc && typeof sc.parse === 'function' ? sc.parse(x) : x; }] : [] }); },
+    lazy: function (fn) { return makeZod('lazy', { getter: fn }); },
+    coerce: {
+      number: function () { return makeZod('number', { coerce: 'number' }); },
+      string: function () { return makeZod('string', { coerce: 'string' }); },
+      boolean: function () { return makeZod('boolean', { coerce: 'boolean' }); },
+      date: function () { return makeZod('date', { coerce: 'date' }); }
+    }
+  };
+  zRaw.z = zRaw;
+  window.z = zRaw;
+  if (typeof window.registerMvuSchema !== 'function') {
+    window.registerMvuSchema = function (s) { return s; };
+  }
+}
+
+// ---- 离线 ESM 导入垫片(pinia / async-wait-until / vue / lodash / zod / jquery / mvu 零外网秒开) ----
+var __kdPiniaStores = new Map();
+window.__kdImportShim = function (spec) {
+  var s = String(spec || '').toLowerCase();
+  if (s.indexOf('async-wait-until') >= 0) {
+    return {
+      waitUntil: function (pred, opts) {
+        var timeout = typeof opts === 'number' ? opts : (opts && typeof opts.timeout === 'number' ? opts.timeout : 5000);
+        var interval = (opts && typeof opts.intervalBetweenAttempts === 'number') ? opts.intervalBetweenAttempts : 50;
+        var start = Date.now();
+        return new Promise(function (resolve) {
+          (function tick() {
+            try { var r = typeof pred === 'function' ? pred() : true; if (r) { resolve(r); return; } } catch (e) {}
+            if (Date.now() - start >= timeout) { resolve(false); return; }
+            setTimeout(tick, interval);
+          })();
+        });
+      },
+      WAIT_FOREVER: Infinity
+    };
+  }
+  if (s.indexOf('pinia') >= 0) {
+    return {
+      createPinia: function () { return { install: function () {}, _s: __kdPiniaStores }; },
+      setActivePinia: function (p) { return p; },
+      defineStore: function (id, setup) {
+        var sid = typeof id === 'string' ? id : ((id && id.id) || 'store');
+        var fn = typeof setup === 'function' ? setup : function () { return {}; };
+        return function useStore() {
+          if (__kdPiniaStores.has(sid)) return __kdPiniaStores.get(sid);
+          var raw = fn() || {};
+          var store = (window.Vue && typeof window.Vue.reactive === 'function') ? window.Vue.reactive(raw) : raw;
+          __kdPiniaStores.set(sid, store);
+          return store;
+        };
+      },
+      storeToRefs: function (st) { return (window.Vue && typeof window.Vue.toRefs === 'function' && st) ? window.Vue.toRefs(st) : (st || {}); }
+    };
+  }
+  if (s === 'vue' || s.indexOf('/vue@') >= 0 || s.indexOf('/vue/') >= 0) return Object.assign({ default: window.Vue }, window.Vue || {});
+  if (s.indexOf('mvu') >= 0 || s.indexOf('magvar') >= 0) return Object.assign({ default: window.Mvu, registerMvuSchema: window.registerMvuSchema, z: window.z }, window.Mvu || {});
+  if (s.indexOf('lodash') >= 0) return Object.assign(function (v) { return window._(v); }, window._ || {}, { default: window._ });
+  if (s.indexOf('zod') >= 0) return Object.assign({ default: window.z, z: window.z, registerMvuSchema: window.registerMvuSchema }, window.z || {});
+  if (s.indexOf('jquery') >= 0) return { default: window.$ };
+  return new Proxy({ default: {} }, { get: function (t, k) { if (k in t) return t[k]; if (k in window) return window[k]; return function () {}; } });
+};
+function __kdRewriteEsmImports(code) {
+  var changed = false;
+  var out = code.replace(/import(?:\s+|(?=[{*]))([\s\S]+?)\s*from\s*(['"])(https?:\/\/[^'"]+|[^'"]+)\2\s*;?/g, function (full, clause, _q, spec) {
+    var sl = String(spec).toLowerCase();
+    var isKnown = sl.indexOf('async-wait-until') >= 0 || sl.indexOf('pinia') >= 0 || sl === 'vue' || sl.indexOf('/vue') >= 0 || sl.indexOf('lodash') >= 0 || sl.indexOf('zod') >= 0 || sl.indexOf('jquery') >= 0 || sl.indexOf('mvu') >= 0;
+    if (!isKnown) return full;
+    changed = true;
+    var c = clause.trim();
+    var shim = 'window.__kdImportShim(' + JSON.stringify(spec) + ')';
+    var nsM = /^\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(c);
+    if (nsM) return 'var ' + nsM[1] + '=' + shim + ';';
+    var namedM = /^\{([\s\S]*)\}$/.exec(c);
+    if (namedM) {
+      var pairs = namedM[1].split(',').map(function (p) {
+        p = p.trim();
+        if (!p || /^type(?:\s|$)/.test(p)) return '';
+        var am = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(p);
+        return am ? (am[1] + ':' + am[2]) : p;
+      }).filter(Boolean);
+      return pairs.length ? ('var {' + pairs.join(',') + '}=' + shim + ';') : '';
+    }
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(c)) return 'var ' + c + '=(' + shim + '.default||' + shim + ');';
+    return '';
+  });
+  return { code: out, changed: changed };
 }
 
 // ---- TavernHelper.generate RPC 桥(iframe → 宿主 → /api/chat/generate-raw) ----
@@ -1175,13 +1475,20 @@ function loadVueGlobal() {
 // self.caches / globalThis.caches(__kdCaches 经 var 提升为全局对象属性,四种写法都解析到 shim)。
 function installScriptElement(src, parent) {
   var s = document.createElement('script');
-  for (var a = 0; a < src.attributes.length; a++) {
-    s.setAttribute(src.attributes[a].name, src.attributes[a].value);
-  }
-  s.textContent = (src.textContent || '')
+  var rawText = (src.textContent || '')
     .replace(/\blocalStorage\b/g, '__kdMemoryStorage')
     .replace(/\bsessionStorage\b/g, '__kdSessionStorage')
     .replace(/\bcaches\b/g, '__kdCaches');
+  var rewritten = __kdRewriteEsmImports(rawText);
+  var isMod = (src.getAttribute('type') || '').toLowerCase() === 'module';
+  var hasRemainingImport = /\bimport(?:\s+|(?=[{*]))[\s\S]+?\s*from\s*['"]/.test(rewritten.code);
+  for (var a = 0; a < src.attributes.length; a++) {
+    var attrName = src.attributes[a].name;
+    // 所有 ESM import 均已改写为离线垫片时降为经典脚本，同步零等待立即执行
+    if (attrName.toLowerCase() === 'type' && isMod && rewritten.changed && !hasRemainingImport) continue;
+    s.setAttribute(attrName, src.attributes[a].value);
+  }
+  s.textContent = rewritten.code;
   parent.appendChild(s);
   return s;
 }
@@ -1263,14 +1570,15 @@ addEventListener('message', function (event) {
   try { installStGlobals(m); } catch (e) { /* 同上 */ }
   // jQuery 精简实现:酒馆页面自带 $,整页卡的装配入口几乎都是 $(() => mount('#app'))
   try { installJQueryLite(); } catch (e) { /* 同上 */ }
-  // lodash 精简实现:变量树读写(_.get / _.set)是状态栏类卡的基本操作
+  // lodash 精简实现(支持可调用链式 _() 与 _.update/pickBy/entries/takeRight)
   try { installLodashLite(); } catch (e) { /* 同上 */ }
+  // Zod v4 精简实现(支持 z.z.object / partialRecord / coerce / transform)
+  try { installZodLite(); } catch (e) { /* 同上 */ }
   // 再装 window.parent 代理(作者脚本执行前;宽屏机制读 parent.document 不再抛)
   try { installParentShim(); } catch (e) { /* 不可遮蔽则维持原行为 */ }
   doc = new DOMParser().parseFromString(m.html, 'text/html');
-  // 先重建 body(作者脚本(React/Vue)挂载目标 #root 必须先存在),再执行脚本
-  // body 里的 <script> 不能随手 importNode(导入的脚本不执行),统一收集到最后按序执行:
-  // 酒馆「前端渲染」卡的装配脚本大多写在 body 尾部,且依赖届时 DOM 已就位。
+  // 先重建 body(作者脚本(React/Vue)挂载目标 #root/#app 必须先存在),再执行脚本
+  // body 及其子树里的 <script> 不能随手 importNode(导入的脚本不执行),统一收集到最后按序执行:
   const body = document.body;
   while (body.firstChild) body.removeChild(body.firstChild);
   for (let i = 0; i < doc.body.childNodes.length; i++) {
@@ -1279,7 +1587,17 @@ addEventListener('message', function (event) {
       deferredBodyScripts.push(child);
       continue;
     }
-    if (child.nodeType === 1) body.appendChild(document.importNode(child, true));
+    if (child.nodeType === 1) {
+      const cloned = document.importNode(child, true);
+      if (cloned.querySelectorAll) {
+        const nested = cloned.querySelectorAll('script');
+        for (let j = 0; j < nested.length; j++) {
+          deferredBodyScripts.push(nested[j]);
+          nested[j].remove();
+        }
+      }
+      body.appendChild(cloned);
+    }
     else if (child.nodeType === 3 && child.textContent.trim()) body.appendChild(child.cloneNode(true));
   }
   // 重建 body 后立即挂载 ResizeObserver 与 <details> toggle 捕获监听：
