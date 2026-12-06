@@ -79,9 +79,9 @@ fn default_device_name() -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             if cfg!(target_os = "android") {
-                "Kedai-Android".to_string()
+                "MoriTavern-Android".to_string()
             } else {
-                "Kedai-Desktop".to_string()
+                "MoriTavern-Desktop".to_string()
             }
         })
 }
@@ -392,6 +392,8 @@ pub struct SyncBundle {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SyncReport {
     pub direction: String,
+    #[serde(default)]
+    pub mode: String,
     pub characters_merged: usize,
     pub sessions_merged: usize,
     pub messages_merged: usize,
@@ -399,7 +401,17 @@ pub struct SyncReport {
     pub configs_updated: usize,
     pub media_uploaded: usize,
     pub media_downloaded: usize,
+    #[serde(default)]
+    pub characters_deleted: usize,
+    #[serde(default)]
+    pub sessions_deleted: usize,
+    #[serde(default)]
+    pub world_books_deleted: usize,
+    #[serde(default)]
+    pub media_deleted: usize,
     pub backup_created: bool,
+    #[serde(default)]
+    pub backup_path: Option<String>,
     pub summary: String,
 }
 
@@ -592,24 +604,72 @@ pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result
 }
 
 /// 在拉取合并前打一份滚动本地备份，确保任何异常都可一键恢复。
-fn create_pre_sync_backup(data_dir: &Path) -> bool {
+fn create_pre_sync_backup(data_dir: &Path) -> Option<String> {
     let src = data_dir.join("kedai.db");
     if !src.is_file() {
-        return false;
+        return None;
     }
     let backup_dir = data_dir.join("backups");
     if std::fs::create_dir_all(&backup_dir).is_err() {
-        return false;
+        return None;
     }
     let dst = backup_dir.join("pre-sync-latest.db");
-    std::fs::copy(&src, &dst).is_ok()
+    if std::fs::copy(&src, &dst).is_ok() {
+        Some("backups/pre-sync-latest.db".to_string())
+    } else {
+        None
+    }
+}
+
+/// 在镜像覆盖前打一份带时间戳的独立快照，防止多次镜像把上一次回滚点冲掉。
+fn create_pre_mirror_backup(data_dir: &Path) -> Option<String> {
+    let src = data_dir.join("kedai.db");
+    if !src.is_file() {
+        return None;
+    }
+    let backup_dir = data_dir.join("backups");
+    if std::fs::create_dir_all(&backup_dir).is_err() {
+        return None;
+    }
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let filename = format!("pre-mirror-{stamp}.db");
+    let dst = backup_dir.join(&filename);
+    let _ = std::fs::copy(&src, backup_dir.join("pre-sync-latest.db"));
+    if std::fs::copy(&src, &dst).is_ok() {
+        Some(format!("backups/{filename}"))
+    } else {
+        None
+    }
+}
+
+/// 镜像模式下清理本地不在源端清单中的孤立头像与生图文件（严格限制在 avatars/ 与 images/ 内）。
+pub fn prune_orphan_media(
+    data_dir: &Path,
+    images_dir: &Path,
+    keep_rels: &std::collections::HashSet<String>,
+) -> usize {
+    let local_manifest = scan_media_manifest(data_dir, images_dir, "");
+    let mut deleted = 0usize;
+    for rel in local_manifest.media.keys() {
+        if keep_rels.contains(rel) {
+            continue;
+        }
+        if let Ok(path) = resolve_existing_media_path(data_dir, images_dir, rel) {
+            if std::fs::remove_file(&path).is_ok() {
+                deleted += 1;
+            }
+        }
+    }
+    deleted
 }
 
 /// 将远端同步包非破坏性合并进本地数据库与便携配置文件。
 pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Result<SyncReport, String> {
-    let backup_created = create_pre_sync_backup(data_dir);
+    let backup_path = create_pre_sync_backup(data_dir);
     let mut report = SyncReport {
-        backup_created,
+        mode: "merge".to_string(),
+        backup_created: backup_path.is_some(),
+        backup_path,
         ..Default::default()
     };
 
@@ -833,6 +893,256 @@ pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Resul
     Ok(report)
 }
 
+/// 单向严格镜像（Mirror Mode）：以源端 `bundle` 为唯一真相，在单一事务内严格对齐本地库与便携配置。
+/// - 源端已删除的角色卡 / 会话 / 世界书 / 快速回复 / 用户脚本 / 便携配置将同步在本地删除；
+/// - 执行前自动落盘带时间戳的 `backups/pre-mirror-*.db` 快照；
+/// - 严格隔离 `settings.json` / `image_gen.json` / `sync.json` 等含本机加密 API Key 的文件。
+pub fn apply_sync_bundle_mirror(
+    db: &Db,
+    data_dir: &Path,
+    bundle: &SyncBundle,
+) -> Result<SyncReport, String> {
+    use std::collections::HashSet;
+
+    let backup_path = create_pre_mirror_backup(data_dir);
+    let mut report = SyncReport {
+        mode: "mirror".to_string(),
+        backup_created: backup_path.is_some(),
+        backup_path,
+        ..Default::default()
+    };
+
+    let keep_chars: HashSet<&str> = bundle.characters.iter().map(|c| c.id.as_str()).collect();
+    let keep_sessions: HashSet<&str> = bundle.sessions.iter().map(|s| s.id.as_str()).collect();
+    let keep_wbs: HashSet<&str> = bundle.world_books.iter().map(|w| w.id.as_str()).collect();
+    let keep_qrs: HashSet<&str> = bundle.quick_replies.iter().map(|q| q.name.as_str()).collect();
+    let keep_scripts: HashSet<&str> = bundle.user_scripts.iter().map(|u| u.id.as_str()).collect();
+
+    let mut conn = db.write();
+    let tx = conn.transaction().map_err(|e| format!("开启镜像事务失败: {e}"))?;
+
+    // 1. 删除源端不存在的会话、世界书、快速回复、脚本与角色（仅删差集，保留存活会话的本地用量统计）
+    {
+        let existing_sessions: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM sessions").map_err(|e| e.to_string())?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+        for sid in existing_sessions {
+            if !keep_sessions.contains(sid.as_str()) {
+                tx.execute("DELETE FROM sessions WHERE id = ?1", params![&sid])
+                    .map_err(|e| format!("镜像清理旧会话失败: {e}"))?;
+                report.sessions_deleted += 1;
+            }
+        }
+    }
+    {
+        let existing_wbs: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM world_books").map_err(|e| e.to_string())?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+        for wid in existing_wbs {
+            if !keep_wbs.contains(wid.as_str()) {
+                tx.execute("DELETE FROM world_books WHERE id = ?1", params![&wid])
+                    .map_err(|e| format!("镜像清理旧世界书失败: {e}"))?;
+                report.world_books_deleted += 1;
+            }
+        }
+    }
+    {
+        let existing_qrs: Vec<String> = {
+            let mut st = tx.prepare("SELECT name FROM quick_replies").map_err(|e| e.to_string())?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+        for name in existing_qrs {
+            if !keep_qrs.contains(name.as_str()) {
+                let _ = tx.execute("DELETE FROM quick_replies WHERE name = ?1", params![&name]);
+            }
+        }
+    }
+    {
+        let existing_scripts: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM user_scripts").map_err(|e| e.to_string())?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+        for uid in existing_scripts {
+            if !keep_scripts.contains(uid.as_str()) {
+                let _ = tx.execute("DELETE FROM user_scripts WHERE id = ?1", params![&uid]);
+            }
+        }
+    }
+    {
+        let existing_chars: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM characters").map_err(|e| e.to_string())?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+        for cid in existing_chars {
+            if !keep_chars.contains(cid.as_str()) {
+                tx.execute("DELETE FROM characters WHERE id = ?1", params![&cid])
+                    .map_err(|e| format!("镜像清理旧角色失败: {e}"))?;
+                report.characters_deleted += 1;
+            }
+        }
+    }
+
+    // 2. 以源端为准全量 Upsert 角色卡
+    for ch in &bundle.characters {
+        let local_avatar = ch
+            .avatar_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|name| data_dir.join("avatars").join(name).to_string_lossy().to_string());
+        let local_file = data_dir
+            .join("characters")
+            .join(format!("{}.json", ch.id))
+            .to_string_lossy()
+            .to_string();
+        tx.execute(
+            "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               chara_name = excluded.chara_name,
+               description = excluded.description,
+               avatar_path = excluded.avatar_path,
+               data_raw = excluded.data_raw,
+               derived_json = excluded.derived_json",
+            params![
+                &ch.id,
+                &ch.name,
+                &ch.chara_name,
+                &ch.description,
+                &local_file,
+                &local_avatar,
+                &ch.data_raw,
+                &ch.created_at,
+                &ch.derived_json
+            ],
+        )
+        .map_err(|e| format!("镜像写入角色失败: {e}"))?;
+        report.characters_merged += 1;
+    }
+
+    // 3. 以源端为准全量对齐会话、消息与变量
+    for s in &bundle.sessions {
+        if !keep_chars.contains(s.character_id.as_str()) {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO sessions (id, character_id, title, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+               character_id = excluded.character_id,
+               title = excluded.title,
+               updated_at = excluded.updated_at",
+            params![&s.id, &s.character_id, &s.title, &s.created_at, &s.updated_at],
+        )
+        .map_err(|e| format!("镜像写入会话失败: {e}"))?;
+        tx.execute("DELETE FROM messages WHERE session_id = ?1", params![&s.id])
+            .map_err(|e| e.to_string())?;
+        for m in &s.messages {
+            tx.execute(
+                "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![&s.id, &m.role, &m.content, &m.extra, &m.created_at],
+            )
+            .map_err(|e| format!("镜像写入消息失败: {e}"))?;
+            report.messages_merged += 1;
+        }
+        let _ = tx.execute("DELETE FROM session_vars WHERE session_id = ?1", params![&s.id]);
+        for (k, v) in &s.session_vars {
+            tx.execute(
+                "INSERT INTO session_vars (session_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![&s.id, k, v, &s.updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let _ = tx.execute("DELETE FROM session_assistant_vars WHERE session_id = ?1", params![&s.id]);
+        if let Some(av) = &s.assistant_vars {
+            tx.execute(
+                "INSERT INTO session_assistant_vars (session_id, data_raw, updated_at) VALUES (?1, ?2, ?3)",
+                params![&s.id, av, &s.updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        report.sessions_merged += 1;
+    }
+
+    // 4. 以源端为准对齐世界书
+    for wb in &bundle.world_books {
+        if let Some(cid) = &wb.character_id {
+            if !keep_chars.contains(cid.as_str()) {
+                continue;
+            }
+        }
+        tx.execute(
+            "INSERT INTO world_books (id, name, character_id, enabled, source, entry_count, data_raw, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               character_id = excluded.character_id,
+               enabled = excluded.enabled,
+               source = excluded.source,
+               entry_count = excluded.entry_count,
+               data_raw = excluded.data_raw",
+            params![
+                &wb.id,
+                &wb.name,
+                &wb.character_id,
+                wb.enabled,
+                &wb.source,
+                wb.entry_count,
+                &wb.data_raw,
+                &wb.created_at
+            ],
+        )
+        .map_err(|e| format!("镜像写入世界书失败: {e}"))?;
+        report.world_books_merged += 1;
+    }
+
+    // 5. 对齐快速回复与用户脚本
+    for qr in &bundle.quick_replies {
+        let _ = tx.execute("DELETE FROM quick_replies WHERE name = ?1", params![&qr.name]);
+        let _ = tx.execute(
+            "INSERT INTO quick_replies (name, label, content, enabled, position, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![&qr.name, &qr.label, &qr.content, qr.enabled, qr.position, qr.sort_order, &qr.created_at, &qr.updated_at],
+        );
+    }
+    for sc in &bundle.user_scripts {
+        let _ = tx.execute(
+            "INSERT INTO user_scripts (id, scope, owner_id, data_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(scope, owner_id) DO UPDATE SET id = excluded.id, data_json = excluded.data_json, updated_at = excluded.updated_at",
+            params![&sc.id, &sc.scope, &sc.owner_id, &sc.data_json, &sc.updated_at],
+        );
+    }
+
+    tx.commit().map_err(|e| format!("提交镜像事务失败: {e}"))?;
+    drop(conn);
+
+    // 6. 对齐白名单便携配置（源端缺失则移除本地对应白名单文件；绝不碰 API Key 文件）
+    for file in SYNCABLE_CONFIG_FILES {
+        let target = data_dir.join(file);
+        if let Some(content) = bundle.config_files.get(*file) {
+            let same = std::fs::read_to_string(&target)
+                .ok()
+                .is_some_and(|cur| cur == *content);
+            if !same {
+                write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入 {file} 失败: {e}"))?;
+                report.configs_updated += 1;
+            }
+        } else if target.is_file() {
+            if std::fs::remove_file(&target).is_ok() {
+                report.configs_updated += 1;
+            }
+        }
+    }
+
+    Ok(report)
+}
+
 pub fn encode_bundle_gz(bundle: &SyncBundle) -> Result<Vec<u8>, String> {
     let json = serde_json::to_vec(bundle).map_err(|e| e.to_string())?;
     let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
@@ -910,5 +1220,88 @@ mod tests {
         assert!(resolve_media_path(dir.path(), &imgs, "../settings.json").is_err());
         assert!(resolve_media_path(dir.path(), &imgs, "avatars/sub/a.png").is_err());
         assert!(resolve_media_path(dir.path(), &imgs, "secrets/a.txt").is_err());
+    }
+
+    #[test]
+    fn mirror_sync_deletes_removed_items_creates_backup_and_preserves_settings() {
+        let dir_a = TempDataDir::new("sync-mirror-a");
+        let dir_b = TempDataDir::new("sync-mirror-b");
+        let db_a = Db::open(&dir_a.path().join("kedai.db"), dir_a.path()).unwrap();
+        let db_b = Db::open(&dir_b.path().join("kedai.db"), dir_b.path()).unwrap();
+
+        // A 仅保留 c1/s1，B 额外有旧角色 c2/s2 与旧世界书 wb2、旧配置 group_chats.json、以及机密 settings.json
+        {
+            let conn = db_a.write();
+            conn.execute(
+                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES ('c1', 'Alice', 'Alice', 'new-desc', '/tmp/a.json', NULL, '{}', '2026-12-01T00:00:00Z', '{}')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES ('s1', 'c1', '新标题', '2026-12-01T00:00:00Z', '2026-12-05T10:00:00Z')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES ('s1', 'user', 'hi from A', '{}', '2026-12-05T10:00:00Z')",
+                [],
+            ).unwrap();
+        }
+        {
+            let conn = db_b.write();
+            conn.execute(
+                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES ('c1', 'Alice', 'Alice', 'old-desc', '/tmp/a.json', NULL, '{}', '2026-12-01T00:00:00Z', '{}')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES ('c2', 'Zombie', 'Zombie', 'to-delete', '/tmp/b.json', NULL, '{}', '2026-12-01T00:00:00Z', '{}')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES ('s1', 'c1', '旧标题', '2026-12-01T00:00:00Z', '2026-12-06T10:00:00Z')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES ('s2', 'c2', '应被删会话', '2026-12-01T00:00:00Z', '2026-12-06T10:00:00Z')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO world_books (id, name, character_id, enabled, source, entry_count, data_raw, created_at) VALUES ('wb2', '旧世界书', NULL, 1, 'global', 1, '{}', '2026-12-01T00:00:00Z')",
+                [],
+            ).unwrap();
+        }
+        std::fs::write(dir_b.path().join("settings.json"), r#"{"api_key":"secret-stays-local"}"#).unwrap();
+        std::fs::write(dir_b.path().join("group_chats.json"), r#"[{"id":"old"}]"#).unwrap();
+        std::fs::create_dir_all(dir_b.path().join("avatars")).unwrap();
+        std::fs::write(dir_b.path().join("avatars").join("orphan.png"), b"old").unwrap();
+
+        let bundle_a = export_sync_bundle(&db_a, dir_a.path(), "PC").unwrap();
+        let report = apply_sync_bundle_mirror(&db_b, dir_b.path(), &bundle_a).unwrap();
+
+        assert_eq!(report.mode, "mirror");
+        assert_eq!(report.characters_deleted, 1);
+        assert_eq!(report.sessions_deleted, 1);
+        assert_eq!(report.world_books_deleted, 1);
+        assert!(report.backup_created);
+        assert!(report.backup_path.as_deref().unwrap_or("").starts_with("backups/pre-mirror-"));
+        assert!(dir_b.path().join(report.backup_path.as_deref().unwrap()).is_file());
+
+        // B 端 c2 / s2 / wb2 已被清除，c1 描述与 s1 标题强制对齐 A，且 settings.json 毫发无损
+        let conn = db_b.read().unwrap();
+        let char_count: i64 = conn.query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0)).unwrap();
+        let desc: String = conn.query_row("SELECT description FROM characters WHERE id = 'c1'", [], |r| r.get(0)).unwrap();
+        let title: String = conn.query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(char_count, 1);
+        assert_eq!(desc, "new-desc");
+        assert_eq!(title, "新标题");
+        assert!(!dir_b.path().join("group_chats.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir_b.path().join("settings.json")).unwrap(),
+            r#"{"api_key":"secret-stays-local"}"#
+        );
+
+        // 孤立媒体清理只删 avatars/orphan.png，不越界
+        let keep = std::collections::HashSet::new();
+        let pruned = prune_orphan_media(dir_b.path(), &dir_b.path().join("images"), &keep);
+        assert_eq!(pruned, 1);
+        assert!(!dir_b.path().join("avatars").join("orphan.png").exists());
     }
 }

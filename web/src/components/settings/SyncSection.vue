@@ -17,11 +17,12 @@ import {
   type LanHostStatus,
   type SyncConfigView,
   type SyncDirection,
+  type SyncMode,
   type SyncReport,
 } from '../../api/sync';
 import { useSlidingIndicator } from '../../composables/useSlidingIndicator';
 import { useUserPersona } from '../../composables/useUserPersona';
-import { showToast } from '../../composables/useFeedback';
+import { askConfirm, showToast } from '../../composables/useFeedback';
 
 const props = withDefaults(defineProps<{ show?: boolean }>(), { show: true });
 
@@ -172,10 +173,30 @@ async function afterPullRefresh(direction: SyncDirection): Promise<void> {
   await refresh();
 }
 
-async function onRunLanSync(direction: SyncDirection): Promise<void> {
+async function confirmMirrorAction(channel: 'lan' | 'webdav', direction: 'push' | 'pull'): Promise<boolean> {
+  const isPush = direction === 'push';
+  const targetLabel = channel === 'lan' ? (isPush ? '对端主机设备' : '本机') : isPush ? 'WebDAV 云端' : '本机';
+  const sourceLabel = channel === 'lan' ? (isPush ? '本机' : '对端主机设备') : isPush ? '本机' : 'WebDAV 云端';
+  return askConfirm({
+    title: isPush ? `确认镜像推送（覆盖${targetLabel}）` : `确认镜像拉取（覆盖${targetLabel}）`,
+    message:
+      `镜像模式会以「${sourceLabel}」为唯一基准严格对齐「${targetLabel}」，` +
+      `并在「${targetLabel}」删除源端已移除的角色卡、会话历史、世界书、便携配置` +
+      `${config.value.sync_media ? '及孤立头像/配图' : ''}。` +
+      `本机 API 密钥不受影响，且被覆盖端在执行前会自动落盘 backups/pre-mirror-*.db 快照。确认继续？`,
+    confirmText: isPush ? '确认镜像推送' : '确认镜像拉取',
+    danger: true,
+  });
+}
+
+async function onRunLanSync(direction: SyncDirection, mode: SyncMode = 'merge'): Promise<void> {
   if (!peerUrl.value.trim() || peerCode.value.trim().length !== 6) {
     setFeedback('请先点选附近设备（或填写主机地址）并输入 6 位配对码', true);
     return;
+  }
+  if (mode === 'mirror' && (direction === 'push' || direction === 'pull')) {
+    const ok = await confirmMirrorAction('lan', direction);
+    if (!ok) return;
   }
   busy.value = true;
   setFeedback('');
@@ -184,6 +205,7 @@ async function onRunLanSync(direction: SyncDirection): Promise<void> {
       lan_url: peerUrl.value.trim(),
       pair_code: peerCode.value.trim(),
       direction,
+      mode,
       sync_media: config.value.sync_media,
     });
     lastReport.value = report;
@@ -237,7 +259,11 @@ async function onTestWebdav(): Promise<void> {
   }
 }
 
-async function onRunWebdav(direction: SyncDirection): Promise<void> {
+async function onRunWebdav(direction: SyncDirection, mode: SyncMode = 'merge'): Promise<void> {
+  if (mode === 'mirror' && (direction === 'push' || direction === 'pull')) {
+    const ok = await confirmMirrorAction('webdav', direction);
+    if (!ok) return;
+  }
   if (passwordInput.value) {
     const ok = await onSaveWebdav(false);
     if (!ok) return;
@@ -245,7 +271,7 @@ async function onRunWebdav(direction: SyncDirection): Promise<void> {
   busy.value = true;
   setFeedback('');
   try {
-    const report = await runWebdavSync(direction);
+    const report = await runWebdavSync(direction, mode);
     lastReport.value = report;
     setFeedback(report.summary);
     await afterPullRefresh(direction);
@@ -425,11 +451,31 @@ watch(
               type="button"
               class="sv-btn primary sv-btn-fill"
               :disabled="busy"
-              @click="onRunLanSync('both')"
+              @click="onRunLanSync('both', 'merge')"
             >{{ busy ? '同步中…' : '一键双向增量同步' }}</button>
-            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunLanSync('pull')">仅拉取</button>
-            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunLanSync('push')">仅推送</button>
+            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunLanSync('pull', 'merge')">仅拉取</button>
+            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunLanSync('push', 'merge')">仅推送</button>
           </div>
+          <details class="kd-mirror-box">
+            <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 覆盖前自动快照）</summary>
+            <p class="sv-note kd-mirror-desc">
+              当你在主设备删减整理完角色卡或会话，希望另一端同步清理不再重复手动删除时使用；绝不覆盖本机 API 密钥，执行前自动备份 <code>backups/pre-mirror-*.db</code>。
+            </p>
+            <div class="sv-btn-row">
+              <button
+                type="button"
+                class="sv-btn danger sv-btn-sm"
+                :disabled="busy"
+                @click="onRunLanSync('push', 'mirror')"
+              >镜像推送（以本机为准）</button>
+              <button
+                type="button"
+                class="sv-btn danger sv-btn-sm"
+                :disabled="busy"
+                @click="onRunLanSync('pull', 'mirror')"
+              >镜像拉取（以对端为准）</button>
+            </div>
+          </details>
         </section>
       </div>
 
@@ -487,11 +533,31 @@ watch(
             type="button"
             class="sv-btn primary sv-btn-fill"
             :disabled="busy"
-            @click="onRunWebdav('both')"
+            @click="onRunWebdav('both', 'merge')"
           >{{ busy ? '同步中…' : '一键双向增量同步' }}</button>
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunWebdav('pull')">仅拉取</button>
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunWebdav('push')">仅上传</button>
+          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunWebdav('pull', 'merge')">仅拉取</button>
+          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunWebdav('push', 'merge')">仅上传</button>
         </div>
+        <details class="kd-mirror-box">
+          <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 覆盖前自动快照）</summary>
+          <p class="sv-note kd-mirror-desc">
+            镜像上传会同步清理云端孤立媒体；镜像拉取会以云端快照严格对齐本机（清理本机多余角色/会话/世界书/媒体），执行前自动备份 <code>backups/pre-mirror-*.db</code>，绝不覆盖本机 API 密钥。
+          </p>
+          <div class="sv-btn-row">
+            <button
+              type="button"
+              class="sv-btn danger sv-btn-sm"
+              :disabled="busy"
+              @click="onRunWebdav('push', 'mirror')"
+            >镜像上传（以本机为准）</button>
+            <button
+              type="button"
+              class="sv-btn danger sv-btn-sm"
+              :disabled="busy"
+              @click="onRunWebdav('pull', 'mirror')"
+            >镜像拉取（以云端为准）</button>
+          </div>
+        </details>
       </section>
 
       <!-- 结果与上次同步状态 -->
@@ -503,7 +569,7 @@ watch(
         <template v-if="config.last_sync_summary"> · {{ config.last_sync_summary }}</template>
       </div>
       <div v-if="lastReport?.backup_created" class="sv-note">
-        安全保障：本次合并前已自动备份原库至本地 <code>backups/pre-sync-latest.db</code>。
+        安全保障：本次同步前已自动备份原库至 <code>{{ lastReport.backup_path || 'backups/pre-sync-latest.db' }}</code>。
       </div>
     </div>
   </div>
@@ -693,5 +759,22 @@ watch(
   font-size: var(--text-xs);
   color: var(--sv-ink-soft);
   cursor: pointer;
+}
+.kd-mirror-box {
+  margin-top: var(--space-1);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) dashed color-mix(in srgb, var(--sv-red) 45%, var(--sv-line-strong));
+  background: color-mix(in srgb, var(--sv-red) 5%, var(--sv-surface));
+}
+.kd-mirror-summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--sv-red);
+  user-select: none;
+}
+.kd-mirror-desc {
+  margin: var(--space-2) 0;
 }
 </style>

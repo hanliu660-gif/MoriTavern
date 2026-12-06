@@ -28,8 +28,11 @@ export interface DiscoveredLanPeer {
   same_machine: boolean;
 }
 
+export type SyncMode = 'merge' | 'mirror';
+
 export interface SyncReport {
   direction: string;
+  mode?: SyncMode | string;
   characters_merged: number;
   sessions_merged: number;
   messages_merged: number;
@@ -37,7 +40,12 @@ export interface SyncReport {
   configs_updated: number;
   media_uploaded: number;
   media_downloaded: number;
+  characters_deleted?: number;
+  sessions_deleted?: number;
+  world_books_deleted?: number;
+  media_deleted?: number;
   backup_created: boolean;
+  backup_path?: string | null;
   summary: string;
 }
 
@@ -73,10 +81,13 @@ export async function testWebdavSync(): Promise<string> {
   return res.message;
 }
 
-export async function runWebdavSync(direction: SyncDirection): Promise<SyncReport> {
+export async function runWebdavSync(
+  direction: SyncDirection,
+  mode: SyncMode = 'merge',
+): Promise<SyncReport> {
   const res = await request<{ ok: boolean; report: SyncReport }>('/sync/webdav/run', {
     method: 'POST',
-    body: JSON.stringify({ direction }),
+    body: JSON.stringify({ direction, mode }),
   });
   return res.report;
 }
@@ -106,6 +117,7 @@ export async function runLanSync(payload: {
   lan_url: string;
   pair_code: string;
   direction: SyncDirection;
+  mode?: SyncMode;
   sync_media: boolean;
 }): Promise<SyncReport> {
   const res = await request<{ ok: boolean; report: SyncReport }>('/sync/lan/sync', {

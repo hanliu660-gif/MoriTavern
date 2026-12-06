@@ -4,9 +4,9 @@ use crate::api::json_body::JsonBody;
 use crate::api::{err_with_code, validation, ErrorCode};
 use crate::services::sync_service::{
     self, decode_bundle_bytes, detect_lan_ipv4_candidates, discover_lan_peers, encode_bundle_gz,
-    export_sync_bundle, normalize_http_url, resolve_existing_media_path, resolve_media_path,
-    scan_media_manifest, spawn_lan_discovery_responder, LanHostHandle, SyncManifest, SyncReport,
-    UpdateSyncConfigInput,
+    export_sync_bundle, normalize_http_url, prune_orphan_media, resolve_existing_media_path,
+    resolve_media_path, scan_media_manifest, spawn_lan_discovery_responder, LanHostHandle,
+    SyncManifest, SyncReport, UpdateSyncConfigInput,
 };
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
@@ -16,10 +16,12 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 const PAIR_HEADER: &str = "x-kedai-pair-code";
+const SYNC_MODE_HEADER: &str = "x-kedai-sync-mode";
 const MAX_SYNC_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 /// 同步合并落盘后刷新内存中的便携配置服务，确保用户无需重启即可看到最新面具/规则。
@@ -85,10 +87,16 @@ pub async fn test_webdav(State(state): State<Arc<AppState>>) -> Response {
 pub struct RunSyncBody {
     #[serde(default = "default_both")]
     pub direction: String,
+    #[serde(default = "default_merge")]
+    pub mode: String,
 }
 
 fn default_both() -> String {
     "both".to_string()
+}
+
+fn default_merge() -> String {
+    "merge".to_string()
 }
 
 pub async fn run_webdav(
@@ -106,7 +114,7 @@ pub async fn run_webdav(
     let db = state.db.clone();
     let dir = state.config.data_dir.clone();
     let images_dir = state.config.images_dir.clone();
-    match sync_service::webdav::run_webdav_sync(&db, &dir, &images_dir, &cfg, &body.direction).await {
+    match sync_service::webdav::run_webdav_sync(&db, &dir, &images_dir, &cfg, &body.direction, &body.mode).await {
         Ok(report) => {
             if report.configs_updated > 0 {
                 reload_memory_configs(&state);
@@ -191,16 +199,37 @@ async fn lan_post_bundle(
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
-    match sync_service::apply_sync_bundle(&st.app.db, &st.app.config.data_dir, &bundle) {
+    let is_mirror = headers
+        .get(SYNC_MODE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("mirror"));
+    let apply_res = if is_mirror {
+        sync_service::apply_sync_bundle_mirror(&st.app.db, &st.app.config.data_dir, &bundle)
+    } else {
+        sync_service::apply_sync_bundle(&st.app.db, &st.app.config.data_dir, &bundle)
+    };
+    match apply_res {
         Ok(report) => {
-            if report.configs_updated > 0 {
+            if report.configs_updated > 0 || is_mirror {
                 reload_memory_configs(&st.app);
             }
             if let Ok(mut svc) = st.app.sync.lock() {
-                svc.record_sync_result(format!(
-                    "局域网接收合并：{} 角色 / {} 会话 / {} 消息",
-                    report.characters_merged, report.sessions_merged, report.messages_merged
-                ));
+                let msg = if is_mirror {
+                    format!(
+                        "局域网镜像接收：对齐 {} 角色 / {} 会话，清理 {} 角色 / {} 会话 / {} 世界书",
+                        report.characters_merged,
+                        report.sessions_merged,
+                        report.characters_deleted,
+                        report.sessions_deleted,
+                        report.world_books_deleted
+                    )
+                } else {
+                    format!(
+                        "局域网接收合并：{} 角色 / {} 会话 / {} 消息",
+                        report.characters_merged, report.sessions_merged, report.messages_merged
+                    )
+                };
+                svc.record_sync_result(msg);
             }
             Json(json!({ "ok": true, "report": report })).into_response()
         }
@@ -245,6 +274,24 @@ async fn lan_put_media(
     match tokio::fs::write(&path, &body).await {
         Ok(()) => (StatusCode::OK, "ok").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn lan_delete_media(
+    State(st): State<LanPeerState>,
+    headers: HeaderMap,
+    AxumPath((folder, file)): AxumPath<(String, String)>,
+) -> Response {
+    if !verify_pair(&headers, &st.pair_code) {
+        return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
+    }
+    let rel = format!("{folder}/{file}");
+    let Ok(path) = resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel) else {
+        return (StatusCode::NOT_FOUND, "不存在").into_response();
+    };
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => (StatusCode::OK, "deleted").into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "不存在").into_response(),
     }
 }
 
@@ -293,7 +340,10 @@ pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
     let router = Router::new()
         .route("/sync/manifest", get(lan_manifest))
         .route("/sync/bundle", get(lan_get_bundle).post(lan_post_bundle))
-        .route("/sync/media/{folder}/{file}", get(lan_get_media).put(lan_put_media))
+        .route(
+            "/sync/media/{folder}/{file}",
+            get(lan_get_media).put(lan_put_media).delete(lan_delete_media),
+        )
         .layer(DefaultBodyLimit::max(MAX_SYNC_BODY_BYTES))
         .with_state(peer_state);
 
@@ -353,6 +403,8 @@ pub struct LanSyncRequest {
     pub pair_code: String,
     #[serde(default = "default_both")]
     pub direction: String,
+    #[serde(default = "default_merge")]
+    pub mode: String,
     #[serde(default = "default_true_flag")]
     pub sync_media: bool,
 }
@@ -361,7 +413,7 @@ fn default_true_flag() -> bool {
     true
 }
 
-/// POST /api/sync/lan/sync：作为客户端连接局域网主机，执行增量双向/单向同步。
+/// POST /api/sync/lan/sync：作为客户端连接局域网主机，执行增量双向/单向同步或单向镜像同步。
 pub async fn run_lan_sync(
     State(state): State<Arc<AppState>>,
     JsonBody(body): JsonBody<LanSyncRequest>,
@@ -374,10 +426,14 @@ pub async fn run_lan_sync(
     if code.len() != 6 {
         return validation("请填写 6 位数字配对码");
     }
+    let sync_mode = if body.mode == "mirror" { "mirror" } else { "merge" };
     let dir_mode = match body.direction.as_str() {
         "push" | "pull" | "both" => body.direction.as_str(),
         _ => "both",
     };
+    if sync_mode == "mirror" && dir_mode == "both" {
+        return validation("镜像模式仅支持单向「镜像推送」或「镜像拉取」，请明确选择方向");
+    }
 
     let client = match reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -427,10 +483,11 @@ pub async fn run_lan_sync(
     let images_dir = state.config.images_dir.clone();
     let mut report = SyncReport {
         direction: dir_mode.to_string(),
+        mode: sync_mode.to_string(),
         ..Default::default()
     };
 
-    // 2. Pull / Merge
+    // 2. Pull（merge 或 mirror pull）
     if dir_mode == "pull" || dir_mode == "both" {
         match client
             .get(format!("{base}/sync/bundle"))
@@ -443,17 +500,25 @@ pub async fn run_lan_sync(
                     Ok(b) => b,
                     Err(e) => return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY),
                 };
-                match decode_bundle_bytes(&bytes)
-                    .and_then(|b| sync_service::apply_sync_bundle(&state.db, &data_dir, &b))
-                {
-                    Ok(merged) => {
-                        report.characters_merged = merged.characters_merged;
-                        report.sessions_merged = merged.sessions_merged;
-                        report.messages_merged = merged.messages_merged;
-                        report.world_books_merged = merged.world_books_merged;
-                        report.configs_updated = merged.configs_updated;
-                        report.backup_created = merged.backup_created;
-                        if merged.configs_updated > 0 {
+                match decode_bundle_bytes(&bytes).and_then(|b| {
+                    if sync_mode == "mirror" {
+                        sync_service::apply_sync_bundle_mirror(&state.db, &data_dir, &b)
+                    } else {
+                        sync_service::apply_sync_bundle(&state.db, &data_dir, &b)
+                    }
+                }) {
+                    Ok(applied) => {
+                        report.characters_merged = applied.characters_merged;
+                        report.sessions_merged = applied.sessions_merged;
+                        report.messages_merged = applied.messages_merged;
+                        report.world_books_merged = applied.world_books_merged;
+                        report.configs_updated = applied.configs_updated;
+                        report.characters_deleted = applied.characters_deleted;
+                        report.sessions_deleted = applied.sessions_deleted;
+                        report.world_books_deleted = applied.world_books_deleted;
+                        report.backup_created = applied.backup_created;
+                        report.backup_path = applied.backup_path;
+                        if applied.configs_updated > 0 || sync_mode == "mirror" {
                             reload_memory_configs(&state);
                         }
                     }
@@ -501,10 +566,14 @@ pub async fn run_lan_sync(
                     }
                 }
             }
+            if sync_mode == "mirror" {
+                let keep_rels: HashSet<String> = remote_manifest.media.keys().cloned().collect();
+                report.media_deleted += prune_orphan_media(&data_dir, &images_dir, &keep_rels);
+            }
         }
     }
 
-    // 3. Push
+    // 3. Push（merge 或 mirror push）
     if dir_mode == "push" || dir_mode == "both" {
         let gz = match export_sync_bundle(&state.db, &data_dir, &device_name)
             .and_then(|b| encode_bundle_gz(&b))
@@ -512,15 +581,34 @@ pub async fn run_lan_sync(
             Ok(g) => g,
             Err(e) => return err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
         };
-        match client
+        let mut req = client
             .post(format!("{base}/sync/bundle"))
             .header(PAIR_HEADER, &code)
-            .header("Content-Type", "application/gzip")
-            .body(gz)
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => {}
+            .header("Content-Type", "application/gzip");
+        if sync_mode == "mirror" {
+            req = req.header(SYNC_MODE_HEADER, "mirror");
+        }
+        match req.body(gz).send().await {
+            Ok(r) if r.status().is_success() => {
+                if sync_mode == "mirror" {
+                    if let Ok(val) = r.json::<serde_json::Value>().await {
+                        if let Some(rep) = val.get("report") {
+                            if let Ok(peer_rep) = serde_json::from_value::<SyncReport>(rep.clone()) {
+                                report.characters_merged = peer_rep.characters_merged;
+                                report.sessions_merged = peer_rep.sessions_merged;
+                                report.messages_merged = peer_rep.messages_merged;
+                                report.world_books_merged = peer_rep.world_books_merged;
+                                report.configs_updated = peer_rep.configs_updated;
+                                report.characters_deleted = peer_rep.characters_deleted;
+                                report.sessions_deleted = peer_rep.sessions_deleted;
+                                report.world_books_deleted = peer_rep.world_books_deleted;
+                                report.backup_created = peer_rep.backup_created;
+                                report.backup_path = peer_rep.backup_path;
+                            }
+                        }
+                    }
+                }
+            }
             Ok(r) => {
                 return err_with_code(
                     ErrorCode::Upstream,
@@ -558,19 +646,51 @@ pub async fn run_lan_sync(
                     }
                 }
             }
+            if sync_mode == "mirror" {
+                for rel in remote_manifest.media.keys() {
+                    if !local_manifest.media.contains_key(rel) {
+                        if let Ok(resp) = client
+                            .delete(format!("{base}/sync/media/{rel}"))
+                            .header(PAIR_HEADER, &code)
+                            .send()
+                            .await
+                        {
+                            if resp.status().is_success() {
+                                report.media_deleted += 1;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    report.summary = format!(
-        "局域网同步（{}）完成：合并 {} 角色 / {} 会话 / {} 消息 / {} 配置，媒体上传 {} / 下载 {}",
-        dir_mode,
-        report.characters_merged,
-        report.sessions_merged,
-        report.messages_merged,
-        report.configs_updated,
-        report.media_uploaded,
-        report.media_downloaded
-    );
+    report.summary = if sync_mode == "mirror" {
+        format!(
+            "局域网镜像（{}）完成：对齐 {} 角色 / {} 会话 / {} 配置，清理 {} 角色 / {} 会话 / {} 世界书 / {} 媒体，媒体上传 {} / 下载 {}",
+            dir_mode,
+            report.characters_merged,
+            report.sessions_merged,
+            report.configs_updated,
+            report.characters_deleted,
+            report.sessions_deleted,
+            report.world_books_deleted,
+            report.media_deleted,
+            report.media_uploaded,
+            report.media_downloaded
+        )
+    } else {
+        format!(
+            "局域网同步（{}）完成：合并 {} 角色 / {} 会话 / {} 消息 / {} 配置，媒体上传 {} / 下载 {}",
+            dir_mode,
+            report.characters_merged,
+            report.sessions_merged,
+            report.messages_merged,
+            report.configs_updated,
+            report.media_uploaded,
+            report.media_downloaded
+        )
+    };
     if let Ok(mut svc) = state.sync.lock() {
         svc.record_sync_result(report.summary.clone());
     }
