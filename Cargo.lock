@@ -2061,6 +2061,7 @@ version = "0.4.5+st.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "encoding_rs",
  "fancy-regex",
  "flate2",
  "futures",
@@ -2081,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "kedai-desktop"
-version = "0.4.5+st.1"
+version = "0.4.5+st.2"
 dependencies = [
  "kedai-assets",
  "kedai-server",
@@ -2124,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "kedai-server"
-version = "0.4.5+st.1"
+version = "0.4.5+st.2"
 dependencies = [
  "async-stream",
  "axum",

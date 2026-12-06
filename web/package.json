@@ -1,6 +1,6 @@
 {
   "name": "kedai-web",
-  "version": "0.4.5+st.1",
+  "version": "0.4.5+st.2",
   "private": true,
   "license": "MIT",
   "type": "module",
