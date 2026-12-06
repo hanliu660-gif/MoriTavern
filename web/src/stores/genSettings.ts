@@ -270,7 +270,7 @@ export const useGenSettingsStore = defineStore('app.genSettings', () => {
   /** 剧情推演词条同步·角色档(RPFLOW-2;服务端默认 true):deep/agent 归档步可更新
    *  「绑定到当前角色的世界书 + 角色卡内嵌条目」中的绿灯(触发)词条;
    *  命中蓝灯(常驻)条目时不改写,改为新建绿灯条目 */
-  const worldbookSyncCharacterEnabled = ref(true);
+  const worldbookSyncCharacterEnabled = ref(false);
   /** 剧情推演词条同步·全局档(RPFLOW-2;服务端默认 false = 关闭):同上,作用范围为
    *  全局世界书(未绑定角色);默认关——全局书常服务多个角色,改动影响面更大 */
   const worldbookSyncGlobalEnabled = ref(false);
@@ -426,8 +426,8 @@ export const useGenSettingsStore = defineStore('app.genSettings', () => {
     memoryInjectLimit.value = s.memory_inject_limit ?? 8;
     memoryInjectCharBudget.value = s.memory_inject_char_budget ?? 2000;
     memoryMaxEntries.value = s.memory_max_entries ?? 200;
-    // 剧情推演词条同步两档(RPFLOW-2):角色档缺字段兜底 true(与后端默认一致)
-    worldbookSyncCharacterEnabled.value = s.worldbook_sync_character_enabled ?? true;
+    // 剧情推演词条同步两档(RPFLOW-2):默认均关闭，避免后台归档自动改写角色卡内嵌世界书造成跨会话串台
+    worldbookSyncCharacterEnabled.value = s.worldbook_sync_character_enabled ?? false;
     worldbookSyncGlobalEnabled.value = s.worldbook_sync_global_enabled ?? false;
     skillProgressiveDisclosure.value = s.skill_progressive_disclosure ?? true;
     subagentMaxDepth.value = s.subagent_max_depth ?? 4;

@@ -191,3 +191,143 @@ fn disabled_main_preserves_slot_order_without_shifting() {
     let texts: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
     assert_eq!(texts, vec!["前置世界书", "自定义正文", "hi"]);
 }
+
+#[test]
+fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered() {
+    use super::inject::{insert_memory_slot_at, insert_recall_slot_at, insert_summary_slot_at};
+    use super::st_assemble::{apply_static_post_hoist, find_history_boundary_start};
+
+    let preset_json = r#"{
+        "name": "带历史包裹层的ST预设",
+        "prompts": [
+            { "identifier": "main", "name": "主系统", "role": "system", "content": "核心世界观与叙事设定说明。", "system_prompt": true },
+            { "identifier": "hist_open", "name": "（不要关）上下文构造-衔接", "role": "user", "content": "|用户|这些是历史记录w：\n------\n<<<|catgodml|historyStart>>>" },
+            { "identifier": "hist_close", "name": "（不要关）上下文构造-闭合", "role": "user", "content": "<<<|catgodml|historyEnd>>>\n继续游戏" },
+            { "identifier": "style_rule", "name": "文风与叙事细则", "role": "system", "content": "请始终使用细腻克制的文学描写，注重感官细节与人物心理刻画，严禁跳戏或重复前文句式，严格遵循角色卡性格设定展开剧情。" },
+            { "identifier": "jailbreak", "name": "尾部破限", "role": "system", "content": "严格遵守自由创作原则。", "system_prompt": true },
+            { "identifier": "prefill", "name": "预填", "role": "assistant", "content": "<think_nya>" }
+        ],
+        "prompt_order": [
+            { "character_id": 100001, "order": [
+                { "identifier": "main", "enabled": true },
+                { "identifier": "hist_open", "enabled": true },
+                { "identifier": "chatHistory", "enabled": true },
+                { "identifier": "hist_close", "enabled": true },
+                { "identifier": "style_rule", "enabled": true },
+                { "identifier": "jailbreak", "enabled": true },
+                { "identifier": "prefill", "enabled": true }
+            ] }
+        ]
+    }"#;
+    let doc = parse_st_preset_native(preset_json, None).unwrap();
+    let history = vec![
+        ("assistant".to_string(), "开场白：深夜客厅。".to_string()),
+        ("user".to_string(), "继续".to_string()),
+    ];
+    let mut vars = HashMap::new();
+    let mut mctx = MacroCtx {
+        character_name: "矢车菊",
+        character_description: "",
+        user_name: "用户",
+        user_description: "",
+        personality: "",
+        scenario: "",
+        mes_example: "",
+        user_input: "继续",
+        history: &history,
+        vars: &mut vars,
+        assistant_vars: None,
+        scopes: None,
+    };
+    let input = StAssembleInput {
+        doc: &doc,
+        card: CardTexts {
+            description: "",
+            personality: "",
+            scenario: "",
+            mes_example: "",
+        },
+        card_system_prompt: None,
+        card_post_history: None,
+        persona: PersonaTexts {
+            user_name: "用户",
+            user_description: "",
+            block: None,
+        },
+        world_before: &[],
+        world_after: &[],
+        world_em_top: &[],
+        world_em_bottom: &[],
+        world_an_top: &[],
+        world_an_bottom: &[],
+        world_at_depth: &[],
+        world_outlets: None,
+        author_note: None,
+        history: &history,
+        history_images: &[],
+        chat_id: None,
+        model: None,
+        banned_hint: None,
+        control_prompts: &[],
+    };
+
+    let (mut msgs, mut previews) = assemble_st_preset(&input, &mut mctx);
+    let mut post_start = apply_static_post_hoist(&mut msgs, &mut previews, &doc).unwrap();
+    let mut hist_start = find_history_boundary_start(&previews).unwrap();
+
+    // 前置静态规则必须位于 historyStart 包裹之前，而非 historyStart 内部！
+    let ids: Vec<&str> = previews.iter().map(|p| p.source_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "main",
+            "style_rule",
+            "hist_open",
+            "history-0",
+            "history-1",
+            "hist_close",
+            "jailbreak",
+            "prefill",
+        ]
+    );
+    assert_eq!(hist_start, 2, "历史边界应在 hist_open 之前");
+    assert_eq!(post_start, 5, "后置边界应在 hist_close 之前");
+
+    // 摘要槽 / 长期记忆槽应落在静态前缀之后、hist_open 之前；召回槽应落在 hist_close/jailbreak/prefill 之前
+    assert!(insert_summary_slot_at(&mut msgs, "早期摘要", Some(hist_start)));
+    hist_start += 1;
+    post_start += 1;
+    assert!(insert_memory_slot_at(
+        &mut msgs,
+        &["长期记忆A".to_string()],
+        Some(hist_start),
+    ));
+    post_start += 1;
+    assert!(insert_recall_slot_at(
+        &mut msgs,
+        &["相关召回B".to_string()],
+        None,
+        Some(post_start),
+    ));
+
+    let contents: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
+    let idx_rule = contents.iter().position(|c| c.contains("文学描写")).unwrap();
+    let idx_summary = contents
+        .iter()
+        .position(|c| c.contains(super::inject::SUMMARY_SLOT_MARKER))
+        .unwrap();
+    let idx_mem = contents.iter().position(|c| c.contains("【角色长期记忆】")).unwrap();
+    let idx_open = contents.iter().position(|c| c.contains("historyStart")).unwrap();
+    let idx_hist_last = contents.iter().position(|c| *c == "继续").unwrap();
+    let idx_recall = contents.iter().position(|c| c.contains("【相关记忆召回】")).unwrap();
+    let idx_close = contents.iter().position(|c| c.contains("historyEnd")).unwrap();
+    let idx_prefill = contents.iter().position(|c| *c == "<think_nya>").unwrap();
+
+    assert!(idx_rule < idx_summary);
+    assert!(idx_summary < idx_mem);
+    assert!(idx_mem < idx_open);
+    assert!(idx_open < idx_hist_last);
+    assert!(idx_hist_last < idx_recall);
+    assert!(idx_recall < idx_close);
+    assert!(idx_close < idx_prefill);
+}

@@ -1639,20 +1639,20 @@ fn literary_constants_defer_to_pov_anchor() {
     }
 }
 
-/// RPFLOW-2:剧情推演词条同步两档开关——默认值(角色档 true / 全局档 false)与落盘往返。
+/// RPFLOW-2:剧情推演词条同步两档开关——默认值(角色档 false / 全局档 false，防污染角色卡内嵌世界书)与落盘往返。
 #[test]
 fn worldbook_sync_switches_defaults_and_roundtrip() {
     let cfg = test_cfg();
     let s = RuntimeSettings::from_config(&cfg);
-    assert!(s.worldbook_sync_character_enabled, "角色档默认开启");
+    assert!(!s.worldbook_sync_character_enabled, "角色档默认关闭（防自动污染角色卡内嵌世界书）");
     assert!(!s.worldbook_sync_global_enabled, "全局档默认关闭");
-    // 往返:写入 false/true → 重载还原(缺字段回默认的路径由 serde default 保证)
+    // 往返:写入 true/true → 重载还原(缺字段回默认的路径由 serde default 保证)
     let dir = tmp_dir("worldbook-sync-roundtrip");
     let mut v = serde_json::to_value(&s).unwrap();
     let obj = v.as_object_mut().unwrap();
     obj.insert(
         "worldbook_sync_character_enabled".into(),
-        serde_json::json!(false),
+        serde_json::json!(true),
     );
     obj.insert(
         "worldbook_sync_global_enabled".into(),
@@ -1664,7 +1664,7 @@ fn worldbook_sync_switches_defaults_and_roundtrip() {
     )
     .unwrap();
     let got = RuntimeSettings::load(&dir, &cfg);
-    assert!(!got.worldbook_sync_character_enabled, "关掉角色档应还原");
+    assert!(got.worldbook_sync_character_enabled, "开启角色档应还原");
     assert!(got.worldbook_sync_global_enabled, "打开全局档应还原");
 }
 

@@ -55,20 +55,6 @@ fn row_to_session_with_char(row: &rusqlite::Row) -> rusqlite::Result<SessionWith
     })
 }
 
-/// 删消息前清理其 message 作用域变量(宽松路径:失败仅告警不阻断删除)。
-fn cleanup_message_scope_variables<P: rusqlite::Params>(
-    conn: &rusqlite::Connection,
-    filter: &str,
-    ps: P,
-) {
-    if let Err(e) = conn.execute(&message_scope_cleanup_sql(filter), ps) {
-        tracing::warn!(
-            error = e.to_string(),
-            "消息作用域变量清理失败(不阻断消息删除)"
-        );
-    }
-}
-
 /// message 作用域变量清理语句(宽松路径与导入原子替换共用)。
 fn message_scope_cleanup_sql(filter: &str) -> String {
     format!(
@@ -628,19 +614,29 @@ impl SessionService {
     }
 
     pub fn delete_message(&self, session_id: &str, id: i64) -> bool {
-        let conn = self.db.write();
+        let mut conn = self.db.write();
+        let Ok(tx) = conn.transaction() else {
+            return false;
+        };
         // 先清 message 作用域变量再删消息(批次 3.1;顺序不可换:删后子查询取不到 id)
-        cleanup_message_scope_variables(
-            &conn,
-            "session_id = ?1 AND id = ?2",
+        let _ = tx.execute(
+            &message_scope_cleanup_sql("session_id = ?1 AND id = ?2"),
             params![session_id, id],
         );
-        conn.execute(
-            "DELETE FROM messages WHERE session_id = ?1 AND id = ?2",
-            params![session_id, id],
-        )
-        .map(|n| n > 0)
-        .unwrap_or(false)
+        let deleted = tx
+            .execute(
+                "DELETE FROM messages WHERE session_id = ?1 AND id = ?2",
+                params![session_id, id],
+            )
+            .unwrap_or(0);
+        // 同步清除覆盖到被删消息（upto_message_id >= id）的陈旧压缩摘要，避免删消息后残留幽灵旧剧情
+        if deleted > 0 {
+            let _ = tx.execute(
+                "DELETE FROM session_compactions WHERE session_id = ?1 AND upto_message_id >= ?2",
+                params![session_id, id],
+            );
+        }
+        tx.commit().is_ok() && deleted > 0
     }
 
     /// 严格删除消息:SQL 失败上抛(`Ok(false)` = 行本来就不存在)。
@@ -663,6 +659,13 @@ impl SessionService {
                 params![session_id, id],
             )
             .map_err(|e| format!("删除消息 #{id} 失败: {e}"))?;
+        if n > 0 {
+            tx.execute(
+                "DELETE FROM session_compactions WHERE session_id = ?1 AND upto_message_id >= ?2",
+                params![session_id, id],
+            )
+            .map_err(|e| format!("清理关联压缩摘要失败: {e}"))?;
+        }
         tx.commit()
             .map_err(|e| format!("提交消息删除事务失败: {e}"))?;
         Ok(n > 0)
@@ -768,6 +771,12 @@ impl SessionService {
             params![session_id],
         )
         .map_err(|e| format!("清空旧消息失败: {e}"))?;
+        // 整批替换历史时必须同步失效旧压缩摘要，避免导入新记录后仍注入旧会话摘要
+        tx.execute(
+            "DELETE FROM session_compactions WHERE session_id = ?1",
+            params![session_id],
+        )
+        .map_err(|e| format!("清理旧压缩摘要失败: {e}"))?;
         for (role, content, extra_str) in &prepared {
             tx.execute(
                 "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",

@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use super::{
     append_memory_notice, apply_inject_insertions, build_llm_messages_with_card,
-    insert_memory_slot, insert_recall_slot, insert_summary_slot, parse_inject_insertion,
+    insert_memory_slot_at, insert_recall_slot_at, insert_summary_slot_at, parse_inject_insertion,
     trim_to_context, CardTexts, InjectAt, InjectInsertion, LiteraryTexts, PersonaTexts,
 };
 
@@ -662,7 +662,7 @@ impl AgentEngine {
             == crate::services::prompt_inject_service::InjectMode::StPreset
             && ctx.inject_snapshot.st_preset.is_some();
         let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
-        let (messages, mut protected_tail, post_history_start) = if let Some(doc) = ctx
+        let (messages, mut protected_tail, mut st_history_start, mut post_history_start) = if let Some(doc) = ctx
             .inject_snapshot
             .st_preset
             .as_ref()
@@ -716,7 +716,7 @@ impl AgentEngine {
                     style: ctx.literary_style,
                 },
             );
-            (m, pt, None)
+            (m, pt, None, None)
         };
         drop(scopes_guard);
         // 会话变量(session_vars 表):宏 {{setvar}}/{{addvar}} 写入、{{getvar}} 读取;
@@ -775,12 +775,18 @@ impl AgentEngine {
                 );
             }
         }
-        // 历史压缩摘要:独立 system 消息槽(缓存感知管线·改造 A),插在首个 system
-        // 之后、其余消息之前——摘要更新只改写摘要槽自身,不再改写 system 锚点,
-        // system 与早期历史的前缀缓存得以保留。分层固定为
-        // 「system(静态)→ 摘要槽(半静态,增量追加)→ 尾部历史(只追加)」。
+        // 历史压缩摘要:独立 system 消息槽(缓存感知管线·改造 A)。
+        // ST 预设模式下插在 `st_history_start`（静态系统头 + 前置规则之后、历史起始包裹之前），
+        // 避免劈开 ST 预设头并完整保留静态前缀缓存；非 ST 模式沿用下标 1。
         if let Some(summary) = &ctx.history_summary {
-            insert_summary_slot(&mut llm_messages, summary);
+            if insert_summary_slot_at(&mut llm_messages, summary, st_history_start) {
+                if let Some(h) = st_history_start.as_mut() {
+                    *h += 1;
+                }
+                if let Some(p) = post_history_start.as_mut() {
+                    *p += 1;
+                }
+            }
         }
         // 跨会话记忆槽(落地项 2 + 升级工作流 B2):摘要槽之后、历史之前注入精选记忆。
         // inject_limit=0 等价关闭;character_id 为空或无选中记忆不插槽(与现状一致)。
@@ -849,22 +855,42 @@ impl AgentEngine {
             }
             let notice = truncated.then_some("(记忆条目因字符预算超限被截断,未全部注入)");
             let mut memory_slot_inserted = false;
-            if insert_memory_slot(&mut llm_messages, &contents) {
+            if insert_memory_slot_at(&mut llm_messages, &contents, st_history_start) {
                 memory_slot_inserted = true;
                 memory_touched = picked.iter().take(contents.len()).map(|e| e.id).collect();
+                if let Some(p) = post_history_start.as_mut() {
+                    *p += 1;
+                }
             }
-            // 通道 2 尾部追加:召回命中且通道 1 未包含的条目
-            if insert_recall_slot(&mut llm_messages, &recall_contents, notice) {
+            // 通道 2 尾部追加:ST 预设模式下插在 `post_history_start`（历史末尾、破限/预填之前），
+            // 避免压过预设尾部破限与预填；非 ST 模式沿用数组末尾。
+            if insert_recall_slot_at(&mut llm_messages, &recall_contents, notice, post_history_start)
+            {
                 memory_touched.extend(recall_ids);
+                if let Some(p) = post_history_start.as_mut() {
+                    *p += 1;
+                }
             } else if truncated && memory_slot_inserted {
                 // 通道 2 无可注入条目但通道 1 被截断:提示兜底写入记忆槽,不静默丢弃
                 append_memory_notice(&mut llm_messages, notice.unwrap_or_default());
             }
         }
-        // 结构化记忆表格注入(Phase 3.1):插在最新用户消息之前的尾部 system 槽，兼顾前缀缓存与近因注意力
+        // 结构化记忆表格注入(Phase 3.1):插在最新用户消息之前的尾部 system 槽，兼顾前缀缓存与近因注意力；
+        // ST 预设模式下限定在 `..post_history_start` 范围内定位最新历史用户消息，不越界落到破限/续写之后。
         if let Some(mt_block) = &ctx.memory_table_block {
-            let at = llm_messages.iter().rposition(|m| m.role == "user").unwrap_or(llm_messages.len());
+            let search_end = post_history_start
+                .map(|p| p.min(llm_messages.len()))
+                .unwrap_or(llm_messages.len());
+            let at = llm_messages[..search_end]
+                .iter()
+                .rposition(|m| m.role == "user")
+                .unwrap_or(search_end);
             llm_messages.insert(at, crate::models::types::LlmMessage::plain("system", mt_block));
+            if let Some(p) = post_history_start.as_mut() {
+                if at <= *p {
+                    *p += 1;
+                }
+            }
         }
         // GENERATE 注入(ST-Prompt-Template 兼容):BEFORE 拼到 system 开头(角色内容之前,
         // 运行时主提示词之后,保持系统契约首位);AFTER 拼到 system 末尾(计入 protected_tail,

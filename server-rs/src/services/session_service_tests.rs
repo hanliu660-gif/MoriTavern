@@ -273,3 +273,58 @@ fn clear_messages_cleans_only_that_session_scope_variables() {
         "其它会话的 message 变量不受影响"
     );
 }
+
+#[test]
+fn delete_message_and_import_chat_invalidate_stale_compactions() {
+    let (_dir, svc) = service();
+    let m1 = svc
+        .add_message("s1", "assistant", "第一条", serde_json::json!({}))
+        .unwrap();
+    let m2 = svc
+        .add_message("s1", "user", "第二条", serde_json::json!({}))
+        .unwrap();
+    let m3 = svc
+        .add_message("s1", "assistant", "第三条", serde_json::json!({}))
+        .unwrap();
+
+    svc.save_compaction("s1", m2.id, "涵盖到 m2 的旧摘要", "m")
+        .unwrap();
+    // 删除 m3（位于摘要截止点之后）：摘要仍有效，应保留
+    assert!(svc.delete_message("s1", m3.id));
+    assert_eq!(
+        svc.get_compaction("s1"),
+        Some((m2.id, "涵盖到 m2 的旧摘要".to_string()))
+    );
+
+    // 删除 m1（位于摘要截止点之前）：涵盖它的旧摘要已失效，必须同步清理
+    assert!(svc.delete_message("s1", m1.id));
+    assert!(
+        svc.get_compaction("s1").is_none(),
+        "删除被摘要涵盖的消息后不应残留幽灵摘要"
+    );
+
+    // try_delete_message 同样应联动清理
+    svc.save_compaction("s1", m2.id, "再次摘要", "m").unwrap();
+    assert!(svc.try_delete_message("s1", m2.id).unwrap());
+    assert!(svc.get_compaction("s1").is_none());
+
+    // import_chat 整批替换历史时必须清空旧摘要
+    let m4 = svc
+        .add_message("s1", "user", "旧消息", serde_json::json!({}))
+        .unwrap();
+    svc.save_compaction("s1", m4.id, "导入前摘要", "m").unwrap();
+    svc.import_chat(
+        "s1",
+        vec![StMessage {
+            id: None,
+            role: "assistant".into(),
+            content: "新导入的开场白".into(),
+            extra: None,
+        }],
+    )
+    .unwrap();
+    assert!(
+        svc.get_compaction("s1").is_none(),
+        "导入新聊天记录后不得残留旧压缩摘要"
+    );
+}

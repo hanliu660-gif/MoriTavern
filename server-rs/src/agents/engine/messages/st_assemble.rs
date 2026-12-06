@@ -795,10 +795,80 @@ fn is_tail_essential_marker(name: &str, raw: &str) -> bool {
     .any(|kw| ln.contains(kw) || lc.contains(kw))
 }
 
+/// 判定紧贴 `chatHistory` 之前的单条消息是否为「历史记录起始包裹/衔接标签」
+/// （如 `<<<|catgodml|historyStart>>>`、`<history>`、`上下文构造-衔接`、`以下是历史记录` 等）。
+/// 缓存前置优化与摘要/记忆槽必须落在这些起始标记**之前**，否则模型会把预设规则误当成历史正文。
+fn is_history_opening_wrapper(p: &AssembledMessagePreview) -> bool {
+    if p.kind != "relative" {
+        return false;
+    }
+    if matches!(
+        p.source_id.as_str(),
+        "main"
+            | "worldInfoBefore"
+            | "worldInfoAfter"
+            | "charDescription"
+            | "charPersonality"
+            | "scenario"
+            | "personaDescription"
+            | "dialogueExamples"
+            | "nsfw"
+            | "jailbreak"
+    ) {
+        return false;
+    }
+    let ln = p.source_name.to_ascii_lowercase();
+    let lc = p.content.to_ascii_lowercase();
+    if [
+        "historystart",
+        "history start",
+        "历史开始",
+        "历史记录开始",
+        "历史衔接",
+        "上下文构造-衔接",
+        "历史开端",
+    ]
+    .iter()
+    .any(|kw| ln.contains(kw))
+    {
+        return true;
+    }
+    if lc.contains("</history>") || lc.contains("</chat_history>") || lc.contains("historyend") {
+        return false;
+    }
+    [
+        "historystart",
+        "<history>",
+        "<chat_history>",
+        "<dialogue_history>",
+        "<conversation_history>",
+        "<story_history>",
+        "[history start]",
+        "以下是历史记录",
+        "这些是历史记录",
+        "以下是之前的对话历史",
+        "以下为历史对话",
+        "对话历史开始",
+        "剧情历史开始",
+    ]
+    .iter()
+    .any(|kw| lc.contains(kw))
+}
+
+/// 定位 `chatHistory`（含其紧邻的历史开标签包裹层）的起始下标。
+pub fn find_history_boundary_start(previews: &[AssembledMessagePreview]) -> Option<usize> {
+    let first_h = previews.iter().position(|p| p.kind == "history")?;
+    let mut start = first_h;
+    while start > 0 && is_history_opening_wrapper(&previews[start - 1]) {
+        start -= 1;
+    }
+    Some(start)
+}
+
 /// 全预设通用缓存前置优化：
 /// 将位于 `chatHistory` 之后的静态规则（无动态宏、非 jailbreak/assistant 预填/破限闭合标记）
-/// 提升至 `chatHistory` 之前作为不可变系统前缀，让 DeepSeek/OpenAI/Gemini 前缀缓存命中率从
-/// 40%~55% 跃升至 80%~97%，同时保留尾部核心破限、动态宏与预填原位不动。
+/// 提升至 `chatHistory`（及其紧邻的历史起始包裹标签）之前作为不可变系统前缀，让 DeepSeek/OpenAI/Gemini
+/// 前缀缓存命中率从 40%~55% 跃升至 80%~97%，同时保留尾部核心破限、动态宏与预填原位不动。
 /// 返回优化后「历史结束后的首条后置消息下标」（供 `PrefixDiffTracker` 精确统计）。
 pub fn apply_static_post_hoist(
     messages: &mut Vec<LlmMessage>,
@@ -808,7 +878,7 @@ pub fn apply_static_post_hoist(
     if messages.len() != previews.len() || messages.is_empty() {
         return None;
     }
-    let first_h = previews.iter().position(|p| p.kind == "history")?;
+    let hoist_insert_at = find_history_boundary_start(previews)?;
     let last_h = previews.iter().rposition(|p| p.kind == "history")?;
     if last_h + 1 >= messages.len() {
         return Some(last_h + 1);
@@ -869,14 +939,14 @@ pub fn apply_static_post_hoist(
         }
     };
 
-    let post_start = first_h + hoist_idx.len() + (last_h - first_h + 1);
-    for i in 0..first_h {
+    let post_start = last_h + 1 + hoist_idx.len();
+    for i in 0..hoist_insert_at {
         push_idx(i, false);
     }
     for i in hoist_idx {
         push_idx(i, true);
     }
-    for i in first_h..=last_h {
+    for i in hoist_insert_at..=last_h {
         push_idx(i, false);
     }
     for i in keep_tail_idx {
@@ -889,6 +959,7 @@ pub fn apply_static_post_hoist(
 }
 
 /// 供 `context.rs` 调用的紧凑适配入口(避免膨胀 context.rs 行数)。
+/// 返回 `(messages, protected_tail, history_boundary_start, post_history_start)`。
 #[allow(clippy::too_many_arguments)]
 pub(in crate::agents::engine) fn assemble_for_engine(
     doc: &StPresetDocument,
@@ -900,7 +971,7 @@ pub(in crate::agents::engine) fn assemble_for_engine(
     assistant_vars: &mut crate::parsing::assistant::AssistantVars,
     scopes: &mut crate::parsing::scopes::ScopeVars,
     hoist_static_post_rules: bool,
-) -> (Vec<LlmMessage>, usize, Option<usize>) {
+) -> (Vec<LlmMessage>, usize, Option<usize>, Option<usize>) {
     let b = &ctx.world_st_buckets;
     let mut mctx = MacroCtx {
         character_name: &ctx.chara_name,
@@ -958,5 +1029,6 @@ pub(in crate::agents::engine) fn assemble_for_engine(
     } else {
         previews.iter().rposition(|p| p.kind == "history").map(|i| i + 1)
     };
-    (msgs, 0, post_start)
+    let history_start = find_history_boundary_start(&previews);
+    (msgs, 0, history_start, post_start)
 }

@@ -360,11 +360,11 @@ pub(super) fn default_skill_progressive_disclosure() -> bool {
     true
 }
 
-/// 默认开启「剧情推演词条同步·角色档」(RPFLOW-2):deep/agent 归档步可更新
-/// 「绑定到当前角色的世界书 + 角色卡内嵌条目」里的绿灯(触发)词条;蓝灯(常驻)
-/// 条目只新建、不改写。
+/// 默认关闭「剧情推演词条同步·角色档」(RPFLOW-2):避免 deep/agent 归档步在用户不知情时
+/// 自动改写角色卡内嵌 `character_book`（导致单次会话名字/剧情永久污染后续所有新会话）。
+/// 需要动态演进世界书的用户可在设置页手动开启。
 pub(super) fn default_worldbook_sync_character_enabled() -> bool {
-    true
+    false
 }
 
 /// 默认开启回退快照(批次 6.1)

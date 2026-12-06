@@ -312,9 +312,20 @@ pub(super) const SUMMARY_SLOT_MARKER: &str = "【早期对话摘要】";
 
 /// 把历史压缩摘要插入为独立 system 消息槽(首条 system 之后、其余消息之前)。
 /// 摘要为空时不动数组。返回是否插入。
+#[cfg(test)]
 pub(in crate::agents::engine) fn insert_summary_slot(
     messages: &mut Vec<LlmMessage>,
     summary: &str,
+) -> bool {
+    insert_summary_slot_at(messages, summary, None)
+}
+
+/// 在指定下标（ST 预设模式下传 `history_boundary_start`）插入压缩摘要槽；
+/// `at_override` 为 `None` 时沿用非 ST 模式默认位置（首条非 system 之前，最多下标 1）。
+pub(in crate::agents::engine) fn insert_summary_slot_at(
+    messages: &mut Vec<LlmMessage>,
+    summary: &str,
+    at_override: Option<usize>,
 ) -> bool {
     let summary = summary.trim();
     if summary.is_empty() {
@@ -326,13 +337,13 @@ pub(in crate::agents::engine) fn insert_summary_slot(
             "{SUMMARY_SLOT_MARKER}\n（仅作事实参考，不决定本轮正文的人称与叙述方式）\n{summary}"
         ),
     );
-    // 插入点:首条非 system 消息之前(即紧跟 system 头;正常布局为 1);
-    // 无 system 头(异常布局)时置顶,保持「摘要位于数组前部」的分层
-    let at = messages
-        .iter()
-        .position(|m| m.role != "system")
-        .unwrap_or(messages.len())
-        .min(1);
+    let at = at_override.unwrap_or_else(|| {
+        messages
+            .iter()
+            .position(|m| m.role != "system")
+            .unwrap_or(messages.len())
+            .min(1)
+    });
     messages.insert(at.min(messages.len()), slot);
     true
 }
@@ -348,9 +359,20 @@ pub(super) const MEMORY_SLOT_MARKER: &str = "【角色长期记忆】";
 /// 把跨会话记忆插入为独立 system 消息槽:摘要槽之后(无摘要槽时紧跟首 system)、
 /// 其余消息之前。contents 为已精选排序的记忆正文,每条一行「- content」;
 /// 空列表或全空白不动数组(行为与无记忆现状一致)。返回是否插入。
+#[cfg(test)]
 pub(in crate::agents::engine) fn insert_memory_slot(
     messages: &mut Vec<LlmMessage>,
     contents: &[String],
+) -> bool {
+    insert_memory_slot_at(messages, contents, None)
+}
+
+/// 在指定下标（ST 预设模式下传 `history_boundary_start`）插入跨会话记忆槽；
+/// 若存在摘要槽则紧跟摘要槽之后，否则使用 `at_override` 或默认下标 1。
+pub(in crate::agents::engine) fn insert_memory_slot_at(
+    messages: &mut Vec<LlmMessage>,
+    contents: &[String],
+    at_override: Option<usize>,
 ) -> bool {
     let lines: Vec<&str> = contents
         .iter()
@@ -366,18 +388,18 @@ pub(in crate::agents::engine) fn insert_memory_slot(
         .collect::<Vec<_>>()
         .join("\n");
     let slot = LlmMessage::plain("system", &format!("{MEMORY_SLOT_MARKER}\n{body}"));
-    // 插入点:摘要槽(SUMMARY_SLOT_MARKER 开头的 system 消息)之后;
-    // 无摘要槽时与 insert_summary_slot 同位(首条非 system 消息之前,正常布局为 1)
     let at = match messages
         .iter()
         .position(|m| m.role == "system" && m.content.starts_with(SUMMARY_SLOT_MARKER))
     {
         Some(i) => i + 1,
-        None => messages
-            .iter()
-            .position(|m| m.role != "system")
-            .unwrap_or(messages.len())
-            .min(1),
+        None => at_override.unwrap_or_else(|| {
+            messages
+                .iter()
+                .position(|m| m.role != "system")
+                .unwrap_or(messages.len())
+                .min(1)
+        }),
     };
     messages.insert(at.min(messages.len()), slot);
     true
@@ -395,10 +417,22 @@ pub(in crate::agents::engine) const RECALL_SLOT_MARKER: &str = "【相关记忆�
 /// contents 为已按相关性排序的记忆正文,每条一行「- content」;
 /// 空列表或全空白不动数组(行为与无召回现状一致)。返回是否插入。
 /// `notice` 非空时追加一行显式提示(预算截断等),不静默丢弃。
+#[cfg(test)]
 pub(in crate::agents::engine) fn insert_recall_slot(
     messages: &mut Vec<LlmMessage>,
     contents: &[String],
     notice: Option<&str>,
+) -> bool {
+    insert_recall_slot_at(messages, contents, notice, None)
+}
+
+/// 在指定下标（ST 预设模式下传 `post_history_start`，插在历史末尾、破限/预填之前）
+/// 插入通道 2 召回槽；`at_override` 为 `None` 时追加到数组末尾。
+pub(in crate::agents::engine) fn insert_recall_slot_at(
+    messages: &mut Vec<LlmMessage>,
+    contents: &[String],
+    notice: Option<&str>,
+    at_override: Option<usize>,
 ) -> bool {
     let lines: Vec<&str> = contents
         .iter()
@@ -418,8 +452,10 @@ pub(in crate::agents::engine) fn insert_recall_slot(
         body.push_str(n);
     }
     let slot = LlmMessage::plain("system", &format!("{RECALL_SLOT_MARKER}\n{body}"));
-    // 尾部追加:通道 2 只在数组末尾生长,不打断已有公共前缀
-    messages.push(slot);
+    match at_override {
+        Some(at) => messages.insert(at.min(messages.len()), slot),
+        None => messages.push(slot),
+    }
     true
 }
 

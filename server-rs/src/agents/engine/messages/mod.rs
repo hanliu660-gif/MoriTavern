@@ -29,8 +29,9 @@ pub(super) use build::{build_llm_messages_with_card, LiteraryTexts};
 pub(crate) use build::{CardTexts, PersonaTexts};
 pub(super) use context::CollectedCtx;
 pub(super) use inject::{
-    append_memory_notice, apply_inject_insertions, inject_reflect_advice, insert_memory_slot,
-    insert_recall_slot, insert_summary_slot, parse_inject_insertion, InjectAt, InjectInsertion,
+    append_memory_notice, apply_inject_insertions, inject_reflect_advice, insert_memory_slot_at,
+    insert_recall_slot_at, insert_summary_slot_at, parse_inject_insertion, InjectAt,
+    InjectInsertion,
 };
 pub(super) use steps::{
     draft_heal_budget, retreat_to_generating_step, step_params_for, with_step_prompt,

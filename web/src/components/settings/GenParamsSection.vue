@@ -559,10 +559,10 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
           <label class="sv-inp-tag" title="剧情推演同步角色词条">剧情推演同步角色词条</label>
           <label
             style="display: flex; gap: var(--space-1-5); align-items: center; cursor: pointer"
-            title="deep/agent 归档时把剧情变化写入角色绑定/卡内嵌世界书的绿灯(触发)词条;蓝灯(常驻)条目不改写、只新建绿灯条目。默认开启。"
+            title="deep/agent 归档时把剧情变化写入角色绑定/卡内嵌世界书的绿灯(触发)词条;蓝灯(常驻)条目不改写、只新建绿灯条目。默认关闭，避免单次会话剧情污染角色卡内嵌世界书。"
           >
             <input v-model="worldbookSyncCharacterEnabled" type="checkbox" style="flex-shrink: 0" />
-            <span class="sv-note">归档步同步角色绑定与卡内嵌世界书(默认开)</span>
+            <span class="sv-note">归档步同步角色绑定与卡内嵌世界书(默认关，开启后会改写角色卡内嵌词条)</span>
           </label>
         </div>
         <div class="sv-inp-row">
