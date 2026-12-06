@@ -47,12 +47,13 @@ fn reset_close_request(flag: &std::sync::atomic::AtomicBool) {
     flag.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// app_data_dir() 失败时的回退目录。
-/// - 桌面:沿用历史行为 %APPDATA%\com.kedai.app;
-/// - Android:无 %APPDATA%,返回错误由启动流程记录并退出(宁可明确报错也不写错位置)。
+/// 桌面端独立 AppData 目录(%APPDATA%\io.moritavern.client),与上游 com.kedai.app 隔离共存。
 #[cfg(desktop)]
 fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    Ok(PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("com.kedai.app"))
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(appdata).join("io.moritavern.client"));
+    }
+    Err("APPDATA 未设置".into())
 }
 
 #[cfg(mobile)]
@@ -247,6 +248,29 @@ pub fn run() {
                         tracing::warn!(error = e, "停止前台服务保活失败");
                     }
                 });
+                {
+                    let notify_handle = app.handle().clone();
+                    app.listen(native_bridge::NOTIFY_REPLY_EVENT, move |event| {
+                        let Ok(p) = serde_json::from_str::<native_bridge::NotifyReplyPayload>(
+                            event.payload(),
+                        ) else {
+                            return;
+                        };
+                        #[cfg(target_os = "android")]
+                        if let Err(e) = native_bridge::notify_reply(&p.title, &p.body) {
+                            tracing::warn!(error = e, "推送后台回复通知失败");
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            let _ = (&p.title, &p.body);
+                            if let Some(win) = notify_handle.get_webview_window("main") {
+                                let _ = win.request_user_attention(Some(
+                                    tauri::UserAttentionType::Informational,
+                                ));
+                            }
+                        }
+                    });
+                }
                 // 命令执行层的 Shizuku 授权请求(阶段 E):弹系统授权框
                 app.listen(native_bridge::SHIZUKU_REQUEST_EVENT, |_| {
                     if let Err(e) = native_bridge::request_shizuku_permission() {
@@ -261,8 +285,18 @@ pub fn run() {
                 });
             }
 
-            // 数据目录:Android 上 app_data_dir() 映射到应用私有目录(/data/data/<pkg>/files),
-            // 无 %APPDATA% 可回退,故回退实现按平台分离(见 fallback_app_data_dir)。
+            // 数据目录隔离:
+            // - 桌面:显式使用 %APPDATA%\io.moritavern.client(与上游 com.kedai.app 隔离共存;
+            //   tauri.conf.json 的 identifier 保留 com.kedai.app 仅作 Android JNI/generated 包名锚点);
+            // - Android:app_data_dir() 自动跟随 build.gradle.kts 的 applicationId (io.moritavern.client),
+            //   映射到 /data/data/io.moritavern.client/files。
+            #[cfg(desktop)]
+            let app_data = fallback_app_data_dir().unwrap_or_else(|_| {
+                app.path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| PathBuf::from(".").join("io.moritavern.client"))
+            });
+            #[cfg(mobile)]
             let app_data = match app.path().app_data_dir() {
                 Ok(dir) => dir,
                 Err(_) => fallback_app_data_dir()?,
@@ -480,7 +514,7 @@ async fn start_and_wait_ready(
     app: tauri::AppHandle,
     log_dir: PathBuf,
 ) -> Result<(), String> {
-    // Android:独立共存包 com.kedai.st 默认使用独立端口 3002(避免与上游 com.kedai.app 的 3001 串连);
+    // Android:MoriTavern 独立共存包 io.moritavern.client 默认使用独立端口 3002(避免与上游 com.kedai.app 的 3001 串连);
     // 端口被非 Kedai 进程占用时改用系统分配的空闲端口。
     // 不能让「端口冲突」变成启动失败 → 退出:Android 上退出会触发 WebView 析构
     // (FORTIFY abort)。桌面端的接管逻辑在下方单独处理。
@@ -718,7 +752,11 @@ fn find_project_data_dir() -> Option<PathBuf> {
     let mut current = exe.parent()?.to_path_buf();
     for _ in 0..6 {
         let data = current.join("data");
-        if data.is_dir() && (current.join("web").is_dir() || current.join("Kedai.exe").is_file()) {
+        if data.is_dir()
+            && (current.join("web").is_dir()
+                || current.join("MoriTavern.exe").is_file()
+                || current.join("Kedai.exe").is_file())
+        {
             return Some(data);
         }
         if !current.pop() {

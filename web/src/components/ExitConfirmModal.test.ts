@@ -70,14 +70,14 @@ describe('ExitConfirmModal 渲染(至上主义语言)', () => {
     expect(html).toContain('sv-modal');
     expect(html).toContain('sv-modal-head');
     expect(html).toContain('sv-supreme red');
-    expect(html).toContain('退出 Kedai');
+    expect(html).toContain('退出 MoriTavern');
     // 后果说明:两平台共用同一文案,用户点之前就知道代价
     expect(html).toContain('未保存的编辑内容将丢失');
     expect(html).toContain('正在生成或执行中的任务会被中断');
-    // 页脚按钮:取消(primary)/ 退出 Kedai(danger)
+    // 页脚按钮:取消(primary)/ 退出 MoriTavern(danger)
     expect(html).toContain('sv-btn primary');
     expect(html).toContain('sv-btn danger');
-    expect(html).toContain('退出 Kedai');
+    expect(html).toContain('退出 MoriTavern');
   });
 
   it('后果清单为「标题 + 说明」两项,含各自的可操作性补充(视觉重做)', () => {
@@ -115,12 +115,12 @@ describe('ExitConfirmModal 行为', () => {
     expect(vi.mocked(emit)).toHaveBeenCalledWith('kedai://close-cancelled');
   });
 
-  it('点「退出 Kedai」:发 kedai://exit-app,且不发取消事件', async () => {
+  it('点「退出 MoriTavern」:发 kedai://exit-app,且不发取消事件', async () => {
     const { uiPrefs, wrapper } = mountModal();
     uiPrefs.exitConfirmOpen = true;
     const confirmBtn = must(
-      wrapper.findAll('button').find((b) => b.text() === '退出 Kedai'),
-      '应有「退出 Kedai」按钮',
+      wrapper.findAll('button').find((b) => b.text() === '退出 MoriTavern'),
+      '应有「退出 MoriTavern」按钮',
     );
     await confirmBtn.trigger('click');
     await flush();
@@ -192,10 +192,10 @@ describe('退出确认的注册表与壳事件接线(源码级契约)', () => {
 
   it('界面上有可见退出入口(侧栏 + 设置「界面」区),都走确认弹窗而非直接退', () => {
     // 侧栏底部按钮
-    expect(sidebarFooterSource, '侧栏应有退出按钮').toContain('退出 Kedai');
+    expect(sidebarFooterSource, '侧栏应有退出按钮').toContain('退出 MoriTavern');
     expect(sidebarFooterSource, '侧栏退出必须打开确认弹窗').toContain('store.exitConfirmOpen = true');
     // 设置 → 界面区
-    expect(uiSectionSource, '设置界面区应有退出按钮').toContain('退出 Kedai');
+    expect(uiSectionSource, '设置界面区应有退出按钮').toContain('退出 MoriTavern');
     expect(uiSectionSource, '设置退出必须打开确认弹窗').toContain('store.exitConfirmOpen = true');
   });
 

@@ -169,8 +169,8 @@ onBeforeUnmount(() => {
     <!-- 退出入口收为紧凑图标钮，避免三层大按钮占用侧栏高度；点击照常弹退出确认弹窗 -->
     <button
       class="sv-btn sv-side-btn sidebar-exit"
-      title="退出 Kedai（会先弹确认）"
-      aria-label="退出 Kedai"
+      title="退出 MoriTavern（会先弹确认）"
+      aria-label="退出 MoriTavern"
       @click="store.exitConfirmOpen = true"
     >
       <span class="sv-side-btn-ico">
@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
           <path d="M21 12H9" />
         </svg>
       </span>
-      <span class="sr-only">退出 Kedai</span>
+      <span class="sr-only">退出 MoriTavern</span>
     </button>
   </div>
 </template>

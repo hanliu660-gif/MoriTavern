@@ -75,6 +75,7 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         )
         // 综合导出(IMPHUB bundle v1):一次取回当前模式可用的全部段(下载件 = 综合导入的输入)
         .route("/api/export/bundle", get(import_export::export_bundle))
+        .route("/api/export/rescue-bundle", get(import_export::export_rescue_bundle))
         // 综合导入原始文件归档(<root>/imports/;前端解析成功后回调,留档不参与解析)
         .route("/api/imports/archive", post(imports::archive))
         // 插件(自定义工具)

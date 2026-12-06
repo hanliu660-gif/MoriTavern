@@ -13,6 +13,8 @@ import { shouldShowOnboarding } from './onboarding';
 import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
+import { useReplyNotify } from './composables/useReplyNotify';
+import { initSafeModeGuard } from './composables/useSafeMode';
 import { useUserPersona } from './composables/useUserPersona';
 import { ensureTtsLoaded, toggleSpeakMessage, useTtsPlayer } from './composables/useTtsPlayer';
 import { registerImageSlotsSyncHandler, useImageGenStore } from './stores/imageGen';
@@ -22,6 +24,7 @@ import AgentPanel from './components/AgentPanel.vue';
 import SplashScreen from './components/SplashScreen.vue';
 import SplitDataDirsHint from './components/SplitDataDirsHint.vue';
 import FeedbackHost from './components/FeedbackHost.vue';
+import SafeModeBanner from './components/SafeModeBanner.vue';
 
 // 主区两模式(UIVIS-3/UI-C2):此前是静态 import,首屏 bundle 里含着任务台的整块实现;
 // 改为按模式懒加载 + 统一的加载骨架,chunk 未到位时主区不再是纯空白。
@@ -44,6 +47,8 @@ const SelectionIllustPill = defineAsyncComponent(() => import('./components/imag
 const store = useAppStore();
 const imgStore = useImageGenStore();
 const toolboxOpen = ref(false);
+initSafeModeGuard();
+useReplyNotify();
 
 /** 壳事件监听的注销句柄(listen 返回的 unlisten;未注册成功时为 null) */
 let unlistenCloseRequested: (() => void) | null = null;
@@ -393,6 +398,7 @@ watch(
 </script>
 
 <template>
+  <SafeModeBanner />
   <!-- 启动动画 -->
   <SplashScreen v-if="!store.splashDone" />
 

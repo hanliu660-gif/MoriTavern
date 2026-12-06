@@ -28,13 +28,13 @@ onMounted(() => {
   void Promise.all([minDisplay, themeCss]).then(startFade);
 });
 
-const letters = 'KEDAI'.split('');
+const letters = 'MORITAVERN'.split('');
 </script>
 
 <template>
   <div class="sv-splash" :class="{ 'fade-out': fading }">
     <div class="sv-splash-content">
-      <img class="sv-splash-logo" src="/logo.png" alt="Kedai" draggable="false" />
+      <img class="sv-splash-logo" src="/logo.png" alt="MoriTavern" draggable="false" />
       <h1 class="sv-splash-title">
         <span
           v-for="(letter, i) in letters"
@@ -51,6 +51,10 @@ const letters = 'KEDAI'.split('');
    规则放 scoped(MAINTENANCE D-5:新样式不进全局域;全局域有行数 ratchet)。
    0.3→0.32s 为同档归一(UIP-6 口径);步长 80ms = 2×--stagger-step(与 hub-sub-item
    nth-child 的 ×2 写法同先例),逐字节奏保持原值。 */
+.sv-splash-title {
+  font-size: clamp(20px, 5.5vw, 28px);
+  letter-spacing: 0.2em;
+}
 .sv-splash-title span {
   animation-delay: calc(var(--dur-slower) + var(--stagger-step) * 2 * var(--i, 0));
 }

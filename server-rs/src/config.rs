@@ -92,13 +92,14 @@ fn project_root() -> PathBuf {
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// 用户级统一数据目录(2026-09 修复双库分叉):
-/// Windows 上为 %APPDATA%\com.kedai.app\data(与 Tauri 桌面版同一目录,见 src-tauri/lib.rs)。
+/// 用户级统一数据目录(独立共存隔离):
+/// Windows 上为 %APPDATA%\io.moritavern.client\data(与 Tauri 桌面版同一目录,见 src-tauri/lib.rs),
+/// 避免直接覆写上游 %APPDATA%\com.kedai.app\data。
 /// 仅当该目录已含用户数据时才返回 Some——空壳目录(曾启动过一次但没真正用过)不抢占。
 /// 非 Windows 或无用户数据时返回 None,回退项目根 data/。
 fn canonical_user_data_dir() -> Option<PathBuf> {
     let appdata = env::var_os("APPDATA").filter(|v| !v.is_empty())?;
-    let dir = PathBuf::from(appdata).join("com.kedai.app").join("data");
+    let dir = PathBuf::from(appdata).join("io.moritavern.client").join("data");
     if dir_has_user_data(&dir) {
         Some(dir)
     } else {
@@ -178,11 +179,12 @@ pub fn detect_split_data_dirs(
 
 /// DB-7:按当前环境给出「另一套可能的数据目录」候选(供启动期双库检测使用)。
 ///
-/// 顺序与解析顺序一致:`%APPDATA%\com.kedai.app\data`、项目根 `data/`。
+/// 顺序与解析顺序一致:`%APPDATA%\io.moritavern.client\data`、只读探测历史 `%APPDATA%\com.kedai.app\data`、项目根 `data/`。
 /// **不含** `DATA_DIR` 表达的那个(调用方按 selected 自行排除)。
 pub fn split_dir_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(appdata) = env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        out.push(PathBuf::from(&appdata).join("io.moritavern.client").join("data"));
         out.push(PathBuf::from(appdata).join("com.kedai.app").join("data"));
     }
     out.push(project_root().join("data"));

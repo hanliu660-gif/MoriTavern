@@ -237,10 +237,25 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
       </div>
       <div class="sv-data-row">
         <div class="info">
-          <b>退出应用</b>
-          <span>结束 Kedai 进程（正在生成或执行中的任务会被中断）。Android 上也可连按两次返回键退出。</span>
+          <b>后台生成完成通知</b>
+          <span>切到后台或锁屏等长回复时，生成结束自动发送系统通知（Android 原生通知 / Windows 任务栏提醒），防止烧屏且不错过回复。</span>
         </div>
-        <button type="button" class="sv-btn danger" @click="store.exitConfirmOpen = true">退出 Kedai</button>
+        <button
+          type="button"
+          class="sv-btn ghost"
+          :class="{ 'sv-btn-on': store.notifyOnBackgroundReply }"
+          :aria-pressed="store.notifyOnBackgroundReply"
+          @click="store.setNotifyOnBackgroundReply(!store.notifyOnBackgroundReply)"
+        >
+          {{ store.notifyOnBackgroundReply ? '已开启' : '已关闭' }}
+        </button>
+      </div>
+      <div class="sv-data-row">
+        <div class="info">
+          <b>退出应用</b>
+          <span>结束 MoriTavern 进程（正在生成或执行中的任务会被中断）。Android 上也可连按两次返回键退出。</span>
+        </div>
+        <button type="button" class="sv-btn danger" @click="store.exitConfirmOpen = true">退出 MoriTavern</button>
       </div>
     </div>
   </div>

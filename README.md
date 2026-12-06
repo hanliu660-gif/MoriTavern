@@ -1,106 +1,75 @@
 <div align="center">
 
-<img src="assets/readme/logo.png" width="96" alt="KedaiAgent" />
+<img src="assets/readme/logo.png" width="96" alt="MoriTavern" />
 
-# KedaiAgent
+# MoriTavern（森屿酒馆）
 
-**一款软件，一键出发。**
+**开箱免装「酒馆四件套」的本地双端角色扮演客户端与智能体工作台。**
 
-把大模型从「聊天框」变成能干活的本地智能体 harness。
+免装 Termux · 免折腾插件 · 本地优先 · Windows & Android 双端原生运行
 
-[![Release](https://img.shields.io/github/v/release/Sata1949/kedai?label=release&color=red)](https://github.com/Sata1949/kedai/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-lightgrey)](#下载)
-[![CI](https://img.shields.io/github/actions/workflow/status/Sata1949/kedai/ci.yml?branch=main&label=CI)](https://github.com/Sata1949/kedai/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-lightgrey)](#下载与构建)
 [![Backend](https://img.shields.io/badge/backend-Rust-orange)](server-rs/)
 [![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](web/)
-[![Stars](https://img.shields.io/github/stars/Sata1949/kedai?style=social)](https://github.com/Sata1949/kedai/stargazers)
 
-[下载](#下载) · [功能](#功能) · [快速开始](#快速开始) · [技术栈](#技术栈) · [文档](#文档) · [参与贡献](#参与贡献)
+[上游溯源](#上游溯源与致谢) · [开箱免装四件套](#开箱免装酒馆四件套) · [功能亮点](#功能亮点) · [安全与隐私声明](#安全与隐私声明) · [快速开始](#快速开始)
 
 </div>
 
-| 角色扮演 · 文学创作 | 任务工作台 |
-|:---:|:---:|
-| ![角色扮演](assets/readme/roleplay.png) | ![任务工作台](assets/readme/task-board.png) |
-| 角色卡 / 世界书 / 提示词楼层 / 长篇创作 | 下达目标 → 拆解计划 → 子智能体执行 → 交付校验 |
+> **上游溯源声明（MIT License）**：本项目 **MoriTavern（森屿酒馆）** 由 **千飞夏** 基于开源项目 [Sata1949/kedai](https://github.com/Sata1949/kedai)（MIT 协议，原作者十七凌云）深度二次开发与持续演进，采用独立应用名称、独立包名（`io.moritavern.client`）与独立数据目录，可与原版 Kedai 并存互不覆盖。
 
 ---
 
 ## 这是什么
 
-**KedaiAgent** 是一个**本地运行的通用 LLM 智能体 harness**——双顶层模式（角色扮演 / 文学创作会话 + 任务工作台），内置 Agent 引擎（计划 → 执行 → 反思）与工具 / 授权层；垂直能力以**官方能力包**形态交付（默认关、显式启用）。SillyTavern 生态原生兼容落在解析层。
-
-两个模式**平级**，共享同一套 Agent 引擎、连接器、工具与授权层：
+**MoriTavern（森屿酒馆）** 是一款**本地运行的双模式客户端**（角色扮演酒馆 + 通用 LLM 智能体工作台），以 Rust + Vue 3 + Tauri 2 构建，面向不想折腾 Termux / Node 环境、希望下载即用的电脑与手机玩家。
 
 | 模式 | 面向 | 你能做什么 |
 |---|---|---|
-| 🎭 **角色扮演（文学创作）** | 创作与沉浸式交互 | 导入角色卡与世界书，按设定的文风、规则和变量持续创作；支持酒馆预设、正则脚本、HTML 状态栏与 EJS / MVU 兼容 |
-| 🗂️ **任务工作台** | 让模型真的干活 | 下发一个目标，自动拆解计划、派子智能体执行、汇总成果并做交付校验；支持附件、工作区、六种编排模式和全程轨迹 |
+| 🎭 **角色扮演（森屿酒馆）** | 沉浸式 RP 与长篇创作 | 开箱即享 SillyTavern 7 类一键搬家、酒馆助手垫片、EJS 模板、MVU 容错抢救、单卡专属预设、多角色群聊、结构化记忆表格、剧情小手机、后台生成完成通知与安全模式抢救备份 |
+| 🗂️ **任务工作台（Agent）** | 让模型真正干活 | 下发目标自动拆解计划、派子智能体执行、汇总成果并做交付校验；支持多附件、工作区 diff 回滚与三档命令权限审计 |
 
-> **本地优先**：聊天记录、角色卡、API Key 全部留在自己的机器上。除你自行配置的远程 LLM 后端外，不向任何第三方上传数据。
+## 开箱免装「酒馆四件套」
 
-## 功能
+告别「先装 Termux → 再装 Node → 再一个个配扩展」的门槛，MoriTavern 原生内置常用核心生态能力：
 
-### 🎭 角色扮演与 SillyTavern 兼容
-- **角色卡**：V2 / V3 规范（`.png` tEXt 内嵌或独立 `.json`），未知字段无损保留。
-- **世界书**：独立 JSON 或角色卡内嵌 `character_book`，按关键词或正则命中注入；常驻条目、扫描窗口与插入深度可调。
-- **提示词楼层**：仿 SillyTavern Prompt Manager 的楼层系统，可拖拽排序、逐层启停、按角色正文注入。
-- **正则脚本与消息 HTML**：全局 / 卡级正则脚本；AI 回复按白名单渲染折叠块、状态栏等结构，脚本与事件属性会被剥除。
-- **酒馆生态兼容**：EJS 模板、MVU 变量树、`<UpdateVariable><JSONPatch>` 输出协议、酒馆预设导入 / 导出。
+1. **酒馆助手（TavernHelper）垫片与沙盒渲染**：支持 ST V2/V3 角色卡内嵌前端状态栏、通用 iframe 一键折叠、HTML 渲染深度限制（默认只渲染最近 5 楼、老楼层按需点击展开）与严格 CSP/域名白名单隔离。
+2. **EJS 提示词模板与 MVU 容错抢救**：内置 EJS 模板求值、12 锚点预设与 `<UpdateVariable><JSONPatch>` 变量协议；支持未闭合标签抢救、GLM 数组字符串自愈与单条 patch 失败隔离，告别小模型截断毁档。
+3. **结构化记忆表格与可视化压缩**：长对话（100+ 楼）自动维护角色 / 关系 / 服饰 / 背包 / 地点 / 事件结构表，随消息回溯自动回滚；支持全局默认副 API 摘要与单步撤销。
+4. **剧情联动小手机与多角色群聊**：独立沙盒剧情小手机（朋友圈 / 点赞 / 角色秒回 / 内心日记 / 番外小剧场）；多角色群聊支持独立舞台提示词、按需合并世界书、屏蔽单人 RPG 独白与单卡提取器。
 
-### 🗂️ 任务工作台
-- **六种执行模式**：三段式（legacy）/ 单 Agent / 多 Agent / 先规划后批准 / 团队协作 / 自定义流程。
-- **任务附件**：任意文件可多选交给任务（单任务 10 个、单文件 25MB），落在任务工作目录内，目标里自动列出相对路径。
-- **执行过程三档显示**：「步骤 / 全消息 / 压缩」——只看计划时间线，或逐条查看思考、工具调用、工具结果与步骤产出。
-- **交付与可靠性**：规划器声明文件归属、首写者认领、交付校验（必需 / 已生成 / 缺失）、占位内容体检、上游重试与团队预算分摊。
-- **会话延续**：终态追加指令（追加 / 重写）、部分成果保留、断线后的轨迹补拉。
+## 相比上游 v0.4.2 的重点演进
 
-### 🤖 Agent 引擎与工具
-- **四种对话档位**：`fast`（单步直出）/ `deep`（计划 → 执行 → 反思）/ `agent`（工具自循环）/ `custom`（自定义流程）。
-- **工具循环**：OpenAI Function Calling 全链路，内置文件读写、搜索、计算、记忆、命令执行等工具；推理链与工具调用经 SSE 实时推送。
-- **三档授权**：严格 / 宽松 / 放行，按「操作类型 × 路径区域」判定；高风险命令逐条确认，授权面板可查看与撤销。
-- **技能、插件与 MCP**：技能渐进披露、白名单脚本工具插件、MCP stdio 客户端；工具行会标明来源。
-- **官方能力包**：编码 / 文学 / 视觉与截图，默认关、显式启用，不侵入内核架构。
+- **独立隔离共存**：独立包名 `io.moritavern.client`、Windows 便携版 `MoriTavern.exe`、独立 `%APPDATA%\io.moritavern.client\` 目录与 Android 独立端口（3002），与原版共存互不干扰。
+- **后台生成完成系统通知**：发完消息可直接息屏或切后台，回复生成完毕自动推送 Android 原生通知 / Windows 任务栏提示 / 浏览器通知，点开即看。
+- **安全模式 + 一键整库抢救备份**：连续 3 次启动异常自动进入安全模式（强制关闭全部 HTML/JS 渲染，绝不覆写原偏好），并可随时一键导出不含 API Key 的整库抢救备份 JSON，彻底消除魔改卡白屏卡死风险。
+- **单卡专属预设绑定**：聊天顶栏可为每张角色卡绑定独立 ST 预设，切卡自动生效、不污染全局默认预设。
+- **SillyTavern 7 类资产一键搬家 + 双向导出**：只读探测本机酒馆目录或官方备份 ZIP（上限 256MB），绝不读取 `secrets.json`。
+- **局域网直连 + WebDAV 多端同步**：电脑与手机同 Wi-Fi 配对码增量双向同步，同步前自动备份，绝不覆盖本机密钥。
+- **全栈生图工作台、多角色 TTS 与公益站路由体检**：内置 5 大生图引擎、艺术画廊、按角色音色朗读与 V1–V4 公益站路由体检。
 
-### 🧠 上下文工程与记忆
-- **缓存感知压缩**：每轮 usage 落库，前缀分层 + 阶梯压缩；缓存命中率、费用估算与水位诊断可在「优化」面板查看。
-- **可逆投影与 LLM 摘要**：先做零成本 snip（陈旧工具结果压占位符），再按水位做摘要；同会话公共前缀逐字节稳定。
-- **跨会话记忆**：会话历史蒸馏为结构化记忆条目，按使用频率与近期性衰减精选注入；支持向量化语义召回。
+## 安全与隐私声明
 
-### 🖥️ 本地、跨端与界面
-- **Windows 便携版**：Tauri 2 桌面壳 + 进程内 Rust 服务，解压即用，无需 Node.js / Rust。
-- **Android**：四 ABI 通用 APK，`minSdk 30`；桌面与移动共用同一套后端能力。
-- **双主题**：默认主题 + 彩窗主题「石室与光」；角色扮演「编辑部」空态、任务台两栏空态、状态矩阵与成果卡。
-- **隐私**：SQLite + 本地文件；Windows 用 DPAPI、Android 用 Keystore 加密密钥，绝不明文回传前端。
+- **零遥测与纯本地存储**：无任何统计上报、埋点或热更新接口；聊天记录、角色卡、世界书与 API Key 仅存本机（Windows DPAPI / Android Keystore 加密），除用户自行填写的 LLM / 生图 / TTS / WebDAV 地址外，不向任何第三方域名发送数据。
+- **免费开源**：遵循 MIT 协议完全免费分发，无任何收费功能、付费解锁或导流群。
+- **高权限能力明示（默认关闭 / 显式授权）**：
+  - **数据目录与工作区读写**（读 / 写）：读写用户选定的数据目录（保存角色卡、数据库、导入导出件与生图作品）；仅在任务模式用户主动绑定工作区后读写对应目录。
+  - **可选本地命令 / Android Shizuku 执行**（读 / 写 / 删）：默认关闭，仅在用户于任务模式显式开启并逐条授权后执行命令。
+  - **应用内不可逆删除**（删）：删除角色卡、会话、世界书或清空数据前均需二次确认，建议配合「整库抢救备份」使用。
 
-## 下载
+## 下载与构建
 
 ### Windows 便携版
 
-**[前往 Releases 下载最新版](https://github.com/Sata1949/kedai/releases/latest)**
+- 产物目录：`dist/MoriTavern-portable/MoriTavern.exe`
+- 解压即用，无需安装 Node.js 或 Rust，系统需内置 Microsoft Edge WebView2 Runtime（Windows 10/11 默认自带）。
+- 产物未做商业 Authenticode 代码签名，首次运行如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
 
-- 文件：`Kedai-<版本>-win64-portable.7z`
-- 解压后运行 `Kedai.exe`；整个目录可复制给其他机器，不需要安装。
-- 系统需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已内置）。
-- 产物**未做 Authenticode 代码签名**，从网络下载后首次运行可能触发 SmartScreen：点「更多信息」→「仍要运行」即可。产物哈希与构建指纹见 [docs/契约-协议与配置.md](docs/契约-协议与配置.md)。
+### Android APK
 
-### Android
-
-**[前往 Releases 下载最新版](https://github.com/Sata1949/kedai/releases/latest)**
-
-- 文件：`Kedai-<版本>-universal-release.apk`
-- 通用包包含 `arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64`，`minSdk 30`。
-- 使用发布密钥自签，覆盖安装前请确认签名一致；安装时按系统提示允许「安装未知应用」。
-
-### 版本后缀
-
-| 后缀 | 含义 |
-|---|---|
-| `Alpha` | **测试版**：最新功能，可能存在较严重的问题 |
-| `Beta` | **预览版**：已证实的实用功能与合理修复 |
-| 大写字母（`A` / `B` / …） | **修复版**：仅用于稳定版的恶性问题修复 |
-| 无后缀 | **稳定版**：推荐普通用户使用 |
+- 产物路径：`dist/android/app-universal-release.apk`（`applicationId = io.moritavern.client`，`minSdk 30` / Android 11+）。
+- 支持与原版 `com.kedai.app` 同机安装共存。
 
 ## 快速开始
 
@@ -227,15 +196,16 @@ npm run check
 - **开发约定**：先读 [AGENTS.md](AGENTS.md) 与 [MAINTENANCE.md](MAINTENANCE.md)；改核心行为先写失败测试，再做最小实现。
 - **安全**：不要在 Issue / PR 中粘贴聊天正文、API Key 或本地真实数据。
 
-## 致谢
+## 上游溯源与致谢
 
-- **mvu 变量系统**（`web/src/mvu/` 与后端 `parsing/assistant/`）是 **MagVarUpdate** 的协议兼容实现：协议约定与全局脚本 API 源自 [MagicalAstrogy/MagVarUpdate](https://github.com/MagicalAstrogy/MagVarUpdate)（MIT License）。KedaiAgent 为独立实现，不包含原版代码、不依赖其运行时。
+- **上游项目**：MoriTavern（森屿酒馆）基于 [Sata1949/kedai](https://github.com/Sata1949/kedai)（v0.4.2，MIT License）深度二次开发，衷心感谢原作者**十七凌云（Sata1949）**的开源贡献。
+- **mvu 变量系统**（`web/src/mvu/` 与后端 `parsing/assistant/`）是 **MagVarUpdate** 的协议兼容实现：协议约定与全局脚本 API 源自 [MagicalAstrogy/MagVarUpdate](https://github.com/MagicalAstrogy/MagVarUpdate)（MIT License）。本项目为独立实现，不包含原版代码、不依赖其运行时。
 - 酒馆助手（SillyTavern-Assistant）兼容层的 `<UpdateVariable><JSONPatch>` 输出协议参考 SillyTavern 社区插件生态的公开约定。
 - SillyTavern 是角色卡 / 世界书 / 提示词系统的事实标准之一；本项目仅在解析与交互层做兼容，不包含其代码。
 
 ## 许可与声明
 
-[MIT](LICENSE) © 2026 Sata1949
+[MIT](LICENSE) © 2026 Sata1949 / © 2026 千飞夏
 
 - 本应用**免费分发**，**不存在任何针对软件本体的收费项目**。**若你是花钱买的，那说明你上当受骗了。**
-- 除用户自行配置的远程 LLM 后端外，**数据不上传任何第三方**；聊天记录、角色卡、API Key 全部只存在你自己的机器上。
+- 除用户自行配置的远程 LLM / 生图 / TTS / WebDAV 服务外，**数据不上传任何第三方**；聊天记录、角色卡、API Key 全部只存在你自己的机器上。

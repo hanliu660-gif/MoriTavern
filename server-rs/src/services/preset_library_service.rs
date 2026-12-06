@@ -37,6 +37,9 @@ struct PresetIndexFile {
     active_id: Option<String>,
     #[serde(default)]
     items: Vec<PresetIndexItem>,
+    /// 单卡专属预设绑定：`character_id -> preset_id`（切卡自动生效，不污染全局预设）
+    #[serde(default)]
+    character_bindings: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +75,64 @@ impl PresetLibraryService {
 
     pub fn active_id(&self) -> Option<&str> {
         self.index.active_id.as_deref()
+    }
+
+    pub fn character_bindings(&self) -> &HashMap<String, String> {
+        &self.index.character_bindings
+    }
+
+    pub fn bound_preset_id(&self, character_id: &str) -> Option<&str> {
+        self.index
+            .character_bindings
+            .get(character_id.trim())
+            .map(String::as_str)
+    }
+
+    pub fn bind_character(
+        &mut self,
+        character_id: &str,
+        preset_id: Option<&str>,
+    ) -> Result<(), String> {
+        let cid = character_id.trim();
+        if cid.is_empty() {
+            return Err("character_id 不能为空".to_string());
+        }
+        match preset_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pid) => {
+                validate_id(pid)?;
+                if !self.index.items.iter().any(|i| i.id == pid) {
+                    return Err(format!("预设不存在: {pid}"));
+                }
+                self.index
+                    .character_bindings
+                    .insert(cid.to_string(), pid.to_string());
+            }
+            None => {
+                self.index.character_bindings.remove(cid);
+            }
+        }
+        self.save_index()
+    }
+
+    /// 供引擎上下文热路径读取单卡专属预设：有绑定则覆盖当前请求快照，无绑定零开销返回。
+    pub fn apply_character_binding(
+        data_dir: &Path,
+        character_id: &str,
+        inject: &mut crate::services::prompt_inject_service::PromptInjectConfig,
+    ) {
+        let idx_path = data_dir.join("presets").join("index.json");
+        if !idx_path.is_file() {
+            return;
+        }
+        let svc = Self::new(data_dir);
+        let Some(pid) = svc.bound_preset_id(character_id) else {
+            return;
+        };
+        if let Ok(entry) = svc.get(pid) {
+            inject.mode = crate::services::prompt_inject_service::InjectMode::StPreset;
+            inject.st_preset = Some(entry.document);
+            inject.active_preset_id = Some(entry.id);
+        }
     }
 
     pub fn list(&self) -> Vec<PresetLibraryMeta> {
@@ -182,6 +243,7 @@ impl PresetLibraryService {
         if self.index.active_id.as_deref() == Some(id) {
             self.index.active_id = None;
         }
+        self.index.character_bindings.retain(|_, pid| pid != id);
         let path = self.preset_path(id);
         let _ = std::fs::remove_file(path);
         self.save_index()?;
@@ -334,6 +396,19 @@ mod tests {
         assert_eq!(reloaded.list()[0].name, "预设甲-改");
         assert!(reloaded.list()[0].is_active);
         assert_eq!(reloaded.get_author_note("sess-1").content, "注意节奏");
+
+        // 单卡专属预设绑定、覆盖快照与删除自动解绑
+        svc.bind_character("char-1", Some(&created.id)).unwrap();
+        assert_eq!(svc.bound_preset_id("char-1"), Some(created.id.as_str()));
+        let mut snap = crate::services::prompt_inject_service::PromptInjectConfig::default();
+        PresetLibraryService::apply_character_binding(&dir, "char-1", &mut snap);
+        assert_eq!(snap.active_preset_id.as_deref(), Some(created.id.as_str()));
+        assert_eq!(
+            snap.st_preset.as_ref().map(|d| d.name.as_str()),
+            Some("预设甲-改")
+        );
+        svc.delete(&created.id).unwrap();
+        assert_eq!(svc.bound_preset_id("char-1"), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

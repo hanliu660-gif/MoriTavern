@@ -91,7 +91,7 @@ describe('首启教程 · 三问', () => {
     expect(wrapper.text()).toContain('偏好选择');
     expect(wrapper.text()).toContain('1. 角色扮演');
     expect(wrapper.text()).toContain('2. 任务');
-    expect(wrapper.text()).toContain('此次选择将决定每次启动 Kedai 后默认进入的模式');
+    expect(wrapper.text()).toContain('此次选择将决定每次启动 MoriTavern 后默认进入的模式');
   });
 
   it('第一问作答即落盘偏好并进入第二问', async () => {

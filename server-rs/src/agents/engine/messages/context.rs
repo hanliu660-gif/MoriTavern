@@ -247,13 +247,11 @@ impl AgentEngine {
             s.sync_chat_tree(rctx.assistant_vars);
             s.sync_chat_flat(rctx.session_vars);
         }
-        // 提示词注入配置快照(简单模式 + 楼层;getpreset 的预设数据源)
-        let inject_snapshot = self
-            .prompt_inject
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get()
-            .clone();
+        // 提示词注入配置快照(简单模式 + 楼层;若当前角色卡绑定了专属 ST 预设则自动覆盖且不污染全局)
+        let mut inject_snapshot = self.prompt_inject.lock().unwrap_or_else(|e| e.into_inner()).get().clone();
+        crate::services::preset_library_service::PresetLibraryService::apply_character_binding(
+            &self.compaction_data_dir(), &req.character_id, &mut inject_snapshot,
+        );
         // 用户设定快照(USERPERSONA-1 / Phase 2 多面具):优先当前角色专属绑定，其次全局默认
         let resolved_persona = self
             .user_persona

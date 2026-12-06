@@ -2,7 +2,12 @@ package com.kedai.app
 
 import android.app.Activity
 import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
@@ -330,6 +335,47 @@ object KedaiNative {
         val file = File(dir, name)
         file.writeText(content, Charsets.UTF_8)
         return file.absolutePath
+    }
+
+    /** 后台生成完成时推送原生系统通知（点通知直达主窗口；Android 13+ 未授通知权限时静默跳过） */
+    @JvmStatic
+    @Keep
+    fun notifyReply(payload: String): String {
+        val context = requireContext()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return ""
+        }
+        val idx = payload.indexOf(SEP)
+        val title = (if (idx >= 0) payload.substring(0, idx) else payload).trim().ifEmpty { "MoriTavern 回复完成" }
+        val body = (if (idx >= 0) payload.substring(idx + 1) else "").trim().ifEmpty { "点击返回查看最新回复" }
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return ""
+        val channelId = "moritavern.reply"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(channelId) == null) {
+            val ch = NotificationChannel(channelId, "回复提醒", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "MoriTavern 后台生成完成时弹出通知提醒"
+            }
+            manager.createNotificationChannel(ch)
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val pendingIntent = launchIntent?.let { PendingIntent.getActivity(context, 0x4D54, it, piFlags) }
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .apply { if (pendingIntent != null) setContentIntent(pendingIntent) }
+            .build()
+        manager.notify(0x4D54, notification)
+        return ""
     }
 
     /** 按扩展名猜 MIME;未知一律 text/plain(产物多为文本),不猜二进制类型 */

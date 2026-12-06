@@ -7,6 +7,13 @@ import { computed, ref } from 'vue';
 import { useAppStore } from '../../store';
 import { storeToRefs } from 'pinia';
 import type { useDataManager } from '../../composables/useDataManager';
+import {
+  enterSafeMode,
+  exitSafeMode,
+  exportRescueBackup,
+  rescueBusy,
+  safeModeActive,
+} from '../../composables/useSafeMode';
 import * as api from '../../api';
 
 const props = withDefaults(defineProps<{
@@ -81,6 +88,24 @@ async function onCleanupScratch(): Promise<void> {
         <button class="sv-btn danger" :disabled="!currentSessionId" @click="clearAllData">清空</button>
       </div>
       </template>
+      <div class="sv-data-row">
+        <div class="info">
+          <b>整库抢救备份与安全模式</b>
+          <span>一键导出全部角色卡、聊天记录、世界书、正则、面具与群聊（绝不含 API 密钥）；遇异常重卡导致卡顿时可切安全模式临时停用全部 HTML / JS 渲染。</span>
+        </div>
+        <div class="sv-btn-row">
+          <button type="button" class="sv-btn primary" :disabled="rescueBusy" @click="exportRescueBackup">
+            {{ rescueBusy ? '正在导出…' : '一键整库备份' }}
+          </button>
+          <button
+            type="button"
+            class="sv-btn ghost"
+            @click="safeModeActive ? exitSafeMode() : enterSafeMode()"
+          >
+            {{ safeModeActive ? '退出安全模式' : '进入安全模式' }}
+          </button>
+        </div>
+      </div>
       <div class="sv-data-row">
         <div class="info">
           <b>回退快照(undo)</b>

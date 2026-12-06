@@ -29,8 +29,8 @@ android {
     namespace = "com.kedai.app"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        // 独立派生分支包名(与上游 com.kedai.app 共存不冲突;保留 namespace=com.kedai.app 以保持 JNI/ProGuard 类名不变)
-        applicationId = "com.kedai.st"
+        // MoriTavern 独立派生包名(与上游 com.kedai.app 共存不冲突;保留 namespace=com.kedai.app 以保持 JNI/ProGuard 类名不变)
+        applicationId = "io.moritavern.client"
         // Kedai:2026-10-02 由 24 抬到 30(Android 11)——移动端视觉能力包需要
         // AccessibilityService.takeScreenshot(API 30+);低于 30 的设备不再可安装,
         // 详见 docs/功能-变更史.md 移动端视觉能力包章。

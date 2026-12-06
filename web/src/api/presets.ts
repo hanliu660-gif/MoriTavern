@@ -15,6 +15,7 @@ export interface PresetListResponse {
   ok: boolean;
   active_id: string | null;
   presets: PresetLibraryMeta[];
+  character_bindings?: Record<string, string>;
 }
 
 export interface PresetImportResponse {
@@ -35,6 +36,16 @@ export interface PresetPreviewResponse {
 
 export async function listPresets(): Promise<PresetListResponse> {
   return request<PresetListResponse>('/presets');
+}
+
+export async function bindCharacterPreset(
+  characterId: string,
+  presetId: string | null,
+): Promise<{ ok: boolean; character_id: string; preset_id: string | null; character_bindings: Record<string, string> }> {
+  return request(`/presets/character-binding/${encodeURIComponent(characterId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ preset_id: presetId }),
+  });
 }
 
 export async function importPresetFile(

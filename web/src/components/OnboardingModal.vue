@@ -70,7 +70,7 @@ async function confirmStorage(target: string): Promise<void> {
     if (!restarted) {
       storageChosen.value = false;
       restarting.value = false;
-      storageError.value = '数据位置已保存。请关闭并重新启动 Kedai，重启后教程会跳过此步。';
+      storageError.value = '数据位置已保存。请关闭并重新启动 MoriTavern，重启后教程会跳过此步。';
     }
   } catch (e) {
     storageError.value = (e as Error).message;
@@ -253,8 +253,8 @@ useDialogFocus(modalMask, finish);
         <template v-if="current.kind === 'pref'">
           <div class="ob-hero">
             <div class="ob-step-label">偏好选择 · 60 秒完成启航</div>
-            <h3 class="ob-title">欢迎来到 Kedai</h3>
-            <p class="ob-lead">先挑一套顺眼的主题配色（实时生效），再选择你最常用的主模式。</p>
+            <h3 class="ob-title">欢迎来到 MoriTavern（森屿酒馆）</h3>
+            <p class="ob-lead">开箱免装「酒馆助手 / EJS 模板 / 记忆表格 / 剧情小手机」四件套，先挑一套顺眼的配色，再选主模式。</p>
           </div>
 
           <div class="ob-palettes" role="group" aria-label="主题配色预览">
@@ -284,7 +284,7 @@ useDialogFocus(modalMask, finish);
               <span class="ob-mode-badge">沉浸互动</span>
               <span class="ob-opt-title">1. 角色扮演（酒馆与剧情）</span>
               <span class="ob-opt-desc">
-                支持 SillyTavern 一键迁入与双向导出、PNG / CHARX 卡、12 锚点预设、多面具、记忆表、生图画廊、TTS、群聊与小手机。
+                免折腾原生内置酒馆助手垫片、EJS 提示词模板、结构化记忆表格与剧情小手机；支持 SillyTavern 7 类一键迁入、单卡专属预设、多角色群聊、生图画廊与后台回复通知。
               </span>
             </button>
             <button
@@ -302,7 +302,7 @@ useDialogFocus(modalMask, finish);
           </div>
 
           <p class="ob-note">
-            此次选择将决定每次启动 Kedai 后默认进入的模式；后续可在「综合设置 › 外观与体验 · 界面」随时修改。
+            此次选择将决定每次启动 MoriTavern 后默认进入的模式；后续可在「综合设置 › 外观与体验 · 界面」随时修改。
           </p>
         </template>
 
@@ -314,7 +314,7 @@ useDialogFocus(modalMask, finish);
               Android 默认把数据放在公共「下载」目录下的 <code>Kedai-Data</code> 文件夹，卸载应用后数据仍保留。
             </template>
             <template v-else>
-              请选择 Kedai 数据所在的盘符，系统会在该盘创建 <code>Kedai-Data</code> 统一存放角色卡、聊天记录与生图作品。
+              请选择 MoriTavern 数据所在的盘符，系统会在该盘创建 <code>Kedai-Data</code> 统一存放角色卡、聊天记录与生图作品。
             </template>
           </p>
           <DataLocationChooser
@@ -325,7 +325,7 @@ useDialogFocus(modalMask, finish);
             @refresh="loadStorageStatus"
           />
           <p v-if="storageError" class="sv-feedback err">{{ storageError }}</p>
-          <p v-if="restarting" class="sv-feedback ok">正在重启 Kedai 以应用数据位置…</p>
+          <p v-if="restarting" class="sv-feedback ok">正在重启 MoriTavern 以应用数据位置…</p>
           <p class="ob-note">
             <template v-if="storageStatus?.platform === 'android'">
               公共目录需要「所有文件访问」权限；已有数据会复制到新位置（原目录保留）。
@@ -359,7 +359,7 @@ useDialogFocus(modalMask, finish);
             <div class="ob-fast-card">
               <div class="ob-fast-text">
                 <b>换新设备 · 局域网同步</b>
-                <span>同 Wi-Fi 扫配对码增量同步电脑与手机的 Kedai 数据，无需手动拷文件。</span>
+                <span>同 Wi-Fi 扫配对码增量同步电脑与手机的 MoriTavern 数据，无需手动拷文件。</span>
               </div>
               <button
                 type="button"

@@ -9,6 +9,7 @@ import { computeHitRate } from '../contextStats';
 import { hasRenderableScripts as cardHasRenderableScripts, shouldShowJsAuthHint, shouldShowRenderHint } from '../renderHints';
 import { askConfirm as confirmDialog } from '../composables/useFeedback';
 import { useUserPersona } from '../composables/useUserPersona';
+import { bindCharacterPreset, listPresets, type PresetLibraryMeta } from '../api/presets';
 import { mergedRegexScripts } from '../utils/regexMerge';
 const AuthorNoteModal = defineAsyncComponent(() => import('./AuthorNoteModal.vue'));
 
@@ -34,6 +35,43 @@ const activeMaskBadge = computed(() => {
     : currentMaskList.value.find((m) => m.id === userPersona.config.value.default_persona_id);
   return bound?.name?.trim() ?? '';
 });
+
+// 单卡专属预设绑定（切卡自动生效，不污染全局激活预设）
+const presetList = ref<PresetLibraryMeta[]>([]);
+const presetBindings = ref<Record<string, string>>({});
+const activeCharPresetId = computed(() => {
+  const cid = currentCharacterId.value;
+  return cid ? presetBindings.value[cid] ?? '' : '';
+});
+const activePresetBadge = computed(() => {
+  const pid = activeCharPresetId.value;
+  if (!pid) return '';
+  return presetList.value.find((p) => p.id === pid)?.name?.trim() ?? '';
+});
+async function loadPresetBindings(): Promise<void> {
+  try {
+    const res = await listPresets();
+    presetList.value = res.presets ?? [];
+    presetBindings.value = res.character_bindings ?? {};
+  } catch {
+    // 忽略后端暂不可达
+  }
+}
+async function onPickCharacterPreset(presetId: string | null): Promise<void> {
+  const cid = currentCharacterId.value;
+  if (!cid) return;
+  try {
+    const res = await bindCharacterPreset(cid, presetId);
+    presetBindings.value = res.character_bindings ?? {};
+    moreOpen.value = false;
+    const label = presetId
+      ? (presetList.value.find((p) => p.id === presetId)?.name || '专属预设')
+      : '跟随全局预设';
+    showToast(`当前角色已绑定「${label}」（不改全局预设）`, 'success');
+  } catch (e: unknown) {
+    showToast(`绑定预设失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
 async function onPickCharacterMask(personaId: string | null): Promise<void> {
   const cid = currentCharacterId.value;
   if (!cid) return;
@@ -305,6 +343,7 @@ onMounted(() => {
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('kedai:open-author-note', onExternalAuthorNote);
   window.addEventListener('kedai:back', onAndroidBack);
+  void loadPresetBindings();
 });
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown);
@@ -325,6 +364,11 @@ onBeforeUnmount(() => {
         class="sv-topbar-mask-pill"
         :title="`当前佩戴面具：${activeMaskBadge}（可在右侧 ⋯ 菜单切换）`"
       >{{ activeMaskBadge }}</span>
+      <span
+        v-if="activePresetBadge"
+        class="sv-topbar-mask-pill"
+        :title="`当前角色专属预设：${activePresetBadge}（不改全局预设，可在右侧 ⋯ 菜单切换）`"
+      >预设 · {{ activePresetBadge }}</span>
     </span>
 
     <span class="sv-topbar-right">
@@ -560,6 +604,29 @@ onBeforeUnmount(() => {
               @click="onPickCharacterMask(m.id)"
             >
               <span>{{ m.name.trim() || '未命名面具' }}</span><b>{{ activeCharMaskId === m.id ? '✓' : '' }}</b>
+            </button>
+          </template>
+          <template v-if="currentCharacterId && presetList.length > 0">
+            <div class="sv-topbar-more-title">当前角色专属预设</div>
+            <button
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitemradio"
+              :aria-checked="!activeCharPresetId"
+              @click="onPickCharacterPreset(null)"
+            >
+              <span>跟随全局预设</span><b>{{ !activeCharPresetId ? '✓' : '' }}</b>
+            </button>
+            <button
+              v-for="p in presetList"
+              :key="p.id"
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitemradio"
+              :aria-checked="activeCharPresetId === p.id"
+              @click="onPickCharacterPreset(p.id)"
+            >
+              <span>{{ p.name }}</span><b>{{ activeCharPresetId === p.id ? '✓' : '' }}</b>
             </button>
           </template>
           <div v-if="currentSessionId" class="sv-topbar-more-title">会话管理</div>

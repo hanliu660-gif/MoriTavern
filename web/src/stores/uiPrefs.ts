@@ -680,6 +680,28 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     }
   }
 
+  // ===== 后台生成完成系统通知（默认开启；切后台/锁屏等待回复完成时推送提醒） =====
+  const NOTIFY_REPLY_KEY = 'kedai.notifyOnBackgroundReply';
+  function readNotifyOnBackgroundReply(): boolean {
+    try {
+      return localStorage.getItem(NOTIFY_REPLY_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  }
+  const notifyOnBackgroundReply = ref<boolean>(readNotifyOnBackgroundReply());
+  function setNotifyOnBackgroundReply(next: boolean): void {
+    notifyOnBackgroundReply.value = next;
+    try {
+      localStorage.setItem(NOTIFY_REPLY_KEY, next ? '1' : '0');
+    } catch {
+      // 忽略存储不可用
+    }
+    if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission().catch(() => {});
+    }
+  }
+
   return {
     settingsOpen,
     promptsOpen,
@@ -764,5 +786,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     cycleReasoningEffort,
     htmlRenderDepth,
     setHtmlRenderDepth,
+    notifyOnBackgroundReply,
+    setNotifyOnBackgroundReply,
   };
 });

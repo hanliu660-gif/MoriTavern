@@ -17,6 +17,8 @@ pub const SHARE_FILE_EVENT: &str = "kedai://share-file";
 pub const KEEPALIVE_START_EVENT: &str = "kedai://keepalive-start";
 /// 停止长任务前台服务保活(仅 Android 有效)
 pub const KEEPALIVE_STOP_EVENT: &str = "kedai://keepalive-stop";
+/// 后台生成完成系统通知(Android 弹原生通知 / 桌面端任务栏温和闪烁提醒)
+pub const NOTIFY_REPLY_EVENT: &str = "kedai://notify-reply";
 /// 请求 Shizuku 权限(阶段 E;仅 Android 有效)。首次触发系统授权弹窗。
 pub const SHIZUKU_REQUEST_EVENT: &str = "kedai://shizuku-request";
 /// 请求「所有文件访问」权限(仅 Android 有效):默认数据根在公共 Download 目录。
@@ -31,6 +33,13 @@ pub struct OpenExternalPayload {
 pub struct ShareFilePayload {
     pub name: String,
     pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NotifyReplyPayload {
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
 }
 
 /// 校验外链是否允许交给系统浏览器打开:仅放行 http/https,且拒绝含控制字符/空字节的载荷。
@@ -157,6 +166,18 @@ pub fn keepalive_stop() -> Result<(), String> {
 #[cfg(target_os = "android")]
 pub fn keepalive_stop() -> Result<(), String> {
     kedai_server::services::native_bridge_android::keepalive_stop()
+}
+
+/// 后台生成完成原生通知(仅 Android 发系统通知;桌面端由 lib.rs 触发任务栏温和提示)
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
+pub fn notify_reply(_title: &str, _body: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub fn notify_reply(title: &str, body: &str) -> Result<(), String> {
+    kedai_server::services::native_bridge_android::notify_reply(title, body)
 }
 
 /// 请求 Shizuku 授权(仅 Android 有意义;桌面端明确报错,便于前端提示)。

@@ -1,4 +1,4 @@
-﻿# 构建正式 Windows 便携目录:dist\Kedai-portable\Kedai.exe
+﻿# 构建正式 Windows 便携目录:dist\MoriTavern-portable\MoriTavern.exe
 # -NoWeb:跳过前端构建,复用现有 web/dist(供 build.ps1 接续调用,避免重复构建)
 # -KeepTarget:打包后**保留** server-rs\src-tauri 的 target,供下次增量编译
 #   (默认 False 与旧行为一致;build.ps1 默认传本开关,仅在 -Clean 时不传)
@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . (Join-Path $Root "tools\Write-BuildStamp.ps1")
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-    $OutputDir = Join-Path $Root "dist\Kedai-portable"
+    $OutputDir = Join-Path $Root "dist\MoriTavern-portable"
 } elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
     $OutputDir = Join-Path $Root $OutputDir
 }
@@ -32,7 +32,7 @@ foreach ($vcVar in @('VCINSTALLDIR', 'VCToolsInstallDir', 'VSINSTALLDIR', 'Visua
     if (Test-Path "Env:\$vcVar") { Remove-Item "Env:\$vcVar" -ErrorAction SilentlyContinue }
 }
 
-Write-Host "========== Kedai Portable Build ==========" -ForegroundColor Cyan
+Write-Host "========== MoriTavern Portable Build ==========" -ForegroundColor Cyan
 Push-Location $Root
 try {
     if (-not $NoWeb) {
@@ -85,46 +85,47 @@ if (-not (Test-Path $DesktopExe)) {
 }
 
 Write-Host "[3/3] 组装便携目录 ..." -ForegroundColor Green
-# 优先单文件热替换 Kedai.exe(旧进程仍在运行时 Windows 允许对 exe 改名让位,不会因目录句柄被占而 Move-Item 失败),
+# 优先单文件热替换 MoriTavern.exe(旧进程仍在运行时 Windows 允许对 exe 改名让位,不会因目录句柄被占而 Move-Item 失败),
 # 同时顺手清理已解锁的历史 *.old* 残留文件,保持便携目录干净。
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-Get-ChildItem -Path $OutputDir -Filter "Kedai*.old*" -ErrorAction SilentlyContinue | ForEach-Object {
+Get-ChildItem -Path $OutputDir -Filter "MoriTavern*.old*" -ErrorAction SilentlyContinue | ForEach-Object {
     Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue
 }
-$targetExe = Join-Path $OutputDir "Kedai.exe"
+$targetExe = Join-Path $OutputDir "MoriTavern.exe"
 try {
     Copy-Item $DesktopExe $targetExe -Force -ErrorAction Stop
 } catch [System.IO.IOException] {
-    $staleExe = Join-Path $OutputDir "Kedai.old.exe"
+    $staleExe = Join-Path $OutputDir "MoriTavern.old.exe"
     if (Test-Path $staleExe) {
         try {
             Remove-Item -Force $staleExe -ErrorAction Stop
         } catch {
-            $staleExe = Join-Path $OutputDir ("Kedai.old.{0}.exe" -f [DateTime]::Now.ToString("HHmmss"))
+            $staleExe = Join-Path $OutputDir ("MoriTavern.old.{0}.exe" -f [DateTime]::Now.ToString("HHmmss"))
         }
     }
     Move-Item $targetExe $staleExe -Force -ErrorAction Stop
     Copy-Item $DesktopExe $targetExe -Force -ErrorAction Stop
-    Write-Host "[提示] 旧 Kedai.exe 正在运行,已热替换为新版本(旧文件改名 $(Split-Path $staleExe -Leaf) 让位,重启应用即生效)" -ForegroundColor Yellow
+    Write-Host "[提示] 旧 MoriTavern.exe 正在运行,已热替换为新版本(旧文件改名 $(Split-Path $staleExe -Leaf) 让位,重启应用即生效)" -ForegroundColor Yellow
 }
 
 # 构建指纹 sidecar:与 dist\kedai-server.exe.build.json 同算法,
 # start.ps1 / launcher 启动前比对两者 dist_hash 即可判断测试版与便携版是否同步
-$stampPath = Write-KedaiBuildStamp -Root $Root -ExePath (Join-Path $OutputDir "Kedai.exe")
+$stampPath = Write-KedaiBuildStamp -Root $Root -ExePath (Join-Path $OutputDir "MoriTavern.exe")
 Write-Host "[指纹] 已写出 $(Split-Path $stampPath -Leaf)" -ForegroundColor Green
 
 $PortableReadme = @(
-    "Kedai Windows 便携版",
+    "MoriTavern（森屿酒馆）Windows 便携版",
+    "维护与二次开发：千飞夏 | 基于开源项目 Sata1949/kedai（MIT）深度二次开发",
     "",
-    "1. 双击 Kedai.exe 启动,无需安装 Node.js 或 Rust。",
-    "2. 数据统一保存在 %APPDATA%\com.kedai.app\data。",
-    "3. 若便携目录来自项目根目录,首次启动会幂等复制项目 data;不会删除源数据,也不会覆盖已使用的桌面数据。",
-    "4. 系统需要 Microsoft Edge WebView2 Runtime(Windows 10/11 通常已内置)。"
+    "1. 双击 MoriTavern.exe 启动，无需安装 Node.js 或 Rust。",
+    "2. 默认配置与数据保存在 %APPDATA%\io.moritavern.client\data（首次启动可自选数据盘符，与原版 Kedai 隔离共存）。",
+    "3. 若便携目录来自项目根目录，首次启动会幂等复制项目 data；不会删除源数据，也不会覆盖已使用的桌面数据。",
+    "4. 系统需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已内置）。"
 )
 $PortableReadme | Set-Content -Path (Join-Path $OutputDir "README.txt") -Encoding UTF8
 
 Write-Host "[OK] 便携目录:$OutputDir" -ForegroundColor Green
-Write-Host "入口:$OutputDir\Kedai.exe"
+Write-Host "入口:$OutputDir\MoriTavern.exe"
 
 # 打包完成,清除编译产物目录(释放磁盘;下次构建需重新编译)。
 # **默认由 build.ps1 传 -KeepTarget 保留缓存**;只有显式 -Clean 链路才会走到删除。

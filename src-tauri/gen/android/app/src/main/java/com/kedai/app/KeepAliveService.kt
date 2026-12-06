@@ -67,7 +67,7 @@ class KeepAliveService : Service() {
             "后台任务",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Kedai 生成/任务在后台继续运行时显示"
+            description = "MoriTavern 生成/任务在后台继续运行时显示"
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -76,8 +76,8 @@ class KeepAliveService : Service() {
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Kedai 正在生成")
-            .setContentText("切到后台也会继续,完成后自动停止")
+            .setContentTitle("MoriTavern 正在生成")
+            .setContentText("切到后台也会继续，完成后通知提醒")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)

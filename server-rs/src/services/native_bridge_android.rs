@@ -65,3 +65,9 @@ pub fn keepalive_start() -> Result<(), String> {
 pub fn keepalive_stop() -> Result<(), String> {
     call_string_static_no_arg(NATIVE_CLASS, "stopKeepAlive").map(|_| ())
 }
+
+/// 后台生成完成推送原生通知(Kotlin 侧拆 title\u{1f}body)
+pub fn notify_reply(title: &str, body: &str) -> Result<(), String> {
+    let payload = format!("{title}{SEP}{body}");
+    call_string_static(NATIVE_CLASS, "notifyReply", &payload).map(|_| ())
+}

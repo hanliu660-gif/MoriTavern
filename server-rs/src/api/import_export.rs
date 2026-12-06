@@ -600,6 +600,90 @@ pub async fn export_bundle(
     .into_response()
 }
 
+/// GET /api/export/rescue-bundle — 一键整库抢救备份（角色卡 + 全部会话与消息 + 世界书 + 正则 + 预设 + 面具 + 群聊，绝不包含 API 密钥）
+pub async fn export_rescue_bundle(State(state): State<Arc<AppState>>) -> Response {
+    let chars_svc = state.characters.clone();
+    let sess_svc = state.sessions.clone();
+    let wb_svc = state.world_books.clone();
+    let db_snap = state
+        .db_call(move || {
+            let characters = chars_svc.list();
+            let sessions = sess_svc.list_all();
+            let mut chats = Vec::with_capacity(sessions.len());
+            for s in sessions {
+                let messages = sess_svc.export_chat(&s.id);
+                chats.push(json!({
+                    "id": s.id,
+                    "character_id": s.character_id,
+                    "character_name": s.character_name,
+                    "title": s.title,
+                    "updated_at": s.updated_at,
+                    "messages": messages,
+                }));
+            }
+            let world_books = wb_svc.list();
+            (characters, chats, world_books)
+        })
+        .await;
+    let (characters, chats, world_books) = match db_snap {
+        Ok(v) => v,
+        Err(e) => return db_err(&e),
+    };
+    let regex_scripts = state
+        .regex
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .scripts
+        .clone();
+    let prompt_inject = state
+        .prompt_inject
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .clone();
+    let user_persona = state
+        .user_persona
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .clone();
+    let group_chats = state
+        .group_chat
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .list();
+    let preset_metas = state
+        .preset_library
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .list();
+
+    Json(json!({
+        "moritavern_rescue_bundle": 1,
+        "exported_at": crate::models::db::now_iso(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "note": "不含任何 API Key 与密钥，仅供整库安全备份与灾难抢救",
+        "counts": {
+            "characters": characters.len(),
+            "sessions": chats.len(),
+            "world_books": world_books.len(),
+            "regex_scripts": regex_scripts.len(),
+            "group_chats": group_chats.len(),
+            "presets": preset_metas.len(),
+        },
+        "characters": characters,
+        "sessions": chats,
+        "world_books": world_books,
+        "regex_scripts": regex_scripts,
+        "prompt_inject": prompt_inject,
+        "user_persona": user_persona,
+        "group_chats": group_chats,
+        "presets_meta": preset_metas,
+    }))
+    .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

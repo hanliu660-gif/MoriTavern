@@ -60,14 +60,14 @@ async function confirm(): Promise<void> {
       <div class="sv-modal-head">
         <h2 class="sv-head-title">
           <span class="sv-supreme red" />
-          退出 Kedai
+          退出 MoriTavern
         </h2>
         <button class="sv-btn ghost sv-btn-square" title="取消" @click="cancel">✕</button>
       </div>
 
       <div class="sv-modal-body">
         <!-- 提问做主标题:比普通说明文字更重,用户一眼看到要决定什么 -->
-        <p class="exit-question">确定要退出 Kedai 吗？</p>
+        <p class="exit-question">确定要退出 MoriTavern 吗？</p>
         <p class="exit-sub">退出会结束整个应用进程，以下内容会受影响：</p>
 
         <ul class="exit-warn">
@@ -101,7 +101,7 @@ async function confirm(): Promise<void> {
 
       <div class="sv-modal-foot exit-foot">
         <button class="sv-btn primary exit-cancel" @click="cancel">取消</button>
-        <button class="sv-btn danger exit-confirm" @click="confirm">退出 Kedai</button>
+        <button class="sv-btn danger exit-confirm" @click="confirm">退出 MoriTavern</button>
       </div>
     </div>
   </div>

@@ -43,7 +43,7 @@ async function choose(target: string): Promise<void> {
     saved.value = true;
     const restarted = await restartApp();
     if (!restarted) {
-      error.value = '数据位置已保存。请关闭并重新启动 Kedai,重启后即可使用新位置';
+      error.value = '数据位置已保存。请关闭并重新启动 MoriTavern，重启后即可使用新位置';
     }
   } catch (e) {
     error.value = (e as Error).message;
@@ -68,13 +68,13 @@ async function choose(target: string): Promise<void> {
       <div class="sv-modal-body">
         <p class="sv-note">
           <template v-if="isAndroid">
-            Kedai 需要先确定数据保存位置才能继续使用。Android 默认使用公共「下载」目录下的
+            MoriTavern 需要先确定数据保存位置才能继续使用。Android 默认使用公共「下载」目录下的
             <code>Kedai-Data</code>（卸载应用后数据仍保留），内含系统数据、产物、任务记录、
             综合导入文件四个子目录。
           </template>
           <template v-else>
-            Kedai 需要先确定数据保存的盘符才能继续使用。选择后会在该盘创建
-            <code>Kedai-Data</code>,内含系统数据、产物、任务记录、综合导入文件四个子目录。
+            MoriTavern 需要先确定数据保存的盘符才能继续使用。选择后会在该盘创建
+            <code>Kedai-Data</code>，内含系统数据、产物、任务记录、综合导入文件四个子目录。
           </template>
         </p>
         <p v-if="status?.error" class="sv-feedback err">{{ status.error }}</p>

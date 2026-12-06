@@ -16,6 +16,7 @@ import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { showToast } from '../composables/useFeedback';
 import { useChatImageGen } from '../composables/useChatImageGen';
 import { useHtmlRenderDepth } from '../composables/useHtmlRenderDepth';
+import { safeModeActive } from '../composables/useSafeMode';
 import { createScriptBlocksRender } from '../scriptBlocksRender';
 import { mergedRegexScripts } from '../utils/regexMerge';
 import type { UiMessage } from '../sseReducer';
@@ -195,8 +196,8 @@ function messageRpcExtensions(): SandboxRpcExtensions | undefined {
 // 脚本执行:非流式 assistant 消息渲染完成后,按 scopeId 定位容器并执行脚本
 async function executeCurrentMessageScripts(): Promise<void> {
   await scheduleCurrentMessageScripts({
-    renderHtml: renderHtml.value,
-    authorized: currentScriptAuthorized.value,
+    renderHtml: renderHtml.value && !safeModeActive.value,
+    authorized: currentScriptAuthorized.value && !safeModeActive.value,
     scripts: currentScripts.value,
     messages: messages.value,
     characterId: currentCharacter.value?.id ?? '',
@@ -599,11 +600,11 @@ function bindRowRef(id: number, target: unknown): void {
               :editing="editingId === m.id"
               :avatar-url="avatarUrl"
               :character-name="currentCharacterName"
-              :render-html="renderHtml"
-              :defer-heavy-html="depthGate.isDeferred(m, messages.length - 1 - i, renderHtml, htmlRenderDepth)"
+              :render-html="renderHtml && !safeModeActive"
+              :defer-heavy-html="safeModeActive || depthGate.isDeferred(m, messages.length - 1 - i, renderHtml, htmlRenderDepth)"
               :scripts="currentScripts"
               :script-hash="renderScriptHash"
-              :script-authorized="currentScriptAuthorized"
+              :script-authorized="currentScriptAuthorized && !safeModeActive"
               :depth="messages.length - 1 - i"
               @start-edit="startEdit"
               @save-edit="saveEdit"

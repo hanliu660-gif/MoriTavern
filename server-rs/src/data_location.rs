@@ -88,7 +88,7 @@ pub fn derived_paths(root: &Path) -> DerivedPaths {
 /// 指针文件路径。
 ///
 /// 优先级:`KEDAI_DATA_LOCATION_POINTER`(测试/隔离实例显式指定) >
-/// `%APPDATA%\com.kedai.app\data-location.json`;两者都不可用时返回 None(走旧解析)。
+/// `%APPDATA%\io.moritavern.client\data-location.json`;两者都不可用时返回 None(走旧解析)。
 /// 环境变量覆盖是隔离实测的关键:否则任何测试实例写指针都会改到真实产品的启动位置。
 pub fn pointer_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("KEDAI_DATA_LOCATION_POINTER").filter(|v| !v.is_empty()) {
@@ -97,7 +97,7 @@ pub fn pointer_path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA").filter(|v| !v.is_empty())?;
     Some(
         PathBuf::from(appdata)
-            .join("com.kedai.app")
+            .join("io.moritavern.client")
             .join("data-location.json"),
     )
 }

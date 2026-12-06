@@ -78,7 +78,7 @@ describe('C-2A 侧栏面板拆分', () => {
     store.globalTaskUsage = { prompt_tokens: 100, completion_tokens: 20, reasoning_tokens: 0 };
     store.setAppMode = vi.fn();
     const wrapper = mount(SidebarTop);
-    expect(wrapper.text()).toContain('KEDAI');
+    expect(wrapper.text()).toContain('MORITAVERN');
     expect(wrapper.text()).toContain('已连接');
     expect(wrapper.text()).toContain('15');
     expect(wrapper.text()).toContain('120');
@@ -303,9 +303,9 @@ describe('C-2A 侧栏面板拆分', () => {
     expect(wrapper.text()).toContain('导入角色卡');
     expect(wrapper.text()).not.toContain('导入附件');
     expect(wrapper.text()).toContain('综合设置');
-    expect(wrapper.text()).toContain('退出 Kedai');
+    expect(wrapper.text()).toContain('退出 MoriTavern');
     const settings = wrapper.findAll('button').find((b) => b.text().includes('综合设置'));
-    const exit = wrapper.findAll('button').find((b) => b.text().includes('退出 Kedai'));
+    const exit = wrapper.findAll('button').find((b) => b.text().includes('退出 MoriTavern'));
     if (!settings || !exit) throw new Error('底部入口应存在');
     await settings.trigger('click');
     expect(store.settingsOpen).toBe(true);

@@ -488,7 +488,7 @@ if ($BuildPortable) {
         }
         Get-Content $parallelLog -Tail 6 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
     } else {
-        Write-Host "[3/3] 构建便携版 dist\Kedai-portable\Kedai.exe(与测试版同一份前端) ..." -ForegroundColor Green
+        Write-Host "[3/3] 构建便携版 dist\MoriTavern-portable\MoriTavern.exe(与测试版同一份前端) ..." -ForegroundColor Green
         # 默认 -KeepTarget:便携版脚本收尾不再整删 target,下次构建走增量(-Clean 时才清)。
         if ($Clean) {
             & "$Root\tools\build-portable.ps1" -NoWeb @distArg
@@ -545,7 +545,7 @@ if (-not $Dev) {
             $sc.TargetPath = $launcherExe
             $sc.WorkingDirectory = $Root
             if ([string]::IsNullOrEmpty($sc.IconLocation)) {
-                $portableForIcon = Join-Path $Root "dist\Kedai-portable\Kedai.exe"
+                $portableForIcon = Join-Path $Root "dist\MoriTavern-portable\MoriTavern.exe"
                 if (Test-Path $portableForIcon) { $sc.IconLocation = "$portableForIcon,0" }
             }
             $sc.Save()
@@ -637,8 +637,8 @@ if ($Tauri) { Write-Host "桌面安装包: $Root\dist\" -ForegroundColor Green }
 if ($BuildAndroid) { Write-Host "Android APK: $Root\dist\android\" -ForegroundColor Green }
 
 if ($BuildPortable) {
-    Write-Host "便携版: $Root\dist\Kedai-portable\Kedai.exe" -ForegroundColor Green
-    $hPort = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\Kedai-portable\Kedai.exe")
+    Write-Host "便携版: $Root\dist\MoriTavern-portable\MoriTavern.exe" -ForegroundColor Green
+    $hPort = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\MoriTavern-portable\MoriTavern.exe")
     if ($BuildServer) {
         $hTest = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\kedai-server.exe")
         if ($hTest -and $hPort -and ($hTest -eq $hPort)) {
@@ -650,5 +650,5 @@ if ($BuildPortable) {
         Write-Host "[指纹] 便携版 dist_hash=$($hPort.Substring(0,12))…" -ForegroundColor Green
     }
 } elseif ($TestOnly) {
-    Write-Host "[警告] 本次为 -TestOnly 单端构建:便携版 dist\Kedai-portable\Kedai.exe 未更新。" -ForegroundColor Yellow
+    Write-Host "[警告] 本次为 -TestOnly 单端构建:便携版 dist\MoriTavern-portable\MoriTavern.exe 未更新。" -ForegroundColor Yellow
 }

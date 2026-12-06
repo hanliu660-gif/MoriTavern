@@ -43,8 +43,37 @@ pub async fn list_presets(State(state): State<Arc<AppState>>) -> Response {
         "ok": true,
         "active_id": lib.active_id(),
         "presets": lib.list(),
+        "character_bindings": lib.character_bindings(),
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct BindCharacterPresetBody {
+    #[serde(default)]
+    pub preset_id: Option<String>,
+}
+
+/// PUT /api/presets/character-binding/{character_id} — 为单张角色卡绑定或解除专属 ST 预设（不改全局激活预设）
+pub async fn bind_character_preset(
+    State(state): State<Arc<AppState>>,
+    AxumPath(character_id): AxumPath<String>,
+    JsonBody(body): JsonBody<BindCharacterPresetBody>,
+) -> Response {
+    let mut lib = state
+        .preset_library
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match lib.bind_character(&character_id, body.preset_id.as_deref()) {
+        Ok(()) => Json(json!({
+            "ok": true,
+            "character_id": character_id,
+            "preset_id": lib.bound_preset_id(&character_id),
+            "character_bindings": lib.character_bindings(),
+        }))
+        .into_response(),
+        Err(e) => validation(e),
+    }
 }
 
 /// GET /api/presets/{id}

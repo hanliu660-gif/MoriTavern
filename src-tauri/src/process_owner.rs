@@ -84,6 +84,7 @@ pub fn trusted_images(executable: &Path) -> Vec<PathBuf> {
         .find(|path| path.join("web").is_dir() && path.join("server-rs").is_dir())
     {
         for relative in [
+            "dist/MoriTavern-portable/MoriTavern.exe",
             "dist/Kedai-portable/Kedai.exe",
             "dist/kedai-server.exe",
             "server-rs/target/debug/kedai-server.exe",

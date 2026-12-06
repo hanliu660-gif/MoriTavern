@@ -93,8 +93,8 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
   <!-- 顶部:品牌 + Token 状态区 -->
   <div class="sv-side-head">
     <div class="sv-brand">
-      <img class="logo" src="/logo.png" alt="Kedai" draggable="false" />
-      <h1>KEDAI</h1>
+      <img class="logo" src="/logo.png" alt="MoriTavern" draggable="false" />
+      <h1>MORITAVERN</h1>
       <span class="sv-supreme sm" aria-hidden="true" />
       <button
         v-if="connColor === 'fail'"
@@ -202,6 +202,7 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
 </template>
 
 <style scoped>
+.sv-brand h1 { font-size: var(--text-sm); letter-spacing: 0.08em; white-space: nowrap; }
 .sv-appmode { position: relative; }
 .sv-appmode button { position: relative; z-index: 1; }
 .sv-appmode.has-thumb button.active { background: transparent; box-shadow: none; }

@@ -63,6 +63,10 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
         .route("/api/prompt-inject/import", post(prompt_inject::import))
         // ST 多预设库 CRUD + 一键切换 + 按需同步采样参数 + 完整 messages[] 装配预览
         .route("/api/presets", get(presets::list_presets))
+        .route(
+            "/api/presets/character-binding/{character_id}",
+            put(presets::bind_character_preset),
+        )
         .route("/api/presets/import", post(presets::import_preset))
         .route(
             "/api/presets/preview",

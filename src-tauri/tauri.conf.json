@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Kedai",
+  "productName": "MoriTavern",
   "version": "0.4.5+st.1",
   "identifier": "com.kedai.app",
   "build": {
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Kedai",
+        "title": "MoriTavern",
         "url": "about:blank",
         "visible": false,
         "width": 1280,
