@@ -137,7 +137,30 @@ globalThis.getChatMessages=function(id,opts){
     ? TavernHelper.getChatMessages(id,opts)
     : Promise.resolve([]);
 };
-globalThis.substitudeMacros=function(text){return typeof text==='string'?text:String(text??'');};
+const __kdSubstituteMacros=function(text){
+  const raw=typeof text==='string'?text:String(text??'');
+  if(!raw||raw.indexOf('{{')===-1)return raw;
+  return raw.replace(/\{\{\s*([^}]+?)\s*\}\}/g,function(m,expr){
+    const k=String(expr||'').trim();
+    const kl=k.toLowerCase();
+    if(kl==='lastmessageid')return String(typeof getLastMessageId==='function'?getLastMessageId():-1);
+    if(kl==='user')return (typeof __kdStCtxCache==='object'&&__kdStCtxCache&&__kdStCtxCache.name1)||'用户';
+    if(kl==='char')return (typeof __kdStCtxCache==='object'&&__kdStCtxCache&&__kdStCtxCache.name2)||'';
+    if(kl.startsWith('getvar::')){
+      const path=k.slice(8).trim();
+      const v=_.get(__kdStatView(),path);
+      return v===undefined||v===null?'':(typeof v==='object'?JSON.stringify(v):String(v));
+    }
+    if(kl.startsWith('getglobalvar::')){
+      const path=k.slice(14).trim();
+      const v=_.get(__kdGlobals,path);
+      return v===undefined||v===null?'':(typeof v==='object'?JSON.stringify(v):String(v));
+    }
+    return m;
+  });
+};
+globalThis.substitudeMacros=__kdSubstituteMacros;
+globalThis.substituteMacros=__kdSubstituteMacros;
 const Dom=Object.freeze({setText:(selector,text)=>rpc('setText',selector,text),setHtml:(selector,html)=>rpc('setHtml',selector,html),setAttribute:(selector,name,value)=>rpc('setAttribute',selector,name,value)});
 const fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,localStorage=__kdMemoryStorage,sessionStorage=__kdSessionStorage;
 // ---- 酒馆事件常量(对齐酒馆助手 tavern_events + iframe_events;值即事件总线键) ----
@@ -206,9 +229,24 @@ const TavernHelper=Object.freeze({
   eventClearEvent:eventClearEvent,
   eventClearAll:eventClearAll,
   getVariables:getVariables,
+  getVariable:function(key,opts){return _.get(getVariables(opts),key);},
   replaceVariables:replaceVariables,
   insertOrAssignVariables:insertOrAssignVariables,
+  insertVariables:insertOrAssignVariables,
+  deleteVariable:function(key,opts){
+    const isGlobal=!!(opts&&opts.type==='global');
+    const t=isGlobal?__kdGlobals:variables.stat_data;
+    if(t&&typeof t==='object'&&typeof key==='string')delete t[key];
+    if(isGlobal)rpc('global-save',__kdGlobals).catch(function(){});
+    else __kdPushVars();
+    return Promise.resolve();
+  },
   updateVariablesWith:updateVariablesWith,
+  getScriptId:globalThis.getScriptId,
+  getCurrentMessageId:globalThis.getCurrentMessageId,
+  triggerSlash:globalThis.triggerSlash,
+  substitudeMacros:__kdSubstituteMacros,
+  substituteMacros:__kdSubstituteMacros,
   getButtonEvent:getButtonEvent,
   getScriptButtons:getScriptButtons,
   appendInexistentScriptButtons:appendInexistentScriptButtons,

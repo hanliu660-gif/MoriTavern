@@ -24,6 +24,7 @@ mod data_activity;
 pub mod data_location;
 pub mod diagnostics;
 pub mod exec;
+pub mod extensions;
 pub mod group_chat;
 pub mod image_gen;
 pub mod import_export;

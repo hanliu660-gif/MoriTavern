@@ -12,6 +12,7 @@ import { useUserPersona } from '../composables/useUserPersona';
 import { bindCharacterPreset, listPresets, type PresetLibraryMeta } from '../api/presets';
 import { mergedRegexScripts } from '../utils/regexMerge';
 const AuthorNoteModal = defineAsyncComponent(() => import('./AuthorNoteModal.vue'));
+const PromptInspectorModal = defineAsyncComponent(() => import('./PromptInspectorModal.vue'));
 
 const emit = defineEmits<{
   /** 打开开场选择器(new=新建会话时选择;switch=当前会话内重置开场) */
@@ -104,6 +105,7 @@ const hasRenderableScripts = computed(() => cardHasRenderableScripts(currentScri
 const renderHintDismissed = ref<Set<string>>(new Set());
 const jsHintDismissed = ref<Set<string>>(new Set());
 const authorNoteOpen = ref(false);
+const promptInspectorOpen = ref(false);
 /** 两条提示共用的判定输入(真值表见 renderHints.ts 与其测试) */
 const hintState = computed(() => {
   const id = currentCharacterId.value;
@@ -451,6 +453,15 @@ onBeforeUnmount(() => {
         v-if="currentSessionId"
         type="button"
         class="sv-btn ghost sv-btn-sm sv-topbar-js"
+        title="请求透视镜：查看即将发给模型的消息树、世界书命中与脱敏 JSON"
+        @click="promptInspectorOpen = true"
+      >
+        透视
+      </button>
+      <button
+        v-if="currentSessionId"
+        type="button"
+        class="sv-btn ghost sv-btn-sm sv-topbar-js"
         title="配置当前会话的作者注（Author's Note）"
         @click="authorNoteOpen = true"
       >
@@ -603,6 +614,14 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; promptInspectorOpen = true"
+          >
+            <span>请求透视镜（Prompt Inspector）</span><b>查看</b>
+          </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
             role="menuitemcheckbox"
             :aria-checked="store.audioOpen"
             @click="openAudioPlayerFromMenu"
@@ -734,6 +753,10 @@ onBeforeUnmount(() => {
     :open="authorNoteOpen"
     :session-id="currentSessionId"
     @close="authorNoteOpen = false"
+  />
+  <PromptInspectorModal
+    :open="promptInspectorOpen"
+    @close="promptInspectorOpen = false"
   />
 </template>
 

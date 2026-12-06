@@ -6,6 +6,7 @@ import { restoreNativeDialogs } from './nativeDialogs';
 import { installGlobalErrorHandlers } from './globalErrorHandlers';
 import { installInputModality } from './inputModality';
 import { announceUiReady, initTheme, installTheme, installThemeApi } from './theme';
+import { installMoriPublicApi, syncInstalledThemeExtensions } from './sdk/moriApi';
 import { useUiPrefsStore } from './stores/uiPrefs';
 // 展示字体(拉丁字标/数字用,本地打包离线可用)
 import '@fontsource/archivo-black';
@@ -18,10 +19,12 @@ const app = createApp(App);
 const pinia = createPinia();
 app.use(pinia);
 
-// 主题系统并轨(R1 / UIQ-3):暴露 window.KedaiUI,并在首帧前同步应用已保存的主题令牌。
+// 主题系统并轨(R1 / UIQ-3):暴露 window.KedaiUI 与统一开放宿主 API window.MoriTavern。
 installThemeApi();
+installMoriPublicApi();
 installTheme();
 initTheme();
+void syncInstalledThemeExtensions();
 
 // 输入模态标记(UIP-12):html[data-input-mode] 供 styles/panels.css 收窄 select 焦点样式;
 // 尽早安装(首帧即有标记能力),无标记时行为与现状逐字一致。

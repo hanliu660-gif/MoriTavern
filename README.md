@@ -13,9 +13,22 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-lightgrey)](https://ota.huyasi.top/mori/)
 [![Stack](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Vue%203%20%2B%20Tauri%202-orange)](#技术栈与本地构建)
 
-**[⚡ 专属发布页（高速直链下载）](https://ota.huyasi.top/mori/)** · **[📦 GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases/latest)** · **[✨ 核心功能](#核心功能)** · **[🚀 30 秒上手](#30-秒快速上手)** · **[🔒 隐私与安全](#隐私与安全)**
+**[⚡ 专属发布页（高速直链）](https://ota.huyasi.top/mori/)** · **[📚 文档与创作者指南](https://ota.huyasi.top/mori/docs/)** · **[📦 GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases/latest)** · **[✨ 核心功能](#核心功能)** · **[🚀 30 秒上手](#30-秒快速上手)** · **[❓ 常见问题](#常见问题-faq)**
+
+<br />
+
+<img src="assets/readme/hero-showcase.png" width="880" alt="MoriTavern 桌面端与手机端实机截图（森屿木屋主题）" />
+
+<sub>桌面端（Windows 便携版仅 18.5 MB）与 Android 端同屏实拍 · 默认「森屿木屋」剧场阅读模式</sub>
 
 </div>
+
+<details>
+<summary>🌙 查看壁炉深夜黑夜模式实机截图</summary>
+<p align="center">
+  <img src="assets/readme/desktop-dark.png" width="760" alt="MoriTavern 森屿木屋黑夜模式实机截图" />
+</p>
+</details>
 
 ---
 
@@ -67,6 +80,50 @@
 3. **填 API**：在「设置 → 连接与模型 → 连接配置」填入接口地址与 API Key，拉取模型列表并测试连通。
 4. **插件与四件套**：酒馆助手、EJS、记忆表格、剧情小手机已开箱内置免装；额外扩展统一在「设置 → Agent 与任务 → 扩展资产库」管理。
 5. **改正则 / 开前端卡**：在「设置 → 高级与关于 → 脚本管理」编辑全局或单卡正则；带状态栏/按钮的前端卡在聊天顶栏开启「HTML」与「JS 已授权」即可交互。
+
+---
+
+## 兼容能力与当前边界
+
+| 能力领域 | 当前支持状态 | 说明 |
+| --- | --- | --- |
+| **角色卡与世界书** | ✅ 原生支持 | PNG V2/V3、CHARX、JSON 角色卡；嵌套世界书、条目激活规则、单卡绑定预设与面具 |
+| **MVU / EJS / 正则** | ✅ 原生内置 | 支持 `<UpdateVariable><JSONPatch>` 与小模型截断抢救、EJS 提示词模板、全局/单卡正则 |
+| **酒馆助手前端卡** | 🟡 沙盒兼容 | 支持主流状态栏/动态按钮/`window.Mvu`/`TavernHelper`/`SillyTavern.getContext()`；极端依赖旧版 jQuery 全局 DOM 注入的魔改卡可能受限，遇兼容卡欢迎提 Issue 补全垫片 |
+| **LLM 原生协议** | ✅ 多协议直连 | OpenAI Chat Completions、OpenAI Responses、Anthropic Messages（Claude 原生）、Google Gemini 原生 |
+| **SillyTavern 老前端插件** | ⚪ 不直接复用 jQuery UI | 森屿使用现代 Vue 3 重写前端，不加载 ST 老 jQuery DOM 扩展；提供更轻量的「扩展与皮肤工坊」、JSON 工具插件、Skills 与 MCP 客户端 |
+
+---
+
+## 常见问题 FAQ
+
+<details>
+<summary><b>公益站 / 第三方 API 怎么填？</b></summary>
+
+打开「设置 → 连接与模型 → 连接配置」，选择对应的接口方言（大多数公益站选 **OpenAI Chat Completions**；Claude 原生选 **Anthropic Messages**；Gemini 选 **Google Gemini 原生**），填入 `Base URL` 与 `API Key`，点击「刷新模型」选好模型并点「测试连通」即可。
+
+</details>
+
+<details>
+<summary><b>Windows 弹出 SmartScreen 或安卓安装提示未知来源？</b></summary>
+
+森屿酒馆是个人 MIT 开源项目，未购买商业代码签名证书。Windows 点「更多信息 → 仍要运行」即可；可在 [专属发布页](https://ota.huyasi.top/mori/) 核对每个安装包的公开 SHA-256，源码全部公开可自编译验证。
+
+</details>
+
+<details>
+<summary><b>如何从 SillyTavern / TauriTavern（TT）/ SillyDroid 迁移数据？</b></summary>
+
+在「设置 → 数据与记忆 → 综合导入 / 导出」选择对应客户端目录或备份 ZIP，即可一键导入角色卡、聊天记录、世界书、预设、正则、快速回复与人设面具（严格跳过 `secrets.json`，绝不读取你的旧 API Key）。
+
+</details>
+
+<details>
+<summary><b>我的聊天记录和 API Key 存在哪里？会上传吗？</b></summary>
+
+100% 仅保存在你自己的设备本地目录中。API Key 使用 Windows DPAPI / Android Keystore 加密，无任何云端账号、遥测或静默上传。
+
+</details>
 
 ---
 

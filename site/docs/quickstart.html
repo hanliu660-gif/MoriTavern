@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>30 秒极速上手 — MoriTavern 官方文档</title>
+  <meta name="description" content="导卡、导预设、填公益站/四协议 API、开前端卡与从 ST/TT/SillyDroid 一键搬家。" />
+  <link rel="icon" href="../favicon.ico" />
+  <style>
+    :root {
+      --bg: #faf5ea;
+      --surface: #f2e7d2;
+      --card: #fffaf0;
+      --ink: #2b1e12;
+      --ink-soft: #564230;
+      --muted: #7a634c;
+      --line: #d6c2a0;
+      --accent: #b37a1e;
+      --accent-soft: rgba(179, 122, 30, 0.13);
+      --code-bg: #221a14;
+      --code-ink: #f3e9d8;
+      --font-sans: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    }
+    html[data-theme="dark"] {
+      --bg: #130e0a;
+      --surface: #1b1510;
+      --card: #221a14;
+      --ink: #f2e8d6;
+      --ink-soft: #cfc0a8;
+      --muted: #9a8a74;
+      --line: #3c2f22;
+      --accent: #e0b052;
+      --accent-soft: rgba(224, 176, 82, 0.14);
+      --code-bg: #0e0a07;
+      --code-ink: #f3e9d8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      line-height: 1.75;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; color: var(--ink); }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .search-box { position: relative; }
+    .search-input {
+      width: 220px; padding: 6px 11px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--card); color: var(--ink);
+      font-size: 13px; outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+    .search-results {
+      position: absolute; top: 112%; right: 0; width: 320px; max-height: 360px; overflow: auto;
+      border-radius: 12px; border: 1px solid var(--line); background: var(--card);
+      box-shadow: 0 12px 30px rgba(0,0,0,0.22); display: none; z-index: 40;
+    }
+    .search-results.open { display: block; }
+    .search-hit { display: block; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--ink); }
+    .search-hit:hover { background: var(--accent-soft); text-decoration: none; }
+    .search-hit small { display: block; color: var(--muted); font-size: 12px; }
+    .pill-btn {
+      padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line);
+      background: var(--card); color: var(--ink); font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .layout {
+      max-width: 1360px; margin: 0 auto;
+      display: grid; grid-template-columns: 248px minmax(0, 1fr) 220px;
+      gap: 28px; padding: 24px 20px 64px;
+    }
+    .sidebar { position: sticky; top: 72px; align-self: start; }
+    .nav-group { margin-bottom: 18px; }
+    .nav-group-title {
+      font-size: 12px; font-weight: 800; letter-spacing: 0.06em;
+      color: var(--muted); text-transform: uppercase; margin-bottom: 6px; padding-left: 10px;
+    }
+    .nav-link {
+      display: block; padding: 7px 10px; border-radius: 8px;
+      color: var(--ink-soft); font-size: 14px; font-weight: 600; margin-bottom: 2px;
+    }
+    .nav-link:hover { background: var(--accent-soft); text-decoration: none; color: var(--ink); }
+    .nav-link.active { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
+    .article {
+      min-width: 0; background: var(--card); border: 1px solid var(--line);
+      border-radius: 16px; padding: 28px 34px;
+    }
+    .article h1 { margin-top: 0; font-size: 28px; line-height: 1.3; }
+    .article h2 { margin-top: 32px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 20px; }
+    .article h3 { margin-top: 22px; font-size: 16.5px; }
+    .article p, .article li { color: var(--ink-soft); font-size: 15px; }
+    .article code {
+      font-family: var(--font-mono); font-size: 13px;
+      padding: 1px 6px; border-radius: 5px; background: var(--accent-soft); color: var(--ink);
+    }
+    .code-wrap { margin: 14px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+    .code-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 6px 12px; background: #2d2219; color: #cbbca3; font-size: 12px; font-family: var(--font-mono);
+    }
+    .copy-code {
+      border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.08);
+      color: #f3e9d8; border-radius: 6px; padding: 2px 9px; font-size: 11.5px; cursor: pointer;
+    }
+    .code-wrap pre { margin: 0; padding: 14px 16px; background: var(--code-bg); color: var(--code-ink); overflow: auto; }
+    .code-wrap pre code { background: transparent; color: inherit; padding: 0; font-size: 13px; line-height: 1.6; }
+    .table-wrap { overflow-x: auto; margin: 14px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { background: var(--accent-soft); color: var(--ink); font-weight: 800; }
+    blockquote {
+      margin: 14px 0; padding: 10px 14px; border-left: 4px solid var(--accent);
+      background: var(--accent-soft); border-radius: 0 10px 10px 0;
+    }
+    blockquote p { margin: 4px 0; }
+    .toc { position: sticky; top: 72px; align-self: start; font-size: 13px; }
+    .toc-title { font-weight: 800; color: var(--muted); margin-bottom: 8px; }
+    .toc-link { display: block; padding: 4px 0; color: var(--ink-soft); }
+    .toc-link.lvl-3 { padding-left: 12px; font-size: 12.5px; color: var(--muted); }
+    .toc-empty { color: var(--muted); font-size: 12px; }
+    .pager {
+      margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line);
+      display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+    }
+    .pager-card {
+      display: flex; flex-direction: column; padding: 12px 14px;
+      border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    }
+    .pager-card.next { text-align: right; }
+    .pager-card small { color: var(--muted); font-size: 12px; }
+    @media (max-width: 1080px) {
+      .layout { grid-template-columns: 220px minmax(0, 1fr); }
+      .toc { display: none; }
+    }
+    @media (max-width: 780px) {
+      .layout { grid-template-columns: 1fr; padding: 14px 12px 48px; }
+      .sidebar { position: static; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+      .article { padding: 18px 16px; }
+      .search-input { width: 150px; }
+      .pager { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./index.html">
+      <img src="../logo.png" alt="MoriTavern" />
+      <span>MoriTavern 官方文档</span>
+    </a>
+    <div class="top-right">
+      <div class="search-box">
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" />
+        <div id="search-results" class="search-results"></div>
+      </div>
+      <a class="pill-btn" href="../index.html">← 返回下载页</a>
+      <a class="pill-btn" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+      <button type="button" id="theme-btn" class="pill-btn">🌙 黑夜</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="文档导航"><div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link active" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a></div><div class="nav-group"><div class="nav-group-title">创作者指南</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">前端挂件、开放 API 与插件开发</a></div></aside>
+    <main class="article">
+      <h1 id="30-秒极速上手与一键搬家">30 秒极速上手与一键搬家</h1>
+<p>首次打开森屿酒馆时，内置的 <strong>「⚡ 快速玩酒馆 · 极速起飞（5 步）」</strong> 引导会一步步带你完成配置。你也可以随时在「设置 → 高级与关于」重新打开新手引导。</p>
+<h2 id="1-导入角色卡">1. 导入角色卡</h2>
+<ul><li>点击左侧栏底部 <strong>「＋ 导入卡」</strong>（手机端在底部导航 <strong>「角色库」</strong> 抽屉中）。</li><li>支持 <strong>PNG（V2 / V3 嵌入卡）</strong>、<strong>CHARX</strong>、<strong>JSON</strong> 格式，自动导入内嵌世界书与单卡正则。</li><li>多角色卡可点击「提取单人角色卡」或在顶栏 <code>⋯ → 多角色群聊</code> 中组建群聊。</li></ul>
+<h2 id="2-导入预设与单卡专属绑定">2. 导入预设与单卡专属绑定</h2>
+<ul><li>进入 <strong>「设置 → 酒馆与创作 → 提示词注入」</strong>，导入 SillyTavern 格式预设 JSON 并激活。</li><li>想让某一张 RPG 角色卡单独用一套预设、不影响其他日常卡？点击聊天顶栏 <strong><code>⋯ → 当前角色专属预设</code></strong>，切卡自动生效。</li></ul>
+<h2 id="3-配置公益站或官方-api">3. 配置公益站或官方 API</h2>
+<p>进入 <strong>「设置 → 连接与模型 → 连接配置」</strong>：</p>
+<ol><li>选择对应的 <strong>接口方言</strong>：</li></ol>
+<ul><li>大多数公益站 / OpenAI 兼容反代：选 <strong>OpenAI Chat Completions</strong></li><li>OpenAI 新版 Responses 接口：选 <strong>OpenAI Responses</strong></li><li>Claude 原生接口（<code>api.anthropic.com</code> 或兼容网关）：选 <strong>Anthropic Messages</strong></li><li>Google Gemini 原生接口（<code>generativelanguage.googleapis.com</code>）：选 <strong>Google Gemini 原生</strong></li></ul>
+<ol><li>填入 <strong>Base URL</strong> 与 <strong>API Key</strong>（密钥在 Windows 使用 DPAPI、Android 使用 Keystore 本地加密）。</li><li>点击 <strong>「刷新模型」</strong> 选中目标模型，再点 <strong>「测试连通」</strong> 确认无误后点击保存。</li></ol>
+<h2 id="4-开启前端角色卡的-html-与-js-交互">4. 开启前端角色卡的 HTML 与 JS 交互</h2>
+<p>部分高级角色卡自带状态栏、属性面板或交互按钮：</p>
+<ul><li>在聊天顶栏打开 <strong>「HTML」</strong> 开关（默认仅渲染最近 5 楼，长对话流畅不卡顿，老楼层可按需点击展开）。</li><li>如卡片包含互动按钮或动态状态栏，再点一次顶栏 <strong>「JS 禁用 → 授权 JS」</strong> 即可在隔离沙箱内安全运行。</li></ul>
+<h2 id="5-从-sillytavern-tauritavern（tt）-sillydroid-一键搬家">5. 从 SillyTavern / TauriTavern（TT）/ SillyDroid 一键搬家</h2>
+<p>进入 <strong>「设置 → 数据与记忆 → 综合导入 / 导出」</strong>：</p>
+<ul><li>选择原客户端的数据目录（只读扫描，绝不修改原文件）或官方备份 ZIP。</li><li>一键迁入 <strong>角色卡、聊天记录、世界书、预设、正则、快速回复、人设面具</strong> 7 大类资产。</li><li>迁入过程严格跳过 <code>secrets.json</code>，绝不读取你的旧 API 密钥。</li></ul>
+      <nav class="pager"><a class="pager-card" href="./index.html"><small>← 上一篇</small><strong>森屿酒馆官方文档</strong></a><a class="pager-card next" href="./prompt-inspector.html"><small>下一篇 →</small><strong>请求透视镜与四协议直连</strong></a></nav>
+    </main>
+    <aside class="toc" aria-label="本页目录">
+      <div class="toc-title">本页目录</div>
+      <a class="toc-link lvl-2" href="#1-导入角色卡">1. 导入角色卡</a><a class="toc-link lvl-2" href="#2-导入预设与单卡专属绑定">2. 导入预设与单卡专属绑定</a><a class="toc-link lvl-2" href="#3-配置公益站或官方-api">3. 配置公益站或官方 API</a><a class="toc-link lvl-2" href="#4-开启前端角色卡的-html-与-js-交互">4. 开启前端角色卡的 HTML 与 JS 交互</a><a class="toc-link lvl-2" href="#5-从-sillytavern-tauritavern（tt）-sillydroid-一键搬家">5. 从 SillyTavern / TauriTavern（TT）/ SillyDroid 一键搬家</a>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const btn = document.getElementById('theme-btn');
+      function applyDark(dark) {
+        if (dark) root.setAttribute('data-theme', 'dark');
+        else root.removeAttribute('data-theme');
+        btn.textContent = dark ? '☀️ 浅色' : '🌙 黑夜';
+        try { localStorage.setItem('mori_site_dark', dark ? '1' : '0'); } catch (_) {}
+      }
+      let isDark = false;
+      try { isDark = localStorage.getItem('mori_site_dark') === '1'; } catch (_) {}
+      applyDark(isDark);
+      btn.addEventListener('click', function () { isDark = !isDark; applyDark(isDark); });
+
+      document.querySelectorAll('.copy-code').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const code = b.closest('.code-wrap').querySelector('pre code');
+          if (!code || !navigator.clipboard) return;
+          navigator.clipboard.writeText(code.textContent || '').then(function () {
+            const old = b.textContent; b.textContent = '已复制 ✓';
+            setTimeout(function () { b.textContent = old; }, 1400);
+          });
+        });
+      });
+
+      const INDEX = [{"slug":"index","title":"森屿酒馆官方文档","description":"MoriTavern（森屿酒馆）玩家指南、创作者适配规范与开放生态 SDK 文档。","text":" 森屿酒馆（MoriTavern）官方文档 欢迎来到 MoriTavern（森屿酒馆） 的官方文档与创作者指南。 森屿酒馆是一款基于 Rust + Vue 3 + Tauri 2 构建的开源免费（MIT）本地 AI 角色扮演客户端与智能体工作台，支持 Windows（18.5 MB 便携版） 与 Android（原生 APK，免装 Termux） 双端运行。 为什么做开放生态？ - 新手 30 秒起飞 ：开箱内置酒馆四件套（酒馆助手垫片、EJS & MVU 容错抢救、百楼结构化记忆表格、剧情小手机）与 5 套双色实体皮肤。 - 老玩家完全透明 ：顶栏一键打开 「请求透视镜（Prompt Inspector）」 ，实时查看拼接消息树、世界书命中、Token 分布与自动脱敏 JSON；原生支持 OpenAI / Responses / Claude / Gemini 四大协议。 - 创作者友好开放 ：提供冻结版本的 window.MoriTavern v1 宿主 API 、声明式皮肤包规范、沙箱前端小挂件运行时，以及 免装 Git 的「扩展与皮肤工坊」（直接粘贴 GitHub / Gitee 仓库链接或拖入 .zip / .json 即可安装，Windows 与安卓 100% 通用）。 文档导航 | 面向人群 | 推荐阅读 | | --- | --- | | 第一次上手的玩家 | 30 秒极速上手与 ST/TT 搬家 ./quickstart.html | | 调预设 / 接公益站的玩家 | 请求透视镜与四协议直连指南 ./prompt-inspector.html | | 角色卡 / 状态栏作者 | 写卡作者兼容规范（MVU / TH / ST） ./card-compat.html | | 界面美化 / 皮肤作者 | 5 分钟制作森屿皮肤包（Theme SDK） ./theme-sdk.html | | 挂件 / 插件 / Skill 开发者 | 前端挂件、开放 API 与插件开发指南 ./widget-plugin-sdk.html | 官方镜像与下载 - 国内高速直链发布页（Huyasi OTA） ： https://ota.huyasi.top/mori/ https://ota.huyasi.top/mori/ - GitHub 开源仓库（MIT） ： https://github.com/hanliu660-gif/MoriTavern https://github.com/hanliu660-gif/MoriTavern - GitHub Releases ： https://github.com/hanliu660-gif/MoriTavern/releases/latest https://github.com/hanliu660-gif/M"},{"slug":"quickstart","title":"30 秒极速上手","description":"导卡、导预设、填公益站/四协议 API、开前端卡与从 ST/TT/SillyDroid 一键搬家。","text":" 30 秒极速上手与一键搬家 首次打开森屿酒馆时，内置的 「⚡ 快速玩酒馆 · 极速起飞（5 步）」 引导会一步步带你完成配置。你也可以随时在「设置 → 高级与关于」重新打开新手引导。 1. 导入角色卡 - 点击左侧栏底部 「＋ 导入卡」 （手机端在底部导航 「角色库」 抽屉中）。 - 支持 PNG（V2 / V3 嵌入卡） 、 CHARX 、 JSON 格式，自动导入内嵌世界书与单卡正则。 - 多角色卡可点击「提取单人角色卡」或在顶栏 ⋯ → 多角色群聊 中组建群聊。 2. 导入预设与单卡专属绑定 - 进入 「设置 → 酒馆与创作 → 提示词注入」 ，导入 SillyTavern 格式预设 JSON 并激活。 - 想让某一张 RPG 角色卡单独用一套预设、不影响其他日常卡？点击聊天顶栏 ⋯ → 当前角色专属预设 ，切卡自动生效。 3. 配置公益站或官方 API 进入 「设置 → 连接与模型 → 连接配置」 ： 1. 选择对应的 接口方言 ： - 大多数公益站 / OpenAI 兼容反代：选 OpenAI Chat Completions - OpenAI 新版 Responses 接口：选 OpenAI Responses - Claude 原生接口（ api.anthropic.com 或兼容网关）：选 Anthropic Messages - Google Gemini 原生接口（ generativelanguage.googleapis.com ）：选 Google Gemini 原生 2. 填入 Base URL 与 API Key （密钥在 Windows 使用 DPAPI、Android 使用 Keystore 本地加密）。 3. 点击 「刷新模型」 选中目标模型，再点 「测试连通」 确认无误后点击保存。 4. 开启前端角色卡的 HTML 与 JS 交互 部分高级角色卡自带状态栏、属性面板或交互按钮： - 在聊天顶栏打开 「HTML」 开关（默认仅渲染最近 5 楼，长对话流畅不卡顿，老楼层可按需点击展开）。 - 如卡片包含互动按钮或动态状态栏，再点一次顶栏 「JS 禁用 → 授权 JS」 即可在隔离沙箱内安全运行。 5. 从 SillyTavern / TauriTavern（TT）/ SillyDroid 一键搬家 进入 「设置 → 数据与记忆 → 综合导入 / 导出」 ： - 选择原客户端的数据目录（只读扫描，绝不修改原文件）或官方备份 ZIP。 - 一键迁入 角色卡、聊天记录、世界书、预设、正则、快速回复、人设面具 7 大类资产。 - 迁入过程严格跳过 secrets.json ，绝不读取你的旧 API 密钥。 "},{"slug":"prompt-inspector","title":"请求透视镜与四协议直连","description":"用顶栏请求透视镜排查预设拼接与世界书命中，以及 OpenAI / Responses / Claude / Gemini 四协议原生接入说明。","text":" 请求透视镜与四协议直连指南 调预设、写世界书或排查公益站报错时，最怕「不知道到底发了什么给模型」。森屿酒馆在聊天顶栏内置了 「透视（Prompt Inspector）」 一键直达入口。 一、使用请求透视镜（Prompt Inspector） 1. 在聊天窗口右上角直接点击 「透视」 （窄屏与手机端在顶栏 ⋯ → 请求透视镜 中）。 2. 顶部数字条即时显示： 当前模式（ST 预设 / 分层提示词）、总消息块数、估算总 Token、世界书命中数与总字符数 。 3. 三个分签各有用途： - 消息拼接树 ：按真实发送顺序逐块查看每条 system / user / assistant 的来源标签、插入深度（ @D ）与单块 Token，支持按关键词与角色筛选。 - 世界书与诊断 ：汇总角色分布、本次命中的世界书条目清单，以及提示词健康告警。 - 脱敏 JSON 快照 ：一键复制完整请求结构， 内置递归脱敏 （自动将所有 api key 、 authorization 、 sk-... 、 AIza... 、 Bearer ... 替换为 REDACTED ），可放心发到群里或 GitHub Issue 问诊。 二、四大 LLM 原生接口方言 在 「设置 → 连接与模型 → 连接配置」 中可为每条连接单独选择方言，所有方言共享相同的重试退避、假流式 600s 长超时与备用镜像故障转移能力： | 接口方言 | 端点路径约定 | 鉴权方式 | 典型场景 | | --- | --- | --- | --- | | OpenAI Chat Completions | {base}/chat/completions | Authorization: Bearer | 绝大多数公益站、DeepSeek、OpenRouter、硅基流动等 | | OpenAI Responses | {base}/responses | Authorization: Bearer | OpenAI 新版推理模型及支持 Responses 的网关 | | Anthropic Messages | {base}/v1/messages | x-api-key + anthropic-version | Claude 官方与原生 Anthropic 反代（自动附加前缀缓存断点） | | Google Gemini 原生 | {base}/v1beta/models/{model}:streamGenerateContent?alt=sse | x-goog-api-key | Google AI Studio / Gemini 原生反代（支持思考分片、多模态 inlineData 与缓存统计） | Google Gemini 原生配置示例 text 接口方言：Google Gemini 原生 Base"},{"slug":"card-compat","title":"写卡作者兼容规范","description":"MoriTavern 沙箱内置的 MVU、TavernHelper 与 SillyTavern.getContext() 兼容 API 清单与最佳实践。","text":" 写卡作者兼容规范（MVU / TavernHelper / ST） 森屿酒馆在隔离沙箱中内置了 MVU（MagVarUpdate） 、 酒馆助手（TavernHelper） 与 SillyTavern Context 兼容垫片，绝大部分主流状态栏卡与互动角色卡无需额外安装扩展即可运行。 一、已原生支持的沙箱全局接口 1. window.Mvu 变量生态 - Mvu.getVariables / Mvu.getMvuData ：返回解包后的 { stat data, display data, delta data } - Mvu.replaceMvuData data ：安全写回并同步持久化到宿主消息变量树（内置根键保护，防止残缺树覆盖全量状态） - Mvu.parseMessage text ：提取并清洗 \u003cUpdateVariable 标签块 - Mvu.events ：全部 6 个标准事件常量（ VARIABLE INITIALIZED 、 VARIABLE UPDATE STARTED 、 COMMAND PARSED 、 VARIABLE UPDATE ENDED 、 BEFORE MESSAGE UPDATE 、 SINGLE VARIABLE UPDATED ） - Mvu.on / Mvu.off / Mvu.emit / Mvu.waitGlobalInitialized 2. window.TavernHelper 与常用裸全局 | 分类 | 已支持方法 | | --- | --- | | 变量读写 | getVariables 、 getVariable 、 replaceVariables 、 insertOrAssignVariables 、 insertVariables 、 deleteVariable 、 updateVariablesWith 、 getAllVariables | | 消息与生成 | getChatMessages （支持索引/负深度/ 0-{{lastMessageId}} / all ）、 setChatMessages 、 createChatMessages 、 deleteChatMessages 、 getLastMessageId 、 getCurrentMessageId 、 generateRaw 、 getTokenCountAsync | | 世界书 | getCharLorebooks 、 getCharWorldbookNames 、 getCurrentCharPrimaryLorebook 、 getLorebookEntries 、 getWorldbook 、 setLorebookEntries 、 createLorebookEntries 、 updateWorld"},{"slug":"theme-sdk","title":"5 分钟制作森屿皮肤包","description":"使用声明式 manifest.json 与 --sv-* 设计令牌制作森屿酒馆皮肤包，并支持玩家拖入 .zip/.json 或贴 GitHub/Gitee 链接一键安装。","text":" 5 分钟制作森屿皮肤包（Theme Pack SDK） 森屿酒馆的主题系统是 完全声明式且安全隔离 的：你只需要一份 manifest.json （可选配一个 theme.css ），就能打造一套支持 Windows 与 Android 双端秒切的精致皮肤，玩家拖入 .json / .zip 或直接粘贴你的 GitHub / Gitee 仓库链接即可一键安装（免装 Git）。 一、最小可运行模板（单文件 .json ） 把下面内容保存为 my-parchment.json ，在森屿里打开 「设置 → Agent 与任务 → 扩展资产库 → 扩展与皮肤工坊 → 导入 .zip / .json」 ，立刻就能看到并一键应用！ json { \"id\": \"my-parchment-theme\", \"name\": \"焦糖羊皮纸\", \"version\": \"1.0.0\", \"kind\": \"theme\", \"author\": \"你的署名\", \"description\": \"温暖焦糖与古籍墨迹风主题示例\", \"permissions\": \"theme:tokens\", \"theme:css\" , \"theme\": { \"tokens\": { \"--sv-accent\": \" a85d1a\", \"--sv-accent-strong\": \" 86460f\", \"--sv-surface\": \" f7eedc\", \"--sv-surface-2\": \" efe1c6\", \"--sv-ink\": \" 291c10\", \"--sv-muted\": \" 6c553d\", \"--sv-line\": \" cbb38c\" }, \"css\": \":root data-theme=\\\"my-parchment-theme\\\" .sv-main { background: linear-gradient 180deg, faf3e4 0%, f0e2c7 100% ; }\" } } 二、多文件 .zip 皮肤包结构（推荐托管到 GitHub / Gitee） 如果你的皮肤带有较长 CSS 样式，可以把仓库整理成如下结构： text my-mori-theme/ ├── manifest.json └── theme.css 在 manifest.json 中通过 \"css file\": \"theme.css\" 引用样式表： json { \"id\": \"starlight-indigo\", \"name\": \"星夜靛蓝\", \"version\": \"1.0.0\", \"kind\": \"theme\", \"author\": \"你的署名\", \"description\": \"沉静星夜配色与细腻毛玻璃边框\", \"theme\": { \"tokens\": { \"--sv-accent\": \" 60a5fa\", \""},{"slug":"widget-plugin-sdk","title":"前端挂件、开放 API 与插件开发","description":"使用 window.MoriTavern v1 宿主 API、沙箱 Widget 挂件协议、JSON 工具插件与 Markdown Skill 扩展森屿酒馆。","text":" 前端小挂件、开放 API 与插件开发指南 除了声明式皮肤包，森屿酒馆还为开发者提供 4 种清晰的扩展方式，全部保持 Windows & Android 双端零依赖兼容 。 一、统一开放宿主 API： window.MoriTavern （v1） 森屿启动时会在全局挂出冻结版本契约 window.MoriTavern （同时保留 window.KedaiUI 别名），并向 window 派发 mori:ready 事件： js window.addEventListener 'mori:ready', = { const api = window.MoriTavern; console.log 'API 版本:', api.apiVersion, api.capabilities ; // = { themes: true, widgets: true, promptInspector: true, nativeDialects: 'chat-completions','responses','anthropic','gemini' , tavernHelperSandbox: true } } ; 公开命名空间一览： - MoriTavern.version / MoriTavern.apiVersion / MoriTavern.capabilities ：版本与特性位探测 - MoriTavern.themes ： register def / unregister id / apply id / list / getActive - MoriTavern.events ： on event, handler / emit event, payload - MoriTavern.ui ： toast message, kind - MoriTavern.extensions ： syncThemes 二、开发沙箱前端小挂件（Widget Pack） 小挂件适合制作 TRPG 骰子、好感度仪表盘、快捷咒语面板、任务备忘录 等工具，在隔离沙箱内运行（ sandbox=\"allow-scripts\" ），通过受控 postMessage 与森屿交互： 目录结构 text my-dice-widget/ ├── manifest.json └── index.html manifest.json json { \"id\": \"my-trpg-dice\", \"name\": \"跑团骰子小挂件\", \"version\": \"1.0.0\", \"kind\": \"widget\", \"author\": \"你的署名\", \"description\": \"快捷投骰并一键填入聊天输入框\", \"permissions\": \"ui:toast\", \"chat:insert-input\" ,"}];
+      const input = document.getElementById('doc-search');
+      const panel = document.getElementById('search-results');
+      input.addEventListener('input', function () {
+        const q = input.value.trim().toLowerCase();
+        if (!q) { panel.classList.remove('open'); panel.innerHTML = ''; return; }
+        const hits = INDEX.filter(function (it) {
+          return it.title.toLowerCase().includes(q) || it.text.toLowerCase().includes(q);
+        }).slice(0, 8);
+        panel.innerHTML = hits.length
+          ? hits.map(function (h) {
+              return '<a class="search-hit" href="./' + h.slug + '.html"><strong>' + h.title + '</strong><small>' + h.description + '</small></a>';
+            }).join('')
+          : '<div class="search-hit"><small>未找到匹配文档</small></div>';
+        panel.classList.add('open');
+      });
+      document.addEventListener('click', function (e) {
+        if (!e.target.closest('.search-box')) panel.classList.remove('open');
+      });
+    })();
+  </script>
+</body>
+</html>

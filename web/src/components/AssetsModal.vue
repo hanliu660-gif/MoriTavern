@@ -25,8 +25,9 @@ import {
 } from '../utils/assetFolders';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm, askPrompt } from '../composables/useFeedback';
+import ExtensionHubTab from './ExtensionHubTab.vue';
 
-type TabKey = 'skills' | 'flows' | 'plugins' | 'regex';
+type TabKey = 'hub' | 'skills' | 'flows' | 'plugins' | 'regex';
 
 const store = useAppStore();
 const { skills, agentFlowLibrary, regexScripts } = storeToRefs(store);
@@ -37,9 +38,9 @@ const close = (): void => {
 };
 useDialogFocus(modalMask, close);
 
-const tab = ref<TabKey>('skills');
+const tab = ref<TabKey>('hub');
 /** 每个页签各自记忆选中的文件夹(空串 = 未分组;仅 skills/flows/plugins 用) */
-const selectedFolder = ref<Record<TabKey, string>>({ skills: '', flows: '', plugins: '', regex: '' });
+const selectedFolder = ref<Record<TabKey, string>>({ hub: '', skills: '', flows: '', plugins: '', regex: '' });
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 const busy = ref(false);
 
@@ -333,6 +334,7 @@ onMounted(() => {
       <div class="sv-modal-body">
         <!-- 页签 -->
         <div class="sv-mode" style="margin-bottom: var(--space-3)">
+          <button :class="{ active: tab === 'hub' }" @click="tab = 'hub'">扩展与皮肤工坊</button>
           <button :class="{ active: tab === 'skills' }" @click="tab = 'skills'">技能</button>
           <button :class="{ active: tab === 'flows' }" @click="tab = 'flows'">流程</button>
           <button :class="{ active: tab === 'plugins' }" @click="tab = 'plugins'">插件</button>
@@ -341,8 +343,11 @@ onMounted(() => {
 
         <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
 
-        <!-- 文件夹树(技能 / 流程 / 插件共用;正则无 folder 不渲染) -->
-        <div v-if="tab !== 'regex'" class="asset-grid">
+        <!-- 开放生态：扩展与皮肤工坊 -->
+        <ExtensionHubTab v-if="tab === 'hub'" />
+
+        <!-- 文件夹树(技能 / 流程 / 插件共用;正则与工坊无 folder 不渲染) -->
+        <div v-else-if="tab !== 'regex'" class="asset-grid">
           <div class="asset-folders">
             <button
               class="asset-folder"

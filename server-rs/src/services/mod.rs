@@ -36,6 +36,8 @@ pub mod computer_use;
 pub mod embedding_service;
 // 命令执行抽象层(阶段 C):bash 工具与 Android 执行层共用的单一入口
 pub mod exec;
+// 开放生态：扩展与皮肤工坊持久化/免 Git 仓库安装/安全模式服务
+pub mod extension_hub;
 // 任务执行者库:任务模式的执行者与角色扮演角色卡解耦(独立实体 + 指令段注入)
 pub mod executor_service;
 pub mod group_chat_service;

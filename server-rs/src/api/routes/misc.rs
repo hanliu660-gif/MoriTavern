@@ -2,9 +2,9 @@
 // (自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    audio, aux_api, characters, computer_use, data_location, exec, group_chat, import_export,
-    imports, macros, mcp, phone_sim, plugins, resource, screen, skills, slash_commands, sync,
-    tasks, tts, user_scripts, workspace,
+    audio, aux_api, characters, computer_use, data_location, exec, extensions, group_chat,
+    import_export, imports, macros, mcp, phone_sim, plugins, resource, screen, skills,
+    slash_commands, sync, tasks, tts, user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -78,6 +78,16 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/export/rescue-bundle", get(import_export::export_rescue_bundle))
         // 综合导入原始文件归档(<root>/imports/;前端解析成功后回调,留档不参与解析)
         .route("/api/imports/archive", post(imports::archive))
+        // 开放生态：扩展与皮肤工坊（本地 .zip/.json + 免 Git 仓库链接 + 安全模式）
+        .route("/api/extensions", get(extensions::list))
+        .route("/api/extensions/install-bytes", post(extensions::install_bytes))
+        .route("/api/extensions/install-url", post(extensions::install_url))
+        .route("/api/extensions/install-starter", post(extensions::install_starter))
+        .route("/api/extensions/safe-mode", put(extensions::set_safe_mode))
+        .route("/api/extensions/{id}/toggle", post(extensions::toggle))
+        .route("/api/extensions/{id}/update", post(extensions::update_from_source))
+        .route("/api/extensions/{id}/entry", get(extensions::get_entry))
+        .route("/api/extensions/{id}", delete(extensions::remove))
         // 插件(自定义工具)
         .route("/api/plugins/tools", get(plugins::list_tools))
         .route("/api/plugins/tools/reload", post(plugins::reload_tools))

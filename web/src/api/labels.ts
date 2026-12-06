@@ -73,10 +73,11 @@ export const API_STYLE_LABELS: Record<string, string> = {
   'chat-completions': 'OpenAI Chat Completions',
   responses: 'OpenAI Responses',
   anthropic: 'Anthropic Messages',
+  gemini: 'Google Gemini 原生',
 };
 
 /** 接口方言下拉顺序(默认档在前) */
-export const API_STYLE_ORDER: ApiStyle[] = ['chat-completions', 'responses', 'anthropic'];
+export const API_STYLE_ORDER: ApiStyle[] = ['chat-completions', 'responses', 'anthropic', 'gemini'];
 
 /** 模式 → 短标签(任务卡头部展示)。穷尽校验:漏配模式编译期报错。 */
 export const MODE_LABELS = {

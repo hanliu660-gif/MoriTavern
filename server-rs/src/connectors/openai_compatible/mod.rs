@@ -4,6 +4,8 @@
 // 错误分类边界;差异面只有:端点路径、请求体映射、鉴权头、流式事件解析。
 mod anthropic;
 mod anthropic_parser;
+mod gemini;
+mod gemini_parser;
 mod request_policy;
 mod responses_parser;
 mod retry;
@@ -20,6 +22,8 @@ use crate::models::types::{GenerationParams, LlmMessage, LlmStreamChunk};
 use anthropic::build_anthropic_body;
 use anthropic_parser::AnthropicParser;
 use futures::StreamExt;
+use gemini::build_gemini_body;
+use gemini_parser::GeminiParser;
 use reqwest::Client;
 use responses_parser::ResponsesParser;
 use retry::{log_retry, notify_retry, retry_delay, send_with_abort, wait_retry, MAX_ATTEMPTS};
@@ -31,10 +35,12 @@ use tokio::sync::{mpsc, watch};
 /// 接口方言取值(settings 层 `ConnectionProfile.api_style` 的线格式,serde 字符串):
 /// - `chat-completions`:OpenAI Chat Completions(既有默认,`{base}/chat/completions`);
 /// - `responses`:OpenAI Responses(`{base}/responses`);
-/// - `anthropic`:Anthropic Messages(`{base}/v1/messages`,base 已以 /v1 结尾时用 `{base}/messages`)。
+/// - `anthropic`:Anthropic Messages(`{base}/v1/messages`,base 已以 /v1 结尾时用 `{base}/messages`);
+/// - `gemini`:Google Gemini 原生(`{base}/v1beta/models/{model}:streamGenerateContent?alt=sse`)。
 pub const API_STYLE_CHAT: &str = "chat-completions";
 pub const API_STYLE_RESPONSES: &str = "responses";
 pub const API_STYLE_ANTHROPIC: &str = "anthropic";
+pub const API_STYLE_GEMINI: &str = "gemini";
 
 /// 方言枚举(解析口径与 `normalize_connector_type` 同纪律:未知值回退默认档,不报错)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +48,7 @@ pub enum ApiStyle {
     ChatCompletions,
     Responses,
     Anthropic,
+    Gemini,
 }
 
 impl ApiStyle {
@@ -49,6 +56,7 @@ impl ApiStyle {
         match s.trim() {
             API_STYLE_RESPONSES => ApiStyle::Responses,
             API_STYLE_ANTHROPIC => ApiStyle::Anthropic,
+            API_STYLE_GEMINI => ApiStyle::Gemini,
             _ => ApiStyle::ChatCompletions,
         }
     }
@@ -58,6 +66,7 @@ impl ApiStyle {
             ApiStyle::ChatCompletions => API_STYLE_CHAT,
             ApiStyle::Responses => API_STYLE_RESPONSES,
             ApiStyle::Anthropic => API_STYLE_ANTHROPIC,
+            ApiStyle::Gemini => API_STYLE_GEMINI,
         }
     }
 }
@@ -188,6 +197,12 @@ impl OpenAiCompatibleConnector {
                 reqwest::header::HeaderValue::from_static("2023-06-01"),
             );
         }
+        if self.style == ApiStyle::Gemini {
+            if let Ok(v) = reqwest::header::HeaderValue::from_str(&self.api_key) {
+                h.insert("x-goog-api-key", v);
+            }
+            return h;
+        }
         if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.api_key)) {
             h.insert(reqwest::header::AUTHORIZATION, v);
         }
@@ -197,31 +212,59 @@ impl OpenAiCompatibleConnector {
     /// 各方言的生成端点路径(base 由 settings 层规范化,保证无路径时已补 /v1):
     /// - chat:`{base}/chat/completions`(既有口径);
     /// - responses:`{base}/responses`;
-    /// - anthropic:`{base}/v1/messages`;base 已以 `/v1` 结尾时用 `{base}/messages`
-    ///   (官方 Anthropic SDK 的 base 约定是不含 /v1,而用户手填的官方地址常是 …/v1)。
+    /// - anthropic:`{base}/v1/messages`;base 已以 `/v1` 结尾时用 `{base}/messages`;
+    /// - gemini:`{base}/models/{model}:streamGenerateContent?alt=sse`(自动补 `/v1beta`)。
     fn generate_url(&self) -> String {
-        match self.style {
-            ApiStyle::ChatCompletions => format!("{}/chat/completions", self.base_url),
-            ApiStyle::Responses => format!("{}/responses", self.base_url),
-            ApiStyle::Anthropic => {
-                if self.base_url.ends_with("/v1") {
-                    format!("{}/messages", self.base_url)
-                } else {
-                    format!("{}/v1/messages", self.base_url)
-                }
+        self.generate_url_for_base(&self.base_url)
+    }
+
+    /// 解析 `/models` 响应体：同时兼容 OpenAI `data[].id` 与 Gemini 原生 `models[].name`。
+    fn extract_model_ids(v: &Value) -> Vec<String> {
+        if let Some(arr) = v.get("data").and_then(Value::as_array) {
+            let ids: Vec<String> = arr
+                .iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            if !ids.is_empty() {
+                return ids;
             }
         }
+        if let Some(arr) = v.get("models").and_then(Value::as_array) {
+            let ids: Vec<String> = arr
+                .iter()
+                .filter_map(|m| {
+                    m.get("name")
+                        .and_then(Value::as_str)
+                        .map(|s| s.strip_prefix("models/").unwrap_or(s).to_string())
+                })
+                .collect();
+            if !ids.is_empty() {
+                return ids;
+            }
+        }
+        Vec::new()
     }
 
     /// 拉取模型列表;失败或格式不符时回退当前模型(不致命)。
-    /// 对缺 /v1 的旧配置做一次补 /v1 的兜底请求,避免「{base}/models → 404」。
+    /// 对缺 /v1 或 /v1beta 的配置做兜底请求,避免「{base}/models → 404」。
     pub async fn list_models_async(&self) -> Vec<String> {
-        let mut attempts = vec![format!("{}/models", self.base_url)];
-        if self.base_url.ends_with("/v1") {
-            attempts.push(format!("{}/models", self.base_url.trim_end_matches("/v1")));
+        let base = self.base_url.trim_end_matches('/');
+        let mut attempts = if self.style == ApiStyle::Gemini {
+            if base.ends_with("/v1beta") || base.ends_with("/v1") {
+                vec![format!("{base}/models")]
+            } else {
+                vec![format!("{base}/v1beta/models"), format!("{base}/models")]
+            }
         } else {
-            attempts.push(format!("{}/v1/models", self.base_url));
-        }
+            let mut list = vec![format!("{base}/models")];
+            if base.ends_with("/v1") {
+                list.push(format!("{}/models", base.trim_end_matches("/v1")));
+            } else {
+                list.push(format!("{base}/v1/models"));
+            }
+            list
+        };
+        attempts.dedup();
         for url in attempts {
             let resp = match self
                 .client
@@ -235,19 +278,7 @@ impl OpenAiCompatibleConnector {
             };
             match resp.json::<Value>().await {
                 Ok(v) => {
-                    let models: Vec<String> = v
-                        .get("data")
-                        .and_then(|d| d.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|m| {
-                                    m.get("id")
-                                        .and_then(|id| id.as_str())
-                                        .map(|s| s.to_string())
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                    let models = Self::extract_model_ids(&v);
                     if !models.is_empty() {
                         return models;
                     }
@@ -260,7 +291,15 @@ impl OpenAiCompatibleConnector {
 
     /// 真实探测 `/models`,区分端点不可达、认证失败与模型列表回退。
     pub async fn test_connection(&self) -> Value {
-        let url = format!("{}/models", self.base_url);
+        let base = self.base_url.trim_end_matches('/');
+        let url = if self.style == ApiStyle::Gemini
+            && !base.ends_with("/v1beta")
+            && !base.ends_with("/v1")
+        {
+            format!("{base}/v1beta/models")
+        } else {
+            format!("{base}/models")
+        };
         let response = self
             .client
             .get(&url)
@@ -289,14 +328,7 @@ impl OpenAiCompatibleConnector {
         let body = response.json::<Value>().await.ok();
         let models: Vec<String> = body
             .as_ref()
-            .and_then(|value| value.get("data"))
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_string))
-                    .collect()
-            })
+            .map(Self::extract_model_ids)
             .unwrap_or_default();
         let fallback_used = models.is_empty();
         let models = if fallback_used {
@@ -460,6 +492,7 @@ impl OpenAiCompatibleConnector {
             ApiStyle::ChatCompletions => StreamParser::Chat(SseParser::default()),
             ApiStyle::Responses => StreamParser::Responses(ResponsesParser::default()),
             ApiStyle::Anthropic => StreamParser::Anthropic(AnthropicParser::default()),
+            ApiStyle::Gemini => StreamParser::Gemini(GeminiParser::default()),
         };
         read_sse_stream(resp.bytes_stream(), abort, tx, idle_timeout, parser).await
     }
@@ -762,6 +795,7 @@ enum StreamParser {
     Chat(SseParser),
     Responses(ResponsesParser),
     Anthropic(AnthropicParser),
+    Gemini(GeminiParser),
 }
 
 impl StreamParser {
@@ -770,6 +804,7 @@ impl StreamParser {
             StreamParser::Chat(p) => p.push(bytes, out),
             StreamParser::Responses(p) => p.push(bytes, out),
             StreamParser::Anthropic(p) => p.push(bytes, out),
+            StreamParser::Gemini(p) => p.push(bytes, out),
         }
     }
 
@@ -778,6 +813,7 @@ impl StreamParser {
             StreamParser::Chat(p) => p.finish(out),
             StreamParser::Responses(p) => p.finish(out),
             StreamParser::Anthropic(p) => p.finish(out),
+            StreamParser::Gemini(p) => p.finish(out),
         }
     }
 
@@ -786,6 +822,7 @@ impl StreamParser {
             StreamParser::Chat(p) => p.is_done(),
             StreamParser::Responses(p) => p.is_done(),
             StreamParser::Anthropic(p) => p.is_done(),
+            StreamParser::Gemini(p) => p.is_done(),
         }
     }
 }

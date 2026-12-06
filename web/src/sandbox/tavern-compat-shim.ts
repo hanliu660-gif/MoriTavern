@@ -115,6 +115,11 @@ const __kdSillyTavernCtx={
   event_types:tavern_events,
   eventSource:Object.freeze({on:eventOn,off:eventOff,emit:eventEmit,once:function(ev,fn){const w=function(p){eventOff(ev,w);return fn(p);};return eventOn(ev,w);}}),
   saveSettingsDebounced:function(){rpc('global-save',__kdGlobals).catch(function(){});},
+  saveMetadata:function(){return Promise.resolve();},
+  substituteParams:function(text){return typeof globalThis.substitudeMacros==='function'?globalThis.substitudeMacros(text):String(text??'');},
+  executeSlashCommands:function(cmd){return typeof globalThis.triggerSlash==='function'?globalThis.triggerSlash(cmd):Promise.resolve('');},
+  callPopup:function(html){try{return Promise.resolve(confirm(String(html??'')));}catch(_e){return Promise.resolve(false);}},
+  registerMacro:function(){return undefined;},
   getTokenCountAsync:getTokenCountAsync,
 };
 const __kdSillyTavernApi=Object.freeze({

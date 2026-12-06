@@ -13,7 +13,7 @@ export interface ConnectorInfo {
 export type ConnectorType = 'openai-compatible' | 'mock';
 
 /** 接口方言(取值域与后端 `connectors::openai_compatible` 的 API_STYLE_* 一致) */
-export type ApiStyle = 'chat-completions' | 'responses' | 'anthropic';
+export type ApiStyle = 'chat-completions' | 'responses' | 'anthropic' | 'gemini';
 
 /** 一套 API 连接配置(GET /api/settings 的 connections 元素);api_key 只回传掩码 */
 export interface ConnectionProfile {

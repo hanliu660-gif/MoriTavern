@@ -1,7 +1,7 @@
 //! 按连接选定的方言组装请求；同时集中管理用户思考强度、假流式长超时与备用镜像地址列表。
 use super::{
-    build_anthropic_body, build_chat_body, build_responses_body, provider_host, ApiStyle,
-    OpenAiCompatibleConnector,
+    build_anthropic_body, build_chat_body, build_gemini_body, build_responses_body, provider_host,
+    ApiStyle, OpenAiCompatibleConnector,
 };
 use crate::models::types::{GenerationParams, LlmMessage};
 use crate::services::connection_fallback_service;
@@ -58,6 +58,12 @@ impl OpenAiCompatibleConnector {
             ApiStyle::Anthropic => {
                 build_anthropic_body(&self.model, messages, params, self.capabilities)
             }
+            ApiStyle::Gemini => build_gemini_body(
+                messages,
+                params,
+                self.capabilities,
+                self.reasoning_effort(params),
+            ),
         }
     }
 
@@ -98,9 +104,21 @@ impl OpenAiCompatibleConnector {
         }
     }
 
-    /// 按任意 base URL 拼出当前方言对应的完整生成端点（自动兼容无 `/v1` 的备用域名）。
+    /// 按任意 base URL 拼出当前方言对应的完整生成端点（自动兼容无 `/v1` 或 `/v1beta` 的备用域名）。
     pub(super) fn generate_url_for_base(&self, raw_base: &str) -> String {
         let trimmed = raw_base.trim().trim_end_matches('/');
+        if self.style == ApiStyle::Gemini {
+            let normalized = if trimmed.ends_with("/v1beta")
+                || trimmed.ends_with("/v1")
+                || trimmed.contains("/v1beta/")
+            {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}/v1beta")
+            };
+            let model_name = self.model.trim().strip_prefix("models/").unwrap_or(self.model.trim());
+            return format!("{normalized}/models/{model_name}:streamGenerateContent?alt=sse");
+        }
         let normalized = if self.style != ApiStyle::Anthropic
             && !trimmed.ends_with("/v1")
             && !trimmed.contains("/v1/")
@@ -121,6 +139,7 @@ impl OpenAiCompatibleConnector {
                     format!("{normalized}/v1/messages")
                 }
             }
+            ApiStyle::Gemini => unreachable!(),
         }
     }
 

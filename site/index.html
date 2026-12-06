@@ -891,6 +891,99 @@
       text-underline-offset: 3px;
     }
 
+    /* 实机截图展区 · 能力边界 · FAQ */
+    .showcase-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .showcase-stage {
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      background: var(--surface-well);
+      box-shadow: var(--well-shadow);
+      padding: 18px;
+      text-align: center;
+    }
+    .showcase-stage img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 12px;
+      display: block;
+      margin: 0 auto;
+    }
+    .showcase-caption {
+      margin-top: 10px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+    .os-detect-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--line);
+      margin-left: 8px;
+    }
+    .compat-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    .compat-table th, .compat-table td {
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    .compat-table th {
+      font-weight: 800;
+      color: var(--ink);
+      background: var(--accent-soft);
+    }
+    .compat-table td { color: var(--ink-soft); }
+    .faq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .faq-item {
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      background: var(--paper-grad);
+      box-shadow: var(--card-shadow);
+      padding: 14px 16px;
+    }
+    .faq-item summary {
+      cursor: pointer;
+      font-weight: 800;
+      font-size: 14.5px;
+      color: var(--ink);
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .faq-item summary::after {
+      content: '＋';
+      font-weight: 900;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .faq-item[open] summary::after { content: '－'; }
+    .faq-item p {
+      margin: 10px 0 0;
+      font-size: 13.5px;
+      line-height: 1.7;
+      color: var(--ink-soft);
+    }
+
     footer {
       text-align: center;
       font-size: 12.5px;
@@ -954,13 +1047,14 @@
         <div class="cta-row">
           <a id="hero-win-btn" class="btn btn-primary" href="#download">立即下载 Windows 便携版</a>
           <a id="hero-apk-btn" class="btn btn-ghost" href="#download">下载 Android APK</a>
-          <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub 源码仓库 ↗</a>
+          <a class="btn btn-ghost" href="./docs/">📚 文档与创作者指南</a>
+          <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub 源码 ↗</a>
         </div>
         <div class="hero-meta">
           <span>✔ 100% 开源免费（MIT）</span>
           <span>✔ 零遥测 · 密钥本机加密</span>
           <span>✔ 公益站路由体检 &amp; 保缓存微扰</span>
-          <span>✔ 点上方按钮实时试玩 5 套皮肤</span>
+          <span id="hero-os-note">✔ 点上方按钮实时试玩 5 套皮肤</span>
         </div>
       </div>
 
@@ -1001,10 +1095,26 @@
       </div>
     </section>
 
+    <!-- 实机多端界面截图展厅 -->
+    <section id="showcase" class="panel">
+      <div class="sec-head">
+        <h2>真实界面实拍（Windows 桌面端 × Android 手机端）</h2>
+        <div class="showcase-tabs" role="tablist" aria-label="切换实机截图视图">
+          <button type="button" class="t-pill active" data-shot="hero">双端同框（浅色）</button>
+          <button type="button" class="t-pill" data-shot="dark">壁炉深夜（黑夜）</button>
+          <button type="button" class="t-pill" data-shot="mobile">Android 竖屏实拍</button>
+        </div>
+      </div>
+      <div class="showcase-stage">
+        <img id="showcase-img" src="./assets/hero-showcase.png" alt="MoriTavern 桌面端与手机端实机截图" />
+        <div id="showcase-cap" class="showcase-caption">Windows 便携版（18.5 MB）与 Android 原生端真实渲染 · 默认「森屿木屋」剧场阅读模式，手机端全新四栏底导更清爽</div>
+      </div>
+    </section>
+
     <!-- 双端实时下载区（同源自动同步胡雅斯 OTA 清单） -->
     <section id="download" class="panel">
       <div class="sec-head">
-        <h2>双端直链下载（实时同步 Huyasi OTA）</h2>
+        <h2>双端直链下载（实时同步 Huyasi OTA）<span id="os-detect-pill" class="os-detect-pill" style="display:none"></span></h2>
         <p id="ota-sync-note">正在核对最新版本号与 SHA256…</p>
       </div>
 
@@ -1147,6 +1257,78 @@
       </div>
     </section>
 
+    <!-- 兼容能力矩阵与当前边界 -->
+    <section id="compat" class="panel">
+      <div class="sec-head">
+        <h2>兼容能力与当前边界</h2>
+        <p>坦诚列出原生已支持与当前边界，写卡与开发扩展前一目了然 · <a href="./docs/" style="color:var(--accent);font-weight:700;text-decoration:underline;">查看创作者文档 ↗</a></p>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="compat-table">
+          <thead>
+            <tr>
+              <th style="width:22%">能力模块</th>
+              <th style="width:18%">当前状态</th>
+              <th>详细说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>角色卡与世界书</strong></td>
+              <td>✅ 原生支持</td>
+              <td>PNG V2/V3、CHARX、JSON 角色卡；嵌套世界书、条目触发规则、单卡独立预设与主角面具绑定。</td>
+            </tr>
+            <tr>
+              <td><strong>MVU / EJS / 正则</strong></td>
+              <td>✅ 原生内置</td>
+              <td>内置 <code>&lt;UpdateVariable&gt;&lt;JSONPatch&gt;</code>（含小模型截断抢救）、EJS 提示词模板引擎、全局与单卡正则脚本。</td>
+            </tr>
+            <tr>
+              <td><strong>酒馆助手前端卡</strong></td>
+              <td>🟡 沙盒兼容</td>
+              <td>已支持主流状态栏、动态脚本按钮、<code>window.Mvu</code>、<code>TavernHelper</code> 与 <code>SillyTavern.getContext()</code>；极少数直接侵入旧版 ST 全局 jQuery DOM 的魔改卡可能受限，欢迎反馈样本卡持续补齐。</td>
+            </tr>
+            <tr>
+              <td><strong>多协议 LLM 直连</strong></td>
+              <td>✅ 四协议直连</td>
+              <td>支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages（Claude 原生）与 Google Gemini 原生直连。</td>
+            </tr>
+            <tr>
+              <td><strong>第三方扩展与皮肤</strong></td>
+              <td>✅ 轻量开放生态</td>
+              <td>采用 Vue 3 现代前端架构（不直接加载老 jQuery ST 插件）；开放 <code>window.MoriTavern</code> 宿主 API、扩展与皮肤工坊（支持 <code>.zip</code> 与免 Git 仓库链接直装）、MCP 客户端、JSON 工具插件与 Skills。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 常见问题 FAQ -->
+    <section id="faq" class="panel">
+      <div class="sec-head">
+        <h2>常见问题 FAQ</h2>
+        <p>第一次用森屿酒馆最常问的几个问题</p>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>公益站 / 第三方 API 怎么填？</summary>
+          <p>打开「设置 → 连接与模型 → 连接配置」，按接口类型选方言（大多数公益站选 <strong>OpenAI Chat Completions</strong>，Claude 原生选 <strong>Anthropic Messages</strong>，Gemini 选 <strong>Google Gemini 原生</strong>），填入 Base URL 与 API Key，点「刷新模型」选中模型再点「测试连通」即可开聊。</p>
+        </details>
+        <details class="faq-item">
+          <summary>Windows 弹出 SmartScreen 或安卓安装提示风险怎么办？</summary>
+          <p>森屿酒馆是个人 MIT 开源项目，未购买商业代码签名证书。Windows 提示时点「更多信息 → 仍要运行」；上方每个安装包都公开了 SHA-256 校验值，你也可以直接在 GitHub 拉源码自行编译核验。</p>
+        </details>
+        <details class="faq-item">
+          <summary>如何从 SillyTavern / TauriTavern（TT）/ SillyDroid 搬家？</summary>
+          <p>进入「设置 → 数据与记忆 → 综合导入 / 导出」，直接选择原软件目录或备份 ZIP，一步导入角色卡、聊天记录、世界书、预设、正则、快速回复与面具；导入过程严格跳过 <code>secrets.json</code>，绝不读取原密钥。</p>
+        </details>
+        <details class="faq-item">
+          <summary>部分前端角色卡的按钮或状态栏没显示怎么办？</summary>
+          <p>先在聊天顶栏开启「HTML」与「JS 已授权」开关；若仍有个别卡脚本报错，点顶栏安全模式/控制台或将卡样本发到 GitHub Issue，我们会持续补全酒馆助手兼容垫片。</p>
+        </details>
+      </div>
+    </section>
+
     <!-- 透明隐私声明 & MIT 上游致谢 -->
     <section id="trust" class="panel">
       <div class="sec-head">
@@ -1230,6 +1412,62 @@
         curDark = !curDark;
         applyTheme(curPalette, curDark);
       });
+
+      // 实机截图切换
+      const shotMeta = {
+        hero: {
+          src: './assets/hero-showcase.png',
+          cap: 'Windows 便携版（18.5 MB）与 Android 原生端真实渲染 · 默认「森屿木屋」剧场阅读模式，手机端全新四栏底导更清爽'
+        },
+        dark: {
+          src: './assets/desktop-dark.png',
+          cap: '壁炉深夜黑夜模式实拍 · 护眼暖炭底色配黄铜压铸高亮，深夜长读不刺眼'
+        },
+        mobile: {
+          src: './assets/mobile-light.png',
+          cap: 'Android 竖屏实机界面 · 免装 Termux，原生手势抽屉 + 精简四栏底部导航'
+        }
+      };
+      const shotImg = document.getElementById('showcase-img');
+      const shotCap = document.getElementById('showcase-cap');
+      document.querySelectorAll('[data-shot]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const key = btn.getAttribute('data-shot') || 'hero';
+          const info = shotMeta[key];
+          if (!info || !shotImg) return;
+          shotImg.src = info.src;
+          shotImg.style.maxHeight = key === 'mobile' ? '560px' : 'none';
+          if (shotCap) shotCap.textContent = info.cap;
+          document.querySelectorAll('[data-shot]').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+        });
+      });
+
+      // 自动识别访客平台并高亮推荐下载按钮
+      (function detectPlatform() {
+        const ua = navigator.userAgent || '';
+        const isAndroid = /Android/i.test(ua);
+        const isWindows = /Windows/i.test(ua);
+        const winBtn = document.getElementById('hero-win-btn');
+        const apkBtn = document.getElementById('hero-apk-btn');
+        const pill = document.getElementById('os-detect-pill');
+        const note = document.getElementById('hero-os-note');
+        if (isAndroid && winBtn && apkBtn) {
+          apkBtn.classList.remove('btn-ghost');
+          apkBtn.classList.add('btn-primary');
+          apkBtn.textContent = '推荐下载：Android APK（已识别你的手机）';
+          winBtn.classList.remove('btn-primary');
+          winBtn.classList.add('btn-ghost');
+          winBtn.textContent = 'Windows 便携版';
+          apkBtn.parentNode.insertBefore(apkBtn, winBtn);
+          if (pill) { pill.textContent = '已自动识别：Android 手机'; pill.style.display = 'inline-flex'; }
+          if (note) note.textContent = '✔ 已自动识别为 Android 设备';
+        } else if (isWindows && winBtn) {
+          winBtn.textContent = '推荐下载：Windows 便携版（18.5 MB）';
+          if (pill) { pill.textContent = '已自动识别：Windows 64 位'; pill.style.display = 'inline-flex'; }
+        }
+      })();
 
       // 一键复制 SHA256
       document.querySelectorAll('[data-copy]').forEach(function (btn) {
