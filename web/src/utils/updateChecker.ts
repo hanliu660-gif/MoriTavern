@@ -4,7 +4,7 @@
 // - 下载走系统浏览器直链并展示完整 SHA256，绝不静默热更新。
 import { isAndroid } from '../platform';
 
-export const OTA_PORTAL_URL = 'https://ota.huyasi.top/';
+export const OTA_PORTAL_URL = 'https://ota.huyasi.top/mori/';
 export const OTA_META_BASE = 'https://ota.huyasi.top/meta/apps';
 
 export interface OtaFileEntry {
