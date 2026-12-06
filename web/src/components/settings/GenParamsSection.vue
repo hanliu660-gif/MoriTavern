@@ -127,6 +127,20 @@ function onTeamBudgetChange(): void {
   store.normalizeTaskTeamBudget();
 }
 
+const MAX_TOKEN_PRESETS = [
+  { label: '4k', value: 4096 },
+  { label: '8k', value: 8192 },
+  { label: '16k', value: 16384 },
+  { label: '32k', value: 32768 },
+] as const;
+
+const CONTEXT_PRESETS = [
+  { label: '128k', value: 131072 },
+  { label: '256k', value: 262144 },
+  { label: '512k', value: 524288 },
+  { label: '1M', value: 1048576 },
+] as const;
+
 /** 勾选「不限」= 0;取消勾选回到可调上限(默认值),而不是回退到某个隐藏的旧值 */
 function onTeamBudgetUnlimitedChange(event: Event): void {
   store.setTaskTeamBudgetUnlimited((event.target as HTMLInputElement).checked);
@@ -137,66 +151,95 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
   <div v-show="show" class="sv-field">
     <div class="sv-field-label"><span class="sv-supreme pink" /> 生成参数</div>
     <div class="sv-stack">
-      <div>
-        <div class="sv-range-label">
-          随机性(Temperature) <span class="sv-range-val">{{ tempLabel }}</span>
-        </div>
-        <div class="sv-range-row">
-          <input
-            v-model.number="temperature"
-            type="range"
-            min="0"
-            max="2"
-            step="0.05"
-            class="sv-range"
-          />
-          <output>{{ (temperature ?? 0).toFixed(2) }}</output>
-        </div>
-        <div class="sv-range-hints"><span>稳定 · 严谨</span><span>多样 · 创意</span></div>
-      </div>
-      <div>
-        <div class="sv-range-label">
-          核采样(Top-P) <span class="sv-range-val">{{ topPLabel }}</span>
-        </div>
-        <div class="sv-range-row">
-          <input v-model.number="topP" type="range" min="0" max="1" step="0.01" class="sv-range" />
-          <output>{{ (topP ?? 0).toFixed(2) }}</output>
-        </div>
-        <div class="sv-range-hints"><span>严格 · 确定</span><span>宽松 · 多样</span></div>
-      </div>
-      <div>
-        <div class="sv-range-label">最大生成长度</div>
-        <div class="sv-range-row">
-          <!-- 上限与后端 `default_max_tokens` 校验区间(1..=131072)一致。
-               超大区间下拖动精度有限,故同排保留数字输入用于精确录入。 -->
-          <input
-            v-model.number="maxTokens"
-            type="range"
-            min="128"
-            max="131072"
-            step="1"
-            class="sv-range"
-          />
-          <input
-            v-model.number="maxTokens"
-            type="number"
-            min="1"
-            max="131072"
-            step="1"
-            class="sv-input inject-num"
-            title="单次生成的最大输出 token 数(含推理模型的 reasoning 消耗)"
-          />
-        </div>
-        <div class="sv-range-hints"><span>128 · 省钱</span><span>131072 · 上限</span></div>
-      </div>
-      <!-- 最大上下文窗口 / 压缩 / 记忆:仅角色扮演(聊天)消费;任务模式下隐藏(TM-SET-3),
-           避免「改了在任务里不生效」的死写(批量保存路径同步按模式过滤,见 useDataManager)。 -->
-      <template v-if="!isTaskMode">
-        <div>
+      <div class="kd-gp-sliders">
+        <div class="kd-gp-slider-card">
           <div class="sv-range-label">
-            最大上下文窗口(Token) <span class="sv-range-val">{{ ctxLabel }}</span>
+            <span>随机性（Temperature）</span>
+            <span class="sv-range-val">{{ tempLabel }}</span>
           </div>
-          <div class="sv-range-row">
+          <div class="kd-gp-range-row">
+            <input
+              v-model.number="temperature"
+              type="range"
+              min="0"
+              max="2"
+              step="0.05"
+              class="sv-range"
+            />
+            <output class="kd-gp-pill-val">{{ (temperature ?? 0).toFixed(2) }}</output>
+          </div>
+          <div class="sv-range-hints"><span>稳定 · 严谨</span><span>多样 · 创意</span></div>
+        </div>
+
+        <div class="kd-gp-slider-card">
+          <div class="sv-range-label">
+            <span>核采样（Top-P）</span>
+            <span class="sv-range-val">{{ topPLabel }}</span>
+          </div>
+          <div class="kd-gp-range-row">
+            <input v-model.number="topP" type="range" min="0" max="1" step="0.01" class="sv-range" />
+            <output class="kd-gp-pill-val">{{ (topP ?? 0).toFixed(2) }}</output>
+          </div>
+          <div class="sv-range-hints"><span>严格 · 确定</span><span>宽松 · 多样</span></div>
+        </div>
+
+        <div class="kd-gp-slider-card">
+          <div class="sv-range-label">
+            <span>最大生成长度</span>
+            <span class="kd-gp-quick-pills">
+              <button
+                v-for="p in MAX_TOKEN_PRESETS"
+                :key="p.value"
+                type="button"
+                class="kd-gp-chip"
+                :class="{ active: maxTokens === p.value }"
+                @click="maxTokens = p.value"
+              >
+                {{ p.label }}
+              </button>
+            </span>
+          </div>
+          <div class="kd-gp-range-row">
+            <!-- 上限与后端 `default_max_tokens` 校验区间(1..=131072)一致;右侧用等宽圆角胶囊数字输入保持四项对齐。 -->
+            <input
+              v-model.number="maxTokens"
+              type="range"
+              min="128"
+              max="131072"
+              step="1"
+              class="sv-range"
+            />
+            <input
+              v-model.number="maxTokens"
+              type="number"
+              min="1"
+              max="131072"
+              step="1"
+              class="kd-gp-pill-input"
+              title="单次生成的最大输出 token 数（含推理模型的 reasoning 消耗）"
+            />
+          </div>
+          <div class="sv-range-hints"><span>128 · 省钱</span><span>131072 · 上限</span></div>
+        </div>
+
+        <!-- 最大上下文窗口 / 压缩 / 记忆:仅角色扮演(聊天)消费;任务模式下隐藏(TM-SET-3)。 -->
+        <div v-if="!isTaskMode" class="kd-gp-slider-card">
+          <div class="sv-range-label">
+            <span>最大上下文窗口（Token）· {{ ctxLabel }}</span>
+            <span class="kd-gp-quick-pills">
+              <button
+                v-for="p in CONTEXT_PRESETS"
+                :key="p.value"
+                type="button"
+                class="kd-gp-chip"
+                :class="{ active: maxContextTokens === p.value }"
+                @click="maxContextTokens = p.value"
+              >
+                {{ p.label }}
+              </button>
+            </span>
+          </div>
+          <div class="kd-gp-range-row">
             <input
               v-model.number="maxContextTokens"
               type="range"
@@ -205,16 +248,19 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
               step="1024"
               class="sv-range"
             />
-            <output>{{ (maxContextTokens ?? 0).toLocaleString() }}</output>
+            <output class="kd-gp-pill-val">{{ (maxContextTokens ?? 0).toLocaleString() }}</output>
           </div>
           <div class="sv-range-hints"><span>64k · 最低</span><span>1M · 上限</span></div>
-          <p class="sv-note">超出上限时按时间裁剪最旧的历史消息(角色设定始终保留)。</p>
+          <p class="sv-note kd-gp-inline-note">超出上限时按时间裁剪最旧的历史消息（角色设定始终保留）。</p>
         </div>
-      </template>
+      </div>
       <!-- 1. 压缩与记忆（仅角色扮演显示，默认折叠，标题带核心摘要） -->
       <details v-if="!isTaskMode" class="kd-gp-group">
         <summary class="kd-gp-summary">
-          <span>上下文压缩与记忆</span>
+          <span class="kd-gp-sum-left">
+            <span class="kd-gp-chevron" aria-hidden="true">▸</span>
+            <span>上下文压缩与记忆</span>
+          </span>
           <span class="kd-gp-meta">
             {{ compactionMode }} · 保留 {{ compactionKeepRecent }} 条 · 记忆注入 {{ memoryInjectLimit }} 条
           </span>
@@ -353,7 +399,11 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
       <!-- 2. 工具循环与安全闸门（预算 / 轮次 / 空转熔断，默认折叠） -->
       <details class="kd-gp-group">
         <summary class="kd-gp-summary">
-          <span>工具循环与安全闸门</span>
+          <span class="kd-gp-sum-left">
+            <span class="kd-gp-chevron" aria-hidden="true">▸</span>
+            <span>工具循环与安全闸门</span>
+            <span v-if="!isTaskMode" class="kd-gp-scope-tag">仅聊天 Agent</span>
+          </span>
           <span class="kd-gp-meta">
             工具历史 {{ toolHistoryBudgetTokens === 0 ? '不限' : toolHistoryBudgetTokens }} · 空转熔断 {{ loopGuardSemanticMinCalls === 0 ? '关' : `${loopGuardSemanticMinCalls} 次` }}
           </span>
@@ -466,7 +516,11 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
       <!-- 3. 子代理与任务预算（默认折叠） -->
       <details class="kd-gp-group">
         <summary class="kd-gp-summary">
-          <span>{{ isTaskMode ? '流程调用、任务预算与子代理' : '子代理参数' }}</span>
+          <span class="kd-gp-sum-left">
+            <span class="kd-gp-chevron" aria-hidden="true">▸</span>
+            <span>{{ isTaskMode ? '流程调用、任务预算与子代理' : '子代理参数' }}</span>
+            <span v-if="!isTaskMode" class="kd-gp-scope-tag">全局 Agent</span>
+          </span>
           <span class="kd-gp-meta">
             深度 {{ subagentMaxDepth }} · 并发 {{ subagentMaxConcurrency }} · 结果上限 {{ subagentResultMaxChars }}
           </span>
@@ -674,8 +728,11 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
       </div>
       <div class="kd-gp-sticky-bar">
         <div v-if="paramsMsg" class="sv-feedback ok sv-feedback-flex">{{ paramsMsg }}</div>
+        <span v-else class="kd-gp-bar-hint">
+          当前作用域：<b>{{ isTaskMode ? '任务模式默认参数' : '角色扮演默认参数' }}</b>（修改后需点击保存生效）
+        </span>
         <button class="sv-btn primary kd-gp-save-btn" :disabled="saveParams" @click="saveParamsNow">
-          {{ saveParams ? '保存中...' : '保存为默认参数' }}
+          {{ saveParams ? '保存中…' : '保存为默认参数' }}
         </button>
       </div>
     </div>
@@ -736,59 +793,33 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
   color: var(--sv-ink);
   font-weight: 800;
 }
-.kd-gp-group {
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line);
-  background: var(--sv-surface);
-}
-.kd-gp-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  color: var(--sv-ink);
-  cursor: pointer;
-}
-.kd-gp-meta {
-  font-weight: 400;
-  font-size: var(--text-2xs);
-  color: var(--sv-ink-faint);
-}
-.kd-gp-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: 0 var(--space-3) var(--space-3);
-}
-.kd-gp-check {
-  display: inline-flex;
-  gap: var(--space-1-5);
-  align-items: center;
-  cursor: pointer;
-}
-.kd-gp-check input {
-  flex-shrink: 0;
-}
-.kd-gp-sticky-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-  box-shadow: var(--shadow-modal);
-}
-.kd-gp-save-btn {
-  margin-left: auto;
-}
+.kd-gp-sliders { display: flex; flex-direction: column; gap: var(--space-2-5); }
+.kd-gp-slider-card { padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface); display: flex; flex-direction: column; gap: var(--space-1-5); }
+.kd-gp-range-row { display: grid; grid-template-columns: minmax(0, 1fr) 104px; align-items: center; gap: var(--space-3); }
+.kd-gp-pill-val,
+.kd-gp-pill-input { width: 100%; min-width: 0; height: 32px; padding: 0 var(--space-2); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-white); color: var(--sv-ink); font-family: var(--font-display); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: center; line-height: 30px; box-sizing: border-box; }
+.kd-gp-pill-input { outline: none; transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard); }
+.kd-gp-pill-input:focus { border-color: var(--sv-pink-deep); box-shadow: 0 0 0 2px var(--sv-pink-light); }
+.kd-gp-quick-pills { display: inline-flex; align-items: center; gap: var(--space-1); }
+.kd-gp-chip { border: var(--bw-thin) solid var(--sv-line); background: var(--sv-white); color: var(--sv-ink-dim); border-radius: 999px; padding: 0 var(--space-2); font-size: var(--text-2xs); font-weight: 600; line-height: 20px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard); }
+.kd-gp-chip:hover { border-color: var(--sv-pink-deep); color: var(--sv-ink); }
+.kd-gp-chip.active { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); color: var(--sv-ink); }
+.kd-gp-inline-note { margin: 0; }
+.kd-gp-group { border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface); transition: border-color var(--dur-fast) var(--ease-standard); }
+.kd-gp-group[open] { border-color: var(--sv-line-strong); }
+.kd-gp-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink); cursor: pointer; list-style: none; outline: none; }
+.kd-gp-summary::-webkit-details-marker { display: none; }
+.kd-gp-summary:focus-visible { box-shadow: 0 0 0 2px var(--sv-pink-light); }
+.kd-gp-sum-left { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.kd-gp-chevron { display: inline-block; font-size: var(--text-2xs); color: var(--sv-ink-dim); transition: transform var(--dur-fast) var(--ease-out); }
+.kd-gp-group[open] .kd-gp-chevron { transform: rotate(90deg); color: var(--sv-pink-deep); }
+.kd-gp-scope-tag { font-weight: 500; font-size: var(--text-2xs); color: var(--sv-ink-dim); padding: 0 var(--space-1-5); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line); background: var(--sv-white); }
+.kd-gp-meta { font-weight: 400; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
+.kd-gp-body { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3); border-top: var(--bw-thin) solid var(--sv-line); }
+.kd-gp-check { display: inline-flex; gap: var(--space-1-5); align-items: center; cursor: pointer; }
+.kd-gp-check input { flex-shrink: 0; }
+.kd-gp-sticky-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); box-shadow: var(--shadow-modal); }
+.kd-gp-bar-hint { font-size: var(--text-xs); color: var(--sv-ink-dim); }
+.kd-gp-bar-hint b { color: var(--sv-ink); font-weight: 700; }
+.kd-gp-save-btn { margin-left: auto; }
 </style>

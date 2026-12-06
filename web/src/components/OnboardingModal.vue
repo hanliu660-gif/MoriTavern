@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// 新手教程 v2（2026-12 彻底重做）：
-//   ① 首屏选模式 + 实时换肤预览（液态玻璃 / 深蓝暗夜等所见即所得）；
-//   ② 换新机用户可直接点「局域网多端同步」10 秒搬家；
-//   ③ 讲解由 22 步说明书精简为 6~9 步场景式启航 + 顶部进度条 + 浮条联动。
+// 新手教程 v3（2026-12 交互重做）：
+//   ① 首屏沉浸双模式卡片 + 双色实时换肤胶囊；
+//   ② 启航页置顶「老玩家 10 秒搬家双通道」（SillyTavern 一键迁入 + 局域网同步）；
+//   ③ 讲解步骤配可视化分步圆点导航 + 精炼要点卡 + 无遮罩悬浮回导条。
 import { computed, onMounted, ref } from 'vue';
 import { useAppStore } from '../store';
 import { isAndroidTauri, restartApp } from '../platform';
@@ -52,7 +52,7 @@ async function loadStorageStatus(): Promise<void> {
     storageStatus.value = status;
     if (status.pending) storageChosen.value = false;
   } catch (e) {
-    storageError.value = `读取数据位置失败:${(e as Error).message}`;
+    storageError.value = `读取数据位置失败：${(e as Error).message}`;
   }
 }
 
@@ -70,7 +70,7 @@ async function confirmStorage(target: string): Promise<void> {
     if (!restarted) {
       storageChosen.value = false;
       restarting.value = false;
-      storageError.value = '数据位置已保存。请关闭并重新启动 Kedai,重启后教程会跳过此步';
+      storageError.value = '数据位置已保存。请关闭并重新启动 Kedai，重启后教程会跳过此步。';
     }
   } catch (e) {
     storageError.value = (e as Error).message;
@@ -109,6 +109,8 @@ const screens = computed<Screen[]>(() => {
 });
 
 const current = computed<Screen>(() => screens.value[screenIndex.value] ?? { kind: 'pref' });
+
+const stepStartIndex = computed(() => screens.value.findIndex((s) => s.kind === 'step'));
 
 const progress = computed(() => {
   const s = current.value;
@@ -171,6 +173,12 @@ function go(delta: number): void {
   screenIndex.value = next;
 }
 
+function jumpToStep(stepIdx: number): void {
+  if (stepStartIndex.value < 0) return;
+  const target = stepStartIndex.value + stepIdx;
+  if (target >= 0 && target < screens.value.length) screenIndex.value = target;
+}
+
 function goSettings(nav: SettingsNavRequest): void {
   openedSettingsByTour.value = true;
   minimized.value = true;
@@ -182,11 +190,17 @@ function goSettings(nav: SettingsNavRequest): void {
   }
 }
 
-/** 结束引导并直接跳到指定设置分区（如「配连接与模型」或「局域网同步老数据」） */
+/** 结束引导并直接跳到指定设置分区或独立面板（如 ST 一键迁入 / 配连接 / 局域网同步） */
 function finishAndOpenSection(section: 'connections' | 'sync'): void {
   openedSettingsByTour.value = false;
   finish();
   store.openSettingsAt(section);
+}
+
+function finishAndOpenPanel(panel: TutorialPanelKey): void {
+  openedSettingsByTour.value = false;
+  finish();
+  store.openSettingsPanel(panel);
 }
 
 function resume(): void {
@@ -209,7 +223,7 @@ useDialogFocus(modalMask, finish);
 </script>
 
 <template>
-  <!-- 浮条形态:无遮罩(综合设置照常可点);只有步骤屏会出现此形态 -->
+  <!-- 浮条形态：无遮罩，综合设置照常可点 -->
   <div v-if="minimized && barInfo" class="ob-bar" role="status">
     <span class="sv-supreme red ob-bar-mark" />
     <span class="ob-bar-text">
@@ -223,7 +237,10 @@ useDialogFocus(modalMask, finish);
   <div v-else ref="modalMask" class="sv-modal-mask ob-mask">
     <div class="sv-modal md ob-modal" role="dialog" aria-label="新手教程">
       <div class="sv-modal-head">
-        <h2><span class="sv-supreme pink" /> 新手启航</h2>
+        <div class="ob-head-title">
+          <h2><span class="sv-supreme pink" /> 新手启航</h2>
+          <span v-if="progress" class="ob-head-pill">{{ progress.n }} / {{ progress.m }}</span>
+        </div>
         <button class="sv-btn ghost sv-btn-square" title="跳过教程" @click="finish">✕</button>
       </div>
 
@@ -232,10 +249,13 @@ useDialogFocus(modalMask, finish);
       </div>
 
       <div class="sv-modal-body ob-body">
-        <!-- S1 偏好与外观 -->
+        <!-- S1 偏好与实时换肤 -->
         <template v-if="current.kind === 'pref'">
-          <div class="ob-step-label">偏好选择 · 60 秒完成启航</div>
-          <p class="ob-lead">欢迎来到 Kedai！先挑一套顺眼的配色，再选你最常使用的主模式：</p>
+          <div class="ob-hero">
+            <div class="ob-step-label">偏好选择 · 60 秒完成启航</div>
+            <h3 class="ob-title">欢迎来到 Kedai</h3>
+            <p class="ob-lead">先挑一套顺眼的主题配色（实时生效），再选择你最常用的主模式。</p>
+          </div>
 
           <div class="ob-palettes" role="group" aria-label="主题配色预览">
             <button
@@ -246,29 +266,41 @@ useDialogFocus(modalMask, finish);
               :class="{ active: paletteId === p.id }"
               @click="selectPalette(p.id)"
             >
-              <span class="ob-pal-dot" :style="{ background: p.swatch[2] }" />
+              <span
+                class="ob-pal-dot"
+                :style="{ background: `linear-gradient(135deg, ${p.swatch[0]} 45%, ${p.swatch[2]} 55%)` }"
+              />
               <span>{{ p.name }}</span>
             </button>
           </div>
 
-          <div class="ob-opts">
+          <div class="ob-mode-grid">
             <button
-              class="ob-opt"
+              type="button"
+              class="ob-mode-card"
               :class="{ on: preference === 'roleplay' }"
               @click="pickPreference('roleplay')"
             >
+              <span class="ob-mode-badge">沉浸互动</span>
               <span class="ob-opt-title">1. 角色扮演（酒馆与剧情）</span>
-              <span class="ob-opt-desc">导入角色卡、多面具、记忆表与压缩、生图画廊、TTS、群聊与小手机</span>
+              <span class="ob-opt-desc">
+                支持 SillyTavern 一键迁入与双向导出、PNG / CHARX 卡、12 锚点预设、多面具、记忆表、生图画廊、TTS、群聊与小手机。
+              </span>
             </button>
             <button
-              class="ob-opt"
+              type="button"
+              class="ob-mode-card"
               :class="{ on: preference === 'task' }"
               @click="pickPreference('task')"
             >
+              <span class="ob-mode-badge">效率协作</span>
               <span class="ob-opt-title">2. 任务（Agent 工作台）</span>
-              <span class="ob-opt-desc">多步规划、工作区读写 diff 回滚、附件分析与自定义执行流程</span>
+              <span class="ob-opt-desc">
+                多步规划、工作区文件 diff 回滚、多附件分析、自定义节点流程与三档安全权限审计。
+              </span>
             </button>
           </div>
+
           <p class="ob-note">
             此次选择将决定每次启动 Kedai 后默认进入的模式；后续可在「综合设置 › 外观与体验 · 界面」随时修改。
           </p>
@@ -304,75 +336,125 @@ useDialogFocus(modalMask, finish);
           </p>
         </template>
 
-        <!-- S3 是否开始教学流程 -->
+        <!-- S3 教学范围 + 老玩家 10 秒搬家双通道 -->
         <template v-else-if="current.kind === 'scope'">
           <div class="ob-step-label">是否开始教学流程</div>
-          <p class="ob-lead">
-            新版启航只讲最核心的干货（不到 1 分钟），想看哪一份？
-          </p>
-          <div class="ob-opts">
-            <button class="ob-opt" @click="pickScope('preferred')">
-              <span class="ob-opt-title">1. 只看我选的模式（推荐 · {{ preferredPlanLen }} 步）</span>
-              <span class="ob-opt-desc">直奔主题：导卡、连模型与副 API、多端同步与核心玩法</span>
-            </button>
-            <button class="ob-opt" @click="pickScope('both')">
-              <span class="ob-opt-title">2. 都需要，谢谢（双模式全览 · {{ bothPlanLen }} 步）</span>
-              <span class="ob-opt-desc">按您的偏好先后串联介绍角色扮演与任务工作台</span>
-            </button>
-            <button class="ob-opt" @click="pickScope('none')">
-              <span class="ob-opt-title">3. 不需要，谢谢</span>
-              <span class="ob-opt-desc">跳过教程直接开聊（随时可在「高级与关于 · 关于与教程」重开或翻速查卡）</span>
-            </button>
-          </div>
-          <div class="ob-migrate-card">
-            <div class="ob-migrate-text">
-              <b>换新设备 / 已有电脑或手机老数据？</b>
-              <span>同 Wi-Fi 下无需手动拷文件，打开局域网直连一键搬家。</span>
+          <h3 class="ob-title">想快速了解哪些内容？</h3>
+
+          <!-- 老玩家搬家双通道 -->
+          <div class="ob-fasttrack-grid">
+            <div class="ob-fast-card">
+              <div class="ob-fast-text">
+                <b>从 SillyTavern 一键迁入</b>
+                <span>只读扫描本机酒馆目录或上传官方备份 ZIP，7 类资产一步搬家，绝不读取密钥。</span>
+              </div>
+              <button
+                type="button"
+                class="sv-btn primary sv-btn-sm shrink-0"
+                @click="finishAndOpenPanel('importBundle')"
+              >
+                去迁入 ST →
+              </button>
             </div>
-            <button
-              type="button"
-              class="sv-btn ghost sv-btn-sm shrink-0"
-              @click="finishAndOpenSection('sync')"
-            >局域网搬家 →</button>
+            <div class="ob-fast-card">
+              <div class="ob-fast-text">
+                <b>换新设备 · 局域网同步</b>
+                <span>同 Wi-Fi 扫配对码增量同步电脑与手机的 Kedai 数据，无需手动拷文件。</span>
+              </div>
+              <button
+                type="button"
+                class="sv-btn ghost sv-btn-sm shrink-0"
+                @click="finishAndOpenSection('sync')"
+              >
+                局域网搬家 →
+              </button>
+            </div>
+          </div>
+
+          <div class="ob-opts">
+            <button type="button" class="ob-opt" @click="pickScope('preferred')">
+              <span class="ob-opt-title">1. 只看我选的模式（推荐 · {{ preferredPlanLen }} 步）</span>
+              <span class="ob-opt-desc">不到 1 分钟速通：迁入与导卡、连模型与副 API、多端同步与核心玩法</span>
+            </button>
+            <button type="button" class="ob-opt" @click="pickScope('both')">
+              <span class="ob-opt-title">2. 都需要，谢谢（双模式全览 · {{ bothPlanLen }} 步）</span>
+              <span class="ob-opt-desc">按所选偏好先后串联介绍角色扮演与任务工作台</span>
+            </button>
+            <button type="button" class="ob-opt" @click="pickScope('none')">
+              <span class="ob-opt-title">3. 不需要，谢谢</span>
+              <span class="ob-opt-desc">直接开聊（随时可在「高级与关于 · 关于与教程」重开或翻速查卡）</span>
+            </button>
           </div>
         </template>
 
         <!-- 讲解步骤 -->
         <template v-else-if="current.kind === 'step' && stepCopy">
-          <div class="ob-step-label">
-            新手教程 · 第 {{ progress?.n }} / {{ progress?.m }} 步
-            <span v-if="stepCopy.navLabel" class="ob-step-nav">{{ stepCopy.navLabel }}</span>
+          <div class="ob-step-head">
+            <div class="ob-step-label">
+              新手教程 · 第 {{ progress?.n }} / {{ progress?.m }} 步
+              <span v-if="stepCopy.navLabel" class="ob-step-nav">{{ stepCopy.navLabel }}</span>
+            </div>
+            <div v-if="plan.length > 1" class="ob-dots" role="tablist" aria-label="步骤进度">
+              <button
+                v-for="(id, idx) in plan"
+                :key="id"
+                type="button"
+                class="ob-dot"
+                :class="{ active: progress?.n === idx + 1, done: (progress?.n ?? 0) > idx + 1 }"
+                :title="`第 ${idx + 1} 步：${copy[id].title}`"
+                @click="jumpToStep(idx)"
+              />
+            </div>
           </div>
+
           <h3 class="ob-title">{{ stepCopy.title }}</h3>
+
           <div class="ob-cards">
             <p v-for="(line, i) in stepCopy.lines" :key="i" class="ob-card-line">
               <span class="ob-card-num">{{ i + 1 }}</span>
               <span>{{ line }}</span>
             </p>
           </div>
-          <p v-if="stepCopy.tourNote" class="ob-note">{{ stepCopy.tourNote }}</p>
-          <button
-            v-if="stepCopy.nav"
-            class="sv-btn primary ob-goto"
-            @click="goSettings(stepCopy.nav)"
-          >
-            带我去设置 →
-          </button>
+
+          <div v-if="stepCopy.nav || stepCopy.tourNote" class="ob-action-strip">
+            <p v-if="stepCopy.tourNote" class="ob-note ob-action-note">{{ stepCopy.tourNote }}</p>
+            <button
+              v-if="stepCopy.nav"
+              type="button"
+              class="sv-btn primary ob-goto"
+              @click="goSettings(stepCopy.nav)"
+            >
+              带我去设置 →
+            </button>
+          </div>
         </template>
 
         <!-- 结束屏 -->
         <template v-else>
-          <div class="ob-step-label">启航完成</div>
-          <h3 class="ob-title">教程已结束，开始你的第一段旅程吧</h3>
-          <p class="ob-line">
-            需要查阅任意功能入口时，随时打开「综合设置 › 高级与关于 · 关于与教程」点击场景速查卡一键直达。
-          </p>
-          <div class="ob-done-actions">
-            <button type="button" class="sv-btn ghost" @click="finishAndOpenSection('connections')">
-              去配置连接与默认模型
+          <div class="ob-hero">
+            <div class="ob-step-label">启航完成</div>
+            <h3 class="ob-title">教程已结束，开始你的第一段旅程吧</h3>
+            <p class="ob-line">
+              之后想查任何入口，随时在「综合设置 › 高级与关于 · 关于与教程」点场景速查卡一键直达。
+            </p>
+          </div>
+          <div class="ob-done-grid">
+            <button
+              v-if="preference !== 'task'"
+              type="button"
+              class="ob-done-card"
+              @click="finishAndOpenPanel('importBundle')"
+            >
+              <b>从 SillyTavern 一键迁入</b>
+              <span>扫描本机目录或上传备份 ZIP</span>
             </button>
-            <button type="button" class="sv-btn ghost" @click="finishAndOpenSection('sync')">
-              去局域网 / WebDAV 同步
+            <button type="button" class="ob-done-card" @click="finishAndOpenSection('connections')">
+              <b>配置连接与默认模型</b>
+              <span>填好主模型与全局默认副 API</span>
+            </button>
+            <button type="button" class="ob-done-card" @click="finishAndOpenSection('sync')">
+              <b>局域网 / WebDAV 同步</b>
+              <span>电脑与手机双向增量搬家</span>
             </button>
           </div>
         </template>
@@ -393,224 +475,66 @@ useDialogFocus(modalMask, finish);
           </button>
         </template>
         <button v-if="current.kind === 'done'" class="sv-btn primary" @click="finish">开始使用</button>
-        <span v-if="current.kind === 'pref'" class="ob-foot-hint">选好模式后自动进入下一步</span>
+        <span v-if="current.kind === 'pref'" class="ob-foot-hint">点选主模式后自动进入下一步</span>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.ob-mask {
-  z-index: var(--z-tour);
-}
-.ob-modal {
-  width: min(640px, 94vw);
-}
-.ob-progress-track {
-  flex: 0 0 auto;
-  height: 3px;
-  width: 100%;
-  background: var(--sv-line);
-}
-.ob-progress-fill {
-  height: 100%;
-  background: var(--sv-pink-deep);
-  transition: width var(--dur-normal) var(--ease-out);
-}
-.ob-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.ob-step-label {
-  font-size: var(--text-xs);
-  letter-spacing: 0.06em;
-  color: var(--sv-ink-dim);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-}
-.ob-step-nav {
-  color: var(--sv-pink-dark);
-  font-weight: 700;
-}
-.ob-lead {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-md);
-  line-height: 1.6;
-}
-.ob-title {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 900;
-  line-height: 1.35;
-}
-.ob-line {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.65;
-  color: var(--sv-ink-soft);
-}
-.ob-palettes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-.ob-pal-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2-5);
-  border-radius: 999px;
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-bg);
-  color: var(--sv-ink-soft);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.ob-pal-chip.active {
-  border-color: var(--sv-pink-deep);
-  background: var(--sv-pink-light);
-  color: var(--sv-ink);
-  font-weight: 700;
-}
-.ob-pal-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1px solid var(--sv-line-strong);
-}
-.ob-opts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.ob-opt {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  text-align: left;
-  padding: var(--space-3) var(--space-3-5);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  border-radius: var(--radius);
-  background: var(--sv-white);
-  color: var(--sv-ink);
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
-}
+.ob-mask { z-index: var(--z-tour); }
+.ob-modal { width: min(680px, 94vw); }
+.ob-head-title { display: inline-flex; align-items: center; gap: var(--space-2); }
+.ob-head-pill { font-size: var(--text-2xs); font-weight: 700; padding: var(--space-0-5) var(--space-2); border-radius: 999px; background: var(--sv-pink-light); color: var(--sv-pink-deep); }
+.ob-progress-track { flex: 0 0 auto; height: 3px; width: 100%; background: var(--sv-line); }
+.ob-progress-fill { height: 100%; background: var(--sv-pink-deep); transition: width var(--dur-normal) var(--ease-out); }
+.ob-body { display: flex; flex-direction: column; gap: var(--space-3); }
+.ob-hero { display: flex; flex-direction: column; gap: var(--space-1); }
+.ob-step-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.ob-step-label { font-size: var(--text-xs); letter-spacing: 0.04em; color: var(--sv-ink-dim); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.ob-step-nav { color: var(--sv-pink-dark); font-weight: 700; }
+.ob-dots { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.ob-dot { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: var(--sv-line-strong); cursor: pointer; transition: width var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.ob-dot.done { background: var(--sv-pink); }
+.ob-dot.active { width: 20px; background: var(--sv-pink-deep); }
+.ob-lead { margin: 0; font-size: var(--text-sm); line-height: 1.6; color: var(--sv-ink-soft); }
+.ob-title { margin: 0; font-size: var(--text-xl); font-weight: 900; line-height: 1.35; color: var(--sv-ink); }
+.ob-line { margin: 0; font-size: var(--text-sm); line-height: 1.65; color: var(--sv-ink-soft); }
+.ob-palettes { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
+.ob-pal-chip { display: inline-flex; align-items: center; gap: var(--space-1-5); padding: var(--space-1) var(--space-2-5); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface); color: var(--sv-ink-soft); font-size: var(--text-xs); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
+.ob-pal-chip.active { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); color: var(--sv-ink); font-weight: 700; }
+.ob-pal-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--sv-line-strong); flex: none; }
+.ob-mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-2-5); }
+.ob-mode-card { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1-5); text-align: left; padding: var(--space-3-5); border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-white); color: var(--sv-ink); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-out); }
+.ob-mode-card:hover,
+.ob-mode-card.on { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.ob-mode-badge { font-size: var(--text-2xs); font-weight: 700; padding: var(--space-0-5) var(--space-2); border-radius: 999px; background: var(--sv-surface); border: var(--bw-thin) solid var(--sv-line); color: var(--sv-pink-deep); }
+.ob-fasttrack-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-2); }
+.ob-fast-card { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) dashed var(--sv-line-strong); background: var(--sv-surface); }
+.ob-fast-text { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); }
+.ob-fast-text b { font-size: var(--text-sm); color: var(--sv-ink); }
+.ob-fast-text span { color: var(--sv-ink-dim); line-height: 1.5; }
+.ob-opts { display: flex; flex-direction: column; gap: var(--space-2); }
+.ob-opt { display: flex; flex-direction: column; gap: var(--space-1); text-align: left; padding: var(--space-3) var(--space-3-5); border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-white); color: var(--sv-ink); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
 .ob-opt:hover,
-.ob-opt.on {
-  border-color: var(--sv-pink-deep);
-  background: var(--sv-pink-light);
-}
-.ob-opt-title {
-  font-size: var(--text-sm);
-  font-weight: 800;
-}
-.ob-opt-desc {
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  color: var(--sv-ink-soft);
-}
-.ob-migrate-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) dashed var(--sv-line-strong);
-  background: var(--sv-bg);
-}
-.ob-migrate-text {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-1) / 2);
-  font-size: var(--text-xs);
-}
-.ob-migrate-text span {
-  color: var(--sv-ink-faint);
-}
-.ob-cards {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.ob-card-line {
-  margin: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line);
-  background: var(--sv-bg);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  color: var(--sv-ink);
-}
-.ob-card-num {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--sv-pink-light);
-  color: var(--sv-pink-deep);
-  font-size: var(--text-2xs);
-  font-weight: 800;
-}
-.ob-note {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--sv-ink-faint);
-}
-.ob-goto {
-  align-self: flex-start;
-}
-.ob-done-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.ob-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-.ob-foot-hint {
-  font-size: var(--text-xs);
-  color: var(--sv-ink-faint);
-}
-.ob-bar {
-  position: fixed;
-  right: var(--space-4);
-  bottom: calc(var(--space-4) + var(--safe-bottom, 0px));
-  z-index: var(--z-tour);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  max-width: calc(100vw - var(--space-6));
-  padding: var(--space-2) var(--space-3);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  border-radius: var(--radius);
-  background: var(--sv-surface-elevated);
-  box-shadow: var(--shadow-modal);
-}
-.ob-bar-mark {
-  flex: none;
-}
-.ob-bar-text {
-  font-size: var(--text-xs);
-  font-weight: 700;
-  color: var(--sv-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.ob-opt.on { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.ob-opt-title { font-size: var(--text-sm); font-weight: 800; }
+.ob-opt-desc { font-size: var(--text-xs); line-height: 1.5; color: var(--sv-ink-soft); }
+.ob-cards { display: flex; flex-direction: column; gap: var(--space-2); }
+.ob-card-line { margin: 0; display: flex; align-items: flex-start; gap: var(--space-2-5); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface); font-size: var(--text-sm); line-height: 1.6; color: var(--sv-ink); }
+.ob-card-num { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--sv-pink-light); color: var(--sv-pink-deep); font-size: var(--text-2xs); font-weight: 800; }
+.ob-action-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2-5); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-bg); }
+.ob-action-note { flex: 1 1 220px; }
+.ob-note { margin: 0; font-size: var(--text-xs); line-height: 1.6; color: var(--sv-ink-faint); }
+.ob-goto { flex: none; }
+.ob-done-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--space-2); }
+.ob-done-card { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); text-align: left; padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-white); color: var(--sv-ink); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
+.ob-done-card:hover { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.ob-done-card b { font-size: var(--text-sm); }
+.ob-done-card span { font-size: var(--text-xs); color: var(--sv-ink-dim); line-height: 1.45; }
+.ob-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.ob-foot-hint { font-size: var(--text-xs); color: var(--sv-ink-faint); }
+.ob-bar { position: fixed; right: var(--space-4); bottom: calc(var(--space-4) + var(--safe-bottom, 0px)); z-index: var(--z-tour); display: flex; align-items: center; gap: var(--space-2-5); max-width: calc(100vw - var(--space-6)); padding: var(--space-2) var(--space-3); border: var(--bw-thin) solid var(--sv-line-strong); border-radius: 999px; background: var(--sv-surface-elevated); box-shadow: var(--shadow-modal); }
+.ob-bar-mark { flex: none; }
+.ob-bar-text { font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

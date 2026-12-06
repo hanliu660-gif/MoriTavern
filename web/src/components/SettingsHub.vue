@@ -190,8 +190,10 @@ const ROLEPLAY_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['prompt', 'u
 /** 任务模式专属分区:角色扮演模式下隐藏（如编码能力包仅作用于任务模式执行者，不影响聊天）。 */
 const TASK_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['coding']);
 
-/** 角色扮演专属 action:任务模式下隐藏（防误清后台聊天或露出纯角色工具；世界书保留作资料库） */
+/** 角色扮演专属 action:任务模式下隐藏（含世界书与聊天记忆库，使「酒馆与创作」在任务模式下整域净空隐藏） */
 const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
+  'worldbooks',
+  'memory',
   'records',
   'contracts',
   'prompts',
@@ -316,49 +318,29 @@ onUnmounted(() => {
   window.removeEventListener('kedai:settings-inline', onInlinePanelEvent);
 });
 
-// 切换模式后若当前激活项被隐藏,回退到当前域/首个可见域的首项
+// 切换模式后若当前功能域或激活项被隐藏,立即回退到当前域/首个可见域的首项(避免残留空主菜单或空内容区)
 watch(
   () => store.appMode,
   () => {
     const visible = visibleDomains.value;
     if (!visible.length) return;
     const curDomain = visible.find((d) => d.key === activeDomain.value);
+    if (!curDomain) {
+      selectDomain(visible[0].key);
+      return;
+    }
     if (activeInlineKey.value) {
-      const stillInline = curDomain?.items.some(
+      const stillInline = curDomain.items.some(
         (it) => it.type === 'action' && it.key === activeInlineKey.value,
       );
       if (stillInline) return;
       activeInlineKey.value = null;
     }
-    const curDomainFirstSection = curDomain?.items.find((it) => it.type === 'section');
-    const stillVisibleInCurDomain = curDomain?.items.some(
+    const stillVisibleInCurDomain = curDomain.items.some(
       (it) => it.type === 'section' && it.key === activeSection.value,
     );
-    if (curDomain && curDomainFirstSection && curDomainFirstSection.type === 'section' && !stillVisibleInCurDomain) {
-      activeSection.value = curDomainFirstSection.key;
-      return;
-    }
-    if (curDomain && !curDomainFirstSection) {
-      const firstAct = curDomain.items.find((it) => it.type === 'action');
-      if (firstAct) {
-        activeInlineKey.value = firstAct.key;
-        return;
-      }
-    }
-    const stillVisible = visible.some((d) =>
-      d.items.some((it) => it.type === 'section' && it.key === activeSection.value),
-    );
-    if (!stillVisible) {
-      const first = visible[0];
-      activeDomain.value = first.key;
-      const firstSection = first.items.find((it) => it.type === 'section');
-      if (firstSection && firstSection.type === 'section') {
-        activeSection.value = firstSection.key;
-        activeInlineKey.value = null;
-      } else {
-        const firstAct = first.items.find((it) => it.type === 'action');
-        activeInlineKey.value = firstAct ? firstAct.key : null;
-      }
+    if (!stillVisibleInCurDomain) {
+      selectDomain(curDomain.key);
     }
   },
 );
@@ -532,10 +514,6 @@ watch([activeSection, activeInlineKey], () => {
             >
               <span class="hub-sub-mark" />
               <span>{{ it.label }}</span>
-              <span
-                v-if="store.appMode === 'task' && it.type === 'action' && it.key === 'worldbooks'"
-                class="hub-sub-badge"
-              >资料库</span>
             </button>
           </div>
 

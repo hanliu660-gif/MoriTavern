@@ -101,7 +101,7 @@ describe('SettingsHub 组件(阶段 A 补测)', () => {
     expect(labels).toContain('执行流程');
   });
 
-  it('任务模式下角色扮演专属 section 仍隐藏,但「数据与记忆」域的综合导入入口与「酒馆与创作」域的世界书保留', async () => {
+  it('任务模式下纯角色域「酒馆与创作」整域隐藏，不再留空主菜单；「数据与记忆」域保留综合导入入口', async () => {
     const { store, wrapper } = mountHub();
     store.appMode = 'task';
     await nextTick();
@@ -109,12 +109,7 @@ describe('SettingsHub 组件(阶段 A 补测)', () => {
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
       .find((b) => b.text().includes('酒馆与创作'));
-    expect(dialogDomain, '任务模式应有「酒馆与创作」域(世界书资料库保留)').toBeTruthy();
-    await dialogDomain?.trigger('click');
-    const dialogLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    expect(dialogLabels.some((l) => l.includes('世界书'))).toBe(true);
-    expect(dialogLabels).not.toContain('提示词注入');
-    expect(dialogLabels).not.toContain('用户设定');
+    expect(dialogDomain, '任务模式「酒馆与创作」可用项为 0，应整域隐藏').toBeFalsy();
 
     const dataDomain = wrapper
       .findAll('.sv-hub-nav-item')
@@ -122,6 +117,7 @@ describe('SettingsHub 组件(阶段 A 补测)', () => {
     await dataDomain?.trigger('click');
     const dataLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
     expect(dataLabels.some((l) => l.includes('综合导入 / 导出'))).toBe(true);
+    expect(dataLabels.some((l) => l.includes('记忆库与压缩'))).toBe(false);
   });
 
   it('「授权与命令执行」是独立二级项且两种模式下都可见(2026-09-17:授权入口曾被埋在 Agent 设置内)', async () => {
@@ -350,16 +346,7 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
       .find((b) => b.text().includes('酒馆与创作'));
-    expect(dialogDomain).toBeTruthy();
-    await dialogDomain?.trigger('click');
-
-    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    for (const hidden of ['快速回复', '契约编辑', '提示词管理', '脚本管理']) {
-      expect(labels.some((l) => l.includes(hidden)), `任务模式不应显示 ${hidden}`).toBe(false);
-    }
-    const wb = labels.find((l) => l.includes('世界书'));
-    expect(wb).toBeTruthy();
-    expect(wb).toContain('资料库');
+    expect(dialogDomain, '任务模式「酒馆与创作」应整域消失').toBeFalsy();
 
     const aboutDomain = wrapper
       .findAll('.sv-hub-nav-item')
@@ -371,20 +358,23 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     }
   });
 
-  it('P1-2:任务模式点击纯工具域「酒馆与创作」自动原地内嵌展示世界书，不再图文错位显示 API 设置', async () => {
+  it('停留在「酒馆与创作 · 世界书」时切去任务模式，自动回退到首个可见域「连接与模型 · 连接配置」不留空屏', async () => {
     const { store, wrapper } = mountHub();
-    store.appMode = 'task';
+    store.appMode = 'roleplay';
     await nextTick();
 
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
       .find((b) => b.text().includes('酒馆与创作'));
     await dialogDomain?.trigger('click');
-
+    const wbBtn = wrapper.findAll('.hub-sub-item').find((b) => b.text().includes('世界书'));
+    await wbBtn?.trigger('click');
     expect(wrapper.find('.sv-hub-content-title').text()).toBe('酒馆与创作 · 世界书');
-    expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(true);
-    const embedded = wrapper.find('.sv-settings-embedded');
-    expect(embedded.attributes('style')).toContain('display: none');
+
+    store.appMode = 'task';
+    await nextTick();
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · 连接配置');
+    expect(wrapper.find('.sv-hub-inline-panel').exists()).toBe(false);
   });
 
   it('P1-2:弹窗模式上下文条可切模式预览且不改写 defaultAppMode，并统一承载 settingsMode/settingsError', async () => {
