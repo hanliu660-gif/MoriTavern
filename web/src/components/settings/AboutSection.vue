@@ -4,6 +4,14 @@ import { onMounted, ref } from 'vue';
 import { useAppStore } from '../../store';
 import { health } from '../../api/health';
 import { ABOUT_SECTIONS, aboutSectionLines, type AboutSectionCopy } from '../../utils/tutorialCopy';
+import { emitOpenExternal } from '../../composables/useExternalLinks';
+import { showToast } from '../../composables/useFeedback';
+import {
+  OTA_PORTAL_URL,
+  checkForAppUpdate,
+  formatFileSize,
+  type UpdateCheckResult,
+} from '../../utils/updateChecker';
 
 const store = useAppStore();
 
@@ -37,6 +45,32 @@ function jumpTo(section: AboutSectionCopy): void {
   }
 }
 
+const checkingUpdate = ref(false);
+const updateResult = ref<UpdateCheckResult | null>(null);
+
+async function onCheckUpdate(): Promise<void> {
+  if (checkingUpdate.value) return;
+  checkingUpdate.value = true;
+  try {
+    updateResult.value = await checkForAppUpdate(version.value);
+  } finally {
+    checkingUpdate.value = false;
+  }
+}
+
+function openDownload(url: string): void {
+  void emitOpenExternal(url);
+}
+
+async function copySha256(sha: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(sha);
+    showToast('已复制 SHA256 校验值', 'success');
+  } catch {
+    showToast('复制失败，请手动选中复制', 'error');
+  }
+}
+
 const changelog: string[] = [
   'MoriTavern（森屿酒馆）开箱免装「酒馆四件套」：免装 Termux、免折腾扩展，原生内置酒馆助手（TH）垫片、EJS 提示词模板、结构化记忆表格与剧情联动小手机，配合独立应用包名与数据目录，可与原版共存互不干扰',
   '单卡专属预设绑定与后台生成完成通知：聊天顶栏可为每张角色卡单独绑定专属预设（切卡自动生效、不污染全局）；切到后台或息屏等待回复时，生成完毕自动推送系统通知（Android 原生通知 / 桌面任务栏闪烁 / 浏览器通知）',
@@ -61,6 +95,61 @@ const changelog: string[] = [
         <span>维护与二次开发：千飞夏</span>
         <span>上游溯源：基于开源项目 Sata1949/kedai（MIT 协议）深度二次开发，衷心感谢原作者十七凌云（Sata1949）。</span>
         <span>本地优先、免费开源，绝不上传聊天记录与 API 密钥。</span>
+      </div>
+    </div>
+
+    <div class="sv-data-row about-block">
+      <div class="info">
+        <b>版本检查与高速下载（Huyasi OTA）</b>
+        <span>仅在你手动点击时请求 <code>ota.huyasi.top</code> 只读版本清单，绝不静默联网或自动热更新。</span>
+        <div v-if="updateResult" class="about-update-card">
+          <template v-if="updateResult.status === 'update-available'">
+            <span class="about-update-tag is-new">发现新版本 {{ updateResult.remoteVersion }}</span>
+            <span class="about-update-meta">
+              {{ updateResult.file.name }} · {{ formatFileSize(updateResult.file.size) }} · {{ updateResult.file.updated_at }}
+            </span>
+            <span class="about-update-sha">SHA256：{{ updateResult.file.sha256 }}</span>
+            <div class="about-update-actions">
+              <button type="button" class="sv-btn primary sv-btn-sm" @click="openDownload(updateResult.file.url)">
+                浏览器直链下载
+              </button>
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="copySha256(updateResult.file.sha256)">
+                复制 SHA256
+              </button>
+            </div>
+          </template>
+          <template v-else-if="updateResult.status === 'up-to-date'">
+            <span class="about-update-tag is-ok">当前已是最新版本（{{ updateResult.remoteVersion }}）</span>
+            <span class="about-update-meta">
+              线上发行包：{{ updateResult.file.name }} · {{ formatFileSize(updateResult.file.size) }} · {{ updateResult.file.updated_at }}
+            </span>
+            <div class="about-update-actions">
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="copySha256(updateResult.file.sha256)">
+                复制线上 SHA256
+              </button>
+            </div>
+          </template>
+          <template v-else-if="updateResult.status === 'empty' || updateResult.status === 'error'">
+            <span class="about-update-meta">{{ updateResult.message }}</span>
+          </template>
+        </div>
+      </div>
+      <div class="about-update-btns">
+        <button
+          type="button"
+          class="sv-btn primary shrink-0 whitespace-nowrap"
+          :disabled="checkingUpdate"
+          @click="onCheckUpdate"
+        >
+          {{ checkingUpdate ? '检查中…' : '检查更新' }}
+        </button>
+        <button
+          type="button"
+          class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
+          @click="openDownload(OTA_PORTAL_URL)"
+        >
+          打开下载站
+        </button>
       </div>
     </div>
 
@@ -126,5 +215,48 @@ const changelog: string[] = [
   flex: none;
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
+}
+.about-update-btns {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1-5);
+  flex: none;
+}
+.about-update-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-surface);
+  font-size: var(--text-xs);
+}
+.about-update-tag {
+  font-weight: 800;
+}
+.about-update-tag.is-new {
+  color: var(--sv-pink-deep);
+}
+.about-update-tag.is-ok {
+  color: var(--sv-green);
+}
+.about-update-meta {
+  color: var(--sv-ink-soft);
+  word-break: break-all;
+}
+.about-update-sha {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-dim);
+  word-break: break-all;
+}
+.about-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
 }
 </style>
