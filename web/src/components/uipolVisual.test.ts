@@ -48,10 +48,12 @@ describe('UIPOL-1 对齐与规格', () => {
     expect(readText('settings/AgentSettingsSection.vue')).toContain('title="变量状态注入位置"');
   });
 
-  it('B3:桌面音频入口已收进输入卡工具行，不再悬浮挡路', () => {
+  it('B3:音频入口已收敛进顶栏 ⋯ 菜单，不再占用输入卡或手机底栏常驻位', () => {
     const chatInputSource = readText('ChatInput.vue');
-    expect(chatInputSource).toContain('sv-desktop-audio-btn');
+    expect(chatInputSource).not.toContain('sv-desktop-audio-btn');
+    expect(topbarSource).toContain('openAudioPlayerFromMenu');
     expect(readText('../App.vue')).not.toContain('class="sv-audio-toggle"');
+    expect(readText('../App.vue')).not.toContain('<span>音频</span>');
     expect(readText('../styles/mobile.css')).toMatch(
       /\.sv-inputbar \{ padding: var\(--space-2\) var\(--space-3\) var\(--space-2-5\); \}/,
     );

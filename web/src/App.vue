@@ -467,7 +467,7 @@ watch(
       </Transition>
     </div>
 
-    <!-- 移动端底部导航(桌面端 CSS 隐藏):角色库 / 酒馆工具箱 / Agent / 音频 / 设置 -->
+    <!-- 移动端底部导航(桌面端 CSS 隐藏):角色库 / 酒馆工具箱 / Agent / 设置（移除低频常驻音频键，音频收进顶栏 ⋯ 菜单） -->
     <nav class="sv-mobile-nav" aria-label="主导航">
       <button
         class="sv-mobile-nav-item"
@@ -504,19 +504,6 @@ watch(
         </svg>
         <span>AGENT</span>
       </button>
-      <!-- 音频:手机上隐藏了右下角悬浮钮(会压住输入工具行),改由导航栏承载 -->
-      <button
-        class="sv-mobile-nav-item"
-        :class="{ active: store.audioOpen }"
-        @click="toolboxOpen = false; toggleAudio()"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 18V6l10-2v12" />
-          <circle cx="6.5" cy="18" r="2.5" />
-          <circle cx="16.5" cy="16" r="2.5" />
-        </svg>
-        <span>音频</span>
-      </button>
       <button class="sv-mobile-nav-item" @click="toolboxOpen = false; openSettingsFromNav()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="3" />
@@ -535,7 +522,7 @@ watch(
       <component :is="modal.component" v-if="isModalOpen(modal.flag)" />
     </Transition>
 
-    <!-- 音频播放器浮层（桌面由输入卡底栏音符按钮呼出，手机由底栏「音频」呼出，不再常驻悬浮挡路） -->
+    <!-- 音频播放器浮层（由聊天顶栏 ⋯ 菜单呼出，不再占常驻输入栏或手机底栏空间） -->
     <Transition name="sv-pop">
       <AudioPlayer v-if="store.audioOpen" class="sv-audio-float" />
     </Transition>

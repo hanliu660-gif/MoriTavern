@@ -71,9 +71,9 @@ html[data-palette='synth'] .sv-token-cell span {
   color: #8ab89f;
 }
 
-/* 4px 物理行程实体机械键帽 */
-html[data-palette='synth'] .sv-btn.primary,
-html[data-palette='synth'] .sv-btn-send {
+/* 4px 物理行程实体机械键帽（禁用态去高亮避免误导可点） */
+html[data-palette='synth'] .sv-btn.primary:not(:disabled),
+html[data-palette='synth'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(180deg, #ff7a29 0%, #e55306 100%);
   color: #fff;
   border-color: #a63a00;
@@ -82,27 +82,61 @@ html[data-palette='synth'] .sv-btn-send {
   box-shadow: 0 4px 0 #943200, 0 6px 12px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 224, 195, 0.65);
 }
 
-html[data-palette='synth'][data-theme='dark'] .sv-btn.primary,
-html[data-palette='synth'][data-theme='dark'] .sv-btn-send {
+html[data-palette='synth'][data-theme='dark'] .sv-btn.primary:not(:disabled),
+html[data-palette='synth'][data-theme='dark'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(180deg, #ff8842 0%, #eb5c12 100%);
   color: #170900;
   text-shadow: none;
   box-shadow: 0 4px 0 #7a2900, 0 7px 14px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 224, 195, 0.55);
 }
 
-html[data-palette='synth']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
+html[data-palette='synth'] .sv-btn.primary:disabled,
+html[data-palette='synth'] .sv-btn-send:disabled {
+  background: var(--sv-line);
+  border-color: var(--sv-line-strong);
+  color: var(--sv-ink-dim);
+  box-shadow: none;
+  text-shadow: none;
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+html[data-palette='synth']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
 html[data-palette='synth']:not([data-theme='dark']) .sv-char-item {
   background: linear-gradient(180deg, #f8f9f5 0%, #dfe2da 100%);
   border-color: #a7aaa0;
   box-shadow: 0 3px 0 #9b9e95, 0 5px 8px rgba(0, 0, 0, 0.14), inset 0 1px 0 #fff;
 }
 
-html[data-palette='synth'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
+html[data-palette='synth'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
 html[data-palette='synth'][data-theme='dark'] .sv-char-item {
   background: linear-gradient(180deg, #2b302d 0%, #1e2220 100%);
   border-color: #3f4642;
   color: #e6ebe7;
   box-shadow: 0 3px 0 #090b0a, 0 6px 12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* 明确选中态(.sv-btn-on):TE 亮橙指示槽 + 按压锁定感 */
+html[data-palette='synth']:not([data-theme='dark']) .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(180deg, #262b28 0%, #171a19 100%);
+  border-color: #e55306;
+  color: #f6f8f5;
+  font-weight: 800;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(229, 83, 6, 0.35);
+}
+
+html[data-palette='synth'][data-theme='dark'] .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(180deg, rgba(255, 123, 51, 0.26) 0%, rgba(181, 61, 5, 0.32) 100%);
+  border-color: #ff7b33;
+  color: #fff6f0;
+  font-weight: 800;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 123, 51, 0.4);
+}
+
+html[data-palette='synth'] .sv-hub-mode-switch .sv-hub-mode-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 html[data-palette='synth'] .sv-char-item.active {

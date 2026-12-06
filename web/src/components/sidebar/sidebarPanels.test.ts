@@ -321,7 +321,7 @@ describe('C-2A 侧栏面板拆分', () => {
     const store = freshStore();
     store.appMode = 'task';
     const wrapper = mount(SidebarFooter);
-    expect(wrapper.text()).toContain('添加待传附件');
+    expect(wrapper.text()).toContain('添加附件');
     expect(wrapper.text()).not.toContain('导入角色卡');
     expect(formatAttachmentSize(1536)).toBe('1.5 KB');
     // 两个 file input 同时存在(角色卡那份保留,切回角色扮演即用)
@@ -391,11 +391,11 @@ describe('C-2A 侧栏面板拆分', () => {
     store.appMode = 'task';
     store.currentTaskId = null;
     const wrapper = mount(SidebarFooter);
-    expect(wrapper.text()).toContain('添加待传附件');
+    expect(wrapper.text()).toContain('添加附件');
 
     store.currentTaskId = 't1';
     await flushPromises();
-    expect(wrapper.text()).toContain('加到当前任务');
+    expect(wrapper.text()).toContain('当前附件');
   });
 
   it('P1-3:CharacterListPanel 删除角色失败时弹出错误 toast（不再静默吞错）', async () => {

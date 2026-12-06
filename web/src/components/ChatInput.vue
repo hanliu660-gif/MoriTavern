@@ -13,6 +13,7 @@ import { showToast } from '../composables/useFeedback';
 import { useImageGenStore } from '../stores/imageGen';
 import { parseImgSlashCommand } from '../utils/imageTags';
 import { useSlidingIndicator } from '../composables/useSlidingIndicator';
+import { isAndroid } from '../platform';
 const ModelPicker = defineAsyncComponent(() => import('./ModelPicker.vue'));
 const GroupChatBar = defineAsyncComponent(() => import('./GroupChatBar.vue'));
 
@@ -436,10 +437,6 @@ onUnmounted(() => {
   }
 });
 
-function onToggleDesktopAudio(): void {
-  window.dispatchEvent(new Event('kedai:toggle-audio'));
-}
-
 /** 模型切换 */
 const switchingModel = ref(false);
 async function onModelSelect(value: string): Promise<void> {
@@ -579,21 +576,20 @@ async function onModelSelect(value: string): Promise<void> {
         @select="onModelSelect"
       />
 
-      <!-- 思考强度一键切换（默认/低/中/高，不传 0 防 400 Budget 0 报错；80K+/NSFW 点切低防撞甲与 124s 超时） -->
-      <button
-        type="button"
-        class="sv-think-pill"
-        :class="{ active: reasoningEffort !== 'auto', warn: antiTruncHint }"
-        :title="antiTruncHint
-          ? `思考强度：${REASONING_LABELS[reasoningEffort]}（点击切换；当前使用抗截断前缀模型，请关闭预设内置抗截断防 499/502 冲突）`
-          : `思考强度：${REASONING_LABELS[reasoningEffort]}（点击循环切换默认/低/中/高；≤60K 推荐中/高，80K+ 或长剧情推荐低）`"
-        @click="store.cycleReasoningEffort()"
-      >
-        {{ narrowViewport ? `思·${REASONING_LABELS[reasoningEffort]}` : `思考：${REASONING_LABELS[reasoningEffort]}` }}
-      </button>
-
-      <!-- 快捷操作 + 音频 + 发送/停止键 -->
+      <!-- 思考强度 + 快捷回复 + 附件 + 发送/停止键（统一归组避免 AGENT 换行出现大空洞；移除常驻音频键，音频收进顶栏 ⋯ 菜单） -->
       <div class="sv-composer-actions">
+        <button
+          type="button"
+          class="sv-think-pill"
+          :class="{ active: reasoningEffort !== 'auto', warn: antiTruncHint }"
+          :title="antiTruncHint
+            ? `思考强度：${REASONING_LABELS[reasoningEffort]}（点击切换；当前使用抗截断前缀模型，请关闭预设内置抗截断防 499/502 冲突）`
+            : `思考强度：${REASONING_LABELS[reasoningEffort]}（点击循环切换默认/低/中/高；≤60K 推荐中/高，80K+ 或长剧情推荐低）`"
+          @click="store.cycleReasoningEffort()"
+        >
+          {{ narrowViewport ? `思·${REASONING_LABELS[reasoningEffort]}` : `思考：${REASONING_LABELS[reasoningEffort]}` }}
+        </button>
+
         <div ref="quickWrapRef" class="sv-rel">
           <button class="sv-btn-attach" aria-label="快速回复" :title="quickAutoSend ? '快速回复:点击条目直接发送' : '快速回复:点击条目填入输入框'" @click="toggleQuickMenu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -642,27 +638,12 @@ async function onModelSelect(value: string): Promise<void> {
           <span class="sv-btn-label">附件</span>
         </button>
 
-        <!-- 桌面音频入口（收纳进工具行，不再悬浮挡路；移动端由底部导航承载） -->
-        <button
-          type="button"
-          class="sv-btn-attach sv-desktop-audio-btn"
-          :class="{ 'sv-audio-on': store.audioOpen }"
-          aria-label="音频播放器"
-          title="音频播放器"
-          @click="onToggleDesktopAudio"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M9 18V6l10-2v12" />
-            <circle cx="6.5" cy="18" r="2.5" />
-            <circle cx="16.5" cy="16" r="2.5" />
-          </svg>
-        </button>
-
+        <!-- Android 不传 accept，防止 Tauri WebView 只取 image/* 把 txt/md/json 灰掉 -->
         <input
           ref="fileInput"
           type="file"
           multiple
-          accept="image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.pdf,.doc,.docx"
+          :accept="isAndroid ? undefined : 'image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.pdf,.doc,.docx'"
           class="hidden"
           @change="onFilePicked"
         />
@@ -707,13 +688,15 @@ async function onModelSelect(value: string): Promise<void> {
 .sv-mode button, .sv-auth-toggle button { position: relative; z-index: 1; }
 .sv-mode.has-thumb button.active,
 .sv-auth-toggle.has-thumb button.active { background: transparent; box-shadow: none; }
-/* 桌面工具栏：统一控件高度，框线退后，只有选中态承担强调。 */
+/* 桌面工具栏：统一控件高度 32px，框线退后，只有选中态承担强调。 */
 @media (min-width: 768px) {
   .sv-mode, .sv-auth-toggle { border-width: var(--bw-thin); box-shadow: none; }
-  .sv-mode button, .sv-auth-toggle button { min-height: var(--control-h-sm); }
+  .sv-mode button, .sv-auth-toggle button { min-height: 28px; height: 28px; padding-top: 0; padding-bottom: 0; }
   .sv-mode button:not(.active), .sv-auth-toggle button:not(.active) { background: transparent; }
   .sv-mode-idx { display: none; }
-  .sv-composer-actions .sv-btn-attach { border-color: var(--sv-line-strong); box-shadow: none; }
+  .sv-composer-actions .sv-btn-attach { height: 32px; min-height: 32px; border-color: var(--sv-line-strong); box-shadow: none; }
+  .sv-composer-actions .sv-think-pill { height: 32px; }
+  .sv-input-toolbar :deep(.sv-mp-trigger) { height: 32px; min-height: 32px; }
 }
 /* ===== 一体化输入卡：消除双层叠罗汉 + 清理旧聚焦红线与悬停纯黑残留 ===== */
 .sv-composer-card {
@@ -758,14 +741,6 @@ async function onModelSelect(value: string): Promise<void> {
   height: 32px;
   padding: 0;
   border-radius: var(--radius);
-}
-.sv-desktop-audio-btn.sv-audio-on {
-  border-color: var(--sv-pink-deep);
-  background: var(--sv-pink-light);
-  color: var(--sv-pink-deep);
-}
-@media (max-width: 767px) {
-  .sv-desktop-audio-btn { display: none; }
 }
 /* 发送键：统一随主题主色，悬停仅提亮微抬，不再闪回纯黑 */
 .sv-btn-send {
@@ -827,7 +802,7 @@ async function onModelSelect(value: string): Promise<void> {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    height: 30px;
+    height: 36px;
     padding: 0 var(--space-2-5);
     border: 1px solid var(--sv-line-strong);
     border-radius: 999px;
@@ -851,8 +826,8 @@ async function onModelSelect(value: string): Promise<void> {
     flex: none;
     width: 36px;
     min-width: 36px;
-    height: 34px;
-    min-height: 34px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
     border: 1px solid var(--sv-pink-deep);
     border-radius: 999px;
@@ -866,19 +841,23 @@ async function onModelSelect(value: string): Promise<void> {
     color: var(--sv-ink-faint);
   }
   .sv-mode { border: 0; box-shadow: none; }
-  .sv-mode button { min-height: 30px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--sv-ink-faint); font-size: var(--text-xs); letter-spacing: 0.04em; }
+  .sv-mode button { min-height: 32px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--sv-ink-faint); font-size: var(--text-xs); letter-spacing: 0.04em; }
   .sv-mode button.active { background: var(--sv-ink); color: var(--sv-white); }
   .sv-auth-toggle { border: 0; box-shadow: none; }
-  .sv-auth-toggle button { min-height: 28px; padding: 0 var(--space-2); background: transparent; color: var(--sv-ink-faint); }
+  .sv-auth-toggle button { min-height: 32px; padding: 0 var(--space-2-5); background: transparent; color: var(--sv-ink-faint); }
   .sv-auth-toggle button.active { background: var(--sv-pink-dark); color: var(--sv-white); }
   .sv-auth-toggle.has-thumb button.active { background: transparent; }
   .sv-input-toolbar .sv-btn-attach {
-    min-width: 34px;
-    min-height: 34px;
-    height: 34px;
+    min-width: 36px;
+    min-height: 36px;
+    height: 36px;
     border: 0;
     background: transparent;
     color: var(--sv-ink-soft);
+  }
+  .sv-input-toolbar .sv-think-pill {
+    height: 36px;
+    padding: 0 var(--space-2);
   }
 }
 .sv-think-pill {

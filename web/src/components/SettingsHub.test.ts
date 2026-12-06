@@ -275,8 +275,8 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     const navSteps = (Object.keys(STEP_COPY) as TutorialStepId[]).filter(
       (id) => STEP_COPY[id].nav,
     );
-    // 2026-12 新手教程 v2 精简重构：7 个带设置/面板跳转落点的核心步骤
-    expect(navSteps.length).toBe(7);
+    // 2026-12 新手教程 v2 + 快速玩酒馆 5 步起飞：12 个带设置/面板跳转落点的核心步骤
+    expect(navSteps.length).toBe(12);
 
     for (const id of navSteps) {
       setActivePinia(createPinia());

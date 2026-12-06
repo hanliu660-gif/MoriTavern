@@ -136,6 +136,17 @@ describe('教程步骤表 buildTutorialPlan', () => {
     expect(buildTutorialPlan({ preference: 'task', scope: 'none', isAndroid: true })).toEqual([]);
   });
 
+  it('快速玩酒馆(quickstart) = 极速起飞 5 步(导卡/导预设/填 API/插件/正则)', () => {
+    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'quickstart', isAndroid: false })).toEqual([
+      'q-card',
+      'q-preset',
+      'q-api',
+      'q-plugin',
+      'q-regex',
+    ]);
+    expect(planBranches('quickstart', 'roleplay')).toEqual(['roleplay']);
+  });
+
   it('只看喜欢的 = 单分支', () => {
     const p = buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false });
     expect(p.every((id) => id.startsWith('t-') || id.startsWith('s-'))).toBe(true);
@@ -183,7 +194,7 @@ describe('教程步骤表完整性(TUTSYNC 不变量)', () => {
   const allPlanIds = (): Set<TutorialStepId> => {
     const out = new Set<TutorialStepId>();
     for (const preference of ['roleplay', 'task'] as const) {
-      for (const scope of ['both', 'preferred'] as const) {
+      for (const scope of ['quickstart', 'both', 'preferred'] as const) {
         for (const isAndroid of [false, true] as const) {
           for (const id of buildTutorialPlan({ preference, scope, isAndroid })) out.add(id);
         }

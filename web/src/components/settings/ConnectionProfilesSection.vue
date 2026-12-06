@@ -896,8 +896,15 @@ watch(
 .kd-dirty-dot { color: var(--sv-pink-deep); font-weight: 700; }
 .kd-conn-sticky-actions { margin-left: auto; }
 
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .kd-conn-hero-grid, .kd-conn-pair { grid-template-columns: 1fr; }
   .kd-conn-summary { flex-wrap: wrap; }
+  /* 手机端取消悬空吸底遮挡：自然流落底，避免压住「默认连接」卡片头部与底部透边 */
+  .kd-conn-sticky-bar {
+    position: static;
+    bottom: auto;
+    box-shadow: none;
+    margin-top: var(--space-2);
+  }
 }
 </style>

@@ -16,6 +16,53 @@ export interface StepCopy {
 }
 
 export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
+  'q-card': {
+    title: '怎么导角色卡（单卡导入 / ST & TT 搬家）',
+    lines: [
+      '单张导卡：点左栏底部「导入角色卡」（手机在底栏「角色库」抽屉里），直接选 PNG / CHARX / JSON，导入后自动选中并解析内嵌世界书与正则。',
+      '批量搬家：点下方「带我去设置」进「综合导入 / 导出」，支持 SillyTavern、TauriTavern（TT）与 SillyDroid 备份 ZIP 一键迁入，绝不读取密钥。',
+    ],
+    nav: { kind: 'panel', panel: 'importBundle' },
+    navLabel: '数据与记忆 · 综合导入 / 导出',
+    tourNote: '老酒馆 / TT 玩家可直接点「带我去设置」导入备份 ZIP，完事点右下角「继续教程」。',
+  },
+  'q-preset': {
+    title: '怎么导预设（全局预设 / 单卡专属）',
+    lines: [
+      '点下方「带我去设置」进「酒馆与创作 › 提示词注入」，点击导入即可载入 ST / TT 预设 JSON，一键启用为全局默认预设。',
+      '想给某张角色卡单独绑不同预设时，打开聊天顶栏右侧「⋯」→「当前角色专属预设」直接锁定，不影响其他角色。',
+    ],
+    nav: { kind: 'section', section: 'prompt' },
+    navLabel: '酒馆与创作 · 提示词注入',
+  },
+  'q-api': {
+    title: '怎么填 API 与选模型',
+    lines: [
+      '点下方「带我去设置」进「连接与模型 › 连接配置」，填好接口地址（Base URL）与 API Key，点「刷新列表」选模型并保存。',
+      '点「测试默认连接」显示连通后，回到主界面直接发消息就能起飞；采样温度与上下文长度在旁边的「生成与预算」里调。',
+    ],
+    nav: { kind: 'section', section: 'connections' },
+    navLabel: '连接与模型 · 连接配置',
+    tourNote: '现在就可以先填好 API 并测试连通，点右下角「继续教程」回到下一步。',
+  },
+  'q-plugin': {
+    title: '插件在哪装（高频四件套开箱免装）',
+    lines: [
+      '酒馆助手垫片、EJS 提示词模板、结构化记忆表格与剧情小手机已原生开箱内置，无需手装插件直接生效。',
+      '如需安装或管理额外扩展插件、技能包与预设资源，点下方「带我去设置」进「Agent 与任务 › 扩展资产库」。',
+    ],
+    nav: { kind: 'panel', panel: 'assets' },
+    navLabel: 'Agent 与任务 · 扩展资产库',
+  },
+  'q-regex': {
+    title: '正则在哪改（前端卡按钮点不动看这里）',
+    lines: [
+      '想新增、开关或修改全局/单卡正则脚本，点下方「带我去设置」进「高级与关于 › 脚本管理」即可直接编辑与导入导出。',
+      '遇到带状态栏或交互界面的前端卡：打开聊天顶栏「HTML」即可显示界面；按钮点不动时再点旁边的「JS 禁用」授权即生效。',
+    ],
+    nav: { kind: 'panel', panel: 'scripts' },
+    navLabel: '高级与关于 · 脚本管理',
+  },
   'r-start': {
     title: '第一步：导入角色卡与开场',
     lines: [
@@ -118,6 +165,12 @@ export interface AboutSectionCopy {
 }
 
 export const ABOUT_SECTIONS: AboutSectionCopy[] = [
+  {
+    heading: '快速玩酒馆 · 5 步起飞速查（导卡 · 导预设 · 填 API · 插件 · 正则）',
+    steps: ['q-card', 'q-preset', 'q-api', 'q-plugin', 'q-regex'],
+    nav: { kind: 'section', section: 'connections' },
+    navLabel: '去填 API 连接',
+  },
   {
     heading: 'SillyTavern 一键迁入、导卡与双向导出',
     steps: ['r-start'],

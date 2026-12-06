@@ -68,9 +68,9 @@ html[data-palette='aqua'][data-theme='dark'] .sv-topbar {
   box-shadow: inset 0 1px 0 rgba(180, 250, 224, 0.22), 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 
-/* 经典果冻晶透高光 3D 胶囊主按钮 */
-html[data-palette='aqua'] .sv-btn.primary,
-html[data-palette='aqua'] .sv-btn-send {
+/* 经典果冻晶透高光 3D 胶囊主按钮（禁用态去高亮避免误导可点） */
+html[data-palette='aqua'] .sv-btn.primary:not(:disabled),
+html[data-palette='aqua'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(180deg, #6fd9ad 0%, #2ea072 49%, #1c855b 51%, #33b07f 100%);
   color: #fff;
   border-color: #166847;
@@ -80,8 +80,8 @@ html[data-palette='aqua'] .sv-btn-send {
   box-shadow: 0 5px 14px rgba(28, 133, 91, 0.38), inset 0 2px 2px rgba(255, 255, 255, 0.82), inset 0 -2px 4px rgba(12, 72, 48, 0.4);
 }
 
-html[data-palette='aqua'][data-theme='dark'] .sv-btn.primary,
-html[data-palette='aqua'][data-theme='dark'] .sv-btn-send {
+html[data-palette='aqua'][data-theme='dark'] .sv-btn.primary:not(:disabled),
+html[data-palette='aqua'][data-theme='dark'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(180deg, #74ebc0 0%, #3ac492 49%, #23a376 51%, #42d4a0 100%);
   color: #051c15;
   border-color: #6ce8bc;
@@ -89,19 +89,57 @@ html[data-palette='aqua'][data-theme='dark'] .sv-btn-send {
   box-shadow: 0 4px 16px rgba(72, 214, 164, 0.34), inset 0 2px 2px rgba(255, 255, 255, 0.7), inset 0 -2px 4px rgba(8, 60, 42, 0.45);
 }
 
-html[data-palette='aqua']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js) {
+html[data-palette='aqua'] .sv-btn.primary:disabled,
+html[data-palette='aqua'] .sv-btn-send:disabled {
+  background: var(--sv-line);
+  border-color: var(--sv-line-strong);
+  color: var(--sv-ink-dim);
+  border-radius: 999px;
+  box-shadow: none;
+  text-shadow: none;
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+html[data-palette='aqua']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on) {
   background: linear-gradient(180deg, #ffffff 0%, #e7f4ee 50%, #d4eadf 52%, #eef8f3 100%);
   border-color: #8ab8a4;
   border-radius: 999px;
   box-shadow: 0 3px 8px rgba(20, 75, 55, 0.14), inset 0 1px 1px #fff;
 }
 
-html[data-palette='aqua'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js) {
+html[data-palette='aqua'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on) {
   background: linear-gradient(180deg, rgba(42, 86, 75, 0.85) 0%, rgba(25, 56, 48, 0.88) 50%, rgba(18, 42, 36, 0.92) 52%, rgba(29, 64, 55, 0.88) 100%);
   border-color: rgba(110, 218, 180, 0.3);
   border-radius: 999px;
   color: #dff7ee;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.42), inset 0 1px 1px rgba(185, 250, 226, 0.25);
+}
+
+/* 明确选中态(.sv-btn-on):晶透翡翠果冻高光选中胶囊 */
+html[data-palette='aqua']:not([data-theme='dark']) .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(180deg, #d7f5e8 0%, #b1e8d0 50%, #9adfc1 52%, #c7f1df 100%);
+  border-color: #18704e;
+  border-radius: 999px;
+  color: #0e3828;
+  font-weight: 800;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.85), 0 0 0 1px rgba(24, 112, 78, 0.25);
+}
+
+html[data-palette='aqua'][data-theme='dark'] .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(180deg, rgba(72, 214, 164, 0.32) 0%, rgba(35, 163, 118, 0.36) 100%);
+  border-color: #48d6a4;
+  border-radius: 999px;
+  color: #e9fcf5;
+  font-weight: 800;
+  box-shadow: inset 0 1px 2px rgba(185, 250, 226, 0.3), 0 0 0 1px rgba(72, 214, 164, 0.35);
+}
+
+/* 设置顶栏模式滑块保持透明，根治白字白底隐身 */
+html[data-palette='aqua'] .sv-hub-mode-switch .sv-hub-mode-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 /* 凹槽玻璃仪表与输入井 */

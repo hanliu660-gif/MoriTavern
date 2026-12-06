@@ -25,11 +25,11 @@ export type SettingsSectionKey =
   /** 已退役分区键(2026-11-07 并入 api,保留联合以兼容旧深链接重定向) */
   | 'model';
 
-/** 教程覆盖范围:both = 双模式全览;preferred = 仅看所选模式精简版;none = 跳过 */
-export type TutorialScope = 'both' | 'preferred' | 'none';
+/** 教程覆盖范围:quickstart = 酒馆极速起飞5步;both = 双模式全览;preferred = 仅看所选模式;none = 跳过 */
+export type TutorialScope = 'quickstart' | 'both' | 'preferred' | 'none';
 
 /** 独立面板型跳转落点(与 SettingsHub action key 对齐) */
-export type TutorialPanelKey = 'importBundle' | 'assets' | 'memory' | 'groupChat' | 'phoneSim';
+export type TutorialPanelKey = 'importBundle' | 'assets' | 'memory' | 'groupChat' | 'phoneSim' | 'scripts';
 
 /** 一个跳转落点:分区 or 独立面板 */
 export type SettingsNavRequest =
@@ -41,20 +41,23 @@ export type SettingsNavRequest =
  */
 export const PANEL_STORE_FLAG: Record<
   TutorialPanelKey,
-  'importBundleOpen' | 'assetsOpen' | 'memoryOpen' | 'groupChatOpen' | 'phoneSimOpen'
+  'importBundleOpen' | 'assetsOpen' | 'memoryOpen' | 'groupChatOpen' | 'phoneSimOpen' | 'scriptsOpen'
 > = {
   importBundle: 'importBundleOpen',
   assets: 'assetsOpen',
   memory: 'memoryOpen',
   groupChat: 'groupChatOpen',
   phoneSim: 'phoneSimOpen',
+  scripts: 'scriptsOpen',
 };
 
 /**
- * 精简启航教程步骤 id(2026-12 v2 重构:由 22 步说明书精炼为 6~9 步场景式启航):
+ * 精简启航教程步骤 id(2026-12 v2 重构 + 极速起飞 5 步):
+ *   q-* 快速玩酒馆 5 步速通(导卡/导预设/填 API/插件/正则);
  *   r-* 角色扮演专属;t-* 任务模式专属;s-* 双模式共用的核心基座(仅在首条分支讲一次)。
  */
 export type TutorialStepId =
+  | 'q-card' | 'q-preset' | 'q-api' | 'q-plugin' | 'q-regex'
   | 'r-start' | 'r-display' | 'r-memory' | 'r-play'
   | 't-start' | 't-board' | 't-flow'
   | 's-api' | 's-sync' | 's-android-exec';
@@ -180,12 +183,22 @@ function taskSteps(includeShared: boolean, isAndroid: boolean): TutorialStepId[]
   return steps;
 }
 
+/** 快速玩酒馆 5 步起飞（只讲导卡、导预设、填 API、插件在哪装、正则在哪改） */
+const QUICKSTART_STEPS: readonly TutorialStepId[] = [
+  'q-card',
+  'q-preset',
+  'q-api',
+  'q-plugin',
+  'q-regex',
+];
+
 export function buildTutorialPlan(opts: {
   preference: AppMode;
   scope: TutorialScope;
   isAndroid: boolean;
 }): TutorialStepId[] {
   if (opts.scope === 'none') return [];
+  if (opts.scope === 'quickstart') return [...QUICKSTART_STEPS];
   const roleplayFirst = opts.preference === 'roleplay';
   const first = roleplayFirst
     ? roleplaySteps(true, opts.isAndroid)
@@ -199,6 +212,7 @@ export function buildTutorialPlan(opts: {
 
 export function planBranches(scope: TutorialScope, preference: AppMode): AppMode[] {
   if (scope === 'none') return [];
+  if (scope === 'quickstart') return ['roleplay'];
   if (scope === 'preferred') return [preference];
   return [preference, preference === 'roleplay' ? 'task' : 'roleplay'];
 }

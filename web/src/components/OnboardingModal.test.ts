@@ -99,7 +99,34 @@ describe('首启教程 · 三问', () => {
     await clickText(wrapper, '1. 角色扮演');
     expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBe('roleplay');
     expect(wrapper.text()).toContain('是否开始教学流程');
+    expect(wrapper.text()).toContain('快速玩酒馆 · 极速起飞');
     expect(wrapper.text()).toContain('3. 不需要，谢谢');
+  });
+
+  it('快速玩酒馆 5 步起飞：逐一走过导卡/导预设/填 API/插件/正则并支持带我去设置', async () => {
+    const { wrapper, store } = mountTour();
+    await clickText(wrapper, '1. 角色扮演');
+    await clickText(wrapper, '快速玩酒馆 · 极速起飞');
+    expect(wrapper.text()).toContain('1 / 5');
+    expect(wrapper.text()).toContain('怎么导角色卡');
+    await clickText(wrapper, '下一步');
+    expect(wrapper.text()).toContain('2 / 5');
+    expect(wrapper.text()).toContain('怎么导预设');
+    await clickText(wrapper, '下一步');
+    expect(wrapper.text()).toContain('3 / 5');
+    expect(wrapper.text()).toContain('怎么填 API');
+    await clickText(wrapper, '带我去设置');
+    expect(store.settingsOpen).toBe(true);
+    expect(wrapper.find('.ob-bar').exists()).toBe(true);
+    await clickText(wrapper, '继续教程');
+    await clickText(wrapper, '下一步');
+    expect(wrapper.text()).toContain('4 / 5');
+    expect(wrapper.text()).toContain('插件在哪装');
+    await clickText(wrapper, '下一步');
+    expect(wrapper.text()).toContain('5 / 5');
+    expect(wrapper.text()).toContain('正则在哪改');
+    await clickText(wrapper, '完成教程');
+    expect(wrapper.text()).toContain('启航完成');
   });
 
   it('未选择数据位置:第二步选择盘符 → 写指针并请求重启', async () => {

@@ -70,7 +70,8 @@
     z-index: 52;
     width: min(84vw, 320px);
     transform: translateX(-100%);
-    transition: transform var(--dur-slow) var(--ease-out);
+    visibility: hidden;
+    transition: transform var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow);
     border: 0; margin-right: 0;
     padding-top: var(--safe-top);
     /* ANDUI-2:底导航(z 53)恒盖在抽屉之上,底部必须让出导航高,否则页脚最后一项
@@ -81,16 +82,21 @@
   }
   .sv-sidebar.open {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform var(--dur-slow) var(--ease-out), visibility 0s;
     box-shadow: 0 0 28px rgba(0, 0, 0, 0.28);
+  }
+  .sv-sidebar .sv-side-foot {
+    padding-bottom: calc(var(--space-3) + 4px);
   }
   /* 抽屉关闭键:桌面隐藏,手机在品牌行右端显示 */
   .sv-sidebar-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 34px;
-    margin-left: var(--space-2);
+    width: 36px;
+    height: 36px;
+    margin-left: var(--space-1-5);
     flex: none;
     border: 1px solid var(--sv-line-strong);
     background: var(--sv-white);
@@ -110,12 +116,15 @@
     z-index: 52;
     width: min(88vw, 380px);
     transform: translateX(100%);
-    transition: transform var(--dur-slow) var(--ease-out);
+    visibility: hidden;
+    transition: transform var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow);
     padding-top: var(--safe-top);
     padding-bottom: calc(var(--mobile-nav-h) + var(--safe-bottom));
   }
   .sv-agent-panel.open {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform var(--dur-slow) var(--ease-out), visibility 0s;
     margin-left: 0;
     box-shadow: 0 0 28px rgba(0, 0, 0, 0.28);
   }

@@ -224,18 +224,18 @@ function openDataManagement(): void {
 <style scoped>
 .mori-stage {
   max-width: 960px;
-  margin: var(--space-5) auto 0;
-  padding: 0 0 var(--space-5);
+  margin: var(--space-2) auto 0;
+  padding: 0 0 var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 .mori-hero {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-5);
+  gap: var(--space-3-5);
+  padding: var(--space-4);
   border-radius: var(--radius);
   border: var(--bw-thin) solid var(--sv-line-strong);
   background: var(--sv-surface-elevated);

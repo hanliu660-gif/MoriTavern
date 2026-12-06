@@ -95,7 +95,6 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
     <div class="sv-brand">
       <img class="logo" src="/logo.png" alt="MoriTavern" draggable="false" />
       <h1>MORITAVERN</h1>
-      <span class="sv-supreme sm" aria-hidden="true" />
       <button
         v-if="connColor === 'fail'"
         type="button"
@@ -202,7 +201,9 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
 </template>
 
 <style scoped>
-.sv-brand h1 { font-size: var(--text-sm); letter-spacing: 0.08em; white-space: nowrap; }
+.sv-brand { gap: var(--space-1-5); min-width: 0; }
+.sv-brand h1 { font-size: var(--text-sm); letter-spacing: 0.04em; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sv-conn { padding: 2px var(--space-1-5); font-size: 11px; }
 .sv-appmode { position: relative; }
 .sv-appmode button { position: relative; z-index: 1; }
 .sv-appmode.has-thumb button.active { background: transparent; box-shadow: none; }

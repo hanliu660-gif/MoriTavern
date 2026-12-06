@@ -111,7 +111,23 @@ html[data-palette='mori'] .sv-sidebar .sv-brand h1,
 html:not([data-palette]) .sv-sidebar .sv-token-cell b,
 html[data-palette='mori'] .sv-sidebar .sv-token-cell b,
 html:not([data-palette]) .sv-sidebar .sv-char-name,
-html[data-palette='mori'] .sv-sidebar .sv-char-name {
+html[data-palette='mori'] .sv-sidebar .sv-char-name,
+html:not([data-palette]) .sv-sidebar .sv-task-new-title,
+html[data-palette='mori'] .sv-sidebar .sv-task-new-title,
+html:not([data-palette]) .sv-sidebar .sv-task-yield-label,
+html[data-palette='mori'] .sv-sidebar .sv-task-yield-label,
+html:not([data-palette]) .sv-sidebar .sv-task-advanced-label,
+html[data-palette='mori'] .sv-sidebar .sv-task-advanced-label,
+html:not([data-palette]) .sv-sidebar .sv-task-head,
+html[data-palette='mori'] .sv-sidebar .sv-task-head,
+html:not([data-palette]) .sv-sidebar .sv-task-list-head,
+html[data-palette='mori'] .sv-sidebar .sv-task-list-head,
+html:not([data-palette]) .sv-sidebar .sv-task-item-title,
+html[data-palette='mori'] .sv-sidebar .sv-task-item-title,
+html:not([data-palette]) .sv-sidebar .sv-pending-title,
+html[data-palette='mori'] .sv-sidebar .sv-pending-title,
+html:not([data-palette]) .sv-sidebar .sv-pending-name,
+html[data-palette='mori'] .sv-sidebar .sv-pending-name {
   color: #f6eedb;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
@@ -127,8 +143,78 @@ html[data-palette='mori'] .sv-sidebar .sv-char-empty,
 html:not([data-palette]) .sv-sidebar .kd-sb-section-title,
 html[data-palette='mori'] .sv-sidebar .kd-sb-section-title,
 html:not([data-palette]) .sv-sidebar .sv-empty,
-html[data-palette='mori'] .sv-sidebar .sv-empty {
+html[data-palette='mori'] .sv-sidebar .sv-empty,
+html:not([data-palette]) .sv-sidebar .sv-task-new-lede,
+html[data-palette='mori'] .sv-sidebar .sv-task-new-lede,
+html:not([data-palette]) .sv-sidebar .sv-task-yield-state,
+html[data-palette='mori'] .sv-sidebar .sv-task-yield-state,
+html:not([data-palette]) .sv-sidebar .sv-task-advanced-state,
+html[data-palette='mori'] .sv-sidebar .sv-task-advanced-state,
+html:not([data-palette]) .sv-sidebar .sv-task-advanced-caret,
+html[data-palette='mori'] .sv-sidebar .sv-task-advanced-caret,
+html:not([data-palette]) .sv-sidebar .sv-task-item-meta,
+html[data-palette='mori'] .sv-sidebar .sv-task-item-meta,
+html:not([data-palette]) .sv-sidebar .sv-pending-size,
+html[data-palette='mori'] .sv-sidebar .sv-pending-size,
+html:not([data-palette]) .sv-sidebar .sv-note,
+html[data-palette='mori'] .sv-sidebar .sv-note,
+html:not([data-palette]) .sv-sidebar .sv-task-list-empty,
+html[data-palette='mori'] .sv-sidebar .sv-task-list-empty,
+html:not([data-palette]) .sv-sidebar .sv-task-list-empty-hint,
+html[data-palette='mori'] .sv-sidebar .sv-task-list-empty-hint,
+html:not([data-palette]) .sv-sidebar .sv-task-filter-tab,
+html[data-palette='mori'] .sv-sidebar .sv-task-filter-tab {
   color: #c7d9cb;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-task-new-title::before,
+html[data-palette='mori'] .sv-sidebar .sv-task-new-title::before {
+  background: #d9ae55;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-task-new,
+html[data-palette='mori'] .sv-sidebar .sv-task-new,
+html:not([data-palette]) .sv-sidebar .sv-task-yield,
+html[data-palette='mori'] .sv-sidebar .sv-task-yield,
+html:not([data-palette]) .sv-sidebar .sv-task-advanced,
+html[data-palette='mori'] .sv-sidebar .sv-task-advanced,
+html:not([data-palette]) .sv-sidebar .sv-pending-list,
+html[data-palette='mori'] .sv-sidebar .sv-pending-list {
+  border-color: rgba(218, 178, 96, 0.24);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-task-new-input,
+html[data-palette='mori'] .sv-sidebar .sv-task-new-input,
+html:not([data-palette]) .sv-sidebar .sv-task-new .sv-input,
+html[data-palette='mori'] .sv-sidebar .sv-task-new .sv-input,
+html:not([data-palette]) .sv-sidebar .sv-task-new .sv-select,
+html[data-palette='mori'] .sv-sidebar .sv-task-new .sv-select {
+  background: rgba(11, 20, 15, 0.78);
+  border-color: rgba(217, 174, 85, 0.34);
+  color: #f3ead8;
+  box-shadow: inset 0 3px 7px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 232, 185, 0.12);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-task-new-input::placeholder,
+html[data-palette='mori'] .sv-sidebar .sv-task-new-input::placeholder,
+html:not([data-palette]) .sv-sidebar .sv-task-new .sv-input::placeholder,
+html[data-palette='mori'] .sv-sidebar .sv-task-new .sv-input::placeholder {
+  color: #9bb5a3;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-task-item,
+html[data-palette='mori'] .sv-sidebar .sv-task-item {
+  background: linear-gradient(180deg, rgba(48, 76, 60, 0.85) 0%, rgba(30, 50, 39, 0.92) 100%);
+  border-color: rgba(84, 128, 102, 0.45);
+  color: #f3ead8;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html:not([data-palette]) .sv-sidebar .sv-task-item.active,
+html[data-palette='mori'] .sv-sidebar .sv-task-item.active {
+  background: linear-gradient(180deg, rgba(64, 98, 77, 0.95) 0%, rgba(39, 66, 50, 0.98) 100%);
+  border-color: #d9ae55;
+  box-shadow: 0 0 0 1px rgba(217, 174, 85, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.36);
 }
 
 html:not([data-palette]) .sv-sidebar .sv-search::placeholder,
@@ -236,11 +322,11 @@ html[data-palette='mori'][data-theme='dark'] .sv-topbar {
   box-shadow: inset 0 1px 0 rgba(223, 177, 86, 0.12), 0 3px 10px rgba(0, 0, 0, 0.45);
 }
 
-/* 3D 压铸拉丝黄铜主按钮（实体 3px 下沉键程） */
-html:not([data-palette]) .sv-btn.primary,
-html[data-palette='mori'] .sv-btn.primary,
-html:not([data-palette]) .sv-btn-send,
-html[data-palette='mori'] .sv-btn-send {
+/* 3D 压铸拉丝黄铜主按钮（实体 3px 下沉键程；禁用态统一降饱和去投影） */
+html:not([data-palette]) .sv-btn.primary:not(:disabled),
+html[data-palette='mori'] .sv-btn.primary:not(:disabled),
+html:not([data-palette]) .sv-btn-send:not(:disabled),
+html[data-palette='mori'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(180deg, #e7c675 0%, #c69638 52%, #9e711f 100%);
   color: #241706;
   border-color: #755110;
@@ -249,39 +335,87 @@ html[data-palette='mori'] .sv-btn-send {
   box-shadow: 0 3px 0 #66450c, 0 6px 12px rgba(24, 14, 4, 0.32), inset 0 1px 1px rgba(255, 250, 220, 0.72);
 }
 
-html:not([data-palette])[data-theme='dark'] .sv-btn.primary,
-html[data-palette='mori'][data-theme='dark'] .sv-btn.primary,
-html:not([data-palette])[data-theme='dark'] .sv-btn-send,
-html[data-palette='mori'][data-theme='dark'] .sv-btn-send {
+html:not([data-palette])[data-theme='dark'] .sv-btn.primary:not(:disabled),
+html[data-palette='mori'][data-theme='dark'] .sv-btn.primary:not(:disabled),
+html:not([data-palette])[data-theme='dark'] .sv-btn-send:not(:disabled),
+html[data-palette='mori'][data-theme='dark'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(180deg, #e5bc66 0%, #be8c2e 55%, #946818 100%);
   color: #1c1104;
   border-color: #6b490c;
   box-shadow: 0 3px 0 #573a07, 0 6px 14px rgba(0, 0, 0, 0.55), inset 0 1px 1px rgba(255, 242, 200, 0.55);
 }
 
-html:not([data-palette]):not([data-theme='dark']) .sv-btn.ghost:not(.sv-topbar-js),
-html[data-palette='mori']:not([data-theme='dark']) .sv-btn.ghost:not(.sv-topbar-js),
-html:not([data-palette]):not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
-html[data-palette='mori']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js) {
+html:not([data-palette]) .sv-btn.primary:disabled,
+html[data-palette='mori'] .sv-btn.primary:disabled,
+html:not([data-palette]) .sv-btn-send:disabled,
+html[data-palette='mori'] .sv-btn-send:disabled {
+  background: var(--sv-line);
+  border-color: var(--sv-line-strong);
+  color: var(--sv-ink-dim);
+  box-shadow: none;
+  text-shadow: none;
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+html:not([data-palette]):not([data-theme='dark']) .sv-btn.ghost:not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn.ghost:not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html:not([data-palette]):not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on) {
   background: linear-gradient(180deg, #faf4e6 0%, #e7d9bc 100%);
   border-color: #b59d74;
   color: #362718;
   box-shadow: 0 2px 0 #a38a61, 0 4px 8px rgba(45, 28, 10, 0.14), inset 0 1px 0 #fff;
 }
 
-html:not([data-palette])[data-theme='dark'] .sv-btn.ghost:not(.sv-topbar-js),
-html[data-palette='mori'][data-theme='dark'] .sv-btn.ghost:not(.sv-topbar-js),
-html:not([data-palette])[data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js),
-html[data-palette='mori'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js) {
+html:not([data-palette])[data-theme='dark'] .sv-btn.ghost:not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori'][data-theme='dark'] .sv-btn.ghost:not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html:not([data-palette])[data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori'][data-theme='dark'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on) {
   background: linear-gradient(180deg, #32271e 0%, #241c15 100%);
   border-color: #54412f;
   color: #ebdcb8;
   box-shadow: 0 2px 0 #140e09, 0 4px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 232, 185, 0.14);
 }
 
-/* 皮革侧栏底部非主按钮（导入卡 / 退出）融入暗绿皮革，不再突兀跳白 */
-html:not([data-palette]) .sv-sidebar .sv-side-foot .sv-btn:not(.primary):not(.danger),
-html[data-palette='mori'] .sv-sidebar .sv-side-foot .sv-btn:not(.primary):not(.danger) {
+/* 明确区分选中态(.sv-btn-on):拉丝黄铜描边与暖金高亮，明暗均一眼可辨 */
+html:not([data-palette]):not([data-theme='dark']) .sv-btn.sv-btn-on:not(.sv-hub-mode-btn),
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(180deg, #f5e2b5 0%, #e4c174 100%);
+  border-color: #7a5212;
+  color: #241706;
+  font-weight: 800;
+  box-shadow: inset 0 1px 3px rgba(102, 69, 12, 0.22), 0 0 0 1px rgba(122, 82, 18, 0.28);
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-btn.sv-btn-on:not(.sv-hub-mode-btn),
+html[data-palette='mori'][data-theme='dark'] .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(180deg, rgba(223, 177, 86, 0.28) 0%, rgba(158, 113, 31, 0.34) 100%);
+  border-color: #dfb156;
+  color: #fbf4e6;
+  font-weight: 800;
+  box-shadow: inset 0 1px 2px rgba(255, 240, 195, 0.18), 0 0 0 1px rgba(223, 177, 86, 0.35);
+}
+
+/* 设置顶栏模式滑块保持透明让底层 .sv-hub-mode-thumb 显露 */
+html:not([data-palette]) .sv-hub-mode-switch .sv-hub-mode-btn,
+html[data-palette='mori'] .sv-hub-mode-switch .sv-hub-mode-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* 皮革侧栏内所有非主按钮（导入卡 / 退出 / 任务快捷按钮 / 抽屉关闭键）融入暗绿皮革 */
+html:not([data-palette]) .sv-sidebar .sv-side-foot .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori'] .sv-sidebar .sv-side-foot .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html:not([data-palette]) .sv-sidebar .sv-task-new .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori'] .sv-sidebar .sv-task-new .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html:not([data-palette]) .sv-sidebar .sv-task-yield .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori'] .sv-sidebar .sv-task-yield .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html:not([data-palette]) .sv-sidebar .sv-task-list-head-row .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='mori'] .sv-sidebar .sv-task-list-head-row .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html:not([data-palette]) .sv-sidebar .sv-sidebar-close,
+html[data-palette='mori'] .sv-sidebar .sv-sidebar-close {
   background: linear-gradient(180deg, rgba(46, 74, 58, 0.92) 0%, rgba(28, 48, 37, 0.96) 100%);
   border-color: rgba(217, 174, 85, 0.36);
   color: #f3ead8;

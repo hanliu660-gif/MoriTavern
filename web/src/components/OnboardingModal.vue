@@ -342,8 +342,15 @@ useDialogFocus(modalMask, finish);
           <h3 class="ob-title">想快速了解哪些内容？</h3>
 
           <div class="ob-opts">
+            <button type="button" class="ob-opt ob-opt-fast" @click="pickScope('quickstart')">
+              <span class="ob-opt-head">
+                <span class="ob-opt-title">⚡ 快速玩酒馆 · 极速起飞（5 步 · 最省心）</span>
+                <span class="ob-opt-badge">直奔主题</span>
+              </span>
+              <span class="ob-opt-desc">只讲怎么导卡、导预设、填 API、插件在哪装、正则在哪改，不讲高级功能，30 秒直接起飞</span>
+            </button>
             <button type="button" class="ob-opt" @click="pickScope('preferred')">
-              <span class="ob-opt-title">1. 只看我选的模式（推荐 · {{ preferredPlanLen }} 步）</span>
+              <span class="ob-opt-title">1. 只看我选的模式（完整版 · {{ preferredPlanLen }} 步）</span>
               <span class="ob-opt-desc">不到 1 分钟速通：迁入与导卡、连模型与副 API、多端同步与核心玩法</span>
             </button>
             <button type="button" class="ob-opt" @click="pickScope('both')">
@@ -500,8 +507,9 @@ useDialogFocus(modalMask, finish);
 .ob-lead { margin: 0; font-size: var(--text-sm); line-height: 1.6; color: var(--sv-ink-soft); }
 .ob-title { margin: 0; font-size: var(--text-xl); font-weight: 900; line-height: 1.35; color: var(--sv-ink); }
 .ob-line { margin: 0; font-size: var(--text-sm); line-height: 1.65; color: var(--sv-ink-soft); }
+.ob-modal .sv-modal-head .sv-btn-square { min-width: 36px; min-height: 36px; }
 .ob-palettes { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.ob-pal-chip { display: inline-flex; align-items: center; gap: var(--space-1-5); padding: var(--space-1) var(--space-2-5); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface); color: var(--sv-ink-soft); font-size: var(--text-xs); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
+.ob-pal-chip { display: inline-flex; align-items: center; gap: var(--space-1-5); min-height: 36px; padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface); color: var(--sv-ink-soft); font-size: var(--text-xs); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
 .ob-pal-chip.active { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); color: var(--sv-ink); font-weight: 700; }
 .ob-pal-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--sv-line-strong); flex: none; }
 .ob-mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-2-5); }
@@ -516,6 +524,9 @@ useDialogFocus(modalMask, finish);
 .ob-fast-text span { color: var(--sv-ink-dim); line-height: 1.5; }
 .ob-opts { display: flex; flex-direction: column; gap: var(--space-2); }
 .ob-opt { display: flex; flex-direction: column; gap: var(--space-1); text-align: left; padding: var(--space-3) var(--space-3-5); border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-white); color: var(--sv-ink); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
+.ob-opt-fast { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.ob-opt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; }
+.ob-opt-badge { flex: none; padding: 2px var(--space-2); border-radius: 999px; background: var(--sv-pink-deep); color: var(--sv-accent-fg); font-size: var(--text-2xs); font-weight: 800; }
 .ob-opt:hover,
 .ob-opt.on { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .ob-opt-title { font-size: var(--text-sm); font-weight: 800; }

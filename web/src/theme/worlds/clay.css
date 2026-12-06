@@ -62,9 +62,9 @@ html[data-palette='clay'] .sv-search {
   border-radius: 16px;
 }
 
-/* 饱满凸起陶瓷按钮与角色枕头卡 */
-html[data-palette='clay'] .sv-btn:not(.sv-topbar-js),
-html[data-palette='clay'] .sv-icon-btn,
+/* 饱满凸起陶瓷按钮与角色枕头卡（保留 danger 警示色、.sv-btn-on 选中凹槽与设置滑块透明层） */
+html[data-palette='clay'] .sv-btn:not(.primary):not(.danger):not(.sv-topbar-js):not(.sv-hub-mode-btn):not(.sv-btn-on),
+html[data-palette='clay'] .sv-icon-btn:not(.sv-topbar-more-btn),
 html[data-palette='clay'] .sv-char-item {
   border-color: var(--clay-rim);
   background: var(--sv-paper);
@@ -74,7 +74,7 @@ html[data-palette='clay'] .sv-char-item {
 
 /* 按下与选中瞬间「凸 → 深凹」弹性触觉 */
 html[data-palette='clay'] .sv-char-item.active,
-html[data-palette='clay'] .sv-btn:active,
+html[data-palette='clay'] .sv-btn:not(.sv-hub-mode-btn):active,
 html[data-palette='clay'] .sv-icon-btn:active,
 html[data-palette='clay'] .sv-char-item:active {
   background: var(--sv-surface);
@@ -84,19 +84,53 @@ html[data-palette='clay'] .sv-char-item.active {
   color: var(--sv-pink-deep);
 }
 
-html[data-palette='clay'] .sv-btn.primary,
-html[data-palette='clay'] .sv-btn-send {
+/* 明确区分选中态(.sv-btn-on):高对比翡翠釉面，明暗下与未选中陶钮一眼区分 */
+html[data-palette='clay']:not([data-theme='dark']) .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(145deg, #2b6f56, #1d513e);
+  border: 1.5px solid #163f30;
+  color: #ffffff;
+  font-weight: 800;
+  border-radius: 14px;
+  box-shadow: inset 0 2px 5px rgba(8, 28, 20, 0.38), 0 2px 6px rgba(24, 70, 52, 0.24);
+}
+html[data-palette='clay'][data-theme='dark'] .sv-btn.sv-btn-on:not(.sv-hub-mode-btn) {
+  background: linear-gradient(145deg, rgba(98, 196, 158, 0.32), rgba(47, 108, 84, 0.42));
+  border: 1.5px solid #62c49e;
+  color: #eefcf5;
+  font-weight: 800;
+  border-radius: 14px;
+  box-shadow: inset 0 2px 6px rgba(6, 16, 12, 0.45), 0 0 0 1px rgba(98, 196, 158, 0.32);
+}
+
+html[data-palette='clay'] .sv-hub-mode-switch .sv-hub-mode-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-palette='clay'] .sv-btn.primary:not(:disabled),
+html[data-palette='clay'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(145deg, var(--sv-pink-deep), var(--sv-pink-dark));
   color: var(--sv-accent-fg);
   border-color: rgba(255, 255, 255, 0.25);
   box-shadow: var(--clay-out), inset 0 2px 3px rgba(255, 255, 255, 0.28);
 }
 
-html[data-palette='clay'][data-theme='dark'] .sv-btn.primary,
-html[data-palette='clay'][data-theme='dark'] .sv-btn-send {
+html[data-palette='clay'][data-theme='dark'] .sv-btn.primary:not(:disabled),
+html[data-palette='clay'][data-theme='dark'] .sv-btn-send:not(:disabled) {
   background: linear-gradient(145deg, #6ed1aa, #46a682);
   color: #081a13;
   box-shadow: var(--clay-out), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+
+html[data-palette='clay'] .sv-btn.primary:disabled,
+html[data-palette='clay'] .sv-btn-send:disabled {
+  background: var(--sv-line);
+  border-color: var(--sv-line-strong);
+  color: var(--sv-ink-dim);
+  box-shadow: none;
+  opacity: 0.72;
+  cursor: not-allowed;
 }
 
 /* 气泡态下凸起 3D 陶瓷卡（剧场去气泡态自动让位） */

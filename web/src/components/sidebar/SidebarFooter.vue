@@ -92,8 +92,8 @@ async function onTaskFilesPicked(e: Event): Promise<void> {
   }
 }
 
-/** 任务模式下按钮的文案与提示(按是否选中任务显式区分去向,消除隐式分叉) */
-const taskPickerLabel = computed(() => (currentTaskId.value ? '加到当前任务' : '添加待传附件'));
+/** 任务模式下按钮的文案与提示(按是否选中任务显式区分去向,4 字精简防窄栏截断) */
+const taskPickerLabel = computed(() => (currentTaskId.value ? '当前附件' : '添加附件'));
 const taskPickerTitle = computed(() =>
   currentTaskId.value
     ? '添加附件到当前任务（任意文件，可多选）'
@@ -219,6 +219,9 @@ onBeforeUnmount(() => {
 .sidebar-exit {
   width: 36px;
   min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
   padding: 0;
   justify-content: center;
   background: transparent;

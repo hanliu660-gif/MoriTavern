@@ -585,6 +585,18 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sv-task-yield-toggle { flex: none; }
-.sv-task-yield-close { margin-left: auto; }
+.sv-task-yield-toggle { flex: none; width: auto; margin-top: 0; }
+.sv-task-new .sv-task-yield-close,
+.sv-task-new .sv-pending-head .sv-btn,
+.sv-task-new .sv-pending-remove {
+  margin-left: auto;
+  width: auto;
+  margin-top: 0;
+  flex: none;
+  white-space: nowrap;
+}
+.sv-task-new-title > span:first-child {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 </style>

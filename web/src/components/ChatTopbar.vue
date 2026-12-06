@@ -318,6 +318,17 @@ async function exportJsonlFromMenu(): Promise<void> {
   }
 }
 
+function openAudioPlayerFromMenu(): void {
+  moreOpen.value = false;
+  window.dispatchEvent(new Event('kedai:toggle-audio'));
+}
+
+function formatSessionUpdatedAt(raw: string): string {
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 function onAndroidBack(e: Event): void {
   if (!moreOpen.value) return;
   e.preventDefault();
@@ -383,7 +394,7 @@ onBeforeUnmount(() => {
             @change="onSessionChange"
           >
             <option v-for="s in sessions" :key="s.id" :value="s.id">
-              {{ s.title }} · {{ new Date(s.updated_at).toLocaleString('zh-CN', { hour12: false }) }}
+              {{ s.title }} · {{ formatSessionUpdatedAt(s.updated_at) }}
             </option>
           </select>
         </template>
@@ -497,27 +508,30 @@ onBeforeUnmount(() => {
         >⋯</button>
         <Transition name="sv-pop">
         <div v-if="moreOpen" class="sv-topbar-more-menu" role="menu">
-          <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与缓存（点此看详情）</div>
-          <button
-            type="button"
-            class="sv-topbar-stats sv-topbar-stats-menu sv-topbar-stats-btn"
-            :title="statsTitle"
-            role="menuitem"
-            @click="openCacheHealth"
-          >
-            <span v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
-              <span class="sv-topbar-stat-k">{{ s.label }}</span>
-              <span
-                class="sv-topbar-stat-v sv-tnum"
-                :class="{
-                  'sv-budget-over': s.over,
-                  'sv-hit-good': s.tone === 'good',
-                  'sv-hit-low': s.tone === 'low',
-                  'sv-hit-muted': s.tone === 'muted',
-                }"
-              >{{ s.value }}</span>
-            </span>
-          </button>
+          <div class="sv-topbar-narrow-only">
+            <div class="sv-topbar-more-title sv-topbar-stats-menu-title">上下文与缓存（点此看详情）</div>
+            <button
+              type="button"
+              class="sv-topbar-stats sv-topbar-stats-menu sv-topbar-stats-btn"
+              :class="{ 'is-three': topbarStats.length === 3 }"
+              :title="statsTitle"
+              role="menuitem"
+              @click="openCacheHealth"
+            >
+              <span v-for="s in topbarStats" :key="`menu-${s.key}`" class="sv-topbar-stat">
+                <span class="sv-topbar-stat-k">{{ s.label }}</span>
+                <span
+                  class="sv-topbar-stat-v sv-tnum"
+                  :class="{
+                    'sv-budget-over': s.over,
+                    'sv-hit-good': s.tone === 'good',
+                    'sv-hit-low': s.tone === 'low',
+                    'sv-hit-muted': s.tone === 'muted',
+                  }"
+                >{{ s.value }}</span>
+              </span>
+            </button>
+          </div>
           <div class="sv-topbar-more-title">剧情工具</div>
           <div class="sv-topbar-tile-grid">
             <button
@@ -546,42 +560,54 @@ onBeforeUnmount(() => {
               @click="moreOpen = false; store.openPhoneSim()"
             ><b>剧情小手机</b><span>朋友圈 / 剧场</span></button>
           </div>
-          <div class="sv-topbar-more-title">渲染与脚本</div>
+          <div class="sv-topbar-narrow-only">
+            <div class="sv-topbar-more-title">渲染与脚本</div>
+            <button
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitemcheckbox"
+              :aria-checked="renderHtml"
+              @click="store.toggleRenderHtml()"
+            >
+              <span>HTML 渲染</span><b>{{ renderHtml ? '开' : '关' }}</b>
+            </button>
+            <button
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitemcheckbox"
+              :aria-checked="currentScriptAuthorized"
+              @click="confirmScriptAuthorization"
+            >
+              <span>角色卡 JS</span><b>{{ currentScriptAuthorized ? '已授权' : '未授权' }}</b>
+            </button>
+            <button
+              v-if="currentSessionId"
+              type="button"
+              class="sv-topbar-more-item"
+              role="menuitem"
+              @click="openAuthorNoteFromMenu"
+            >
+              <span>作者注</span><b>配置</b>
+            </button>
+          </div>
           <button
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitemcheckbox"
-            :aria-checked="renderHtml"
-            @click="store.toggleRenderHtml()"
-          >
-            <span>HTML 渲染</span><b>{{ renderHtml ? '开' : '关' }}</b>
-          </button>
-          <button
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitemcheckbox"
-            :aria-checked="currentScriptAuthorized"
-            @click="confirmScriptAuthorization"
-          >
-            <span>角色卡 JS</span><b>{{ currentScriptAuthorized ? '已授权' : '未授权' }}</b>
-          </button>
-          <button
-            v-if="currentSessionId"
-            type="button"
-            class="sv-topbar-more-item"
-            role="menuitem"
-            @click="openAuthorNoteFromMenu"
-          >
-            <span>作者注</span><b>配置</b>
-          </button>
-          <button
+            v-if="store.agentMode === 'fast' && !store.agentPanelOpen"
             type="button"
             class="sv-topbar-more-item"
             role="menuitemcheckbox"
             :aria-checked="store.agentPanelOpen"
             @click="moreOpen = false; store.toggleAgentPanel()"
           >
-            <span>右侧追踪面板</span><b>{{ store.agentPanelOpen ? '开' : '关' }}</b>
+            <span>右侧追踪面板</span><b>关</b>
+          </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitemcheckbox"
+            :aria-checked="store.audioOpen"
+            @click="openAudioPlayerFromMenu"
+          >
+            <span>音频播放器（BGM / 音效）</span><b>{{ store.audioOpen ? '开' : '关' }}</b>
           </button>
           <template v-if="currentCharacterId && currentMaskList.length > 0">
             <div class="sv-topbar-more-title">当前角色面具</div>
@@ -736,7 +762,13 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .sv-topbar-sub { max-width: 160px; white-space: nowrap; flex-shrink: 0; }
-.sv-session-select { max-width: 240px; }
+.sv-session-select { max-width: 240px; height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; }
+.sv-topbar-group > .sv-icon-btn,
+.sv-topbar-group > .sv-btn:not(.sv-topbar-js),
+.sv-topbar-more-btn {
+  height: 30px;
+  min-height: 30px;
+}
 
 /* UIPOL-1/A1:顶栏三个渲染开关统一为「裸开关」规格。
    JS 授权原本是带 2px 黑框白底的 .sv-btn(高 34px),与左右两个 22px 的 HTML/AGENT
@@ -913,6 +945,7 @@ onBeforeUnmount(() => {
   margin: var(--space-1) 0;
 }
 .sv-topbar-export-btn {
+  min-height: 34px;
   padding: var(--space-1) var(--space-1-5);
   border: var(--bw-thin) solid var(--sv-line-strong);
   border-radius: calc(var(--radius) * 0.6);
@@ -926,14 +959,25 @@ onBeforeUnmount(() => {
 .sv-topbar-stats-menu {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
   margin-top: var(--space-1-5);
+}
+.sv-topbar-stats-menu.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .sv-topbar-stats-menu .sv-topbar-stat {
   border-right: 1px solid var(--sv-line);
   border-bottom: 1px solid var(--sv-line);
   min-width: 0;
 }
-.sv-topbar-stats-menu .sv-topbar-stat:nth-child(2n) { border-right: none; }
+.sv-topbar-stats-menu:not(.is-three) .sv-topbar-stat:nth-child(2n) { border-right: none; }
+.sv-topbar-stats-menu.is-three .sv-topbar-stat { border-bottom: none; }
+.sv-topbar-stats-menu.is-three .sv-topbar-stat:last-child { border-right: none; }
+
+/* ≥1280 宽屏顶栏已外显渲染开关与统计矩阵，⋯ 菜单内隐藏重复块保持清爽 */
+@media (min-width: 1280px) {
+  .sv-topbar-narrow-only { display: none; }
+}
 
 /* <1280:统计与渲染开关收进菜单,顶栏只留身份/会话/Agent（不得误隐藏菜单内的 .sv-topbar-stats-menu） */
 @media (max-width: 1279px) {
@@ -970,8 +1014,9 @@ onBeforeUnmount(() => {
   .sv-session-select:focus { border-color: transparent; }
   .sv-topbar-group .sv-icon-btn,
   .sv-topbar-group > .sv-btn {
-    min-width: 34px;
-    min-height: 34px;
+    min-width: 36px;
+    min-height: 36px;
+    height: 36px;
     padding: 0 var(--space-1);
     border: 0;
     background: transparent;
@@ -981,6 +1026,7 @@ onBeforeUnmount(() => {
   .sv-topbar-more-btn {
     min-width: 36px;
     min-height: 36px;
+    height: 36px;
     border: 0;
     background: transparent;
     box-shadow: none;
