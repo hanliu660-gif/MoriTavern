@@ -33,15 +33,15 @@ describe('明暗档 × 六大世界观 × 动效档切换', () => {
     await settle();
   });
 
-  it('默认世界观为液态玻璃(glass)，浅色下不挂 data-theme 与 data-palette', () => {
-    expect(DEFAULT_PALETTE_ID).toBe('glass');
-    expect(paletteId.value).toBe('glass');
+  it('默认世界观为森屿晨露(mori)，浅色下不挂 data-theme 与 data-palette', () => {
+    expect(DEFAULT_PALETTE_ID).toBe('mori');
+    expect(paletteId.value).toBe('mori');
     expect(html().hasAttribute('data-theme')).toBe(false);
     expect(html().hasAttribute('data-palette')).toBe(false);
   });
 
-  it('浅色与深色下可自由切换任意非默认世界观(proun/cathedral/clay/book/zen)', async () => {
-    for (const id of ['proun', 'cathedral', 'clay', 'book', 'zen']) {
+  it('浅色与深色下可自由切换任意非默认世界观(glass/proun/cathedral/clay/book/zen)', async () => {
+    for (const id of ['glass', 'proun', 'cathedral', 'clay', 'book', 'zen']) {
       selectPalette(id);
       await settle();
       expect(html().getAttribute('data-palette')).toBe(id);
@@ -54,21 +54,22 @@ describe('明暗档 × 六大世界观 × 动效档切换', () => {
     expect(html().getAttribute('data-theme')).toBe('dark');
     expect(html().getAttribute('data-palette')).toBe('zen');
 
-    selectPalette('glass');
+    selectPalette('mori');
     await settle();
     expect(html().getAttribute('data-theme')).toBe('dark');
     expect(html().hasAttribute('data-palette')).toBe(false);
   });
 
   it('旧版本配色 ID 平滑迁移到新世界观', () => {
-    expect(resolvePaletteId('default')).toBe('glass');
+    expect(resolvePaletteId('default')).toBe('mori');
     expect(resolvePaletteId('aurora')).toBe('glass');
     expect(resolvePaletteId('mist')).toBe('glass');
     expect(resolvePaletteId('iris')).toBe('clay');
     expect(resolvePaletteId('celadon')).toBe('book');
+    expect(resolvePaletteId('sage')).toBe('mori');
     expect(resolvePaletteId('amber')).toBe('cathedral');
     expect(resolvePaletteId('oled')).toBe('zen');
-    expect(resolvePaletteId('unknown-xyz')).toBe('glass');
+    expect(resolvePaletteId('unknown-xyz')).toBe('mori');
   });
 
   it('动效档位切换即时写入 data-motion 与 localStorage', () => {

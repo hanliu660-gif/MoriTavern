@@ -44,14 +44,19 @@ html[data-palette='clay'] .sv-search {
   border-radius: 16px;
 }
 
-/* 凸起软陶按钮与角色卡 */
+/* 凸起软陶按钮与角色卡（新拟物 2.0：1px 顶光细边增强边界与对比度） */
 html[data-palette='clay'] .sv-btn,
 html[data-palette='clay'] .sv-icon-btn,
 html[data-palette='clay'] .sv-char-item {
-  border-color: transparent;
+  border-color: rgba(255, 255, 255, 0.58);
   background: var(--sv-paper);
   box-shadow: var(--clay-out);
   border-radius: 14px;
+}
+html[data-palette='clay'][data-theme='dark'] .sv-btn,
+html[data-palette='clay'][data-theme='dark'] .sv-icon-btn,
+html[data-palette='clay'][data-theme='dark'] .sv-char-item {
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 /* 选中与按压瞬间「凸 → 凹」触觉反馈 */

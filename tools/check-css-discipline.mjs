@@ -93,7 +93,7 @@ const VERBOSE = process.argv.includes('--verbose');
  */
 const LINE_BASELINE = {
   'style.css': 41,
-  'styles/palettes.css': 285, /* 2026-12-05 六大跨次元世界观全双态(zen 补齐浅色档 + 深色 OLED 压暗) */
+  'styles/palettes.css': 340, /* 2026-12-06 新增森屿晨露 mori 为默认基底,原液态玻璃 glass 转为独立世界观自动生成(+51 行) */
   'styles/tokens.css': 219,   /* 2026-12-05 液态玻璃默认基底明/暗同源生成 */
   'styles/base.css': 101,
   'styles/shell.css': 830,

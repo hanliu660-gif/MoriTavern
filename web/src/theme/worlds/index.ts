@@ -5,6 +5,7 @@
 // 且 Vite 会自动将每套样式编成独立极小 chunk 并永久缓存。
 
 const WORLD_LOADERS: Readonly<Record<string, () => Promise<unknown>>> = {
+  mori: () => import('./mori.css'),
   glass: () => import('./glass.css'),
   proun: () => import('./proun.css'),
   cathedral: () => import('./cathedral.css'),
@@ -19,7 +20,7 @@ const loaded = new Set<string>();
 export function loadThemeWorldCss(id: string): Promise<void> {
   if (typeof document === 'undefined') return Promise.resolve();
   if (loaded.has(id)) return Promise.resolve();
-  const loader = WORLD_LOADERS[id] ?? WORLD_LOADERS.glass;
+  const loader = WORLD_LOADERS[id] ?? WORLD_LOADERS.mori;
   loaded.add(id);
   return loader()
     .then(() => undefined)

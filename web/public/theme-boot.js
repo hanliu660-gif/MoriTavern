@@ -59,17 +59,17 @@
     /* 非 Android 或旧壳静默跳过 */
   }
 
-  /* 六大跨次元世界观首帧引导(默认 glass 不挂属性,走 tokens.css 基底):与 palettes.ts 逐字一致 */
+  /* 七大跨次元世界观首帧引导(默认 mori 森屿晨露不挂属性,走 tokens.css 基底):与 palettes.ts 逐字一致 */
   var PALETTE_KEY = 'kedai.palette.v1';
-  var PALETTE_IDS = ['proun', 'cathedral', 'clay', 'book', 'zen'];
+  var PALETTE_IDS = ['glass', 'proun', 'cathedral', 'clay', 'book', 'zen'];
   var LEGACY_MAP = {
-    default: 'glass',
+    default: 'mori',
     aurora: 'glass',
     mist: 'glass',
     iris: 'clay',
     mauve: 'clay',
     celadon: 'book',
-    sage: 'book',
+    sage: 'mori',
     amber: 'cathedral',
     oat: 'cathedral',
     oled: 'zen',
@@ -81,7 +81,19 @@
       document.documentElement.setAttribute('data-palette', palette);
     }
   } catch (e) {
-    /* 隐私模式 / 存储被禁:走默认液态玻璃 */
+    /* 隐私模式 / 存储被禁:走默认森屿晨露 */
+  }
+
+  /* 对话阅读排版首帧引导(默认 theater 剧场书卷去气泡;bubble 为经典气泡) */
+  try {
+    var chatStyle = window.localStorage.getItem('kedai.chat-layout-style.v1');
+    if (chatStyle === 'bubble') {
+      document.documentElement.setAttribute('data-chat-style', 'bubble');
+    } else {
+      document.documentElement.setAttribute('data-chat-style', 'theater');
+    }
+  } catch (e) {
+    document.documentElement.setAttribute('data-chat-style', 'theater');
   }
 
   /* 动效偏好首帧引导(与 theme.ts 的 MOTION_STORAGE_KEY 一致) */

@@ -368,7 +368,7 @@ watch(
           <!-- 自动发现设备列表 -->
           <div class="kd-peer-box">
             <div v-if="scanning && discoveredPeers.length === 0" class="sv-note">
-              正在搜索同 Wi-Fi 下开启了同步主机的 Kedai 设备…
+              正在搜索同 Wi-Fi 下开启了同步主机的 MoriTavern 设备…
             </div>
             <div v-else-if="remotePeers.length > 0" class="kd-peer-list">
               <button

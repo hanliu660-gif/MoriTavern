@@ -77,18 +77,18 @@ export interface PaletteDefinition {
   tokens?: PaletteTokenSet;
 }
 
-/** 默认世界观 = 液态玻璃(走 tokens.css 基底 + worlds/glass.css)。 */
-export const DEFAULT_PALETTE_ID = 'glass';
+/** 默认世界观 = 森屿晨露(走 tokens.css 基底 + worlds/mori.css)。 */
+export const DEFAULT_PALETTE_ID = 'mori';
 
 /** 旧配色 ID 平滑迁移映射(老用户 localStorage 零感升级,绝不白屏)。 */
 export const PALETTE_LEGACY_ALIASES: Readonly<Record<string, string>> = {
-  default: 'glass',
+  default: 'mori',
   aurora: 'glass',
   mist: 'glass',
   iris: 'clay',
   mauve: 'clay',
   celadon: 'book',
-  sage: 'book',
+  sage: 'mori',
   amber: 'cathedral',
   oat: 'cathedral',
   oled: 'zen',
@@ -97,12 +97,71 @@ export const PALETTE_LEGACY_ALIASES: Readonly<Record<string, string>> = {
 export const PALETTES: readonly PaletteDefinition[] = [
   {
     id: DEFAULT_PALETTE_ID,
+    name: '森屿晨露',
+    tag: '晨露纸陶 2.0',
+    motionLabel: '萤火柔弹',
+    hint: '晨露暖象牙纸面 × 鼠尾草森绿 × 新拟物 2.0 触感浮雕与细颗粒纸纹，与森屿书叶图标一脉相承',
+    swatch: ['#f3f5ee', '#8ec1a7', '#286650'],
+    note: '森屿晨露:MoriTavern 默认世界观基底(不挂 data-palette,走 tokens.css + worlds/mori.css)',
+  },
+  {
+    id: 'glass',
     name: '液态玻璃',
     tag: '悬浮磨砂岛',
     motionLabel: '流体弹簧',
     hint: '悬浮毛玻璃双岛 + 折射高光 + 极光柔雾，通透灵动且手机 60fps 丝滑',
     swatch: ['#d7e8ff', '#38bdf8', '#7c3aed'],
-    note: '液态玻璃:默认世界观基底(不挂 data-palette,走 tokens.css + worlds/glass.css)',
+    note: '液态玻璃:冰川极光白(浅) / 深海夜光蓝(深)',
+    tokens: {
+      light: {
+        '--sv-paper': '#eef4ff',
+        '--sv-surface': '#e3ecfa',
+        '--sv-surface-elevated': '#ffffff',
+        '--sv-white': '#ffffff',
+        '--sv-ink': '#0f172a',
+        '--sv-ink-soft': '#334155',
+        '--sv-ink-dim': '#475569',
+        '--sv-ink-faint': '#526175',
+        '--sv-line': '#d4e0f4',
+        '--sv-line-strong': '#bacbe8',
+        '--sv-pink': '#dbeafe',
+        '--sv-pink-light': '#eff6ff',
+        '--sv-pink-medium': '#93c5fd',
+        '--sv-pink-deep': '#2563eb',
+        '--sv-pink-dark': '#1d4ed8',
+        '--sv-pink-deep-rgb': '37, 99, 235',
+        '--sv-accent-fg': '#ffffff',
+        '--sv-user-bg': '#dbe9fe',
+        '--sv-user-fg': '#13254a',
+        '--sv-user-border': '#b5cff9',
+        '--sv-block-bg': '#162038',
+        '--sv-block-fg': '#f1f6ff',
+      },
+      dark: {
+        '--sv-paper': '#0b1120',
+        '--sv-surface': '#0f172a',
+        '--sv-surface-elevated': '#172036',
+        '--sv-white': '#1b2640',
+        '--sv-ink': '#f1f5f9',
+        '--sv-ink-soft': '#cbd5e1',
+        '--sv-ink-dim': '#9fb0c7',
+        '--sv-ink-faint': '#92a4bd',
+        '--sv-line': '#24314c',
+        '--sv-line-strong': '#36486e',
+        '--sv-pink': '#1e3557',
+        '--sv-pink-light': '#152540',
+        '--sv-pink-medium': '#2c4d7e',
+        '--sv-pink-deep': '#38bdf8',
+        '--sv-pink-dark': '#7dd3fc',
+        '--sv-pink-deep-rgb': '56, 189, 248',
+        '--sv-accent-fg': '#071324',
+        '--sv-user-bg': '#162b4d',
+        '--sv-user-fg': '#f0f7ff',
+        '--sv-user-border': '#2b4d82',
+        '--sv-block-bg': '#1e2942',
+        '--sv-block-fg': '#f1f5f9',
+      },
+    },
   },
   {
     id: 'proun',

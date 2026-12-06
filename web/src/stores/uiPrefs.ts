@@ -29,6 +29,8 @@ import {
  */
 /** 前端 HTML / iframe 渲染深度（0 = 全部楼层；3/5/10 = 仅最近 N 楼渲染重界面，旧楼可单楼展开） */
 export type HtmlRenderDepth = 0 | 3 | 5 | 10;
+/** 对话阅读排版：theater = 剧场书卷（AI 去气泡通栏阅读），bubble = 经典气泡 */
+export type ChatLayoutStyle = 'theater' | 'bubble';
 
 export interface SplitDataDirItem {
   /** 另一套库的绝对路径(给用户定位用) */
@@ -702,6 +704,32 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     }
   }
 
+  /** 对话阅读排版（默认剧场书卷去气泡，告别传统聊天框同质化） */
+  const CHAT_LAYOUT_KEY = 'kedai.chat-layout-style.v1';
+  function readChatLayoutStyle(): ChatLayoutStyle {
+    try {
+      return localStorage.getItem(CHAT_LAYOUT_KEY) === 'bubble' ? 'bubble' : 'theater';
+    } catch {
+      return 'theater';
+    }
+  }
+  const chatLayoutStyle = ref<ChatLayoutStyle>(readChatLayoutStyle());
+  function applyChatLayoutAttr(style: ChatLayoutStyle): void {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-chat-style', style);
+    }
+  }
+  applyChatLayoutAttr(chatLayoutStyle.value);
+  function setChatLayoutStyle(next: ChatLayoutStyle): void {
+    chatLayoutStyle.value = next;
+    applyChatLayoutAttr(next);
+    try {
+      localStorage.setItem(CHAT_LAYOUT_KEY, next);
+    } catch {
+      // 忽略存储不可用
+    }
+  }
+
   return {
     settingsOpen,
     promptsOpen,
@@ -788,5 +816,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     setHtmlRenderDepth,
     notifyOnBackgroundReply,
     setNotifyOnBackgroundReply,
+    chatLayoutStyle,
+    setChatLayoutStyle,
   };
 });

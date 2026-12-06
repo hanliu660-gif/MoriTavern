@@ -21,6 +21,56 @@
 
 /* @generated:palettes:start - 单一真相源: web/src/theme/palettes.ts */
 
+/* ---------- 液态玻璃:冰川极光白(浅) / 深海夜光蓝(深) ---------- */
+:root[data-palette='glass']:not([data-theme='dark']) {
+  --sv-paper: #eef4ff;
+  --sv-surface: #e3ecfa;
+  --sv-surface-elevated: #ffffff;
+  --sv-white: #ffffff;
+  --sv-ink: #0f172a;
+  --sv-ink-soft: #334155;
+  --sv-ink-dim: #475569;
+  --sv-ink-faint: #526175;
+  --sv-line: #d4e0f4;
+  --sv-line-strong: #bacbe8;
+  --sv-pink: #dbeafe;
+  --sv-pink-light: #eff6ff;
+  --sv-pink-medium: #93c5fd;
+  --sv-pink-deep: #2563eb;
+  --sv-pink-dark: #1d4ed8;
+  --sv-pink-deep-rgb: 37, 99, 235;
+  --sv-accent-fg: #ffffff;
+  --sv-user-bg: #dbe9fe;
+  --sv-user-fg: #13254a;
+  --sv-user-border: #b5cff9;
+  --sv-block-bg: #162038;
+  --sv-block-fg: #f1f6ff;
+}
+:root[data-theme='dark'][data-palette='glass'] {
+  --sv-paper: #0b1120;
+  --sv-surface: #0f172a;
+  --sv-surface-elevated: #172036;
+  --sv-white: #1b2640;
+  --sv-ink: #f1f5f9;
+  --sv-ink-soft: #cbd5e1;
+  --sv-ink-dim: #9fb0c7;
+  --sv-ink-faint: #92a4bd;
+  --sv-line: #24314c;
+  --sv-line-strong: #36486e;
+  --sv-pink: #1e3557;
+  --sv-pink-light: #152540;
+  --sv-pink-medium: #2c4d7e;
+  --sv-pink-deep: #38bdf8;
+  --sv-pink-dark: #7dd3fc;
+  --sv-pink-deep-rgb: 56, 189, 248;
+  --sv-accent-fg: #071324;
+  --sv-user-bg: #162b4d;
+  --sv-user-fg: #f0f7ff;
+  --sv-user-border: #2b4d82;
+  --sv-block-bg: #1e2942;
+  --sv-block-fg: #f1f5f9;
+}
+
 /* ---------- 至上构成:上游 V4 梯宜构成(浅) / 暗房普朗(深) ---------- */
 :root[data-palette='proun']:not([data-theme='dark']) {
   --sv-paper: #f5eee8;

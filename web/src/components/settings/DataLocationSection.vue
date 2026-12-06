@@ -31,7 +31,7 @@ async function choose(target: string): Promise<void> {
     hasData &&
     !(await askConfirm({
       title: '迁移数据目录',
-      message: '将把现有数据复制到新位置（原目录保留），之后需要重启 Kedai。确定继续？',
+      message: '将把现有数据复制到新位置（原目录保留），之后需要重启 MoriTavern。确定继续？',
       confirmText: '继续迁移',
     }))
   ) {
@@ -53,7 +53,7 @@ async function choose(target: string): Promise<void> {
     editing.value = false;
     const restarted = await restartApp();
     if (!restarted) {
-      msg.value = { kind: 'ok', text: `已保存到 ${result.root};请关闭并重新启动 Kedai 以生效` };
+      msg.value = { kind: 'ok', text: `已保存到 ${result.root}；请关闭并重新启动 MoriTavern 以生效` };
     }
   } catch (e) {
     msg.value = { kind: 'err', text: (e as Error).message };
@@ -98,8 +98,8 @@ async function choose(target: string): Promise<void> {
     />
     <p v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</p>
     <p class="sv-note">
-      更改后旧数据会复制到新位置（原目录保留），并需要重启 Kedai；
-      若所选位置已有 Kedai 用户数据，会被拒绝以免覆盖。
+      更改后旧数据会复制到新位置（原目录保留），并需要重启 MoriTavern；
+      若所选位置已有用户数据，会被拒绝以免覆盖。
     </p>
   </div>
 </template>

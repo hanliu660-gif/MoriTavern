@@ -808,3 +808,16 @@
 .sv-conn .dot.ok { background: var(--sv-green); }
 .sv-conn .dot.fail { background: var(--sv-red); }
 .sv-conn .dot.unknown { background: var(--sv-yellow); }
+
+/* 剧场书卷阅读模式（去气泡通栏版心 + 便签式用户引文卡） */
+html[data-chat-style='theater'] .sv-msg.assistant .sv-msg-bubble {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding-left: var(--space-1);
+  padding-right: var(--space-1);
+}
+html[data-chat-style='theater'] .sv-msg.user .sv-msg-bubble {
+  border-radius: var(--radius);
+  border-left-width: var(--bw-heavy);
+}

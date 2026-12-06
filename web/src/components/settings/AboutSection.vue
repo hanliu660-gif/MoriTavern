@@ -92,10 +92,17 @@ const changelog: string[] = [
     <div class="sv-data-row about-block">
       <div class="info">
         <b>MoriTavern（森屿酒馆）{{ version }}</b>
-        <span>维护与二次开发：千飞夏</span>
-        <span>上游溯源：基于开源项目 Sata1949/kedai（MIT 协议）深度二次开发，衷心感谢原作者十七凌云（Sata1949）。</span>
+        <span>作者：千飞夏</span>
+        <span>特别鸣谢：基于开源项目 Sata1949/kedai（MIT 协议）深度二次开发，衷心感谢原作者十七凌云的开源贡献。</span>
         <span>本地优先、免费开源，绝不上传聊天记录与 API 密钥。</span>
       </div>
+      <button
+        type="button"
+        class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
+        @click="openDownload('https://github.com/hanliu660-gif/MoriTavern')"
+      >
+        开源仓库 →
+      </button>
     </div>
 
     <div class="sv-data-row about-block">

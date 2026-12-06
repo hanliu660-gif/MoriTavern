@@ -316,7 +316,7 @@ describe('C-2A 任务面板拆分', () => {
     store.agentFlowLibrary = { current_flow_id: 'f1', flows: [{ id: 'f1', name: '我的流程', enabled: true, steps: [] }] };
     store.openSidebar = vi.fn();
     const wrapper = mount(TaskBoardEmpty);
-    expect(wrapper.text()).toContain('把目标交给 Kedai');
+    expect(wrapper.text()).toContain('把目标交给 MoriTavern');
     expect(wrapper.text()).toContain('我的流程');
     await wrapper.find('.sv-task-start-actions button').trigger('click');
     expect(store.openSidebar).toHaveBeenCalled();

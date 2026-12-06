@@ -142,7 +142,7 @@ watch(
           <div class="sv-task-start-kicker">
             <span class="sq" />任务工作台<span class="sv-task-start-kicker-en">WORKBENCH</span>
           </div>
-          <h2 class="sv-task-start-title">把目标交给 Kedai</h2>
+          <h2 class="sv-task-start-title">把目标交给 MoriTavern</h2>
           <p class="sv-task-start-desc">
             直接在这里写下要完成的任务，粘贴或拖入参考文件，按 Ctrl+Enter 立即开跑。
           </p>

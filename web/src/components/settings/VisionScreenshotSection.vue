@@ -139,7 +139,7 @@ async function openSystemAccessibility(): Promise<void> {
   screenMsg.value = '';
   try {
     await screenApi.openAccessibilitySettings();
-    screenMsg.value = '已跳转系统设置:请找到 Kedai 并开启截图服务,回来后点「刷新」。';
+    screenMsg.value = '已跳转系统设置：请找到 MoriTavern 并开启截图服务，回来后点「刷新」。';
   } catch (e) {
     screenMsg.value = `跳转失败:${(e as Error).message}`;
   }

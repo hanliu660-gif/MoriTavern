@@ -18,7 +18,12 @@ import {
 } from '../../theme';
 import { PALETTES, paletteById } from '../../theme/palettes';
 import { TRANSCRIPT_MODE_LABELS, TRANSCRIPT_MODES, TRANSCRIPT_MODE_TITLES } from '../../utils/taskTranscript';
-import type { HtmlRenderDepth } from '../../stores/uiPrefs';
+import type { ChatLayoutStyle, HtmlRenderDepth } from '../../stores/uiPrefs';
+
+const CHAT_LAYOUT_OPTIONS: Array<{ value: ChatLayoutStyle; label: string }> = [
+  { value: 'theater', label: '剧场书卷（去气泡）' },
+  { value: 'bubble', label: '经典气泡' },
+];
 
 const HTML_DEPTH_OPTIONS: Array<{ value: HtmlRenderDepth; label: string }> = [
   { value: 3, label: '最近 3 楼' },
@@ -73,7 +78,7 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
       <div class="sv-data-row">
         <div class="info">
           <b>默认模式</b>
-          <span>决定每次启动 Kedai 后默认进入的模式（未设置时按上次使用过的模式进入）。点击即切换并保存，首次启动的引导里选的也是这一项。</span>
+          <span>决定每次启动 MoriTavern 后默认进入的模式（未设置时按上次使用过的模式进入）。点击即切换并保存，首次启动的引导里选的也是这一项。</span>
         </div>
         <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
           <button
@@ -118,7 +123,7 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
       <div class="sv-data-row sv-palette-row">
         <div class="info">
           <b>主题世界观</b>
-          <span>六套独立材质、结构与字体风格（液态玻璃 / 至上构成 / 教堂彩窗 / 软陶拟态 / 纸质书页 / 极简 OLED），均支持浅色与深色双态切换。</span>
+          <span>七套独立材质、结构与字体风格（默认森屿晨露 / 液态玻璃 / 至上构成 / 教堂彩窗 / 软陶拟态 2.0 / 纸质书页 / 极简 OLED），均支持浅色与深色双态切换。</span>
         </div>
         <div class="sv-palette-grid">
           <button
@@ -143,6 +148,25 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
               <span class="sv-palette-name">{{ p.name }} <small class="sv-palette-motion">{{ p.motionLabel }}</small></span>
               <span class="sv-palette-hint">{{ p.hint }}</span>
             </span>
+          </button>
+        </div>
+      </div>
+      <div class="sv-data-row">
+        <div class="info">
+          <b>对话阅读排版</b>
+          <span>剧场书卷模式隐去 AI 聊天气泡框、呈现实体轻小说般的清爽通栏阅读感；偏爱传统对话气泡可随时切回经典气泡。</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+          <button
+            v-for="opt in CHAT_LAYOUT_OPTIONS"
+            :key="opt.value"
+            type="button"
+            class="sv-btn ghost"
+            :class="{ 'sv-btn-on': store.chatLayoutStyle === opt.value }"
+            :aria-pressed="store.chatLayoutStyle === opt.value"
+            @click="store.setChatLayoutStyle(opt.value)"
+          >
+            {{ opt.label }}
           </button>
         </div>
       </div>

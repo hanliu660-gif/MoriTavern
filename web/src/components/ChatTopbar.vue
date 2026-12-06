@@ -193,7 +193,7 @@ async function confirmScriptAuthorization(): Promise<void> {
     title: '授权角色卡脚本',
     message:
       `允许“${currentCharacterName.value}”执行角色卡 JavaScript？\n\n` +
-      '脚本可能修改消息卡片并读取当前会话变量。Kedai 会隔离宿主 window/document,并遮蔽网络、存储与 API token，' +
+      '脚本可能修改消息卡片并读取当前会话变量。MoriTavern 会隔离宿主 window/document，并遮蔽网络、存储与 API token，' +
       '但兼容执行器不是浏览器级安全沙箱。仅在信任角色卡来源时开启。\n\n' +
       '授权仅适用于此角色与当前脚本内容；脚本变化后会自动失效。',
     confirmText: '允许执行',

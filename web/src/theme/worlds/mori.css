@@ -1,0 +1,166 @@
+/* ============================================================================
+   worlds/mori.css —— 森屿晨露默认世界观（晨露纸本 × 新拟物 2.0 触感浮雕）
+   ----------------------------------------------------------------------------
+   与 MoriTavern「晨露暖金森屿书页」图标一脉相承：
+   - 浅色：温润象牙纸面 + 晨露鼠尾草光晕 + 1px 顶光亮边微浮雕 + 暖金萤火微芒；
+   - 深色：深夜松林墨绿 + 柔和玉绿高光 + 暖琥珀微芒，护眼零刺目；
+   - 60fps 零卡顿：纯 CSS 渐层与合成层微动效，不给滚动气泡挂高开销 blur。
+   ============================================================================ */
+
+:root:not([data-palette]),
+:root[data-palette='mori'] {
+  --radius: 14px;
+  --mori-gold: #d9a441;
+  --mori-spec-light: rgba(255, 255, 255, 0.78);
+  --mori-spec-dark: rgba(255, 255, 255, 0.08);
+  --mori-raise-light: 0 2px 6px rgba(27, 40, 34, 0.07), 0 1px 2px rgba(27, 40, 34, 0.05), inset 0 1px 0 var(--mori-spec-light);
+  --mori-raise-dark: 0 4px 12px rgba(3, 8, 6, 0.42), inset 0 1px 0 var(--mori-spec-dark);
+  --mori-sunk-light: inset 0 2px 4px rgba(27, 40, 34, 0.09), inset 0 -1px 0 rgba(255, 255, 255, 0.72);
+  --mori-sunk-dark: inset 0 2px 5px rgba(2, 6, 5, 0.52), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* 晨露日光微晕（浅）/ 深夜松林微光（深） */
+html:not([data-palette]):not([data-theme='dark']) body,
+html[data-palette='mori']:not([data-theme='dark']) body {
+  background-color: #f0f3eb;
+  background-image:
+    radial-gradient(56% 52% at 10% 6%, rgba(235, 232, 198, 0.48), transparent 68%),
+    radial-gradient(52% 48% at 88% 14%, rgba(169, 211, 189, 0.36), transparent 68%),
+    radial-gradient(48% 46% at 50% 94%, rgba(217, 164, 65, 0.10), transparent 72%);
+  background-attachment: fixed;
+}
+
+html:not([data-palette])[data-theme='dark'] body,
+html[data-palette='mori'][data-theme='dark'] body {
+  background-color: #0e1512;
+  background-image:
+    radial-gradient(52% 48% at 14% 8%, rgba(64, 146, 114, 0.16), transparent 68%),
+    radial-gradient(48% 46% at 86% 18%, rgba(217, 164, 65, 0.08), transparent 68%),
+    radial-gradient(50% 48% at 52% 94%, rgba(36, 94, 73, 0.14), transparent 70%);
+  background-attachment: fixed;
+}
+
+/* 桌面端：双书页感轻浮岛（纸本留白 + 细腻实体边界） */
+@media (min-width: 768px) {
+  html:not([data-palette]) .sv-body,
+  html[data-palette='mori'] .sv-body {
+    padding: var(--space-3);
+    gap: var(--space-3);
+    background: transparent;
+  }
+
+  html:not([data-palette]) .sv-sidebar,
+  html[data-palette='mori'] .sv-sidebar,
+  html:not([data-palette]) .sv-main,
+  html[data-palette='mori'] .sv-main {
+    border-radius: 18px;
+    border: 1px solid var(--sv-line-strong);
+  }
+
+  html:not([data-palette]):not([data-theme='dark']) .sv-sidebar,
+  html[data-palette='mori']:not([data-theme='dark']) .sv-sidebar {
+    background: rgba(236, 242, 232, 0.92);
+    box-shadow: 0 10px 28px rgba(27, 40, 34, 0.07), inset 0 1px 0 var(--mori-spec-light);
+  }
+
+  html:not([data-palette]):not([data-theme='dark']) .sv-main,
+  html[data-palette='mori']:not([data-theme='dark']) .sv-main {
+    background: rgba(251, 250, 245, 0.94);
+    box-shadow: 0 12px 32px rgba(27, 40, 34, 0.08), inset 0 1px 0 var(--mori-spec-light);
+  }
+
+  html:not([data-palette])[data-theme='dark'] .sv-sidebar,
+  html[data-palette='mori'][data-theme='dark'] .sv-sidebar {
+    background: rgba(21, 32, 28, 0.94);
+    box-shadow: 0 12px 30px rgba(2, 6, 5, 0.45), inset 0 1px 0 var(--mori-spec-dark);
+  }
+
+  html:not([data-palette])[data-theme='dark'] .sv-main,
+  html[data-palette='mori'][data-theme='dark'] .sv-main {
+    background: rgba(16, 24, 21, 0.96);
+    box-shadow: 0 14px 36px rgba(2, 6, 5, 0.52), inset 0 1px 0 var(--mori-spec-dark);
+  }
+}
+
+/* 新拟物 2.0 触感控件：1px 高光亮边 + 短投影，按下轻沉 */
+html:not([data-palette]):not([data-theme='dark']) .sv-btn,
+html[data-palette='mori']:not([data-theme='dark']) .sv-btn,
+html:not([data-palette]):not([data-theme='dark']) .sv-char-item,
+html[data-palette='mori']:not([data-theme='dark']) .sv-char-item {
+  box-shadow: var(--mori-raise-light);
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-btn,
+html[data-palette='mori'][data-theme='dark'] .sv-btn,
+html:not([data-palette])[data-theme='dark'] .sv-char-item,
+html[data-palette='mori'][data-theme='dark'] .sv-char-item {
+  box-shadow: var(--mori-raise-dark);
+}
+
+html:not([data-palette]):not([data-theme='dark']) .sv-token-cell,
+html[data-palette='mori']:not([data-theme='dark']) .sv-token-cell,
+html:not([data-palette]):not([data-theme='dark']) .sv-appmode,
+html[data-palette='mori']:not([data-theme='dark']) .sv-appmode,
+html:not([data-palette]):not([data-theme='dark']) .sv-search,
+html[data-palette='mori']:not([data-theme='dark']) .sv-search {
+  box-shadow: var(--mori-sunk-light);
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-token-cell,
+html[data-palette='mori'][data-theme='dark'] .sv-token-cell,
+html:not([data-palette])[data-theme='dark'] .sv-appmode,
+html[data-palette='mori'][data-theme='dark'] .sv-appmode,
+html:not([data-palette])[data-theme='dark'] .sv-search,
+html[data-palette='mori'][data-theme='dark'] .sv-search {
+  box-shadow: var(--mori-sunk-dark);
+}
+
+/* 浮动输入岛：柔和实体卡片 + 聚焦暖金萤火微光 */
+html:not([data-palette]):not([data-theme='dark']) .sv-composer-card,
+html[data-palette='mori']:not([data-theme='dark']) .sv-composer-card {
+  background: var(--sv-white);
+  border-color: var(--sv-line-strong);
+  box-shadow: 0 6px 20px rgba(27, 40, 34, 0.08), inset 0 1px 0 var(--mori-spec-light);
+}
+
+html:not([data-palette])[data-theme='dark'] .sv-composer-card,
+html[data-palette='mori'][data-theme='dark'] .sv-composer-card {
+  background: var(--sv-surface-elevated);
+  border-color: var(--sv-line-strong);
+  box-shadow: 0 8px 24px rgba(2, 6, 5, 0.48), inset 0 1px 0 var(--mori-spec-dark);
+}
+
+html:not([data-palette]) .sv-composer-card:focus-within,
+html[data-palette='mori'] .sv-composer-card:focus-within {
+  border-color: var(--sv-pink-deep);
+  box-shadow: 0 0 0 3px rgba(var(--sv-pink-deep-rgb), 0.14), 0 8px 22px rgba(217, 164, 65, 0.12);
+}
+
+/* 按压物理微沉（受 reduced-motion 尊重） */
+html:not([data-motion='reduced']):not([data-palette]) .sv-btn:active,
+html:not([data-motion='reduced'])[data-palette='mori'] .sv-btn:active {
+  transform: translateY(1px);
+}
+
+/* 激活角色卡：左侧森屿鼠尾草印条 + 暖金微光 */
+html:not([data-palette]) .sv-char-item.active,
+html[data-palette='mori'] .sv-char-item.active {
+  border-color: var(--sv-pink-medium);
+  background: var(--sv-pink-light);
+}
+
+/* 主操作按钮：顶部细高光 + 萤火质感 */
+html:not([data-palette]) .sv-btn.primary,
+html[data-palette='mori'] .sv-btn.primary,
+html:not([data-palette]) .sv-btn-send,
+html[data-palette='mori'] .sv-btn-send {
+  box-shadow: 0 3px 10px rgba(var(--sv-pink-deep-rgb), 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* AI 气泡在默认气泡态下呈温润象牙纸卡；开启剧场模式则自动隐去外框 */
+html:not([data-palette]):not([data-theme='dark']):not([data-chat-style='theater']) .sv-msg.assistant .sv-msg-bubble,
+html[data-palette='mori']:not([data-theme='dark']):not([data-chat-style='theater']) .sv-msg.assistant .sv-msg-bubble {
+  background: var(--sv-white);
+  border-color: var(--sv-line);
+  box-shadow: 0 2px 8px rgba(27, 40, 34, 0.05), inset 0 1px 0 var(--mori-spec-light);
+}

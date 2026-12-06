@@ -135,11 +135,11 @@ npm run watch        # 监听前后端源码，保留 cargo target
 | 测试 | cargo test（单元 + API 集成）+ Vitest（前端） |
 
 ```
-kedai/
+MoriTavern/
 ├── server-rs/       # Rust 后端：api / agents / services / tools / parsing / models
 ├── web/             # Vue 3 前端：stores / components / composables / mvu
 ├── src-tauri/       # Tauri 2 桌面壳与 Android 工程
-├── launcher/        # 图形启动器（项目根 Kedai.exe）
+├── launcher/        # 图形启动器
 ├── docs/            # 功能、契约、计划、经验、遗留与变更史
 ├── examples/        # 技能 / 工具插件 / 预设示例
 ├── build.ps1        # 全量构建（前端 + release + 便携版）
@@ -191,7 +191,7 @@ npm run check
 
 ## 参与贡献
 
-- **问题 / 建议**：优先开 [Issue](https://github.com/Sata1949/kedai/issues)，附复现步骤、版本号与日志。
+- **问题 / 建议**：优先在 [MoriTavern Issues](https://github.com/hanliu660-gif/MoriTavern/issues) 反馈，附复现步骤、版本号与日志。
 - **代码 / 文档**：从 `main` 开功能分支 → 提交 PR → CI（`check` / `check-ubuntu`）通过后合并；合并后删除临时分支。
 - **开发约定**：先读 [AGENTS.md](AGENTS.md) 与 [MAINTENANCE.md](MAINTENANCE.md)；改核心行为先写失败测试，再做最小实现。
 - **安全**：不要在 Issue / PR 中粘贴聊天正文、API Key 或本地真实数据。
