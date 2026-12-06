@@ -25,12 +25,20 @@ debug = false
 debug = 0
 
 [profile.release]
+# 日常 release 档：自身工作区 crate 用 opt-level = 1（缩短 19 万行增量重编的 LLVM codegen 耗时），
+# 第三方依赖维持 opt-level = 3（复用现有 target/sccache 产物，SQLite/Tokio/QuickJS 保持满速）。
+# 正式发布请用 --profile dist（恢复全量 opt-level = 3 + thin LTO）。
+opt-level = 1
 lto = false
 codegen-units = 16
 strip = true
 incremental = true
 
+[profile.release.package."*"]
+opt-level = 3
+
 [profile.dist]
 inherits = "release"
+opt-level = 3
 lto = "thin"
 incremental = false

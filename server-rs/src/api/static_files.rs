@@ -488,6 +488,22 @@ mod resource_frame_tests {
             "默认预设应声明非流式(should_stream:false),作者页流式检测才不误报"
         );
     }
+
+    #[test]
+    fn template_bridges_resize_iframe_and_attaches_body_watchers_after_boot() {
+        assert!(
+            TEMPLATE.contains("msg.type === 'resizeIframe'"),
+            "宿主文档 parent shim 应桥接酒馆标准 resizeIframe 消息到 kdPost(type:'height')"
+        );
+        assert!(
+            TEMPLATE.contains("attachBodyHeightWatchers"),
+            "宿主文档应在 boot 重建 document.body 后再挂载 ResizeObserver 与 <details> toggle 捕获监听"
+        );
+        assert!(
+            TEMPLATE.contains("addEventListener('toggle'"),
+            "宿主文档应捕获 <details> toggle 事件以便展开/收起立即回弹高度"
+        );
+    }
 }
 
 #[cfg(test)]

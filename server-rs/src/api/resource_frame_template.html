@@ -1118,7 +1118,23 @@ function installParentShim() {
   var proxy = new Proxy({}, {
     get: function (t, p) {
       if (p === 'document') return document;
-      if (p === 'postMessage') return function (msg, origin) { return real.postMessage(msg, origin); };
+      if (p === 'postMessage') return function (msg, origin) {
+        // 酒馆前端面板标准高度同步协议({ type: 'resizeIframe', height })：
+        // 猫猫预设「前端综合面板」「思维链折叠 2.5」等面板在展开/收起时直接发此消息；
+        // 沙箱宿主只认带 channel/nonce 的 height 消息，此处直接桥接，做到 16ms 即时伸缩不卡顿。
+        if (msg && typeof msg === 'object' && msg.type === 'resizeIframe') {
+          var rh = Number(msg.height);
+          if (Number.isFinite(rh) && rh >= 48) {
+            var rounded = Math.round(rh);
+            lastHeight = rounded;
+            kdPost({ type: 'height', height: rounded });
+            return;
+          }
+          scheduleHeight(0);
+          return;
+        }
+        return real.postMessage(msg, origin);
+      };
       if (p === '__kdParentShim') return true;
       if (typeof p === 'symbol') return undefined; // 防 Promise resolve/类型转换把代理当目标
       var sv = window[p];
@@ -1266,6 +1282,10 @@ addEventListener('message', function (event) {
     if (child.nodeType === 1) body.appendChild(document.importNode(child, true));
     else if (child.nodeType === 3 && child.textContent.trim()) body.appendChild(child.cloneNode(true));
   }
+  // 重建 body 后立即挂载 ResizeObserver 与 <details> toggle 捕获监听：
+  // 此前 ResizeObserver 在 <head> 解析期执行时 document.body 为 null 而静默失败，
+  // 导致面板展开/收起只能傻等 2s 轮询。此处确保每次 boot 后都真实挂载。
+  try { attachBodyHeightWatchers(); } catch (e) { /* 不阻断 boot */ }
   // 虚拟酒馆输入框/发送钮桥接（供小猫之神等选项面板通过 parent.document.getElementById('send_textarea'/'send_but') 填入或发送）
   try { installVirtualComposerBridge(); } catch (e) { /* 不阻断 boot */ }
   // 重建 head:非脚本节点(style/base/link/meta)importNode 保留;脚本与 body 一样收集延后,
@@ -1362,18 +1382,45 @@ function contentHeight() {
 }
 var heightTimer = 0;
 var lastHeight = 0;
-function scheduleHeight() {
-  if (heightTimer) return;
+function scheduleHeight(delay) {
+  if (heightTimer) {
+    if (delay === 0) { clearTimeout(heightTimer); heightTimer = 0; }
+    else return;
+  }
+  var wait = (typeof delay === 'number' && delay >= 0) ? delay : 60;
   heightTimer = setTimeout(function () {
     heightTimer = 0;
     try {
       var h = contentHeight();
-      if (h > 0 && Math.abs(h - lastHeight) >= 8) { lastHeight = h; reportHeight(); }
+      if (h > 0 && Math.abs(h - lastHeight) >= 2) { lastHeight = h; reportHeight(); }
     } catch (e) { /* 忽略 */ }
-  }, 150);
+  }, wait);
 }
-if (typeof ResizeObserver === 'function') {
-  try { new ResizeObserver(scheduleHeight).observe(document.body); } catch (e) { /* 忽略 */ }
+var __kdBodyResizeObserver = null;
+var __kdToggleListenerBound = false;
+function attachBodyHeightWatchers() {
+  if (typeof ResizeObserver === 'function' && document.body) {
+    try {
+      if (__kdBodyResizeObserver) __kdBodyResizeObserver.disconnect();
+      __kdBodyResizeObserver = new ResizeObserver(function () { scheduleHeight(16); });
+      __kdBodyResizeObserver.observe(document.body);
+    } catch (e) { /* 忽略 */ }
+  }
+  if (!__kdToggleListenerBound) {
+    __kdToggleListenerBound = true;
+    // <details> 展开/收起的 toggle 事件不冒泡但可捕获；捕获后在下一帧立即回传新高度，展开与收起都即时跟手
+    document.addEventListener('toggle', function () {
+      requestAnimationFrame(function () {
+        var h = contentHeight();
+        if (h > 0) { lastHeight = h; reportHeight(); }
+      });
+    }, true);
+  }
+}
+if (document.body) {
+  attachBodyHeightWatchers();
+} else {
+  window.addEventListener('DOMContentLoaded', attachBodyHeightWatchers);
 }
 // 同步酒馆助手 --TH-viewport-height 视口高度 CSS 变量(初始取自身高,宿主 viewport 消息实时覆写)
 function setViewportHeightVar(px) {

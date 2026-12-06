@@ -18,8 +18,9 @@ use crate::services::compaction_prefs::clean_message_for_compaction;
 use crate::services::group_chat_service::avatar_basename;
 use crate::services::phone_sim_service::{
     build_diary_prompt, build_moment_prompt, build_moment_reply_prompt, build_theater_prompt,
-    extract_json_object, load_session_phone_data, save_session_phone_data, MiniTheaterEntry,
-    MomentComment, PhoneMoment, PhoneSimConfig, SecretDiaryEntry,
+    extract_json_object, load_session_phone_data, resolve_author_override, sanitize_npc_likes,
+    save_session_phone_data, MiniTheaterEntry, MomentComment, PhoneMoment, PhoneSimConfig,
+    SecretDiaryEntry,
 };
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -272,8 +273,13 @@ pub async fn generate_moment(
         Ok(t) => t,
         Err(e) => return err_status(&format!("生成朋友圈失败: {e}"), StatusCode::BAD_GATEWAY),
     };
-    let (content, location, mood, npc_likes) = match extract_json_object(&raw) {
+    let (resolved_author, content, location, mood, npc_likes) = match extract_json_object(&raw) {
         Some(obj) => {
+            let author = resolve_author_override(
+                obj.get("author").and_then(|v| v.as_str()),
+                &author_name,
+                &user_name,
+            );
             let c = obj
                 .get("content")
                 .and_then(|v| v.as_str())
@@ -293,23 +299,29 @@ pub async fn generate_moment(
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let likes = obj
+            let raw_likes: Vec<String> = obj
                 .get("npc_likes")
                 .and_then(|v| v.as_array())
                 .map(|arr| {
                     arr.iter()
-                        .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
-                        .take(5)
+                        .filter_map(|x| x.as_str().map(str::to_string))
                         .collect()
                 })
                 .unwrap_or_default();
-            (c, loc, m, likes)
+            let likes = sanitize_npc_likes(raw_likes, &author, &author_name, &user_name);
+            (author, c, loc, m, likes)
         }
-        None => (raw.chars().take(260).collect(), String::new(), "日常".to_string(), Vec::new()),
+        None => (
+            author_name.clone(),
+            raw.chars().take(260).collect(),
+            String::new(),
+            "日常".to_string(),
+            Vec::new(),
+        ),
     };
     let moment = PhoneMoment {
         id: uuid::Uuid::new_v4().to_string(),
-        author_name,
+        author_name: resolved_author,
         author_avatar,
         content,
         location,
@@ -349,12 +361,10 @@ pub async fn toggle_like_moment(
         return err_status("未找到该条朋友圈", StatusCode::NOT_FOUND);
     };
     m.liked_by_user = !m.liked_by_user;
+    // 清理可能遗留的重复用户称呼（如「我」与人设名同时存在）
+    m.likes.retain(|n| n != &user_name && n != "我");
     if m.liked_by_user {
-        if !m.likes.contains(&user_name) {
-            m.likes.insert(0, user_name);
-        }
-    } else {
-        m.likes.retain(|n| n != &user_name);
+        m.likes.insert(0, user_name);
     }
     if let Err(e) = save_session_phone_data(&state.config.data_dir, &session_id, &data) {
         return err_status(&e, StatusCode::INTERNAL_SERVER_ERROR);
@@ -372,16 +382,16 @@ pub async fn comment_moment(
         return validation("评论内容不能为空");
     }
     let cfg = PhoneSimConfig::load(&state.config.data_dir);
-    let (_, author_desc, _, user_name, _) = match load_story_context(&state, &session_id, None) {
+    let (_, author_desc, _, user_name, recent_story) = match load_story_context(&state, &session_id, None) {
         Ok(v) => v,
         Err(e) => return validation(e),
     };
     let mut data = load_session_phone_data(&state.config.data_dir, &session_id);
-    let Some((author_name, moment_content)) = data
+    let Some((author_name, moment_content, existing_comments)) = data
         .moments
         .iter()
         .find(|x| x.id == moment_id)
-        .map(|m| (m.author_name.clone(), m.content.clone()))
+        .map(|m| (m.author_name.clone(), m.content.clone(), m.comments.clone()))
     else {
         return err_status("未找到该条朋友圈", StatusCode::NOT_FOUND);
     };
@@ -398,7 +408,9 @@ pub async fn comment_moment(
         &author_desc,
         &user_name,
         &moment_content,
+        &existing_comments,
         &comment_text,
+        &recent_story,
     );
     // 评论回复给足 1024 token（兼容思考型副模型），且绝不静默吞错
     let (reply_opt, reply_error) = match run_phone_llm(&state, &cfg, &sys, &usr, 1024, false).await {
@@ -467,17 +479,22 @@ pub async fn generate_diary(
         Ok(t) => t,
         Err(e) => return err_status(&format!("生成内心日记失败: {e}"), StatusCode::BAD_GATEWAY),
     };
-    let (title, mood, content) = match extract_json_object(&raw) {
+    let (resolved_author, title, mood, content) = match extract_json_object(&raw) {
         Some(obj) => (
+            resolve_author_override(
+                obj.get("author").and_then(|v| v.as_str()),
+                &author_name,
+                &user_name,
+            ),
             obj.get("title").and_then(|v| v.as_str()).unwrap_or("私密备忘").trim().to_string(),
             obj.get("mood").and_then(|v| v.as_str()).unwrap_or("心事").trim().to_string(),
             obj.get("content").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&raw).to_string(),
         ),
-        None => ("此刻心声".to_string(), "微妙".to_string(), raw),
+        None => (author_name.clone(), "此刻心声".to_string(), "微妙".to_string(), raw),
     };
     let entry = SecretDiaryEntry {
         id: uuid::Uuid::new_v4().to_string(),
-        author_name,
+        author_name: resolved_author,
         title,
         mood,
         content,

@@ -169,6 +169,13 @@ if ($CargoTargetDir -ne "$Root\target") {
     Write-Host "[信息] Workspace 产物目录外置: $CargoTargetDir" -ForegroundColor DarkGray
 }
 
+# 统一清理 MSVC vcvars 环境变量(VCINSTALLDIR 等),避免与 check-all.ps1 / VS 终端交替跑时
+# 触发 vswhom-sys / libsqlite3-sys / sqlite-vec / rquickjs-sys 指纹翻转导致 60s+ 级联全量重编
+# (cc crate 在无 VCINSTALLDIR 时自动定位 MSVC,与普通终端直接 cargo build 指纹 100% 一致)。
+foreach ($vcVar in @('VCINSTALLDIR', 'VCToolsInstallDir', 'VSINSTALLDIR', 'VisualStudioVersion')) {
+    if (Test-Path "Env:\$vcVar") { Remove-Item "Env:\$vcVar" -ErrorAction SilentlyContinue }
+}
+
 # 产物占用让位:若开发时用 cargo run / start.ps1 起过 kedai-server,运行中的 exe 会让
 # cargo 重新链接报「failed to remove file ... os error 5」(见 Write-BuildStamp.ps1 说明)。
 # 编译前统一做一次改名让位,无需杀进程;门禁(check-all)与下面的 [2/3] 编译都受益。

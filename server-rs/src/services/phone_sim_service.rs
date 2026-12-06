@@ -198,12 +198,15 @@ pub fn build_moment_prompt(
     user_name: &str,
     recent_story: &str,
 ) -> (String, String) {
-    let sys = "你是角色扮演剧情的社交媒体模拟器。请以角色的口吻发一条贴合当下剧情的「微信朋友圈」动态。\
-        要求：像真人随手发的朋友圈（口语化、有情绪、有生活细节、40~140字），绝对不要写成旁白或小说总结。\
+    let sys = "你是角色扮演剧情的社交媒体模拟器。请以具体出场角色的口吻发一条贴合当下剧情的「微信朋友圈」动态。\
+        重要规则：\
+        1. 如果「参考卡片名」是故事书名/剧情标题/多人世界观卡（例如包含「记」「传」「录」「物语」「日常」或明显不是人名），请从最近剧情中选择此刻最可能发这条朋友圈的具体人物真名填入 author 字段，严禁把故事书名当作发帖人！\
+        2. 正文要像真人随手发的朋友圈（口语化、有情绪、有生活细节、40~140字），绝对不要写成旁白或小说总结。\
+        3. npc_likes 只能填认识发帖人的其他剧情熟人名字（0~3个），绝对不要填发帖人自己，也绝对不要填玩家本人或「我」「你」。\
         严格输出一个 JSON 对象，不要附加解释，格式如下：\
-        {\"content\":\"朋友圈正文\",\"location\":\"可选地点如宿舍楼下/咖啡馆\",\"mood\":\"简短心情标签如微醺/小得意\",\"npc_likes\":[\"可选熟人名\"]}";
+        {\"author\":\"发帖角色真名\",\"content\":\"朋友圈正文\",\"location\":\"可选地点如宿舍楼下/咖啡馆\",\"mood\":\"简短心情标签如微醺/小得意\",\"npc_likes\":[\"可选熟人名\"]}";
     let user = format!(
-        "发帖角色：{author_name}\n角色人设摘要：{author_desc}\n玩家称呼：{user_name}\n\n最近剧情片段：\n{recent_story}\n\n请生成一条「{author_name}」此刻会发的朋友圈 JSON："
+        "参考卡片名：{author_name}\n角色/世界观摘要：{author_desc}\n玩家称呼：{user_name}\n\n最近剧情片段：\n{recent_story}\n\n请生成一条此刻最贴合剧情的朋友圈 JSON："
     );
     (sys.to_string(), user)
 }
@@ -213,12 +216,32 @@ pub fn build_moment_reply_prompt(
     author_desc: &str,
     user_name: &str,
     moment_content: &str,
+    existing_comments: &[MomentComment],
     user_comment: &str,
+    recent_story: &str,
 ) -> (String, String) {
-    let sys = "你是角色扮演中的角色本人。玩家刚刚在你的朋友圈下面留了评论，请以角色鲜明的性格与口吻回复这一条评论。\
-        要求：自然简短（15~80字）、像真实微信评论区互动，只输出回复正文，不要加引号、人名前缀或解释。";
+    let sys = "你是角色扮演中的发帖角色本人。玩家刚刚在你的朋友圈下面留了评论，请以你鲜明的性格与口吻直接回复这条评论。\
+        硬性要求：\
+        1. 严禁复述、改写或照抄你自己刚才发的朋友圈原文！也严禁重复前面评论里已经说过的话！\
+        2. 必须紧扣玩家最新那句评论直接接话（回应疑问、撒娇、吐槽、反问、调侃或补充一个新细节）。\
+        3. 像真实微信评论区聊天一样简短自然（15~75字），只输出回复正文，不要加引号、人名前缀或解释。";
+    let history = if existing_comments.is_empty() {
+        "（暂无历史评论）".to_string()
+    } else {
+        existing_comments
+            .iter()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|c| format!("- {}：{}", c.author, c.content.trim()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let story_snippet: String = recent_story.chars().take(600).collect();
     let user = format!(
-        "角色：{author_name}\n人设：{author_desc}\n你发的朋友圈：{moment_content}\n{user_name} 的评论：{user_comment}\n\n请直接写出「{author_name}」的评论回复："
+        "发帖角色：{author_name}\n人设：{author_desc}\n近期剧情背景：{story_snippet}\n\n你发的朋友圈（请勿复述原话）：{moment_content}\n已有评论记录：\n{history}\n\n{user_name} 刚刚的新评论：{user_comment}\n\n请直接写出「{author_name}」对这条新评论的回复："
     );
     (sys.to_string(), user)
 }
@@ -230,12 +253,72 @@ pub fn build_diary_prompt(
     recent_story: &str,
 ) -> (String, String) {
     let sys = "你是角色扮演中的「私密备忘录 / 内心日记」执笔者。请用第一人称（「我」）写下角色此刻藏在心底、没直接对玩家说出口的真实想法、情绪波动、小心思或计划。\
+        如果「参考卡片名」是故事书名/多人世界观卡而非具体人名，请从最近剧情中选定写这篇日记的具体出场角色真名填入 author 字段。\
         要求：真情实感、有反差感与细腻细节（120~260字），严禁跳出角色视角。\
-        严格输出 JSON：{\"title\":\"简短日记标题\",\"mood\":\"心情词\",\"content\":\"第一人称日记正文\"}";
+        严格输出 JSON：{\"author\":\"写日记的角色真名\",\"title\":\"简短日记标题\",\"mood\":\"心情词\",\"content\":\"第一人称日记正文\"}";
     let user = format!(
-        "角色：{author_name}\n人设：{author_desc}\n玩家：{user_name}\n\n刚刚发生的剧情：\n{recent_story}\n\n请写出「{author_name}」此刻的私密日记 JSON："
+        "参考卡片名：{author_name}\n人设：{author_desc}\n玩家：{user_name}\n\n刚刚发生的剧情：\n{recent_story}\n\n请写出此刻的私密日记 JSON："
     );
     (sys.to_string(), user)
+}
+
+/// 清洗并过滤模型返回的 NPC 点赞列表：剔除发帖人自己、玩家本人、泛称（「我」「你」「用户」）并去重。
+pub fn sanitize_npc_likes(
+    raw_likes: Vec<String>,
+    author_name: &str,
+    card_name: &str,
+    user_name: &str,
+) -> Vec<String> {
+    let blocked: Vec<&str> = [author_name, card_name, user_name, "我", "你", "用户", "玩家"]
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    for item in raw_likes {
+        let name = item.trim();
+        if name.is_empty() || name.chars().count() > 24 {
+            continue;
+        }
+        if blocked.iter().any(|b| b.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        if !out.iter().any(|x: &String| x == name) {
+            out.push(name.to_string());
+        }
+        if out.len() >= 5 {
+            break;
+        }
+    }
+    out
+}
+
+/// 解析模型返回的真实角色发帖名：若非空、非玩家名/泛称且长度合理则采用，否则回退卡片默认名。
+pub fn resolve_author_override(
+    candidate: Option<&str>,
+    fallback: &str,
+    user_name: &str,
+) -> String {
+    let Some(raw) = candidate else {
+        return fallback.to_string();
+    };
+    let clean = raw
+        .trim()
+        .trim_matches('"')
+        .trim_matches('「')
+        .trim_matches('」')
+        .trim();
+    if clean.is_empty() || clean.chars().count() > 24 {
+        return fallback.to_string();
+    }
+    let blocked = [user_name.trim(), "我", "你", "用户", "玩家", "系统", "旁白"];
+    if blocked
+        .iter()
+        .any(|b| !b.is_empty() && b.eq_ignore_ascii_case(clean))
+    {
+        return fallback.to_string();
+    }
+    clean.to_string()
 }
 
 pub fn build_theater_prompt(
@@ -300,5 +383,70 @@ mod tests {
         let raw = "<think>构思中</think>\n```json\n{\"title\":\"雨夜\",\"content\":\"窗外下着雨\"}\n```";
         let v = extract_json_object(raw).unwrap();
         assert_eq!(v["title"], "雨夜");
+    }
+
+    #[test]
+    fn resolves_real_character_author_and_filters_self_and_user_likes() {
+        assert_eq!(
+            resolve_author_override(Some("矢车菊"), "矢车菊堕落记", "千夏"),
+            "矢车菊"
+        );
+        // 拒绝玩家本人或泛称冒充发帖角色
+        assert_eq!(
+            resolve_author_override(Some("千夏"), "矢车菊堕落记", "千夏"),
+            "矢车菊堕落记"
+        );
+        assert_eq!(
+            resolve_author_override(Some("我"), "矢车菊", "千夏"),
+            "矢车菊"
+        );
+
+        let cleaned = sanitize_npc_likes(
+            vec![
+                "我".into(),
+                "千夏".into(),
+                "矢车菊".into(),
+                "矢车菊堕落记".into(),
+                "苏天晴".into(),
+                "苏天晴".into(),
+                "林小鱼".into(),
+            ],
+            "矢车菊",
+            "矢车菊堕落记",
+            "千夏",
+        );
+        assert_eq!(cleaned, vec!["苏天晴".to_string(), "林小鱼".to_string()]);
+    }
+
+    #[test]
+    fn moment_reply_prompt_carries_thread_history_and_anti_repeat_rule() {
+        let prior = vec![
+            MomentComment {
+                id: "c1".into(),
+                author: "千夏".into(),
+                is_user: true,
+                content: "怎么偷偷发朋友圈".into(),
+                created_at: "2026-12-06T01:00:00Z".into(),
+            },
+            MomentComment {
+                id: "c2".into(),
+                author: "矢车菊".into(),
+                is_user: false,
+                content: "明明是光明正大发的！".into(),
+                created_at: "2026-12-06T01:01:00Z".into(),
+            },
+        ];
+        let (sys, usr) = build_moment_reply_prompt(
+            "矢车菊",
+            "协会会长",
+            "千夏",
+            "被子全被抢走了",
+            &prior,
+            "下次我给你盖",
+            "卧室台灯亮着",
+        );
+        assert!(sys.contains("严禁复述"));
+        assert!(usr.contains("明明是光明正大发的"));
+        assert!(usr.contains("下次我给你盖"));
     }
 }

@@ -27,6 +27,11 @@ $ProfileName = if ($Dist) { "dist" } else { "release" }
 $WorkspaceTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "target" }
 $ProfileDir = Join-Path $WorkspaceTarget $ProfileName
 
+# 统一清理 MSVC vcvars 环境变量,与 build.ps1 / 普通终端保持一致指纹,防止 C 依赖与 19 万行后端级联重编
+foreach ($vcVar in @('VCINSTALLDIR', 'VCToolsInstallDir', 'VSINSTALLDIR', 'VisualStudioVersion')) {
+    if (Test-Path "Env:\$vcVar") { Remove-Item "Env:\$vcVar" -ErrorAction SilentlyContinue }
+}
+
 Write-Host "========== Kedai Portable Build ==========" -ForegroundColor Cyan
 Push-Location $Root
 try {
@@ -80,27 +85,28 @@ if (-not (Test-Path $DesktopExe)) {
 }
 
 Write-Host "[3/3] 组装便携目录 ..." -ForegroundColor Green
-# 目录内 exe 可能正在运行:Windows 不允许删除运行中的 exe,整体 Remove-Item 会失败。
-# 失败时把旧目录改名让位(.old)再新建,与 build.ps1 复制 dist\kedai-server.exe 的
-# 「改名让位」策略一致——旧进程继续跑旧代码,新产物正常就位。
-if (Test-Path $OutputDir) {
-    try {
-        Remove-Item -Recurse -Force $OutputDir -ErrorAction Stop
-    } catch {
-        $staleDir = "$OutputDir.old"
-        if (Test-Path $staleDir) {
-            try {
-                Remove-Item -Recurse -Force $staleDir -ErrorAction Stop
-            } catch {
-                throw "旧便携目录被占用,且历史备份 $staleDir 也无法清理;请关闭 Kedai.exe 后重试"
-            }
-        }
-        Move-Item $OutputDir $staleDir -Force -ErrorAction Stop
-        Write-Host "[提示] 旧便携目录被运行中的进程占用,已改名为 $(Split-Path $staleDir -Leaf) 让位;关闭旧进程后可删除" -ForegroundColor Yellow
-    }
-}
+# 优先单文件热替换 Kedai.exe(旧进程仍在运行时 Windows 允许对 exe 改名让位,不会因目录句柄被占而 Move-Item 失败),
+# 同时顺手清理已解锁的历史 *.old* 残留文件,保持便携目录干净。
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-Copy-Item $DesktopExe (Join-Path $OutputDir "Kedai.exe")
+Get-ChildItem -Path $OutputDir -Filter "Kedai*.old*" -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue
+}
+$targetExe = Join-Path $OutputDir "Kedai.exe"
+try {
+    Copy-Item $DesktopExe $targetExe -Force -ErrorAction Stop
+} catch [System.IO.IOException] {
+    $staleExe = Join-Path $OutputDir "Kedai.old.exe"
+    if (Test-Path $staleExe) {
+        try {
+            Remove-Item -Force $staleExe -ErrorAction Stop
+        } catch {
+            $staleExe = Join-Path $OutputDir ("Kedai.old.{0}.exe" -f [DateTime]::Now.ToString("HHmmss"))
+        }
+    }
+    Move-Item $targetExe $staleExe -Force -ErrorAction Stop
+    Copy-Item $DesktopExe $targetExe -Force -ErrorAction Stop
+    Write-Host "[提示] 旧 Kedai.exe 正在运行,已热替换为新版本(旧文件改名 $(Split-Path $staleExe -Leaf) 让位,重启应用即生效)" -ForegroundColor Yellow
+}
 
 # 构建指纹 sidecar:与 dist\kedai-server.exe.build.json 同算法,
 # start.ps1 / launcher 启动前比对两者 dist_hash 即可判断测试版与便携版是否同步
