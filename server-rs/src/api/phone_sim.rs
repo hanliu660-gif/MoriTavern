@@ -96,16 +96,22 @@ async fn run_phone_llm(
     sys_prompt: &str,
     user_prompt: &str,
     max_tokens: u32,
+    expect_json: bool,
 ) -> Result<String, String> {
     let conn = resolve_phone_connector(state, cfg).await?;
     let sw = crate::services::background_llm::resolve_background_framing(
         &state.config.data_dir, &state.prompt_inject, "", "用户",
     );
+    let tail_rule = if expect_json {
+        "严格按系统提示要求的 JSON 格式输出，严禁输出任何思考标签、选项标签或正文外包裹标签。"
+    } else {
+        "只输出角色的一句自然口语回复正文，不要输出 JSON、思考标签、引号或人名前缀。"
+    };
     let msgs = crate::services::background_llm::build_background_sandwich(
         &sw,
         sys_prompt,
         user_prompt,
-        "严格按系统提示要求的 JSON 格式输出，严禁输出任何思考标签、选项标签或正文外包裹标签。",
+        tail_rule,
     );
     let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
     let params = GenerationParams {
@@ -262,7 +268,7 @@ pub async fn generate_moment(
             Err(e) => return validation(e),
         };
     let (sys, usr) = build_moment_prompt(&author_name, &author_desc, &user_name, &story);
-    let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 600).await {
+    let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1024, true).await {
         Ok(t) => t,
         Err(e) => return err_status(&format!("生成朋友圈失败: {e}"), StatusCode::BAD_GATEWAY),
     };
@@ -394,16 +400,47 @@ pub async fn comment_moment(
         &moment_content,
         &comment_text,
     );
-    let reply_opt = run_phone_llm(&state, &cfg, &sys, &usr, 240).await.ok();
+    // 评论回复给足 1024 token（兼容思考型副模型），且绝不静默吞错
+    let (reply_opt, reply_error) = match run_phone_llm(&state, &cfg, &sys, &usr, 1024, false).await {
+        Ok(raw) => {
+            // 兜底：若模型仍返回 JSON（如 {"reply":"..."} / {"content":"..."}），自动提取正文
+            let unpacked = extract_json_object(&raw)
+                .and_then(|obj| {
+                    obj.get("reply")
+                        .or_else(|| obj.get("content"))
+                        .or_else(|| obj.get("text"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .unwrap_or(raw);
+            let cleaned = unpacked
+                .trim()
+                .trim_matches('"')
+                .trim_matches('“')
+                .trim_matches('”')
+                .to_string();
+            if cleaned.is_empty() {
+                (None, Some("副模型返回空回复，请重试".to_string()))
+            } else {
+                (Some(cleaned), None)
+            }
+        }
+        Err(e) => {
+            tracing::warn!(session_id = %session_id, error = %e, "剧情小手机朋友圈评论回复失败");
+            (None, Some(e))
+        }
+    };
 
     if let Some(m) = data.moments.iter_mut().find(|x| x.id == moment_id) {
         m.comments.push(user_comment);
-        if let Some(reply_text) = reply_opt.filter(|s| !s.trim().is_empty()) {
+        if let Some(reply_text) = reply_opt {
             m.comments.push(MomentComment {
                 id: uuid::Uuid::new_v4().to_string(),
                 author: author_name,
                 is_user: false,
-                content: reply_text.trim().trim_matches('"').trim_matches('“').trim_matches('”').to_string(),
+                content: reply_text,
                 created_at: chrono::Utc::now().to_rfc3339(),
             });
         }
@@ -411,7 +448,7 @@ pub async fn comment_moment(
     if let Err(e) = save_session_phone_data(&state.config.data_dir, &session_id, &data) {
         return err_status(&e, StatusCode::INTERNAL_SERVER_ERROR);
     }
-    Json(json!({ "ok": true, "data": data })).into_response()
+    Json(json!({ "ok": true, "data": data, "reply_error": reply_error })).into_response()
 }
 
 pub async fn generate_diary(
@@ -426,7 +463,7 @@ pub async fn generate_diary(
             Err(e) => return validation(e),
         };
     let (sys, usr) = build_diary_prompt(&author_name, &author_desc, &user_name, &story);
-    let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 800).await {
+    let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1200, true).await {
         Ok(t) => t,
         Err(e) => return err_status(&format!("生成内心日记失败: {e}"), StatusCode::BAD_GATEWAY),
     };
@@ -472,7 +509,7 @@ pub async fn generate_theater(
         body.theme.trim().chars().take(60).collect()
     };
     let (sys, usr) = build_theater_prompt(&author_name, &author_desc, &user_name, &theme, &story);
-    let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1200).await {
+    let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1800, true).await {
         Ok(t) => t,
         Err(e) => return err_status(&format!("生成小剧场失败: {e}"), StatusCode::BAD_GATEWAY),
     };

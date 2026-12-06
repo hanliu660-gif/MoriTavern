@@ -193,11 +193,20 @@ export async function commentPhoneMoment(
   momentId: string,
   content: string,
 ): Promise<SessionPhoneData> {
-  const res = await request<{ ok: boolean; data: SessionPhoneData }>(
+  const res = await commentPhoneMomentWithMeta(sessionId, momentId, content);
+  return res.data;
+}
+
+export async function commentPhoneMomentWithMeta(
+  sessionId: string,
+  momentId: string,
+  content: string,
+): Promise<{ data: SessionPhoneData; replyError: string | null }> {
+  const res = await request<{ ok: boolean; data: SessionPhoneData; reply_error?: string | null }>(
     `/phone-sim/session/${encodeURIComponent(sessionId)}/moment/${encodeURIComponent(momentId)}/comment`,
     { method: 'POST', body: JSON.stringify({ content }) },
   );
-  return res.data;
+  return { data: res.data, replyError: res.reply_error ?? null };
 }
 
 export async function generatePhoneDiary(

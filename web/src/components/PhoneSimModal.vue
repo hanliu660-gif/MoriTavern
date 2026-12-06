@@ -8,7 +8,7 @@ import { useDialogFocus } from '../composables/useDialogFocus';
 import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 import { getSettings } from '../api/settings';
 import {
-  commentPhoneMoment,
+  commentPhoneMomentWithMeta,
   deletePhoneItem,
   generatePhoneDiary,
   generatePhoneMoment,
@@ -54,6 +54,7 @@ const pickedCharId = ref('');
 const connections = ref<Array<{ id: string; name: string; model: string }>>([]);
 
 const commentDrafts = ref<Record<string, string>>({});
+const replyingMomentId = ref('');
 const theaterTheme = ref('雨夜独处');
 const THEATER_PRESETS = ['雨夜独处', '醋意小插曲', '现代校园 AU', '幕后花絮', '温柔日常'];
 
@@ -122,13 +123,19 @@ async function onSendComment(momentId: string): Promise<void> {
   const text = (commentDrafts.value[momentId] ?? '').trim();
   if (!text) return;
   busy.value = true;
+  replyingMomentId.value = momentId;
   try {
-    data.value = await commentPhoneMoment(currentSessionId.value, momentId, text);
+    const res = await commentPhoneMomentWithMeta(currentSessionId.value, momentId, text);
+    data.value = res.data;
     commentDrafts.value = { ...commentDrafts.value, [momentId]: '' };
+    if (res.replyError) {
+      showToast(`评论已发送，但角色回复失败：${res.replyError}`, 'error');
+    }
   } catch (e: unknown) {
     showToast(`评论失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   } finally {
     busy.value = false;
+    replyingMomentId.value = '';
   }
 }
 
@@ -365,7 +372,7 @@ onMounted(() => {
                   class="sv-btn ghost sv-btn-sm"
                   :disabled="busy || !(commentDrafts[m.id] || '').trim()"
                   @click="onSendComment(m.id)"
-                >发送</button>
+                >{{ replyingMomentId === m.id ? '回复中…' : '发送' }}</button>
               </div>
             </article>
           </template>
