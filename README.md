@@ -4,208 +4,108 @@
 
 # MoriTavern（森屿酒馆）
 
-**开箱免装「酒馆四件套」的本地双端角色扮演客户端与智能体工作台。**
+**开箱即用的双端本地 AI 角色扮演客户端 & 智能体工作台**
 
-免装 Termux · 免折腾插件 · 本地优先 · Windows & Android 双端原生运行
+免装 Termux · 免折腾插件 · 5 套高质感实体皮肤 · Windows & Android 双端原生运行
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-lightgrey)](#下载与构建)
-[![Backend](https://img.shields.io/badge/backend-Rust-orange)](server-rs/)
-[![Frontend](https://img.shields.io/badge/frontend-Vue%203-42b883)](web/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/Release-v0.4.5%2Bst.2-2ea072)](https://github.com/hanliu660-gif/MoriTavern/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-lightgrey)](https://ota.huyasi.top/mori/)
+[![Stack](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Vue%203%20%2B%20Tauri%202-orange)](#技术栈与本地构建)
 
-[上游溯源](#上游溯源与致谢) · [开箱免装四件套](#开箱免装酒馆四件套) · [功能亮点](#功能亮点) · [安全与隐私声明](#安全与隐私声明) · [快速开始](#快速开始)
+**[⚡ 专属发布页（高速直链下载）](https://ota.huyasi.top/mori/)** · **[📦 GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases/latest)** · **[✨ 核心功能](#核心功能)** · **[🚀 30 秒上手](#30-秒快速上手)** · **[🔒 隐私与安全](#隐私与安全)**
 
 </div>
 
-> **上游溯源声明（MIT License）**：本项目 **MoriTavern（森屿酒馆）** 由 **千飞夏** 基于开源项目 [Sata1949/kedai](https://github.com/Sata1949/kedai)（MIT 协议，原作者十七凌云）深度二次开发与持续演进，采用独立应用名称、独立包名（`io.moritavern.client`）与独立数据目录，可与原版 Kedai 并存互不覆盖。
+---
+
+## 核心功能
+
+### 1. 开箱免装「酒馆四件套」
+无需配置 Termux、Node 环境或四处找扩展包，下载打开即可使用全套角色扮演核心生态：
+
+- **酒馆助手兼容与沙盒前端卡**：原生支持 PNG V2/V3、CHARX 与 JSON 角色卡，内置酒馆助手（TavernHelper）垫片与沙盒状态栏渲染；默认仅渲染最近 5 楼，长聊不卡顿，老楼层按需一键展开。
+- **EJS 模板与 MVU 容错抢救**：内置 EJS 提示词模板、12 锚点预设与 `<UpdateVariable><JSONPatch>` 变量协议；遇到小模型截断或标签未闭合时自动抢救，单条补丁异常自动隔离。
+- **百楼结构化记忆表格与压缩**：长剧情自动维护角色、关系、服饰、背包、地点与事件结构表，随消息回溯自动回滚；支持配置全局副 API 进行摘要压缩与单步撤销。
+- **剧情小手机 & 多角色群聊**：内置独立沙盒剧情小手机（朋友圈、点赞、角色回复、内心日记与番外小剧场）；多角色群聊支持合写 / 自然接话 / 轮流 / 点将四种策略，附带单人角色卡提取器。
+
+### 2. 全生态一键搬家 & 多端同步
+- **一键迁入 SillyTavern / TauriTavern（TT）/ SillyDroid**：支持本机目录只读扫描与官方备份 ZIP 导入，角色卡、聊天记录、世界书、预设、正则、快速回复、人设面具 7 大类资产一步迁移（严格不读取密钥），并支持原生双向导出。
+- **局域网直连 + WebDAV 多端同步**：电脑与手机同 Wi-Fi 配对码高速同步，支持安全的**双向增量合并**与可选的**单向镜像对齐**（同步删减项前自动落盘备份），绝不覆盖本机 API Key。
+
+### 3. 沉浸阅读、5 套高辨识度皮肤与贴心护航
+- **5 套双色实体主题皮肤**：**森屿木屋**（胡桃木 × 缝线森绿皮革 × 黄铜）、**实体合成器**（拉丝铝 × OLED 点阵 × 机械键帽）、**重浮雕陶瓷**（双光源白陶 / 墨玉黑陶）、**晨露晶透**（果冻高光胶囊 / 深海水母）、**深海液态玻璃**（冰川浅蓝 / 经典深海蓝夜），全部支持浅色与黑夜模式。
+- **剧场长文排版 & 单卡专属预设**：默认去气泡轻小说式通栏阅读，随时切回经典气泡；每张角色卡可单独绑定专属预设与主角面具，切卡自动生效。
+- **后台生成完成系统通知**：发完消息直接锁屏或切去刷别的应用，回复生成完毕自动推送 Android 原生通知或 Windows 任务栏提醒。
+- **安全模式 + 零密钥抢救备份**：连续启动异常自动进入安全模式（暂停全部 HTML/JS 渲染且保留原配置），并可随时一键导出不含 API Key 的整库抢救 JSON。
+
+### 4. 创作与效率扩展
+- **全栈生图工作台 & 艺术画廊**：接入 5 大主流生图引擎，每条对话一键配图或框选精绘，手机端作品自动防污染系统相册。
+- **多角色语音朗读（TTS）**：为不同角色绑定专属音色，支持点击朗读或回复完成自动连播。
+- **公益站友好优化**：内置路由体检、思考强度一键切换与上下文前缀缓存护卫，顶栏实时查看上下文水位与缓存命中率。
+- **内置任务工作台（Agent 模式）**：一键切换任务模式，支持多步自动规划、多附件分析、自定义可视化执行流程、工作区文件 diff 回滚与三档命令权限审计。
 
 ---
 
-## 这是什么
+## 下载安装
 
-**MoriTavern（森屿酒馆）** 是一款**本地运行的双模式客户端**（角色扮演酒馆 + 通用 LLM 智能体工作台），以 Rust + Vue 3 + Tauri 2 构建，面向不想折腾 Termux / Node 环境、希望下载即用的电脑与手机玩家。
+| 平台 | 推荐下载 | 说明 |
+| --- | --- | --- |
+| **Windows 64 位（便携版）** | [高速直链（Huyasi OTA）](https://ota.huyasi.top/mori/) / [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases/latest) | 解压双击 `MoriTavern.exe` 即用，免装运行环境（需 Win10/11 自带 WebView2） |
+| **Android（arm64-v8a）** | [高速直链（Huyasi OTA）](https://ota.huyasi.top/mori/) / [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases/latest) | 支持 Android 11+，打开即用，免装 Termux |
 
-| 模式 | 面向 | 你能做什么 |
-|---|---|---|
-| 🎭 **角色扮演（森屿酒馆）** | 沉浸式 RP 与长篇创作 | 开箱即享 SillyTavern 7 类一键搬家、酒馆助手垫片、EJS 模板、MVU 容错抢救、单卡专属预设、多角色群聊、结构化记忆表格、剧情小手机、后台生成完成通知与安全模式抢救备份 |
-| 🗂️ **任务工作台（Agent）** | 让模型真正干活 | 下发目标自动拆解计划、派子智能体执行、汇总成果并做交付校验；支持多附件、工作区 diff 回滚与三档命令权限审计 |
+> 个人开源项目未购买商业代码签名，Windows 首次运行如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。后续更新可在应用内「设置 → 高级与关于 → 检查更新」一键核对版本与 SHA-256。
 
-## 开箱免装「酒馆四件套」
+---
 
-告别「先装 Termux → 再装 Node → 再一个个配扩展」的门槛，MoriTavern 原生内置常用核心生态能力：
+## 30 秒快速上手
 
-1. **酒馆助手（TavernHelper）垫片与沙盒渲染**：支持 ST V2/V3 角色卡内嵌前端状态栏、通用 iframe 一键折叠、HTML 渲染深度限制（默认只渲染最近 5 楼、老楼层按需点击展开）与严格 CSP/域名白名单隔离。
-2. **EJS 提示词模板与 MVU 容错抢救**：内置 EJS 模板求值、12 锚点预设与 `<UpdateVariable><JSONPatch>` 变量协议；支持未闭合标签抢救、GLM 数组字符串自愈与单条 patch 失败隔离，告别小模型截断毁档。
-3. **结构化记忆表格与可视化压缩**：长对话（100+ 楼）自动维护角色 / 关系 / 服饰 / 背包 / 地点 / 事件结构表，随消息回溯自动回滚；支持全局默认副 API 摘要与单步撤销。
-4. **剧情联动小手机与多角色群聊**：独立沙盒剧情小手机（朋友圈 / 点赞 / 角色秒回 / 内心日记 / 番外小剧场）；多角色群聊支持独立舞台提示词、按需合并世界书、屏蔽单人 RPG 独白与单卡提取器。
+首次打开内置 **「⚡ 快速玩酒馆 · 极速起飞（5 步）」** 引导，照着点 5 下直接开聊：
 
-## 相比上游 v0.4.2 的重点演进
+1. **导角色卡**：点击左栏底部「导入卡」（手机在底栏「角色库」抽屉），支持 PNG / CHARX / JSON；老玩家直接走「综合导入 / 导出」一键迁入 ST / TT / SillyDroid 备份。
+2. **导预设**：在「设置 → 酒馆与创作 → 提示词注入」导入预设 JSON 并启用；单张卡换专属预设点聊天顶栏 `⋯` 绑定。
+3. **填 API**：在「设置 → 连接与模型 → 连接配置」填入接口地址与 API Key，拉取模型列表并测试连通。
+4. **插件与四件套**：酒馆助手、EJS、记忆表格、剧情小手机已开箱内置免装；额外扩展统一在「设置 → Agent 与任务 → 扩展资产库」管理。
+5. **改正则 / 开前端卡**：在「设置 → 高级与关于 → 脚本管理」编辑全局或单卡正则；带状态栏/按钮的前端卡在聊天顶栏开启「HTML」与「JS 已授权」即可交互。
 
-- **独立隔离共存**：独立包名 `io.moritavern.client`、Windows 便携版 `MoriTavern.exe`、独立 `%APPDATA%\io.moritavern.client\` 目录与 Android 独立端口（3002），与原版共存互不干扰。
-- **后台生成完成系统通知**：发完消息可直接息屏或切后台，回复生成完毕自动推送 Android 原生通知 / Windows 任务栏提示 / 浏览器通知，点开即看。
-- **安全模式 + 一键整库抢救备份**：连续 3 次启动异常自动进入安全模式（强制关闭全部 HTML/JS 渲染，绝不覆写原偏好），并可随时一键导出不含 API Key 的整库抢救备份 JSON，彻底消除魔改卡白屏卡死风险。
-- **单卡专属预设绑定**：聊天顶栏可为每张角色卡绑定独立 ST 预设，切卡自动生效、不污染全局默认预设。
-- **SillyTavern 7 类资产一键搬家 + 双向导出**：只读探测本机酒馆目录或官方备份 ZIP（上限 256MB），绝不读取 `secrets.json`。
-- **局域网直连 + WebDAV 多端同步**：电脑与手机同 Wi-Fi 配对码增量双向同步，同步前自动备份，绝不覆盖本机密钥。
-- **全栈生图工作台、多角色 TTS 与公益站路由体检**：内置 5 大生图引擎、艺术画廊、按角色音色朗读与 V1–V4 公益站路由体检。
+---
 
-## 安全与隐私声明
+## 隐私与安全
 
-- **零遥测与纯本地存储**：无任何统计上报、埋点或自动热更新；聊天记录、角色卡、世界书与 API Key 仅存本机（Windows DPAPI / Android Keystore 加密）。除用户自行填写的 LLM / 生图 / TTS / WebDAV 地址外，仅当用户在「关于」页**手动点击「检查更新」**时，才向自建静态下载站 `https://ota.huyasi.top/meta/apps/` 发起一次纯只读 GET 请求（不携带任何用户标识或本地数据），用于核对最新版本号与 SHA256。
-- **免费开源**：遵循 MIT 协议完全免费分发，无任何收费功能、付费解锁或导流群。
-- **高权限能力明示（默认关闭 / 显式授权）**：
-  - **数据目录与工作区读写**（读 / 写）：读写用户选定的数据目录（保存角色卡、数据库、导入导出件与生图作品）；仅在任务模式用户主动绑定工作区后读写对应目录。
-  - **可选本地命令 / Android Shizuku 执行**（读 / 写 / 删）：默认关闭，仅在用户于任务模式显式开启并逐条授权后执行命令。
-  - **应用内不可逆删除**（删）：删除角色卡、会话、世界书或清空数据前均需二次确认，建议配合「整库抢救备份」使用。
+- **100% 开源免费（MIT）**：无任何付费功能、会员解锁、广告或遥测统计。
+- **纯本地优先**：所有角色卡、聊天记录、世界书与图片均存在你自己的设备中；API Key 使用 Windows DPAPI / Android Keystore 本地加密，不以明文导出，同步与抢救备份均严格排除密钥。
+- **无静默外联**：除你自行填写的 LLM / 生图 / TTS / WebDAV 服务地址外，仅在你手动点击「检查更新」时向 `ota.huyasi.top` 发起一次只读 GET 请求获取版本号与 SHA-256。
+- **高权限默认关闭**：任务模式的文件工作区读写与本地命令 / Android Shizuku 执行默认关闭，仅在用户主动开启并逐条确认后执行。
 
-## 下载与构建
+---
 
-### Windows 便携版
+## 技术栈与本地构建
 
-- 产物目录：`dist/MoriTavern-portable/MoriTavern.exe`
-- 解压即用，无需安装 Node.js 或 Rust，系统需内置 Microsoft Edge WebView2 Runtime（Windows 10/11 默认自带）。
-- 产物未做商业 Authenticode 代码签名，首次运行如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
-
-### Android APK
-
-- 产物路径：`dist/android/app-universal-release.apk`（`applicationId = io.moritavern.client`，`minSdk 30` / Android 11+）。
-- 支持与原版 `com.kedai.app` 同机安装共存。
-
-## 快速开始
-
-### 开发模式（前后端分离）
-
-要求：Node.js ≥ 18（npm）、Rust 工具链（`cargo` / `rustup`）。
+- **架构**：Tauri 2（桌面 / Android 原生壳） + Rust（`axum` / `tokio` / `rusqlite`） + Vue 3（Vite / Pinia / Tailwind CSS v4）
+- **本地运行**：需要 Node.js ≥ 18 与 Rust 工具链。
 
 ```powershell
-# 1. 安装前端依赖（按 lockfile 确定性安装）
+# 安装依赖
 npm ci
 
-# 2. 编译后端（debug）
-cd server-rs
-cargo build
-
-# 3. 两个终端分别启动
-#    终端 A：后端，监听 127.0.0.1:3001
+# 开发模式（前端热更新 + 后端服务）
 cargo run -p kedai-server
-#    终端 B：前端 HMR，监听 http://localhost:5173
 npm run dev -w web
-```
 
-> 前端 HMR 路径下，改界面即时热更新；Rust 服务默认使用编译期内嵌的 `web/dist`，设置 `KEDAI_WEB_DIST` 指向磁盘目录时才用磁盘版覆盖。
+# 生产构建（Windows 便携版）
+npm run build:portable
 
-### 一条命令持续增量编译
-
-```powershell
-npm run watch        # 监听前后端源码，保留 cargo target
-.\start.ps1          # 自动选择最新 debug 产物并启动
-```
-
-### 全量构建（版本更新 / 交付前）
-
-```powershell
-.\build.ps1          # 前端 + Rust release + Windows 便携版 + 构建指纹
-```
-
-> 日常开发用 `npm run watch`（增量）；**版本号更新后、发布/交付前**用 `.\build.ps1`（全量双端同步，含门禁与指纹）。`.\build.ps1 -TestOnly` 只产测试版，不刷新便携版。详见 [MAINTENANCE.md](MAINTENANCE.md) §4。
-
-### 配置
-
-首次启动后，在「综合设置 → 连接与模型 → API 连接」填写 BASE URL / API KEY / MODEL；也可复制 `.env.example` 为 `.env` 配置 `OPENAI_BASE_URL` / `OPENAI_API_KEY`。
-
-未配置 Key 也能体验：将 `CONNECTOR` 设为 `mock`（或让默认配置回退）即可使用演示模式。
-
-### 三分钟试跑
-
-1. 打开应用，点左栏「导入角色卡」，选择 `.png` 或 `.json` 卡片。
-2. 选中角色，输入消息发送（Fast 模式）。
-3. 切到 **Deep** 模式，输入「帮我算 12*34」→ 观察 Agent 面板中的工具调用与推理链。
-4. 切到 **任务**，在「下达目标」写一个小目标，创建并执行，查看计划步骤、执行轨迹与成果。
-
-## 技术栈
-
-| 层 | 选型 |
-|---|---|
-| 桌面壳 | **Tauri 2**（窗口加载本地服务，可选 NSIS 安装包） |
-| 前端 | Vue 3 + Vite + Tailwind CSS v4 + Pinia |
-| 后端 | **Rust + axum + tokio** |
-| 数据库 | SQLite（rusqlite，bundled） |
-| 流式 | SSE（Server-Sent Events） |
-| Token 计数 | tiktoken-rs（按模型自动选分词器） |
-| 测试 | cargo test（单元 + API 集成）+ Vitest（前端） |
-
-```
-MoriTavern/
-├── server-rs/       # Rust 后端：api / agents / services / tools / parsing / models
-├── web/             # Vue 3 前端：stores / components / composables / mvu
-├── src-tauri/       # Tauri 2 桌面壳与 Android 工程
-├── launcher/        # 图形启动器
-├── docs/            # 功能、契约、计划、经验、遗留与变更史
-├── examples/        # 技能 / 工具插件 / 预设示例
-├── build.ps1        # 全量构建（前端 + release + 便携版）
-└── MAINTENANCE.md   # 架构、构建、API、数据库与踩坑记录
-```
-
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [docs/功能.md](docs/功能.md) | 已实现能力总览（角色扮演 / 任务 / 工具 / 上下文 / 记忆） |
-| [docs/契约.md](docs/契约.md) | API、协议、配置与发布契约（字段与错误码的权威来源） |
-| [docs/计划.md](docs/计划.md) | 未启动 / 待做的可执行计划 |
-| [docs/遗留.md](docs/遗留.md) | 已知缺陷、设计边界与知情接受项 |
-| [docs/经验.md](docs/经验.md) | 踩坑与工程经验 |
-| [docs/功能-变更史.md](docs/功能-变更史.md) | 逐轮已实现条目与验证证据 |
-| [MAINTENANCE.md](MAINTENANCE.md) | 面向维护者的架构、构建、启动与数据库说明 |
-| [examples/README.md](examples/README.md) | 技能、工具插件与预设模板 |
-
-## 测试与门禁
-
-```powershell
-# 后端：单元测试 + API 集成测试
-cargo test --manifest-path server-rs/Cargo.toml -j 8
-
-# 前端：单测 + 类型检查
+# 全量校验与测试
 npm test -w web
-npm run typecheck -w web
-
-# 仓库根：一键全量检查（阶段清单见 MAINTENANCE.md §2）
-npm run check
+cargo test --manifest-path server-rs/Cargo.toml
 ```
 
-> **验收基准**：所有批次以**真实模型实测**为唯一验收口径，mock / 单测只作回归网。凭据只存本机仓外，不写入仓库（本仓为公开仓）——口径见 [AGENTS.md](AGENTS.md) 的「真实模型实测」节。
+---
 
-## Roadmap
+## 开源致谢与协议
 
-- [x] 世界书按关键词 / 正则注入
-- [x] Tauri 桌面化（窗口 + 便携版 + 品牌图标）
-- [x] 智能上下文压缩（可逆投影 + LLM 摘要 + 缓存感知）
-- [x] 跨会话记忆蒸馏与向量化召回
-- [x] 技能渐进披露与子代理调度守卫
-- [x] 任务工作台六模式 + 事件 SSE + 双模式提示词隔离
-- [x] 三档授权与高风险命令确认
-- [x] 任务附件、执行过程三档显示、交付校验
-- [ ] Oobabooga / KoboldAI 连接器适配
-- [ ] 工具执行沙箱隔离
-- [ ] 知识库向量检索工具
-
-## 参与贡献
-
-- **问题 / 建议**：优先在 [MoriTavern Issues](https://github.com/hanliu660-gif/MoriTavern/issues) 反馈，附复现步骤、版本号与日志。
-- **代码 / 文档**：从 `main` 开功能分支 → 提交 PR → CI（`check` / `check-ubuntu`）通过后合并；合并后删除临时分支。
-- **开发约定**：先读 [AGENTS.md](AGENTS.md) 与 [MAINTENANCE.md](MAINTENANCE.md)；改核心行为先写失败测试，再做最小实现。
-- **安全**：不要在 Issue / PR 中粘贴聊天正文、API Key 或本地真实数据。
-
-## 上游溯源与致谢
-
-- **上游项目**：MoriTavern（森屿酒馆）基于 [Sata1949/kedai](https://github.com/Sata1949/kedai)（v0.4.2，MIT License）深度二次开发，衷心感谢原作者**十七凌云（Sata1949）**的开源贡献。
-- **mvu 变量系统**（`web/src/mvu/` 与后端 `parsing/assistant/`）是 **MagVarUpdate** 的协议兼容实现：协议约定与全局脚本 API 源自 [MagicalAstrogy/MagVarUpdate](https://github.com/MagicalAstrogy/MagVarUpdate)（MIT License）。本项目为独立实现，不包含原版代码、不依赖其运行时。
-- 酒馆助手（SillyTavern-Assistant）兼容层的 `<UpdateVariable><JSONPatch>` 输出协议参考 SillyTavern 社区插件生态的公开约定。
-- SillyTavern 是角色卡 / 世界书 / 提示词系统的事实标准之一；本项目仅在解析与交互层做兼容，不包含其代码。
-
-## 许可与声明
-
-[MIT](LICENSE) © 2026 Sata1949 / © 2026 千飞夏
-
-- 本应用**免费分发**，**不存在任何针对软件本体的收费项目**。**若你是花钱买的，那说明你上当受骗了。**
-- 除用户自行配置的远程 LLM / 生图 / TTS / WebDAV 服务外，**数据不上传任何第三方**；聊天记录、角色卡、API Key 全部只存在你自己的机器上。
+- **维护与开发**：千飞夏
+- **协议**：[MIT License](LICENSE)（完全免费开源）
+- **特别致谢**：
+  - 本项目基于开源项目 [Sata1949/kedai](https://github.com/Sata1949/kedai)（MIT License，原作者 **十七凌云**）深度二次开发，衷心感谢上游作者的杰出开源贡献。
+  - MVU 变量系统协议参考 [MagicalAstrogy/MagVarUpdate](https://github.com/MagicalAstrogy/MagVarUpdate)（MIT License），酒馆生态兼容层参考 SillyTavern 社区公开约定。
