@@ -29,7 +29,7 @@ export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
     lines: [
       '在「API 与模型」填入 BASE URL / API KEY / MODEL 并保存，同页下方可调温度、Top-P 与输出上限。',
       '多套模型可在「连接配置」集中管理，并把便宜快捷的模型设为「全局默认副 API」——配一次，记忆表、会话压缩、小手机与生图提词全部自动共用。',
-      '使用公益站担心偷换模型或漂移时，可在「路由体检与防指纹」开启检测与保缓存微扰。',
+      '使用公益站担心偷换模型或漂移时，可在「防止谷歌PG路由」开启检测与保缓存微扰。',
     ],
     nav: { kind: 'section', section: 'api' },
     navLabel: '连接与模型 · API 与模型',

@@ -119,7 +119,7 @@ const domains: Domain[] = [
     items: [
       { type: 'section', key: 'api', label: 'API 与模型' },
       { type: 'section', key: 'connections', label: '连接配置' },
-      { type: 'section', key: 'routeGuard', label: '路由体检与防指纹' },
+      { type: 'section', key: 'routeGuard', label: '防止谷歌PG路由' },
     ],
   },
   {

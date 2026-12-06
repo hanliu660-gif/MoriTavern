@@ -56,7 +56,7 @@ watch(
 
 <template>
   <div v-show="props.show" class="sv-field">
-    <div class="sv-field-label"><span class="sv-supreme red" /> 路由体检与防指纹</div>
+    <div class="sv-field-label"><span class="sv-supreme red" /> 防止谷歌PG路由</div>
     <p class="sv-note">
       只读检测上游是否静默换模、关闭思考链或单包假流式吐出，并可选开启保缓存尾部轻量微扰。所有选项均不锁死、绝不修改聊天历史、绝不使用零宽字符。
     </p>
@@ -92,7 +92,7 @@ watch(
 
       <div class="sv-btn-row">
         <button type="button" class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="save">
-          {{ saving ? '保存中…' : '保存路由体检设置' }}
+          {{ saving ? '保存中…' : '保存防止谷歌PG路由设置' }}
         </button>
       </div>
     </div>
