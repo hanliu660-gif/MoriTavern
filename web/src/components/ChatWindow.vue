@@ -15,11 +15,13 @@ import { useUserPersona } from '../composables/useUserPersona';
 import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { showToast } from '../composables/useFeedback';
 import { useChatImageGen } from '../composables/useChatImageGen';
+import { useHtmlRenderDepth } from '../composables/useHtmlRenderDepth';
 import { createScriptBlocksRender } from '../scriptBlocksRender';
 import { mergedRegexScripts } from '../utils/regexMerge';
 import type { UiMessage } from '../sseReducer';
 import ChatInput from './ChatInput.vue';
 import ChatMessageItem from './ChatMessageItem.vue';
+import DeferredHtmlBar from './DeferredHtmlBar.vue';
 import ChatTopbar from './ChatTopbar.vue';
 import RenderPanelHost from './RenderPanelHost.vue';
 const CardScriptButtonsBar = defineAsyncComponent(() => import('./CardScriptButtonsBar.vue'));
@@ -31,10 +33,11 @@ const store = useAppStore();
 const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
-  renderHtml, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
+  renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
   regexScripts, characters, sessions, model, connStatus,
 } = storeToRefs(store);
 useChatImageGen(generating, currentSessionId, messages);
+const depthGate = useHtmlRenderDepth(currentSessionId);
 const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
 const quickStartCharacters = computed(() => characters.value.slice(0, 3));
 
@@ -230,26 +233,23 @@ const frames = useResourceFrames({
   },
 });
 
-/** 渲染面板投递(实现已迁入 RenderPanelHost;此处保留薄封装,原调用点不动) */
-async function hydrateRenderPanels(): Promise<void> {
-  await panelHost.value?.hydrate();
+async function hydrateRenderPanels(): Promise<void> { await panelHost.value?.hydrate(); }
+function onRevealDeferred(id: number): void {
+  depthGate.reveal(id);
+  void nextTick(async () => { await executeCurrentMessageScripts(); await frames.hydrate(); await hydrateRenderPanels(); });
 }
+watch(htmlRenderDepth, () => {
+  void nextTick(async () => { await executeCurrentMessageScripts(); await frames.hydrate(); await hydrateRenderPanels(); });
+});
 
 onMounted(async () => {
   installMvuGlobals();
-  // 全局正则库(IMPHUB ⑥):幂等确保已加载(选角链路通常已拉过;此处兜底,失败不挡渲染)
   void store.ensureRegexScriptsLoaded();
-  // 资源框架常驻消息监听(ready 重 boot / store-sync 持久化),生命周期与组件一致
   window.addEventListener('message', frames.handleMessage);
   await executeCurrentMessageScripts();
-  // 初始消息(会话历史)可能在 watch 建立前已渲染,资源卡片 iframe 需要显式补一次
   await frames.hydrate();
-  // 渲染面板(TH-render 等价物)同理由 watch 驱动,初始历史补一次
   await hydrateRenderPanels();
-  // 首屏历史可能在 watch 建立前已加载:显式补一次「定位到最后一条」
   await scrollToBottom();
-  // 卡级脚本长驻沙箱首次同步(watch 无 immediate:此时 scrollArea 已挂载,
-  // 重进恢复的角色若已授权,swipe 世界书联动等卡级脚本从这里起跑)
   void syncCardScriptSandbox();
 });
 
@@ -592,23 +592,26 @@ function bindRowRef(id: number, target: unknown): void {
             :ref="(el) => bindRowRef(m.id, el)"
             :style="vm.placeholderStyle(m)"
           ></div>
-          <ChatMessageItem
-            v-else
-            :ref="(inst) => bindRowRef(m.id, inst)"
-            :m="m"
-            :editing="editingId === m.id"
-            :avatar-url="avatarUrl"
-            :character-name="currentCharacterName"
-            :render-html="renderHtml"
-            :scripts="currentScripts"
-            :script-hash="renderScriptHash"
-            :script-authorized="currentScriptAuthorized"
-            :depth="messages.length - 1 - i"
-            @start-edit="startEdit"
-            @save-edit="saveEdit"
-            @cancel-edit="editingId = null"
-            @mutated="listEpoch += 1"
-          />
+          <template v-else>
+            <ChatMessageItem
+              :ref="(inst) => bindRowRef(m.id, inst)"
+              :m="m"
+              :editing="editingId === m.id"
+              :avatar-url="avatarUrl"
+              :character-name="currentCharacterName"
+              :render-html="renderHtml"
+              :defer-heavy-html="depthGate.isDeferred(m, messages.length - 1 - i, renderHtml, htmlRenderDepth)"
+              :scripts="currentScripts"
+              :script-hash="renderScriptHash"
+              :script-authorized="currentScriptAuthorized"
+              :depth="messages.length - 1 - i"
+              @start-edit="startEdit"
+              @save-edit="saveEdit"
+              @cancel-edit="editingId = null"
+              @mutated="listEpoch += 1"
+            />
+            <DeferredHtmlBar v-if="depthGate.showBar(m, messages.length - 1 - i, renderHtml, htmlRenderDepth, currentScripts.length)" :depth="htmlRenderDepth" @reveal="onRevealDeferred(m.id)" />
+          </template>
         </template>
 
         <!-- 思考中占位:流式 assistant 气泡已出现时隐藏,避免出现双气泡 -->

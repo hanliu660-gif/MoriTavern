@@ -16,39 +16,40 @@ pub(super) async fn apply_mvu_patches(
     if patches.is_empty() {
         return None;
     }
-    match assistant_vars.apply_patches(patches) {
-        Ok(()) => {
-            if let Err(e) = engine
-                .sessions
-                .save_assistant_vars(session_id, assistant_vars)
-            {
-                tracing::warn!(
-                    session_id = session_id.to_string(),
-                    error = e,
-                    "酒馆助手变量树落库失败"
-                );
-            }
-            let tree = assistant_vars.tree().clone();
-            let _ = send_event(
-                SseEvent::Vars {
-                    stat_data: tree.clone(),
-                },
-                tx,
-                abort,
-                flag,
-            )
-            .await;
-            Some(tree)
-        }
-        Err(e) => {
-            tracing::warn!(
-                session_id = session_id.to_string(),
-                error = e,
-                "酒馆助手变量补丁应用失败"
-            );
-            None
-        }
+    let (applied, warnings) = assistant_vars.apply_patches_lenient(patches);
+    if !warnings.is_empty() {
+        tracing::warn!(
+            session_id = session_id.to_string(),
+            applied = applied,
+            skipped = warnings.len(),
+            detail = warnings.join("; "),
+            "酒馆助手变量补丁存在部分无效条目，已隔离跳过并保留有效变更"
+        );
     }
+    if applied == 0 {
+        return None;
+    }
+    if let Err(e) = engine
+        .sessions
+        .save_assistant_vars(session_id, assistant_vars)
+    {
+        tracing::warn!(
+            session_id = session_id.to_string(),
+            error = e,
+            "酒馆助手变量树落库失败"
+        );
+    }
+    let tree = assistant_vars.tree().clone();
+    let _ = send_event(
+        SseEvent::Vars {
+            stat_data: tree.clone(),
+        },
+        tx,
+        abort,
+        flag,
+    )
+    .await;
+    Some(tree)
 }
 
 /// 首楼状态栏槽位:定位会话首条 assistant 消息(开场白),识别其中的

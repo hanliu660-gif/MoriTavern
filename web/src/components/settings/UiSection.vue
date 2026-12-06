@@ -18,6 +18,14 @@ import {
 } from '../../theme';
 import { PALETTES, paletteById } from '../../theme/palettes';
 import { TRANSCRIPT_MODE_LABELS, TRANSCRIPT_MODES, TRANSCRIPT_MODE_TITLES } from '../../utils/taskTranscript';
+import type { HtmlRenderDepth } from '../../stores/uiPrefs';
+
+const HTML_DEPTH_OPTIONS: Array<{ value: HtmlRenderDepth; label: string }> = [
+  { value: 3, label: '最近 3 楼' },
+  { value: 5, label: '最近 5 楼（推荐）' },
+  { value: 10, label: '最近 10 楼' },
+  { value: 0, label: '全部楼层' },
+];
 
 const props = withDefaults(defineProps<{
   /** useDataManager 的返回对象(壳共享实例,本区仅用 characterLabel / 撤销授权) */
@@ -194,6 +202,25 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
         <button type="button" class="sv-btn ghost" :aria-pressed="store.renderHtml" @click="store.toggleRenderHtml()">
           {{ store.renderHtml ? '已开启' : '已关闭' }}
         </button>
+      </div>
+      <div class="sv-data-row">
+        <div class="info">
+          <b>前端渲染深度 <span class="sv-tag sv-mode-badge">角色扮演</span></b>
+          <span>仅对最近 N 条消息渲染重型 HTML 与角色卡 iframe 界面，更早楼层保留正文并可按需点开单楼界面，显著缓解手机端长聊卡顿与发热。</span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
+          <button
+            v-for="opt in HTML_DEPTH_OPTIONS"
+            :key="opt.value"
+            type="button"
+            class="sv-btn ghost"
+            :class="{ 'sv-btn-on': store.htmlRenderDepth === opt.value }"
+            :aria-pressed="store.htmlRenderDepth === opt.value"
+            @click="store.setHtmlRenderDepth(opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
       </div>
       <div class="sv-data-row" style="align-items: flex-start">
         <div class="info">

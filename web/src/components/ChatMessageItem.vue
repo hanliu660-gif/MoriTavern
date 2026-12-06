@@ -56,6 +56,8 @@ const props = defineProps<{
   scriptHash: string;
   /** 当前角色卡脚本是否已授权(整页脚本卡改走隔离文档路径) */
   scriptAuthorized?: boolean;
+  /** 超出前端渲染深度时延后重型 HTML/iframe 渲染 */
+  deferHeavyHtml?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -366,15 +368,16 @@ const html = computed<string>(() => {
   if (props.m.streaming) return renderMessageHtml(text, scopeId, depth);
   // 模块级缓存(2026-09-17 P-9):虚拟滚动卸载重挂时组件内 computed 缓存随之销毁,
   // 同一条消息来回滚动会反复重付 markdown / scoped 脚本 / sanitize 成本,故提到模块级。
+  const effectiveHtml = props.renderHtml && !props.deferHeavyHtml;
   const key = buildMessageRenderKey({
     text,
-    renderHtml: props.renderHtml,
+    renderHtml: effectiveHtml,
     scriptHash: props.scriptHash,
     depth,
     scopeId,
     charName: store.currentCharacterName,
     userName: userName.value,
-    framePages: Boolean(props.scriptAuthorized),
+    framePages: Boolean(props.scriptAuthorized) && !props.deferHeavyHtml,
   });
   const cached = messageHtmlCache.get(key);
   if (cached !== undefined) return cached;
@@ -388,20 +391,16 @@ const html = computed<string>(() => {
  * 提取为独立函数是为了让缓存命中路径**完全不触碰** sanitize/脚本解析。
  */
 function renderMessageHtml(text: string, scopeId: string, depth: number): string {
-  const resourceUrl = extractBodyLoadUrl(text);
-  if (resourceUrl) {
-    return buildRemoteResourceHtml(resourceUrl, scopeId);
+  if (!props.deferHeavyHtml) {
+    const resourceUrl = extractBodyLoadUrl(text);
+    if (resourceUrl) return buildRemoteResourceHtml(resourceUrl, scopeId);
+    if (isRenderCodeBlock(text)) return buildRenderPanelHtml(text, scopeId);
   }
-  if (isRenderCodeBlock(text)) {
-    return buildRenderPanelHtml(text, scopeId);
-  }
-  // 两条 markdown 路径共用的清洗文本:先剥隐藏类脚本命中片段(<StatusPlaceHolderImpl/>
-  // 等),再剥 HTML 注释,最后把社区卡无语言标记/YAML 场景围栏转为自然排版卡片(C10)
   const placement = props.m.role === 'user' ? 1 : 2;
   const clean = formatFencedYamlCards(
     stripHtmlComments(stripHiddenPlaceholders(text, props.scripts, depth, placement)),
   );
-  if (props.renderHtml) {
+  if (props.renderHtml && !props.deferHeavyHtml) {
     if (props.scripts.length > 0) {
       // 脚本替换串新引入的 {{user}}/{{char}} 宏随渲染展开(对齐 ST substituteParams;
       // userName 缺省「用户」,与后端 content_display 展开一致)
@@ -429,7 +428,7 @@ function renderMessageHtml(text: string, scopeId: string, depth: number): string
  *  状态栏已由 HTML 卡片承载,隐藏纯文本气泡避免重复。 */
 const statusBarVisible = computed<boolean>(() => {
   if (!statusBar(props.m)) return false;
-  if (props.renderHtml && hasStatusScript.value) return false;
+  if (props.renderHtml && !props.deferHeavyHtml && hasStatusScript.value) return false;
   return true;
 });
 

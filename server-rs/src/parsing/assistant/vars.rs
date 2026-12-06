@@ -5,6 +5,7 @@
 use serde_json::{json, Map, Value};
 
 use super::ejs;
+use super::json5_repair::parse_json_tolerant;
 use super::patch::PatchOp;
 
 // ===================== 变量树 =====================
@@ -117,36 +118,97 @@ impl AssistantVars {
     }
 
     /// 应用 JSON Patch 操作序列(原子快照回滚:任一致命失败回滚到调用前状态)。
-    /// 支持 op 集合:replace(含 insert,二者语义相同均为 set)/ delta / remove / move;
-    /// Insert 已并入 Replace,此处分支不复存在。
+    /// 同时内置两项社区容错防线：
+    /// 1) 根变量树防毁坏守卫：拒绝用非对象覆写根 `stat_data`；
+    /// 2) 容器类型自动纠错：当已有槽位是 Array/Object 而模型把值序列化为 JSON 字符串
+    ///    （如 GLM 常见 `"[\"长剑\",\"药水\"]"` 触发 Zod expected array）时自动二次解析还原。
     pub fn apply_patches(&mut self, ops: &[PatchOp]) -> Result<(), String> {
         let snapshot = self.tree.clone();
         for op in ops {
-            match op {
-                PatchOp::Replace { path, value, .. } => self.set(path, value.clone()),
-                PatchOp::Delta { path, value, .. } => {
-                    if let Err(e) = self.add(path, *value) {
-                        self.tree = snapshot;
-                        return Err(format!("delta 失败({path}): {e}"));
-                    }
-                }
-                PatchOp::Remove { path, .. } => {
-                    let segs = split_path(path);
-                    remove_path(&mut self.tree, &segs);
-                }
-                PatchOp::Move { from, to, .. } => {
-                    let segs = split_path(from);
-                    // 与前端一致:源缺失时整条跳过(容错优先,不整批失败)
-                    let Some(v) = path_get(&self.tree, &segs).cloned() else {
-                        continue;
-                    };
-                    self.set(to, v);
-                    remove_path(&mut self.tree, &segs);
-                }
+            if let Err(e) = self.apply_single_op(op) {
+                self.tree = snapshot;
+                return Err(e);
             }
         }
         Ok(())
     }
+
+    /// 宽容逐条应用补丁（面向 LLM 正文自动更新）：单条失败（如对非数字做 delta 或非法根覆写）
+    /// 仅回滚该条并记录警告，不拖垮同楼其余合法补丁；返回 `(成功条数, 警告清单)`。
+    pub fn apply_patches_lenient(&mut self, ops: &[PatchOp]) -> (usize, Vec<String>) {
+        let mut applied = 0usize;
+        let mut warnings = Vec::new();
+        for op in ops {
+            let snap = self.tree.clone();
+            match self.apply_single_op(op) {
+                Ok(()) => applied += 1,
+                Err(e) => {
+                    self.tree = snap;
+                    warnings.push(e);
+                }
+            }
+        }
+        (applied, warnings)
+    }
+
+    fn apply_single_op(&mut self, op: &PatchOp) -> Result<(), String> {
+        match op {
+            PatchOp::Replace { path, value, .. } => {
+                let segs = split_path(path);
+                if segs.is_empty() && !value.is_object() {
+                    return Err("禁止用非对象覆写根变量树".to_string());
+                }
+                let coerced = coerce_value_for_slot(path_get(&self.tree, &segs), value.clone());
+                path_set(&mut self.tree, &segs, coerced);
+                Ok(())
+            }
+            PatchOp::Delta { path, value, .. } => {
+                self.add(path, *value).map_err(|e| format!("delta 失败({path}): {e}"))
+            }
+            PatchOp::Remove { path, .. } => {
+                let segs = split_path(path);
+                remove_path(&mut self.tree, &segs);
+                Ok(())
+            }
+            PatchOp::Move { from, to, .. } => {
+                let segs = split_path(from);
+                // 与前端一致:源缺失时整条跳过(容错优先,不整批失败)
+                let Some(v) = path_get(&self.tree, &segs).cloned() else {
+                    return Ok(());
+                };
+                let to_segs = split_path(to);
+                if to_segs.is_empty() && !v.is_object() {
+                    return Err("禁止将非对象移动为根变量树".to_string());
+                }
+                path_set(&mut self.tree, &to_segs, v);
+                remove_path(&mut self.tree, &segs);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// 当既有槽位已是数组/对象、而模型误把新值写成带引号的 JSON 字符串时（如 `"[\"a\",\"b\"]"`），
+/// 自动还原为对应 Array / Object，防止 MVU-Zod 校验报 `expected array, received string`。
+fn coerce_value_for_slot(existing: Option<&Value>, incoming: Value) -> Value {
+    let Value::String(ref raw) = incoming else {
+        return incoming;
+    };
+    let trimmed = raw.trim();
+    match existing {
+        Some(Value::Array(_)) if trimmed.starts_with('[') && trimmed.ends_with(']') => {
+            if let Ok(Value::Array(arr)) = parse_json_tolerant(trimmed) {
+                return Value::Array(arr);
+            }
+        }
+        Some(Value::Object(_)) if trimmed.starts_with('{') && trimmed.ends_with('}') => {
+            if let Ok(Value::Object(obj)) = parse_json_tolerant(trimmed) {
+                return Value::Object(obj);
+            }
+        }
+        _ => {}
+    }
+    incoming
 }
 
 // ===================== 路径工具 =====================
@@ -369,5 +431,83 @@ pub(super) fn format_scalar(v: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Null => "null".into(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn coerces_stringified_array_and_object_for_existing_container_slots() {
+        let mut vars = AssistantVars::from_value(json!({
+            "背包": ["木剑"],
+            "装备": { "武器": "木剑" },
+            "备注": "普通文字"
+        }));
+        let ops = vec![
+            PatchOp::Replace {
+                path: "/背包".into(),
+                value: json!(r#"["木剑", "红药水"]"#),
+                reason: None,
+            },
+            PatchOp::Replace {
+                path: "/装备".into(),
+                value: json!(r#"{ "武器": "铁剑", "防具": "皮甲" }"#),
+                reason: None,
+            },
+            PatchOp::Replace {
+                path: "/备注".into(),
+                value: json!(r#"["不该强转成数组"]"#),
+                reason: None,
+            },
+        ];
+        vars.apply_patches(&ops).unwrap();
+        assert_eq!(vars.get_value("背包"), Some(&json!(["木剑", "红药水"])));
+        assert_eq!(
+            vars.get_value("装备"),
+            Some(&json!({ "武器": "铁剑", "防具": "皮甲" }))
+        );
+        // 原先是字符串槽位时保持原样，不误转
+        assert_eq!(vars.get_value("备注"), Some(&json!(r#"["不该强转成数组"]"#)));
+    }
+
+    #[test]
+    fn lenient_apply_isolates_bad_op_and_guards_root_object() {
+        let mut vars = AssistantVars::from_value(json!({
+            "金币": 50,
+            "名称": "旅人"
+        }));
+        let ops = vec![
+            PatchOp::Delta {
+                path: "/金币".into(),
+                value: 20.0,
+                reason: None,
+            },
+            // 对字符串做 delta → 失败，应仅跳过本条
+            PatchOp::Delta {
+                path: "/名称".into(),
+                value: 5.0,
+                reason: None,
+            },
+            // 非法用 null 覆写根变量树 → 拒绝
+            PatchOp::Replace {
+                path: "stat_data".into(),
+                value: Value::Null,
+                reason: None,
+            },
+            PatchOp::Replace {
+                path: "/心情".into(),
+                value: json!("愉快"),
+                reason: None,
+            },
+        ];
+        let (applied, warnings) = vars.apply_patches_lenient(&ops);
+        assert_eq!(applied, 2);
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(vars.get_value("金币"), Some(&json!(70.0)));
+        assert_eq!(vars.get_value("心情"), Some(&json!("愉快")));
+        assert!(vars.tree().is_object());
     }
 }

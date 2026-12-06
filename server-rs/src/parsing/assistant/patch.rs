@@ -1,7 +1,7 @@
 // 输出协议解析与应用(L1 老层 · parsing/assistant):
 // <UpdateVariable>/<JSONPatch> 输出协议解析。
 // 兼容 JSON Patch(RFC 6902 子集 + delta 扩展)与 MagVarUpdate 的 _.set(...) 两种协议。
-use super::json5_repair::{parse_json_tolerant, strip_code_fence};
+use super::json5_repair::{parse_json_tolerant, salvage_json_object_array, strip_code_fence};
 use serde_json::Value;
 
 // ===================== JSON Patch 操作 =====================
@@ -89,6 +89,23 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
             ops.extend(parse_set_statements(&masked_block));
         }
     }
+    // 截断容错:尾部出现未闭合的 <UpdateVariable>（如达 max_tokens 被拦腰截断）时，
+    // 仍抢救已完整输出的前序补丁，并从正文剥离残缺标签，避免原始标签泄入气泡。
+    let tail_from = remove_ranges.last().map(|(_, e)| *e).unwrap_or(0);
+    let open_re = regex::Regex::new(r"(?is)<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>")
+        .expect("未闭合 UpdateVariable 起点正则为常量,编译必然成功");
+    if let Some(m) = open_re.find(&scan_text[tail_from..]) {
+        let abs_start = tail_from + m.start();
+        let abs_body_start = tail_from + m.end();
+        let tail_block = &scan_text[abs_body_start..];
+        if let Some(p) = extract_json_patch(tail_block) {
+            ops.extend(p);
+        } else {
+            let masked_block = mask_thinking_tags(tail_block);
+            ops.extend(parse_set_statements(&masked_block));
+        }
+        remove_ranges.push((abs_start, text.len()));
+    }
     if remove_ranges.is_empty() {
         return (text.to_string(), ops);
     }
@@ -106,18 +123,23 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
     (cleaned, ops)
 }
 
-/// 提取块内 `<JSONPatch>` / `<json_patch>` 数组并解析为操作;支持 Markdown 代码围栏与 JSON5 容错。
+/// 提取块内 `<JSONPatch>` / `<json_patch>` 数组并解析为操作;支持 Markdown 代码围栏、JSON5 容错与截断数组抢救。
 fn extract_json_patch(block: &str) -> Option<Vec<PatchOp>> {
     let re = regex::Regex::new(
         r"(?is)<\s*(?:JSONPatch|json_patch)\b[^>]*>([\s\S]*?)</\s*(?:JSONPatch|json_patch)\s*>",
     )
     .expect("JSONPatch 块正则为常量,编译必然成功");
+    let open_re = regex::Regex::new(r"(?is)<\s*(?:JSONPatch|json_patch)\b[^>]*>")
+        .expect("未闭合 JSONPatch 正则为常量,编译必然成功");
     let raw_body = if let Some(cap) = re.captures(block) {
         cap.get(1)?.as_str()
+    } else if let Some(m) = open_re.find(block) {
+        // 截断容错:存在未闭合的 <JSONPatch> 起点
+        &block[m.end()..]
     } else {
         // 容错:部分模型直接在 <UpdateVariable> 内输出围栏 JSON/JSON5 数组而漏写 <JSONPatch> 标签
         let trimmed = strip_code_fence(block);
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if trimmed.starts_with('[') {
             trimmed
         } else {
             return None;
@@ -130,6 +152,13 @@ fn extract_json_patch(block: &str) -> Option<Vec<PatchOp>> {
     match parse_json_tolerant(body) {
         Ok(v) => parse_patch_array(&v),
         Err(e) => {
+            if let Some(salvaged) = salvage_json_object_array(body) {
+                tracing::warn!(
+                    error = %e,
+                    "MVU JSONPatch 存在截断或尾部畸形,已逐条抢救有效补丁"
+                );
+                return parse_patch_array(&salvaged);
+            }
             tracing::warn!(error = %e, "MVU JSONPatch 块 JSON/JSON5 解析失败");
             None
         }
@@ -770,6 +799,20 @@ mod tests {
         let (clean, ops3) = parse_update_variable(text);
         assert_eq!(clean, "正文");
         assert_eq!(ops3.len(), 1);
+
+        // 截断容错:未闭合 <UpdateVariable><JSONPatch> 仍抢救已完整的补丁并剥离残缺标签
+        let cut = "剧情正文\n<UpdateVariable><JSONPatch>[{\"op\":\"replace\",\"path\":\"/金币\",\"value\":88},{\"op\":\"replace\",\"path\":\"/状态\",\"value\":\"被截断";
+        let (clean_cut, ops_cut) = parse_update_variable(cut);
+        assert_eq!(clean_cut.trim(), "剧情正文");
+        assert_eq!(ops_cut.len(), 1);
+        assert_eq!(
+            ops_cut[0],
+            PatchOp::Replace {
+                path: "/金币".into(),
+                value: json!(88),
+                reason: None
+            }
+        );
     }
 
     /// 任务1+2:_.set 值内的转义字符串经语句解析同样还原(前后端结果一致)。

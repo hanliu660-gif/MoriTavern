@@ -28,13 +28,14 @@
     "status": "partial",
     "evidence": [
       "web/src/sandbox/lodash-zod-shim.ts:207-320",
-      "server-rs/src/parsing/assistant/patch.rs:54-113",
-      "server-rs/src/parsing/assistant/patch.rs:131-265",
-      "server-rs/src/parsing/assistant/initvar.rs:16-63",
+      "server-rs/src/parsing/assistant/json5_repair.rs:55-160",
+      "server-rs/src/parsing/assistant/patch.rs:54-165",
+      "server-rs/src/parsing/assistant/vars.rs:119-215",
+      "server-rs/src/agents/engine/mvu.rs:16-55",
       "server-rs/src/services/memory_table_service.rs:1-80",
       "server-rs/src/services/background_llm.rs:1-90"
     ],
-    "note": "Kedai 已具备 MVU 沙箱 z 轻桩、[InitVar]/<UpdateVariable> 解析、独立记忆表格轨（memory_table_service）与副模型风控拦截识别（background_llm）；但 patch.rs 尚未实现畸形 JSON 自动修复、字符串数组类型自动纠错、单条补丁容错隔离与严重失败快照回滚。"
+    "note": "Kedai 已具备 MVU 沙箱 z 轻桩、JSON5 容错与截断数组逐条抢救、字符串化数组/对象槽位自动纠错、单条补丁失败隔离与根树防毁坏守卫、独立记忆表格轨及副模型风控识别；仅 z 轻桩尚未做严格 min/max/regex 校验。"
   },
   "sources": [
     {

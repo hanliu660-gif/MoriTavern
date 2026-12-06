@@ -27,6 +27,9 @@ import {
  * 展示层(components, L3)只依赖 store(L2)手里的视图模型,不反向依赖 api 层的
  * 线格式类型;将来端点形状演进时,适配只发生在 `setSplitDataDirs` 这一处。
  */
+/** 前端 HTML / iframe 渲染深度（0 = 全部楼层；3/5/10 = 仅最近 N 楼渲染重界面，旧楼可单楼展开） */
+export type HtmlRenderDepth = 0 | 3 | 5 | 10;
+
 export interface SplitDataDirItem {
   /** 另一套库的绝对路径(给用户定位用) */
   path: string;
@@ -649,6 +652,34 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     setReasoningEffort(REASONING_ORDER[(idx + 1) % REASONING_ORDER.length]);
   }
 
+  // ===== 前端 HTML / iframe 渲染深度（防手机长聊重前端卡卡顿，默认最近 5 楼） =====
+  const HTML_RENDER_DEPTH_KEY = 'kedai.htmlRenderDepth';
+  const VALID_HTML_DEPTHS: HtmlRenderDepth[] = [3, 5, 10, 0];
+
+  function readHtmlRenderDepth(): HtmlRenderDepth {
+    try {
+      const raw = localStorage.getItem(HTML_RENDER_DEPTH_KEY);
+      if (raw !== null) {
+        const n = Number(raw);
+        if (VALID_HTML_DEPTHS.includes(n as HtmlRenderDepth)) return n as HtmlRenderDepth;
+      }
+    } catch {
+      // 忽略存储不可用
+    }
+    return 5;
+  }
+
+  const htmlRenderDepth = ref<HtmlRenderDepth>(readHtmlRenderDepth());
+
+  function setHtmlRenderDepth(next: HtmlRenderDepth): void {
+    htmlRenderDepth.value = next;
+    try {
+      localStorage.setItem(HTML_RENDER_DEPTH_KEY, String(next));
+    } catch {
+      // 忽略存储不可用
+    }
+  }
+
   return {
     settingsOpen,
     promptsOpen,
@@ -731,5 +762,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     reasoningEffort,
     setReasoningEffort,
     cycleReasoningEffort,
+    htmlRenderDepth,
+    setHtmlRenderDepth,
   };
 });

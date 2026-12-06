@@ -19,11 +19,13 @@
     "status": "partial",
     "evidence": [
       "web/src/composables/useResourceFrames.ts:45-95",
+      "web/src/composables/useHtmlRenderDepth.ts:1-50",
+      "web/src/components/DeferredHtmlBar.vue:1-55",
       "web/src/inlineCardRegistry.ts:130-190",
       "server-rs/src/api/resource_frame_template.html:160-240",
       "web/src/composables/useKeepAlive.ts:1-45"
     ],
-    "note": "Kedai 已支持按 seq 断线续拉、useKeepAlive 保活事件、所有角色卡 iframe 通用收起/展开按钮、details 即时高度同步与窄屏响应式抽屉；但尚未提供「仅最近 N 楼渲染 HTML/iframe」的渲染深度开关，也尚未补齐安卓端生成完成系统推送通知。"
+    "note": "Kedai 已支持按 seq 断线续拉、useKeepAlive 保活事件、所有角色卡 iframe 通用收起/展开按钮、details 即时高度同步、窄屏响应式抽屉以及前端渲染深度上限（默认最近 5 楼，可切 3/5/10/全部并单楼展开）；尚待补齐安卓端生成完成系统推送通知。"
   },
   "sources": [
     {

@@ -53,6 +53,106 @@ pub fn parse_json_tolerant(raw: &str) -> Result<Value, String> {
     Ok(v)
 }
 
+/// 抢救被截断或尾部畸形的 JSON 对象数组（常见于 LLM 达 max_tokens 被拦腰截断的 `<JSONPatch>`）：
+/// 逐个扫描顶层配对的 `{ ... }` 对象并独立走 `parse_json_tolerant`，
+/// 保留所有完整合法条目、丢弃残缺尾条，避免一条坏补丁拖垮整楼状态更新。
+pub fn salvage_json_object_array(raw: &str) -> Option<Value> {
+    let body = strip_code_fence(raw);
+    let start = body.find('[')?;
+    let slice = &body[start + 1..];
+    let bytes = slice.as_bytes();
+    let mut items = Vec::new();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut esc = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = quote {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            quote = Some(c);
+            i += 1;
+            continue;
+        }
+        if c == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if c == b'{' {
+            let obj_start = i;
+            let mut depth = 0usize;
+            let mut oq: Option<u8> = None;
+            let mut oesc = false;
+            let mut obj_end: Option<usize> = None;
+            let mut j = i;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if let Some(q) = oq {
+                    if oesc {
+                        oesc = false;
+                    } else if b == b'\\' {
+                        oesc = true;
+                    } else if b == q {
+                        oq = None;
+                    }
+                    j += 1;
+                    continue;
+                }
+                match b {
+                    b'"' | b'\'' => oq = Some(b),
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            obj_end = Some(j + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            let Some(end) = obj_end else {
+                // 尾部对象未闭合（被截断），结束抢救
+                break;
+            };
+            if let Ok(v) = parse_json_tolerant(&slice[obj_start..end]) {
+                if v.is_object() {
+                    items.push(v);
+                }
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    if items.is_empty() {
+        None
+    } else {
+        Some(Value::Array(items))
+    }
+}
+
 /// 把常见 JSON5 / LLM 脏 JSON 修复为标准 RFC 8259 JSON 文本:
 ///   1. 弯引号归一(“/” → ", ‘/’ → ')
 ///   2. 剥离字符串外的 // 行注释与 /* ... */ 块注释
@@ -360,5 +460,24 @@ mod tests {
         let dirty = "{ \u{201C}a\u{201D}: \u{2018}hello\u{2019}, }";
         let v = parse_json_tolerant(dirty).expect("弯引号应修复");
         assert_eq!(v, json!({ "a": "hello" }));
+    }
+
+    #[test]
+    fn salvages_valid_objects_from_truncated_patch_array() {
+        let truncated = r#"
+        ```json
+        [
+          { op: 'replace', path: '/金币', value: 120, },
+          { "op": "delta", "path": "/好感度", "value": 5 },
+          { "op": "replace", "path": "/日记", "value": "写到一半被截断了
+        "#;
+        let salvaged = salvage_json_object_array(truncated).expect("应抢救出前两条完整补丁");
+        assert_eq!(
+            salvaged,
+            json!([
+                { "op": "replace", "path": "/金币", "value": 120 },
+                { "op": "delta", "path": "/好感度", "value": 5 }
+            ])
+        );
     }
 }
