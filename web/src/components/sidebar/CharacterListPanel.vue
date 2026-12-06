@@ -6,7 +6,12 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { askConfirm, showToast } from '../../composables/useFeedback';
 import CharacterPromptEditor from './CharacterPromptEditor.vue';
-import { listGroupChats, type GroupChatListItem, type GroupStrategy } from '../../api/phase4';
+import {
+  deleteGroupChat,
+  listGroupChats,
+  type GroupChatListItem,
+  type GroupStrategy,
+} from '../../api/phase4';
 import type { CharacterRecord } from '../../api';
 
 const CharacterExtractModal = defineAsyncComponent(() => import('./CharacterExtractModal.vue'));
@@ -78,6 +83,10 @@ function onGroupsUpdated(): void {
 }
 
 async function onGroupClick(g: GroupChatListItem): Promise<void> {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   try {
     if (g.character_id) {
       await store.selectCharacter(g.character_id);
@@ -88,6 +97,76 @@ async function onGroupClick(g: GroupChatListItem): Promise<void> {
     );
   } catch (e: unknown) {
     showToast(`进入群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
+// ===== 群聊右键 / 长按菜单与快捷删除 =====
+const groupCtxMenu = ref<{ x: number; y: number; group: GroupChatListItem } | null>(null);
+
+function openGroupCtxMenuAt(x: number, y: number, g: GroupChatListItem): void {
+  ctxMenu.value = null;
+  const clampedX = Math.min(x, window.innerWidth - 176);
+  const clampedY = Math.min(y, window.innerHeight - 144);
+  groupCtxMenu.value = { x: clampedX, y: clampedY, group: g };
+}
+
+function openGroupCtxMenu(e: MouseEvent, g: GroupChatListItem): void {
+  e.preventDefault();
+  openGroupCtxMenuAt(e.clientX, e.clientY, g);
+}
+
+function onGroupTouchStart(e: TouchEvent, g: GroupChatListItem): void {
+  const touch = e.touches[0];
+  if (!touch) return;
+  longPressOrigin = { x: touch.clientX, y: touch.clientY };
+  cancelLongPressTimerOnly();
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null;
+    const origin = longPressOrigin;
+    longPressOrigin = null;
+    if (!origin) return;
+    suppressClick = true;
+    openGroupCtxMenuAt(origin.x, origin.y, g);
+  }, LONG_PRESS_MS);
+}
+
+function closeGroupCtx(): void {
+  groupCtxMenu.value = null;
+  cancelLongPress();
+  suppressClick = false;
+}
+
+async function openManageGroup(g: GroupChatListItem): Promise<void> {
+  closeGroupCtx();
+  await onGroupClick(g);
+  store.openGroupChat();
+}
+
+async function deleteGroupItem(g: GroupChatListItem): Promise<void> {
+  closeGroupCtx();
+  const ok = await askConfirm({
+    title: '删除群聊',
+    message: `确定删除群聊「${g.name}」？该群聊会话与聊天记录将一并删除。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    const wasActive = currentSessionId.value === g.session_id;
+    await deleteGroupChat(g.session_id, undefined, true);
+    sidebarGroups.value = sidebarGroups.value.filter((x) => x.session_id !== g.session_id);
+    window.dispatchEvent(
+      new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: g.session_id } }),
+    );
+    if (wasActive) {
+      const fallbackCharId = currentCharacterId.value || g.character_id || characters.value[0]?.id;
+      if (fallbackCharId) {
+        await store.selectCharacter(fallbackCharId);
+      }
+    }
+    showToast(`已删除群聊「${g.name}」`, 'success');
+  } catch (e: unknown) {
+    showToast(`删除群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   }
 }
 
@@ -283,32 +362,48 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
             @click="openGroupChatModal"
           >＋ 新建</button>
         </div>
-        <button
+        <div
           v-for="g in filteredGroups"
           :key="g.session_id"
-          type="button"
-          class="kd-sb-group-item"
+          class="kd-sb-group-row"
           :class="{ active: g.session_id === activeGroupSessionId }"
-          @click="onGroupClick(g)"
+          @contextmenu="openGroupCtxMenu($event, g)"
+          @touchstart.passive="onGroupTouchStart($event, g)"
+          @touchmove.passive="onCharTouchMove($event)"
+          @touchend="cancelLongPress"
+          @touchcancel="cancelLongPress"
         >
-          <span class="kd-sb-group-avs" aria-hidden="true">
-            <span
-              v-for="m in g.members.slice(0, 3)"
-              :key="m.id"
-              class="kd-sb-group-av"
-            >
-              <img v-if="m.avatar_file" :src="`/api/avatars/${encodeURIComponent(m.avatar_file)}`" alt="" />
-              <template v-else>{{ m.chara_name.charAt(0) }}</template>
+          <button
+            type="button"
+            class="kd-sb-group-item"
+            @click="onGroupClick(g)"
+          >
+            <span class="kd-sb-group-avs" aria-hidden="true">
+              <span
+                v-for="m in g.members.slice(0, 3)"
+                :key="m.id"
+                class="kd-sb-group-av"
+              >
+                <img v-if="m.avatar_file" :src="`/api/avatars/${encodeURIComponent(m.avatar_file)}`" alt="" />
+                <template v-else>{{ m.chara_name.charAt(0) }}</template>
+              </span>
             </span>
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="sv-char-name-row">
-              <span class="sv-char-name">{{ g.name }}</span>
-              <span class="kd-sb-group-tag">{{ GROUP_STRATEGY_TAG[g.strategy] ?? '群聊' }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="sv-char-name-row">
+                <span class="sv-char-name">{{ g.name }}</span>
+                <span class="kd-sb-group-tag">{{ GROUP_STRATEGY_TAG[g.strategy] ?? '群聊' }}</span>
+              </span>
+              <span class="sv-char-desc">{{ g.members.map((m) => m.chara_name).join(' · ') }}</span>
             </span>
-            <span class="sv-char-desc">{{ g.members.map((m) => m.chara_name).join(' · ') }}</span>
-          </span>
-        </button>
+          </button>
+          <button
+            type="button"
+            class="kd-sb-group-del"
+            :title="`删除群聊「${g.name}」`"
+            :aria-label="`删除群聊「${g.name}」`"
+            @click.stop="deleteGroupItem(g)"
+          >✕</button>
+        </div>
       </section>
 
       <div v-if="filteredGroups.length > 0 && filteredCharacters.length > 0" class="kd-sb-section-head kd-sb-section-sep">
@@ -390,6 +485,29 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
               <path d="M14 11v6" />
             </svg>
             删除角色
+          </button>
+        </div>
+      </div>
+
+      <div v-if="groupCtxMenu" class="sv-ctx-mask" @click="closeGroupCtx" @contextmenu.prevent="closeGroupCtx">
+        <div class="sv-ctx-menu" :style="{ left: `${groupCtxMenu.x}px`, top: `${groupCtxMenu.y}px` }" @click.stop>
+          <div class="sv-ctx-title">{{ groupCtxMenu.group.name }}</div>
+          <button class="sv-ctx-item" @click="openManageGroup(groupCtxMenu.group)">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            管理群聊
+          </button>
+          <button class="sv-ctx-item danger" @click="deleteGroupItem(groupCtxMenu.group)">
+            <svg viewBox="0 0 24 24">
+              <path d="M3 6h18" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+            </svg>
+            删除群聊
           </button>
         </div>
       </div>
@@ -494,27 +612,61 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
   color: var(--sv-pink-deep);
   cursor: pointer;
 }
+.kd-sb-group-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid transparent;
+  background: var(--sv-surface);
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.kd-sb-group-row:hover {
+  border-color: var(--sv-line-strong);
+  background: var(--sv-surface-elevated);
+}
+.kd-sb-group-row.active {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+}
 .kd-sb-group-item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid transparent;
-  background: var(--sv-surface);
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-1-5) var(--space-2) var(--space-2-5);
+  border: 0;
+  background: transparent;
   color: var(--sv-ink);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
-.kd-sb-group-item:hover {
-  border-color: var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
+.kd-sb-group-del {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-right: var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--sv-ink-faint);
+  font-size: var(--text-2xs);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
-.kd-sb-group-item.active {
-  border-color: var(--sv-pink-deep);
-  background: var(--sv-pink-light);
+.kd-sb-group-row:hover .kd-sb-group-del,
+.kd-sb-group-row:focus-within .kd-sb-group-del {
+  opacity: 1;
+}
+.kd-sb-group-del:hover {
+  color: var(--sv-red);
+  background: var(--sv-white);
 }
 .kd-sb-group-avs {
   display: inline-flex;
@@ -556,9 +708,14 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
   color: var(--sv-ink-soft);
   line-height: 1.4;
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (hover: none) {
   .kd-sb-group-item {
     min-height: 44px;
+  }
+  .kd-sb-group-del {
+    opacity: 0.72;
+    width: 34px;
+    height: 34px;
   }
   .kd-sb-section-act {
     min-height: 32px;

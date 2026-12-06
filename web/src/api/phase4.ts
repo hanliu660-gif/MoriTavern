@@ -150,13 +150,23 @@ export async function setGroupNextSpeaker(
 export async function deleteGroupChat(
   sessionId: string,
   keepCharacterId?: string,
-): Promise<{ removed: boolean; character_id?: string | null }> {
-  const qs = keepCharacterId ? `?keep_character_id=${encodeURIComponent(keepCharacterId)}` : '';
-  const res = await request<{ ok: boolean; removed: boolean; character_id?: string | null }>(
-    `/group-chat/${encodeURIComponent(sessionId)}${qs}`,
-    { method: 'DELETE' },
-  );
-  return { removed: res.removed, character_id: res.character_id };
+  deleteSession?: boolean,
+): Promise<{ removed: boolean; session_deleted?: boolean; character_id?: string | null }> {
+  const params = new URLSearchParams();
+  if (keepCharacterId) params.set('keep_character_id', keepCharacterId);
+  if (deleteSession) params.set('delete_session', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await request<{
+    ok: boolean;
+    removed: boolean;
+    session_deleted?: boolean;
+    character_id?: string | null;
+  }>(`/group-chat/${encodeURIComponent(sessionId)}${qs}`, { method: 'DELETE' });
+  return {
+    removed: res.removed,
+    session_deleted: res.session_deleted,
+    character_id: res.character_id,
+  };
 }
 
 // ===== 4.2 剧情联动小手机 =====

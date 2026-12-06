@@ -420,6 +420,9 @@ pub fn resolve_group_static_overlay(
             bg_sections.join("\n\n")
         ));
     }
+    // 将跨轮不变的群聊舞台规则（以及合写模式的群像演出指令）固定放进静态前缀，
+    // 既能更快跨过模型端 Prefix Cache 门槛，又避免尾部动态块每轮移位导致上一条用户消息失效缓存。
+    blocks.push(build_static_group_rules_block(&cfg, &members));
     let static_cards_appendix = if blocks.is_empty() {
         None
     } else {
@@ -467,6 +470,43 @@ pub fn extend_group_worldbook_entries(
             }
         }
     }
+}
+
+/// 组装固定不变的群聊舞台/成员/合写规则段（放进静态前缀，跨轮零抖动、最大化 Prefix Cache 命中）。
+fn build_static_group_rules_block(cfg: &GroupChatConfig, members: &[CharacterRecord]) -> String {
+    let mut active_names = Vec::new();
+    let mut bg_names = Vec::new();
+    for ch in members {
+        let cname = display_name(ch).to_string();
+        if cfg.muted_ids.iter().any(|m| m == &ch.id) {
+            bg_names.push(cname);
+        } else {
+            active_names.push(cname);
+        }
+    }
+    let mut lines = Vec::new();
+    lines.push(format!("【多角色群聊场景：{}】", cfg.name));
+    if !active_names.is_empty() {
+        lines.push(format!("当前在场可发言角色：{}", active_names.join("、")));
+    }
+    if !bg_names.is_empty() {
+        lines.push(format!(
+            "静音/背景设定卡（仅作世界观与规则生效，严禁当作会说话的人物）：{}",
+            bg_names.join("、")
+        ));
+    }
+    if !cfg.stage_prompt.trim().is_empty() {
+        lines.push(format!("【群聊舞台与共同场景】\n{}", cfg.stage_prompt.trim()));
+    }
+    lines.push(
+        "【独立群聊舞台规则】本会话是独立的多角色跨卡群聊舞台。请以当前群聊剧情与共同场景为最高依据，自然融合各位在场角色的性格、外貌、称呼与口吻；不要强行套用某张单人卡自带的独有生存惩罚/状态栏/数值变量/固定单线剧情去覆盖其他角色，也不要把其他角色改写成某张卡的专属 NPC。".to_string()
+    );
+    if cfg.strategy == "ensemble" {
+        lines.push(
+            "【群像同屏演出指令】在未额外指定单人点将时，你可以在本轮自然调度以上所有在场角色同屏互动、对话与行动，分别保持各自鲜明的性格与口吻；不要替玩家代写台词与决定。".to_string()
+        );
+    }
+    lines.join("\n")
 }
 
 /// 组装多角色群聊动态调度提示段（仅群聊会话尾部注入，不污染静态前缀缓存；单人会话永不触发）。
@@ -603,12 +643,23 @@ pub fn enrich_phase4_prompt_block(
             .iter()
             .filter_map(|id| characters.get(id))
             .collect();
+        let mode = normalize_generation_mode(&cfg.generation_mode);
         let is_pure_ensemble = cfg.strategy == "ensemble" && cfg.next_speaker_id.is_none();
         if is_pure_ensemble {
-            parts.push(build_group_context_block(&cfg, None, &members, user_name));
+            // 非 swap 模式下，静态舞台与合写指令已固化在 static_cards_appendix 中，无需尾部动态块（100% 锁死前缀缓存）
+            if mode == "swap" {
+                parts.push(build_group_context_block(&cfg, None, &members, user_name));
+            }
         } else if let Some(speaker) = pick_group_speaker(&cfg, user_input, &members) {
             set_active_speaker(session_id, speaker.clone());
-            parts.push(build_group_context_block(&cfg, Some(&speaker), &members, user_name));
+            if mode == "swap" {
+                parts.push(build_group_context_block(&cfg, Some(&speaker), &members, user_name));
+            } else {
+                parts.push(format!(
+                    "【本轮发言指令】现在轮到「{}」发言。请完全以「{}」的性格、口吻与视角回应当前剧情，自然与「{}」及其他在场角色互动；不要替其他在场成员或「{}」代写长段台词与动作，也不要在正文开头自己重复写「[{}]:」前缀。",
+                    speaker.name, speaker.name, user_name, user_name, speaker.name
+                ));
+            }
         }
         // 为历史助手消息补 `[发言人]: ` 前缀，防止多角色串角（纯群像同屏回复不带 speaker_name 故原样保留）
         let tail_start = history.len().saturating_sub(tuples.len());

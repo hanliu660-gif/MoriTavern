@@ -17,7 +17,7 @@ import {
   type GroupStrategy,
 } from '../api/phase4';
 import type { CharacterRecord } from '../api';
-import { showToast } from '../composables/useFeedback';
+import { askConfirm, showToast } from '../composables/useFeedback';
 
 const CharacterExtractModal = defineAsyncComponent(
   () => import('./sidebar/CharacterExtractModal.vue'),
@@ -249,6 +249,37 @@ async function onOpenGroup(g: GroupChatListItem): Promise<void> {
     close();
   } catch (e: unknown) {
     showToast(`切换群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
+}
+
+async function onDeleteGroupItem(g: GroupChatListItem): Promise<void> {
+  const ok = await askConfirm({
+    title: '删除群聊',
+    message: `确定删除群聊「${g.name}」？该群聊会话与聊天记录将一并删除。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  busy.value = true;
+  try {
+    const wasActive = currentSessionId.value === g.session_id;
+    await deleteGroupChat(g.session_id, undefined, true);
+    groups.value = groups.value.filter((x) => x.session_id !== g.session_id);
+    if (wasActive) {
+      currentGroup.value = null;
+      const fallbackCharId = currentCharacterId.value || g.character_id || characters.value[0]?.id;
+      if (fallbackCharId) {
+        await store.selectCharacter(fallbackCharId);
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: g.session_id } }),
+    );
+    showToast(`已删除群聊「${g.name}」`, 'success');
+  } catch (e: unknown) {
+    showToast(`删除群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -518,21 +549,32 @@ onMounted(() => {
               还没有创建过群聊，切到「新建群聊」挑 2 位以上角色卡即可开始！
             </div>
             <div v-else class="kd-gc-list">
-              <button
+              <div
                 v-for="g in groups"
                 :key="g.session_id"
-                type="button"
-                class="kd-gc-row"
-                @click="onOpenGroup(g)"
+                class="kd-gc-row-wrap"
               >
-                <div class="kd-gc-row-info">
-                  <strong>{{ g.name }}</strong>
-                  <span class="sv-note">
-                    {{ g.members.map((m) => m.chara_name).join(' · ') }}
-                  </span>
-                </div>
-                <span class="kd-gc-enter">进入 →</span>
-              </button>
+                <button
+                  type="button"
+                  class="kd-gc-row"
+                  @click="onOpenGroup(g)"
+                >
+                  <div class="kd-gc-row-info">
+                    <strong>{{ g.name }}</strong>
+                    <span class="sv-note">
+                      {{ g.members.map((m) => m.chara_name).join(' · ') }}
+                    </span>
+                  </div>
+                  <span class="kd-gc-enter">进入 →</span>
+                </button>
+                <button
+                  type="button"
+                  class="sv-btn ghost sv-btn-sm kd-gc-del-btn"
+                  :disabled="busy"
+                  :title="`删除群聊「${g.name}」`"
+                  @click="onDeleteGroupItem(g)"
+                >删除</button>
+              </div>
             </div>
           </section>
         </template>
@@ -761,12 +803,18 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-2);
 }
+.kd-gc-row-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1-5);
+}
 .kd-gc-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius);
   border: var(--bw-thin) solid var(--sv-line);
@@ -774,6 +822,14 @@ onMounted(() => {
   color: var(--sv-ink);
   text-align: left;
   cursor: pointer;
+}
+.kd-gc-del-btn {
+  flex-shrink: 0;
+  color: var(--sv-red);
+  border-color: var(--sv-line);
+}
+.kd-gc-del-btn:hover {
+  border-color: var(--sv-red);
 }
 .kd-gc-row:hover {
   border-color: var(--sv-pink-deep);

@@ -205,7 +205,7 @@ pub(crate) fn seed_first_message(
 }
 
 /// 并发守卫(P0-3):检查会话是否有活跃或排队中的生成任务,用于写操作返回 409 Conflict。
-fn is_session_generating(state: &AppState, session_id: &str) -> bool {
+pub(crate) fn is_session_generating(state: &AppState, session_id: &str) -> bool {
     let pending = state
         .guards
         .pending_runs
@@ -439,6 +439,11 @@ pub async fn delete_session(
             {
                 tracing::warn!(session_id = id, error = e, "会话授权清理失败");
             }
+            let _ = state
+                .group_chat
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(None) => err_status("会话不存在", StatusCode::NOT_FOUND),

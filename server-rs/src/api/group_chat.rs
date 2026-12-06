@@ -69,6 +69,9 @@ pub struct DeleteGroupQuery {
     /// 转为单人聊时指定保留的单角色 ID（同步迁移 session.character_id）
     #[serde(default)]
     pub keep_character_id: Option<String>,
+    /// 为 true 时同时彻底删除该群聊会话与消息记录（快捷删除群聊）
+    #[serde(default)]
+    pub delete_session: bool,
 }
 
 #[derive(Deserialize)]
@@ -366,10 +369,41 @@ pub async fn delete_group(
     Path(session_id): Path<String>,
     Query(query): Query<DeleteGroupQuery>,
 ) -> Response {
+    if query.delete_session {
+        if crate::api::sessions::is_session_generating(&state, &session_id) {
+            return err_status("该群聊正在生成中，请稍后再删除", StatusCode::CONFLICT);
+        }
+    }
     let res = {
         let mut svc = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());
         svc.remove(&session_id)
     };
+    if query.delete_session {
+        let sessions = state.sessions.clone();
+        let kaleido = state.kaleido_state.clone();
+        let sid = session_id.clone();
+        let session_deleted = state
+            .db_call(move || {
+                let _ = sessions.cleanup_dependent_rows_before_delete(&sid);
+                let ok = sessions.delete(&sid);
+                if ok {
+                    let _ = kaleido.delete_for_session(&sid);
+                }
+                ok
+            })
+            .await
+            .unwrap_or(false);
+        return match res {
+            Ok(removed) => Json(json!({
+                "ok": true,
+                "removed": removed,
+                "session_deleted": session_deleted,
+                "character_id": null,
+            }))
+            .into_response(),
+            Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
+        };
+    }
     let mut final_char_id = state.sessions.get(&session_id).map(|s| s.character_id);
     if let Some(keep_cid) = query
         .keep_character_id
@@ -387,6 +421,7 @@ pub async fn delete_group(
         Ok(removed) => Json(json!({
             "ok": true,
             "removed": removed,
+            "session_deleted": false,
             "character_id": final_char_id,
         }))
         .into_response(),
