@@ -89,7 +89,23 @@ html[data-palette='mori'] .sv-sidebar::before {
   z-index: 0;
 }
 
-/* 皮革侧栏内的浅字、凹陷仪表井与立体角色卡匣 */
+/* 皮革侧栏头尾去浅底、浅字、凹陷仪表井与立体角色卡匣 */
+html:not([data-palette]) .sv-sidebar .sv-side-head,
+html[data-palette='mori'] .sv-sidebar .sv-side-head {
+  background: transparent;
+  border-bottom-color: rgba(218, 178, 96, 0.24);
+  position: relative;
+  z-index: 1;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-side-foot,
+html[data-palette='mori'] .sv-sidebar .sv-side-foot {
+  background: transparent;
+  border-top-color: rgba(218, 178, 96, 0.24);
+  position: relative;
+  z-index: 1;
+}
+
 html:not([data-palette]) .sv-sidebar .sv-brand h1,
 html[data-palette='mori'] .sv-sidebar .sv-brand h1,
 html:not([data-palette]) .sv-sidebar .sv-token-cell b,
@@ -97,6 +113,7 @@ html[data-palette='mori'] .sv-sidebar .sv-token-cell b,
 html:not([data-palette]) .sv-sidebar .sv-char-name,
 html[data-palette='mori'] .sv-sidebar .sv-char-name {
   color: #f6eedb;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
 html:not([data-palette]) .sv-sidebar .sv-token-cell span,
@@ -104,8 +121,34 @@ html[data-palette='mori'] .sv-sidebar .sv-token-cell span,
 html:not([data-palette]) .sv-sidebar .sv-char-desc,
 html[data-palette='mori'] .sv-sidebar .sv-char-desc,
 html:not([data-palette]) .sv-sidebar .sv-side-hint,
-html[data-palette='mori'] .sv-sidebar .sv-side-hint {
-  color: #c2d2c6;
+html[data-palette='mori'] .sv-sidebar .sv-side-hint,
+html:not([data-palette]) .sv-sidebar .sv-char-empty,
+html[data-palette='mori'] .sv-sidebar .sv-char-empty,
+html:not([data-palette]) .sv-sidebar .kd-sb-section-title,
+html[data-palette='mori'] .sv-sidebar .kd-sb-section-title,
+html:not([data-palette]) .sv-sidebar .sv-empty,
+html[data-palette='mori'] .sv-sidebar .sv-empty {
+  color: #c7d9cb;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-search::placeholder,
+html[data-palette='mori'] .sv-sidebar .sv-search::placeholder {
+  color: #9bb5a3;
+}
+
+html:not([data-palette]) .sv-sidebar .sv-char-sort-btn,
+html[data-palette='mori'] .sv-sidebar .sv-char-sort-btn,
+html:not([data-palette]) .sv-sidebar .kd-sb-section-act,
+html[data-palette='mori'] .sv-sidebar .kd-sb-section-act {
+  background: linear-gradient(180deg, rgba(46, 74, 58, 0.88) 0%, rgba(28, 48, 37, 0.94) 100%);
+  border-color: rgba(217, 174, 85, 0.34);
+  color: #efe3c8;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 240, 200, 0.14);
+}
+html:not([data-palette]) .sv-sidebar .sv-char-sort-btn:hover,
+html[data-palette='mori'] .sv-sidebar .sv-char-sort-btn:hover {
+  border-color: #d9ae55;
+  color: #fff6de;
 }
 
 html:not([data-palette]) .sv-sidebar .sv-token-cell,
@@ -124,11 +167,16 @@ html:not([data-palette]) .sv-sidebar .sv-appmode button,
 html[data-palette='mori'] .sv-sidebar .sv-appmode button {
   color: #cddbd0;
 }
+html:not([data-palette]) .sv-sidebar .sv-appmode .sv-seg-thumb,
+html[data-palette='mori'] .sv-sidebar .sv-appmode .sv-seg-thumb,
+html:not([data-palette]) .sv-sidebar .sv-appmode:not(.has-thumb) button.active,
+html[data-palette='mori'] .sv-sidebar .sv-appmode:not(.has-thumb) button.active {
+  background: linear-gradient(180deg, #e8c878 0%, #c69638 55%, #a17420 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 250, 224, 0.75);
+}
 html:not([data-palette]) .sv-sidebar .sv-appmode button.active,
 html[data-palette='mori'] .sv-sidebar .sv-appmode button.active {
   color: #231604;
-  background: linear-gradient(180deg, #e8c878 0%, #c69638 55%, #a17420 100%);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 250, 224, 0.75);
 }
 
 html:not([data-palette]) .sv-sidebar .sv-char-item,
