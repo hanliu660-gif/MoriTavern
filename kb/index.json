@@ -1,7 +1,7 @@
 {
   "$comment": "Kedai 酒馆兼容知识库总索引。由 tools/check-kb.mjs 校验与 entries/ 双向一致。新增/删除条目必须同步本文件。",
   "version": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-06",
   "authority_policy": {
     "order": [
       "doc",
@@ -104,7 +104,8 @@
         "card.frontend.detect",
         "card.lodash.shared",
         "card.spec.versions",
-        "card.container.others"
+        "card.container.others",
+        "card.community.migration_roundtrip"
       ]
     },
     "sandbox": {
@@ -150,16 +151,16 @@
     }
   },
   "stats": {
-    "total_entries": 73,
+    "total_entries": 74,
     "by_status": {
-      "match": 4,
-      "partial": 38,
-      "missing": 8,
-      "differs": 23
+      "match": 26,
+      "partial": 36,
+      "missing": 2,
+      "differs": 10
     },
     "by_priority": {
       "P0": 61,
-      "P1": 12,
+      "P1": 13,
       "P2": 0
     }
   }

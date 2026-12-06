@@ -1,0 +1,73 @@
+{
+  "id": "card.community.migration_roundtrip",
+  "domain": "card",
+  "title": "社区实践：SillyTavern 本地目录迁入、ZIP 备份与 7 类双向互导红线",
+  "priority": "P1",
+  "authority": "community",
+  "spec": {
+    "summary": "SillyTavern 1.12+ 用户数据统一收敛于 data/<user>/（或官方账户导出的 default-user-*.zip）。跨客户端迁入与双向互导必须覆盖 7 类核心资产、跳过备份/缓存噪音、严格隔离 secrets.json，并规避社区高频翻车点。",
+    "directory_layout": {
+      "core_user_dir": "data/<user>/（默认 default-user，可由根 config.yaml 的 dataRoot 重定向）",
+      "asset_subdirs": [
+        "characters/（.png / .json / .charx 角色卡）",
+        "chats/<OriginalCharacterName>/（.jsonl 会话记录）",
+        "worlds/（独立世界书 .json）",
+        "OpenAI Settings/（Chat Completion 预设 .json）",
+        "QuickReplies/（快速回复集 .json）",
+        "User Avatars/（面具头像图片）",
+        "settings.json（power_user.personas/persona_descriptions/default_persona/角色锁 + extension_settings.regex 全局正则 + world_info.charLore/globalSelect 世界书绑定）"
+      ],
+      "must_skip": [
+        "backups/（ST 自动备份目录，易膨胀且存在假备份空文件，禁止当作正式聊天导入）",
+        "thumbnails/（可再生缩略图缓存）",
+        "secrets.json（API 密钥文件，绝对禁止读取、搬运或回显）"
+      ]
+    },
+    "community_pitfalls": [
+      "角色改名导致 chats/<原角色名>/ 失联：扫描归属聊天时需同时按卡文件名（去后缀）与卡内 name 匹配，未匹配项显式提示归属。",
+      "移动端文件选择器灰显 .jsonl：文件输入不可锁死 .jsonl MIME，需支持按内容逐行嗅探改名后的 .json，并支持导入 ST 官方 default-user-*.zip 备份包以绕过 Android Termux 权限限制。",
+      "世界书脱离绑定：仅导 worlds/*.json 不会激活，迁入本地 ST 时应同步解析 settings.json 的 world_info.charLore 与 globalSelect 恢复绑定。",
+      "Persona 缺 user-default.png 红错与绑定丢失：ST 导出的 Persona JSON 剥离了角色锁；扫本地 settings.json 可保留角色锁，导出回 ST 时应清洗不存在的默认头像引用。",
+      "预设混型：仅导入含 prompts 数组的 Chat Completion 预设（OpenAI Settings/），过滤 Text Completion 预设，并拆解内嵌 extensions.regex_scripts。",
+      "防坏脚本传染与零污染：迁入必须支持按 7 大类独立勾选且对源 ST 目录 100% 只读。"
+    ],
+    "roundtrip_expectations": [
+      "角色卡 V2/V3 PNG（双写 chara + ccv3）与 CHARX",
+      "聊天记录 .jsonl（保真 swipes / swipe_id / extra / chat_metadata）",
+      "Chat Completion 预设 JSON（保留 prompts / prompt_order / 采样参数）",
+      "独立世界书 JSON（entries 字典与完整激活字段）",
+      "全局/预设正则 JSON（ST camelCase 字段）",
+      "快速回复 QR JSON（v2 qrList 结构）",
+      "人设面具 Persona JSON（personas + persona_descriptions + default_persona）"
+    ]
+  },
+  "kedai": {
+    "status": "partial",
+    "evidence": [
+      "web/src/utils/importBundle.ts:580-776",
+      "server-rs/src/api/import_export.rs:187-285",
+      "server-rs/src/api/characters.rs:294-335",
+      "server-rs/src/api/presets.rs:63-110"
+    ],
+    "note": "Kedai 已具备角色卡 PNG 双写、.jsonl 聊天记录与 QR JSON 的双向互导，以及 ST 预设/世界书/正则的导入；尚缺：本地 ST 目录与 default-user-*.zip 一键扫描迁入、ST 预设/世界书/正则的原生 ST 格式导出、ST Persona 面具双向互导，以及单文件综合导入页对全部 7 类 ST 文件的统一拖拽嗅探。"
+  },
+  "sources": [
+    {
+      "kind": "community",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（新手答疑 / 插件脚本 / 制卡工具 / 类酒馆项目区）2026-12-06 只读调研",
+      "ref": "https://discord.com/channels/1134557553011998840"
+    },
+    {
+      "kind": "community",
+      "name": "Prism//棱镜（答疑区 / 综合教程区 / 插件 / 软件园区）2026-12-06 只读调研",
+      "ref": "https://discord.com/channels/1461731450058575986"
+    }
+  ],
+  "related": [
+    "card.png.text",
+    "card.chat.jsonl",
+    "card.container.others",
+    "worldinfo.settings.global"
+  ],
+  "updated": "2026-12-06"
+}
