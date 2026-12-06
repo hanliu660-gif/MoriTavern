@@ -191,6 +191,10 @@
       "generation": "L2",
       "responsibility": "声明式主题注册表与内置主题(令牌/类名/字体/CSS 注入;window.KedaiUI v1;不暴露 DOM 写入口)",
       "notes": "2026-10-17 UIQ-4 补登记:main.ts(entry)与设置页(L3)消费,不依赖 components/stores;按状态编排层归 L2"
+    },
+    "sdk": {
+      "generation": "L2",
+      "responsibility": "公开宿主 SDK 门面(window.MoriTavern v1):聚合主题、Toast、扩展 API 与事件订阅,供第三方扩展与皮肤安全调用"
     }
   },
   "frontendEntryFiles": {

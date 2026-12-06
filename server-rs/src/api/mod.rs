@@ -12,6 +12,7 @@
 pub mod agent;
 pub mod agent_flows;
 pub mod app_state;
+pub mod app_update;
 pub mod audio;
 pub mod aux_api;
 pub mod characters;

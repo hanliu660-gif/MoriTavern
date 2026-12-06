@@ -207,6 +207,7 @@ export async function exportBundle(
 // ===== Token 计数 =====
 
 export async function countTokens(messages: Array<{ role: string; content: string }>, model?: string): Promise<number> {
+  if (!messages.length) return 0;
   const data = await request<unknown>('/token/count', {
     method: 'POST',
     body: JSON.stringify({ messages, model }),

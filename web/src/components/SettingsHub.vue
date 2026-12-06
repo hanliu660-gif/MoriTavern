@@ -436,7 +436,7 @@ function onContentScroll(): void {
 function scrollContentToTop(): void {
   contentEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
 }
-watch([activeSection, activeInlineKey], () => {
+watch([activeDomain, activeSection, activeInlineKey], () => {
   if (contentEl.value) contentEl.value.scrollTop = 0;
   showScrollTop.value = false;
 });
@@ -520,8 +520,8 @@ watch([activeSection, activeInlineKey], () => {
           <!-- 版本与构建指纹:测试版/便携版指纹一致即两版同步 -->
           <div
             v-if="buildInfoText"
+            class="hub-build-stamp"
             :title="'构建指纹 = 内嵌前端的内容哈希;两端一致即同步'"
-            style="margin-top: auto; padding: var(--space-2) var(--space-3) var(--space-2-5); font-size: var(--text-2xs); color: var(--sv-ink-faint); letter-spacing: 0.02em; user-select: text"
           >{{ buildInfoText }}</div>
         </div>
 
@@ -533,9 +533,7 @@ watch([activeSection, activeInlineKey], () => {
           <div v-if="store.settingsError" class="sv-feedback err sv-hub-status" role="alert">
             {{ store.settingsError }}
           </div>
-          <Transition name="sv-fade" mode="out-in">
-            <h3 :key="activeInlineKey ? `inline:${activeInlineKey}` : (activeDomainHasSection ? activeSection : `domain:${activeDomain}`)" class="sv-hub-content-title">{{ activeLabel }}</h3>
-          </Transition>
+          <h3 class="sv-hub-content-title">{{ activeLabel }}</h3>
 
           <!-- 原地内嵌工具面板（原 14 个二次弹窗全部无缝融入右侧工作区，不再跳出关闭综合设置） -->
           <div
@@ -578,8 +576,11 @@ watch([activeSection, activeInlineKey], () => {
 </template>
 
 <style scoped>
-.hub-sub-label { padding: var(--space-2) var(--space-2-5) var(--space-1); color: var(--sv-ink-faint); font-size: var(--text-xs); }
+.hub-sub-label { padding: var(--space-1-5) var(--space-2-5) var(--space-1); color: var(--sv-ink-faint); font-size: var(--text-xs); }
 @media (max-width: 767px) { .hub-sub-label { display: none; } }
+.sv-hub-nav { display: flex; flex-direction: column; }
+.sv-hub-content-title { color: var(--sv-ink); }
+.hub-build-stamp { margin-top: auto; flex: none; padding: var(--space-2) var(--space-2-5) var(--space-1); font-size: var(--text-2xs); line-height: 1.45; color: var(--sv-ink-faint); letter-spacing: 0.02em; user-select: text; word-break: break-all; border-top: var(--bw-thin) solid var(--sv-line); }
 /* 二级导航(2026-09 两级结构):缩进 + 左侧细线区分层级。
    样式写在 scoped 内(MAINTENANCE D-5:新增组件样式禁止进 style.css)。 */
 .hub-sub {
@@ -589,33 +590,24 @@ watch([activeSection, activeInlineKey], () => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: none;
 }
 .hub-sub-item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-1-5) var(--space-2-5);
+  padding: 5px var(--space-2-5);
   border: var(--bw-thin) solid transparent;
   background: transparent;
   font-size: var(--text-sm);
   color: var(--sv-ink-dim);
   text-align: left;
   cursor: pointer;
-  /* 二级标签同样不折行:最长是「授权与命令执行」(7 个全角字 ≈98px),在 180px 导航下
-     可用宽约 99px —— 与一级的「连接与模型」是同一类边缘问题(2026-09-27 UIFIX-3) */
   white-space: nowrap;
-  /* 2026-09 动效:二级项随功能域切换逐条淡入;UIP-6 起逐项延迟走 --stagger-step 令牌,
-     UIP-9 起入场走全局唯一 sv-list-in(方向与消息/列表统一为纵向 4px) */
-  animation: sv-list-in var(--dur-normal) var(--ease-out) backwards;
   transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard),
     border-color var(--dur-fast) var(--ease-standard);
 }
-.hub-sub-item:nth-child(1) { animation-delay: 0ms; }
-.hub-sub-item:nth-child(2) { animation-delay: var(--stagger-step); }
-.hub-sub-item:nth-child(3) { animation-delay: calc(var(--stagger-step) * 2); }
-.hub-sub-item:nth-child(4) { animation-delay: calc(var(--stagger-step) * 3); }
-.hub-sub-item:nth-child(n + 5) { animation-delay: calc(var(--stagger-step) * 4); }
 .hub-sub-item:hover {
   background: var(--sv-white);
   border-color: var(--sv-pink);
@@ -822,5 +814,11 @@ watch([activeSection, activeInlineKey], () => {
 }
 @media (max-width: 767px) {
   .sv-hub-context-hint { display: none; }
+  .sv-hub-nav { flex-direction: row; }
+  .hub-sub {
+    padding-right: 24px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%);
+  }
 }
 </style>

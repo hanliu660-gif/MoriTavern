@@ -121,7 +121,7 @@ impl Db {
             .map_err(|e| format!("读取数据库 schema 版本失败: {e}"))?;
         if db_version > schema::SCHEMA_VERSION {
             return Err(format!(
-                "数据库由更新版本的 Kedai 写入(库 v{db_version} 高于应用支持的 v{});\
+                "数据库由更新版本的 MoriTavern 写入(库 v{db_version} 高于应用支持的 v{});\
                  请升级应用后再打开,或从升级前的备份恢复(旧版本继续写入可能损坏数据)",
                 schema::SCHEMA_VERSION
             ));

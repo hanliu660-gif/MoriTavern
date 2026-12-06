@@ -231,7 +231,7 @@ pub fn export_illustrated_html(
     }
 
     Ok(format!(
-        "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>{} · Kedai 图文集</title><style>\
+        "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>{} · MoriTavern 图文集</title><style>\
          body{{margin:0;background:#f5efe4;color:#27221d;font-family:'Noto Serif SC','Songti SC',Georgia,serif;line-height:1.85;}}\
          main{{max-width:740px;margin:40px auto;padding:48px 56px;background:#fcf8f0;box-shadow:0 16px 48px rgba(39,34,29,.12);border:1px solid #dfd5c3;}}\
          h1{{font-size:1.75rem;margin:0 0 8px;letter-spacing:.04em;border-bottom:3px double #c8b89d;padding-bottom:14px;}}\
@@ -243,7 +243,7 @@ pub fn export_illustrated_html(
          figure.plate img{{max-width:100%;max-height:78vh;display:block;margin:0 auto;}}\
          figcaption{{margin-top:10px;font-size:.86rem;font-style:italic;color:#6b5c4d;}}\
          @media print{{body{{background:#fff;}}main{{box-shadow:none;border:none;margin:0;padding:16px;}}}}\
-         </style></head><body><main><h1>{}</h1><div class=\"sub\">Kedai 典藏图文纪念集 · 共 {} 幅插画</div>{}</main></body></html>",
+         </style></head><body><main><h1>{}</h1><div class=\"sub\">森屿酒馆典藏图文纪念集 · 共 {} 幅插画</div>{}</main></body></html>",
         html_escape(&session.title),
         html_escape(&session.title),
         fig_no,

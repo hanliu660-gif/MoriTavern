@@ -98,7 +98,7 @@ function addCommonTemplates(): void {
 async function exportQrJson(): Promise<void> {
   const payload = {
     version: 2,
-    name: 'Kedai Quick Replies',
+    name: 'MoriTavern Quick Replies',
     qrList: drafts.value.map((d, idx) => ({
       id: idx + 1,
       label: d.label || d.name,

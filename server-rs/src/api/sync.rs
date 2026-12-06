@@ -468,7 +468,7 @@ pub async fn run_lan_sync(
         Err(e) => {
             return err_with_code(
                 ErrorCode::Upstream,
-                format!("无法连接局域网主机（若电脑端被 Windows 防火墙拦截，可在手机端开启同步主机并改由电脑一键双向同步，或在防火墙放行 Kedai.exe）: {e}"),
+                format!("无法连接局域网主机（若电脑端被 Windows 防火墙拦截，可在手机端开启同步主机并改由电脑一键双向同步，或在防火墙放行 MoriTavern.exe）: {e}"),
                 StatusCode::BAD_GATEWAY,
             );
         }

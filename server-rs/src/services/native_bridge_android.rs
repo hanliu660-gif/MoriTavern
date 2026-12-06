@@ -71,3 +71,13 @@ pub fn notify_reply(title: &str, body: &str) -> Result<(), String> {
     let payload = format!("{title}{SEP}{body}");
     call_string_static(NATIVE_CLASS, "notifyReply", &payload).map(|_| ())
 }
+
+/// 返回 Android 应用更新专用缓存目录(已由 FileProvider cache-path 覆盖)
+pub fn get_update_cache_dir() -> Result<String, String> {
+    call_string_static_no_arg(NATIVE_CLASS, "getCacheDirPath")
+}
+
+/// 拉起 Android 系统原生 APK 覆盖安装界面（返回 "started" 或 "need_permission"）
+pub fn install_apk(apk_path: &str) -> Result<String, String> {
+    call_string_static(NATIVE_CLASS, "installApk", apk_path)
+}

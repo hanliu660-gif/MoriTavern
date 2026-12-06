@@ -141,7 +141,7 @@ class KedaiAccessibilityService : AccessibilityService() {
         AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY ->
             "无效的显示器(系统拒绝了本次截图目标)"
         AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
-            "无障碍服务当前不可用(可能已被系统暂停,请到系统设置重新开启 Kedai 的截图服务)"
+            "无障碍服务当前不可用(可能已被系统暂停,请到系统设置重新开启 MoriTavern 的截图服务)"
         AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR ->
             "系统截图内部错误(请重试;持续失败请重新开启无障碍服务)"
         AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ->

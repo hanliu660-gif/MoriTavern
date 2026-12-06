@@ -393,7 +393,7 @@ pub fn parse_extracted_spec(raw: &str, fallback_name: &str) -> Result<ExtractedC
 
 /// 组装干净的标准 SillyTavern V2 单人角色卡 JSON（无污染世界书、无状态栏脚本）。
 pub fn build_clean_v2_card_json(spec: &ExtractedCharacterSpec, source_card_name: &str) -> Value {
-    let notes = format!("由 Kedai 单人角色提取器提纯自「{source_card_name}」");
+    let notes = format!("由 MoriTavern 单人角色提取器提纯自「{source_card_name}」");
     json!({
         "spec": "chara_card_v2",
         "spec_version": "2.0",

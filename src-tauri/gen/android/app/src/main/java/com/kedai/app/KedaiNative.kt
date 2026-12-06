@@ -216,7 +216,7 @@ object KedaiNative {
             val context = appContext
             if (context != null) {
                 Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(context, "Kedai 启动失败:$message", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "MoriTavern 启动失败:$message", Toast.LENGTH_LONG).show()
                 }
             }
             return ""
@@ -224,7 +224,7 @@ object KedaiNative {
         Handler(Looper.getMainLooper()).post {
             try {
                 MaterialAlertDialogBuilder(activity)
-                    .setTitle("Kedai 启动失败")
+                    .setTitle("MoriTavern 启动失败")
                     .setMessage(message)
                     .setCancelable(false)
                     .setPositiveButton("退出") { _, _ ->
@@ -233,7 +233,7 @@ object KedaiNative {
                     }
                     .show()
             } catch (_: Throwable) {
-                Toast.makeText(activity, "Kedai 启动失败:$message", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "MoriTavern 启动失败:$message", Toast.LENGTH_LONG).show()
             }
         }
         return ""
@@ -251,7 +251,7 @@ object KedaiNative {
     fun restartApp(): String {
         val context = requireContext()
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?: throw IllegalStateException("找不到 Kedai 的启动入口")
+            ?: throw IllegalStateException("找不到 MoriTavern 的启动入口")
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pending = PendingIntent.getActivity(
             context,
@@ -376,6 +376,50 @@ object KedaiNative {
             .build()
         manager.notify(0x4D54, notification)
         return ""
+    }
+
+    /** 返回应用私有缓存目录绝对路径（供应用内更新下载 APK，已由 file_paths.xml cache-path 覆盖） */
+    @JvmStatic
+    @Keep
+    fun getCacheDirPath(): String {
+        val dir = File(requireContext().cacheDir, "updates").apply { mkdirs() }
+        return dir.absolutePath
+    }
+
+    /**
+     * 拉起系统原生 APK 覆盖安装界面（仅允许安装本应用 cacheDir/updates 下已通过 SHA-256 校验的 APK）。
+     * 返回值：
+     *   - "need_permission": Android 8+ 尚未授予「安装未知应用」权限，已打开对应设置页引导开启；
+     *   - "started": 已成功拉起系统安装确认弹窗。
+     */
+    @JvmStatic
+    @Keep
+    fun installApk(apkPath: String): String {
+        val context = requireContext()
+        val updatesRoot = File(context.cacheDir, "updates").canonicalFile
+        val apkFile = File(apkPath).canonicalFile
+        if (!apkFile.path.startsWith(updatesRoot.path + File.separator) || !apkFile.isFile) {
+            throw IllegalArgumentException("拒绝安装非更新缓存目录的 APK 路径")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + context.packageName),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(permIntent)
+            return "need_permission"
+        }
+        val uri: Uri = FileProvider.getUriForFile(
+            context,
+            context.packageName + ".fileprovider",
+            apkFile,
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        return "started"
     }
 
     /** 按扩展名猜 MIME;未知一律 text/plain(产物多为文本),不猜二进制类型 */

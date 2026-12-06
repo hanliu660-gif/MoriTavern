@@ -1,11 +1,19 @@
 <script setup lang="ts">
 // 设置区:关于 + 场景速查卡（2026-12 v2 升级：每张速查卡支持一键直达对应分区或面板）。
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useAppStore } from '../../store';
 import { health } from '../../api/health';
+import {
+  applyAppUpdate,
+  getAppUpdateStatus,
+  resetAppUpdate,
+  startAppUpdateDownload,
+  type AppUpdateStatus,
+} from '../../api/appUpdate';
 import { ABOUT_SECTIONS, aboutSectionLines, type AboutSectionCopy } from '../../utils/tutorialCopy';
 import { emitOpenExternal } from '../../composables/useExternalLinks';
 import { showToast } from '../../composables/useFeedback';
+import { inTauri, isAndroid, restartApp } from '../../platform';
 import {
   OTA_PORTAL_URL,
   checkForAppUpdate,
@@ -33,6 +41,21 @@ onMounted(async () => {
   } catch {
     // 后端不可达:保留兜底版本号
   }
+  try {
+    updateJob.value = await getAppUpdateStatus();
+    if (
+      updateJob.value.phase === 'downloading' ||
+      updateJob.value.phase === 'verifying'
+    ) {
+      startPollingJob();
+    }
+  } catch {
+    // 忽略旧后端无此端点
+  }
+});
+
+onUnmounted(() => {
+  stopPollingJob();
 });
 
 function jumpTo(section: AboutSectionCopy): void {
@@ -47,14 +70,120 @@ function jumpTo(section: AboutSectionCopy): void {
 
 const checkingUpdate = ref(false);
 const updateResult = ref<UpdateCheckResult | null>(null);
+const updateJob = ref<AppUpdateStatus | null>(null);
+const applyingUpdate = ref(false);
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let autoApplyTriggered = false;
+
+const canInAppUpgrade = computed(() => {
+  return inTauri && Boolean(updateJob.value?.can_apply_in_app);
+});
+
+const jobActive = computed(() => {
+  const p = updateJob.value?.phase;
+  return p === 'downloading' || p === 'verifying';
+});
+
+function formatSpeed(bps: number): string {
+  if (!Number.isFinite(bps) || bps <= 0) return '';
+  return `${formatFileSize(bps)}/s`;
+}
+
+function stopPollingJob(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function startPollingJob(): void {
+  stopPollingJob();
+  pollTimer = setInterval(() => {
+    void pollUpdateJobOnce();
+  }, 320);
+}
+
+async function pollUpdateJobOnce(): Promise<void> {
+  try {
+    const st = await getAppUpdateStatus();
+    updateJob.value = st;
+    if (st.phase === 'ready') {
+      stopPollingJob();
+      if (!autoApplyTriggered) {
+        autoApplyTriggered = true;
+        await onApplyInAppUpdate();
+      }
+    } else if (st.phase === 'error' || st.phase === 'idle' || st.phase === 'restarting') {
+      stopPollingJob();
+    }
+  } catch {
+    stopPollingJob();
+  }
+}
 
 async function onCheckUpdate(): Promise<void> {
   if (checkingUpdate.value) return;
   checkingUpdate.value = true;
   try {
-    updateResult.value = await checkForAppUpdate(version.value);
+    const [res, job] = await Promise.all([
+      checkForAppUpdate(version.value),
+      getAppUpdateStatus().catch(() => updateJob.value),
+    ]);
+    updateResult.value = res;
+    if (job) updateJob.value = job;
   } finally {
     checkingUpdate.value = false;
+  }
+}
+
+async function onStartInAppUpgrade(): Promise<void> {
+  if (!updateResult.value || updateResult.value.status !== 'update-available') return;
+  const { file, remoteVersion } = updateResult.value;
+  autoApplyTriggered = false;
+  try {
+    updateJob.value = await startAppUpdateDownload({
+      url: file.url,
+      expected_sha256: file.sha256,
+      version: remoteVersion,
+      file_name: file.name,
+    });
+    startPollingJob();
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '启动更新下载失败', 'error');
+  }
+}
+
+async function onApplyInAppUpdate(): Promise<void> {
+  if (applyingUpdate.value) return;
+  applyingUpdate.value = true;
+  try {
+    const res = await applyAppUpdate();
+    updateJob.value = await getAppUpdateStatus().catch(() => updateJob.value);
+    if (res.action === 'restart') {
+      showToast('SHA-256 校验通过，正在自动重启并切换到新版本…', 'success');
+      setTimeout(() => {
+        void restartApp();
+      }, 450);
+    } else if (res.action === 'need_permission') {
+      showToast(res.message, 'info');
+    } else {
+      showToast(res.message || '已拉起系统覆盖安装', 'success');
+    }
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '应用更新失败', 'error');
+    updateJob.value = await getAppUpdateStatus().catch(() => updateJob.value);
+  } finally {
+    applyingUpdate.value = false;
+  }
+}
+
+async function onResetInAppUpdate(): Promise<void> {
+  stopPollingJob();
+  autoApplyTriggered = false;
+  try {
+    updateJob.value = await resetAppUpdate();
+  } catch {
+    // ignore
   }
 }
 
@@ -116,14 +245,85 @@ const changelog: string[] = [
               {{ updateResult.file.name }} · {{ formatFileSize(updateResult.file.size) }} · {{ updateResult.file.updated_at }}
             </span>
             <span class="about-update-sha">SHA256：{{ updateResult.file.sha256 }}</span>
+
+            <!-- 应用内下载、SHA-256 校验与覆盖升级进度区 -->
+            <div v-if="updateJob && updateJob.phase !== 'idle'" class="about-job-box">
+              <div class="about-job-head">
+                <span class="about-job-msg">{{ updateJob.message || '准备中…' }}</span>
+                <span v-if="jobActive" class="about-job-stats">
+                  {{ updateJob.percent.toFixed(1) }}%
+                  <template v-if="updateJob.total_bytes">
+                    · {{ formatFileSize(updateJob.downloaded_bytes) }} / {{ formatFileSize(updateJob.total_bytes) }}
+                  </template>
+                  <template v-if="updateJob.speed_bps > 0">
+                    · {{ formatSpeed(updateJob.speed_bps) }}
+                  </template>
+                </span>
+              </div>
+              <div v-if="jobActive || updateJob.phase === 'ready'" class="about-job-bar">
+                <div
+                  class="about-job-fill"
+                  :class="{ 'is-done': updateJob.phase === 'ready' }"
+                  :style="{ width: `${Math.max(4, Math.min(100, updateJob.percent))}%` }"
+                />
+              </div>
+              <span v-if="updateJob.verified_sha256" class="about-job-ok">
+                ✔ SHA-256 完整性已校验通过（与官方清单完全一致）
+              </span>
+              <span v-if="updateJob.phase === 'error' && updateJob.error" class="about-job-err">
+                {{ updateJob.error }}
+              </span>
+            </div>
+
             <div class="about-update-actions">
-              <button type="button" class="sv-btn primary sv-btn-sm" @click="openDownload(updateResult.file.url)">
+              <button
+                v-if="canInAppUpgrade && (!updateJob || updateJob.phase === 'idle' || updateJob.phase === 'error')"
+                type="button"
+                class="sv-btn primary sv-btn-sm"
+                @click="onStartInAppUpgrade"
+              >
+                {{ isAndroid ? '应用内下载并覆盖安装' : '一键下载并覆盖重启' }}
+              </button>
+              <button
+                v-else-if="canInAppUpgrade && (updateJob?.phase === 'ready' || updateJob?.phase === 'need_permission' || updateJob?.phase === 'applying')"
+                type="button"
+                class="sv-btn primary sv-btn-sm"
+                :disabled="applyingUpdate"
+                @click="onApplyInAppUpdate"
+              >
+                {{
+                  applyingUpdate
+                    ? '正在拉起升级…'
+                    : updateJob?.phase === 'need_permission'
+                      ? '已开启权限，立即安装更新'
+                      : isAndroid
+                        ? '立即拉起覆盖安装'
+                        : '立即覆盖并重启'
+                }}
+              </button>
+              <button
+                v-if="updateJob && (updateJob.phase === 'error' || updateJob.phase === 'ready' || updateJob.phase === 'need_permission')"
+                type="button"
+                class="sv-btn ghost sv-btn-sm"
+                @click="onResetInAppUpdate"
+              >
+                清理重来
+              </button>
+              <button
+                type="button"
+                class="sv-btn sv-btn-sm"
+                :class="canInAppUpgrade ? 'ghost' : 'primary'"
+                @click="openDownload(updateResult.file.url)"
+              >
                 浏览器直链下载
               </button>
               <button type="button" class="sv-btn ghost sv-btn-sm" @click="copySha256(updateResult.file.sha256)">
                 复制 SHA256
               </button>
             </div>
+            <span v-if="!canInAppUpgrade && updateJob?.capability_note" class="about-job-note">
+              {{ updateJob.capability_note }}
+            </span>
           </template>
           <template v-else-if="updateResult.status === 'up-to-date'">
             <span class="about-update-tag is-ok">当前已是最新版本（{{ updateResult.remoteVersion }}）</span>
@@ -265,5 +465,59 @@ const changelog: string[] = [
   flex-wrap: wrap;
   gap: var(--space-1-5);
   margin-top: var(--space-1);
+}
+.about-job-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--sv-surface-well, var(--sv-surface));
+  border: var(--bw-thin) solid var(--sv-line);
+}
+.about-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
+.about-job-msg {
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.about-job-stats {
+  font-family: var(--font-mono);
+  color: var(--sv-ink-soft);
+}
+.about-job-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--sv-line);
+}
+.about-job-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sv-accent, var(--sv-blue));
+  transition: width 180ms ease;
+}
+.about-job-fill.is-done {
+  background: var(--sv-green);
+}
+.about-job-ok {
+  color: var(--sv-green);
+  font-weight: 700;
+}
+.about-job-err {
+  color: var(--sv-pink-deep);
+  font-weight: 700;
+}
+.about-job-note {
+  margin-top: 2px;
+  color: var(--sv-ink-dim);
+  font-size: var(--text-2xs);
 }
 </style>

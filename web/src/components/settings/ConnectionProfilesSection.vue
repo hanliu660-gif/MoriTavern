@@ -891,7 +891,7 @@ watch(
 .sv-conn-test-result.err { color: var(--sv-red); }
 .sv-conn-test-result.info { color: var(--sv-blue); }
 
-.kd-conn-sticky-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); box-shadow: var(--shadow-modal); }
+.kd-conn-sticky-bar { position: sticky; bottom: calc(-1 * var(--space-5)); z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-paper); box-shadow: var(--shadow-modal); }
 .kd-conn-sticky-status { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); }
 .kd-dirty-dot { color: var(--sv-pink-deep); font-weight: 700; }
 .kd-conn-sticky-actions { margin-left: auto; }

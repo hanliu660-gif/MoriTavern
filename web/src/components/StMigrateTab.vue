@@ -235,7 +235,7 @@ watch(
     <div v-if="sourceMode === 'local'" class="stm-card">
       <div class="stm-card-head">
         <b>扫描本机 SillyTavern / TauriTavern（TT）</b>
-        <button type="button" class="sv-btn ghost sm" :disabled="detecting" @click="runDetect">
+        <button type="button" class="sv-btn ghost sm shrink-0 whitespace-nowrap" :disabled="detecting" @click="runDetect">
           {{ detecting ? '探测中…' : '重新探测' }}
         </button>
       </div>
@@ -249,7 +249,7 @@ watch(
           :class="{ active: manualPath === inst.root_path }"
           @click="pickInstall(inst)"
         >
-          <span class="stm-detected-path">{{ inst.root_path }}</span>
+          <span class="stm-detected-path">{{ inst.root_path.replace(/^\\\\\?\\/, '') }}</span>
           <span class="stm-detected-meta">用户：{{ inst.users.join('、') }}</span>
         </button>
       </div>

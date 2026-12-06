@@ -614,7 +614,7 @@ pub async fn discover_lan_peers(
         let candidate = DiscoveredLanPeer {
             host_id: pkt.host_id,
             device_name: if pkt.device_name.trim().is_empty() {
-                "Kedai 设备".to_string()
+                "MoriTavern 设备".to_string()
             } else {
                 pkt.device_name
             },

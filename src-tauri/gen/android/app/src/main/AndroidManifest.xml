@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 13+:前台服务通知可见所需(拒绝仅导致通知不可见,不影响保活) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 应用内手动检查更新后,经 SHA-256 校验通过的 APK 拉起系统原生覆盖安装弹窗 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 数据位置(2026-11-06):Android 默认数据根在公共 Download/Kedai-Data,
          Android 11+ 直接按路径读写公共目录需要「所有文件访问」特殊权限。

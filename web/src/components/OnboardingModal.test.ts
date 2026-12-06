@@ -100,7 +100,7 @@ describe('首启教程 · 三问', () => {
     expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBe('roleplay');
     expect(wrapper.text()).toContain('是否开始教学流程');
     expect(wrapper.text()).toContain('快速玩酒馆 · 极速起飞');
-    expect(wrapper.text()).toContain('3. 不需要，谢谢');
+    expect(wrapper.text()).toContain('4. 不需要，直接开聊');
   });
 
   it('快速玩酒馆 5 步起飞：逐一走过导卡/导预设/填 API/插件/正则并支持带我去设置', async () => {
@@ -121,7 +121,7 @@ describe('首启教程 · 三问', () => {
     await clickText(wrapper, '继续教程');
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain('4 / 5');
-    expect(wrapper.text()).toContain('插件在哪装');
+    expect(wrapper.text()).toContain('扩展与皮肤在哪装');
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain('5 / 5');
     expect(wrapper.text()).toContain('正则在哪改');
@@ -157,10 +157,10 @@ describe('首启教程 · 三问', () => {
     expect(wrapper.text()).toContain('偏好选择');
   });
 
-  it('选「不需要」直接落到结束屏,并写入已完成标记', async () => {
-    const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '2. 任务', '3. 不需要，谢谢');
-    expect(wrapper.text()).toContain('教程已结束');
+  it('选「不需要」立即关闭引导并写入已完成标记（不再多弹结束屏）', async () => {
+    const { wrapper, store } = mountTour();
+    await answerQuestions(wrapper, '2. 任务', '4. 不需要，直接开聊');
+    expect(store.onboardingOpen).toBe(false);
     expect(shouldShowOnboarding(localStorage)).toBe(false);
     // 「不需要」不讲解任何分支
     expect(JSON.parse(localStorage.getItem(ONBOARDING_KEY) ?? '{}').tutorials).toEqual([]);
@@ -179,18 +179,19 @@ const titleAt = (plan: TutorialStepId[], n: number): string => STEP_COPY[plan[n 
 describe('首启教程 · 步骤推进', () => {
   it('只看选定模式(角色扮演)= 6 步,首步是「导入角色卡与开场」且没有跳转按钮', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
+    await answerQuestions(wrapper, '1. 角色扮演', '2. 只看我选的模式');
     expect(wrapper.text()).toContain(`第 1 / ${RP_PLAN.length} 步`);
     expect(wrapper.text()).toContain(titleAt(RP_PLAN, 1));
     expect(titleAt(RP_PLAN, 1)).toBe('第一步：导入角色卡与开场');
     expect(wrapper.findAll('button').some((b) => b.text().includes('带我去设置'))).toBe(false);
   });
 
-  it('「下一步」推进到第二步,「上一步」在首步禁用', async () => {
+  it('「下一步」推进到第二步,首步允许点击「重选教程范围」返回', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
-    const prev = wrapper.findAll('button').find((b) => b.text().includes('上一步'));
-    expect(prev?.attributes('disabled')).toBeDefined();
+    await answerQuestions(wrapper, '1. 角色扮演', '2. 只看我选的模式');
+    const prev = wrapper.findAll('button').find((b) => b.text().includes('重选教程范围'));
+    expect(prev).toBeTruthy();
+    expect(prev?.attributes('disabled')).toBeUndefined();
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain(`第 2 / ${RP_PLAN.length} 步`);
     expect(wrapper.text()).toContain(titleAt(RP_PLAN, 2));
@@ -198,7 +199,7 @@ describe('首启教程 · 步骤推进', () => {
 
   it('都需要 = 两条分支都讲(任务偏好时任务在前),共同设置段只出现一次', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '2. 任务', '2. 都需要');
+    await answerQuestions(wrapper, '2. 任务', '3. 都需要');
     expect(BOTH_TASK_PLAN[0]).toBe('t-start');
     expect(wrapper.text()).toContain(`第 1 / ${BOTH_TASK_PLAN.length} 步`);
     expect(wrapper.text()).toContain('任务模式：下达目标与导入附件');
@@ -208,7 +209,7 @@ describe('首启教程 · 步骤推进', () => {
 
   it('非 Android 环境不出现执行器等级那一步(Android 由平台门控释放)', async () => {
     const { wrapper } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
+    await answerQuestions(wrapper, '1. 角色扮演', '2. 只看我选的模式');
     for (let i = 0; i < RP_PLAN.length; i++) {
       await clickText(wrapper, i === RP_PLAN.length - 1 ? '完成教程' : '下一步');
     }
@@ -220,7 +221,7 @@ describe('首启教程 · 步骤推进', () => {
 
 describe('首启教程 · 带我去设置(浮条形态)', () => {
   async function gotoNavStep(wrapper: VueWrapper): Promise<void> {
-    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
+    await answerQuestions(wrapper, '1. 角色扮演', '2. 只看我选的模式');
     const navIdx = RP_PLAN.findIndex((id) => STEP_COPY[id].nav);
     for (let i = 0; i < navIdx; i++) await clickText(wrapper, '下一步');
     expect(RP_PLAN[navIdx]).toBe('s-api');
@@ -284,7 +285,7 @@ describe('首启教程 · 带我去设置(浮条形态)', () => {
 
   it('结束时关掉由教程打开的独立面板;没被教程打开过的不碰', async () => {
     const { wrapper, store } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '1. 只看我选的模式');
+    await answerQuestions(wrapper, '1. 角色扮演', '2. 只看我选的模式');
     // 走到 r-memory (第 5 步: r-start → s-api → s-sync → r-display → r-memory)
     for (let i = 0; i < 4; i++) await clickText(wrapper, '下一步');
     expect(store.settingsNav).toBeNull();
@@ -313,7 +314,9 @@ describe('首启教程 · 跳过与完成', () => {
 
   it('结束屏「开始使用」关闭教程,二次挂载仍从第一问开始(认真学习过的用户已写标记)', async () => {
     const { wrapper, store } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '3. 不需要，谢谢');
+    await answerQuestions(wrapper, '1. 角色扮演', '快速玩酒馆 · 极速起飞');
+    for (let i = 0; i < 4; i++) await clickText(wrapper, '下一步');
+    await clickText(wrapper, '完成教程');
     await clickText(wrapper, '开始使用');
     expect(store.onboardingOpen).toBe(false);
     expect(shouldShowOnboarding(localStorage)).toBe(false);

@@ -52,7 +52,7 @@ export function normalizeUrl(input: string): string {
 export function modelLoadHint(err: Error): string {
   const msg = err.message || '';
   if (/Not Found|404|Failed to fetch|网络|加载失败/.test(msg)) {
-    return '无法加载模型列表:可能服务端版本过旧或未保存 API 设置。请先「保存 API 设置」;若仍失败,请重新构建并重启 kedai 服务。';
+    return '无法加载模型列表:可能服务端版本过旧或未保存 API 设置。请先「保存 API 设置」;若仍失败,请重启 MoriTavern 服务。';
   }
   return `加载模型列表失败:${msg}`;
 }

@@ -49,7 +49,7 @@ object ScreenCaptureBridge {
 
         val service = KedaiAccessibilityService.instanceOrNull()
             ?: throw IllegalStateException(
-                "无障碍截图服务未连接:请在 系统设置 → 无障碍 中开启 Kedai 的截图服务(或从应用 设置 → 视觉与截图 跳转)",
+                "无障碍截图服务未连接:请在 系统设置 → 无障碍 中开启 MoriTavern 的截图服务(或从应用 设置 → 视觉与截图 跳转)",
             )
         service.captureToFile(path, timeout)
         return ""

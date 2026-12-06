@@ -539,7 +539,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       entry.pendingCardTexts = [];
       if (!/^\/(trigger|gen|generate|continue)\b/i.test(command)) {
         // 其余 slash 指令 Kedai 没有对应实现:明确拒绝,别让作者页以为执行成功
-        reply(false, undefined, `Kedai 未实现该指令:${command || '(空)'}`);
+        reply(false, undefined, `MoriTavern 未实现该指令:${command || '(空)'}`);
         return;
       }
       if (!opts.onCardSend) {

@@ -36,20 +36,20 @@ export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
     navLabel: '酒馆与创作 · 提示词注入',
   },
   'q-api': {
-    title: '怎么填 API 与选模型',
+    title: '怎么填 API 与选模型（支持四协议直连）',
     lines: [
-      '点下方「带我去设置」进「连接与模型 › 连接配置」，填好接口地址（Base URL）与 API Key，点「刷新列表」选模型并保存。',
-      '点「测试默认连接」显示连通后，回到主界面直接发消息就能起飞；采样温度与上下文长度在旁边的「生成与预算」里调。',
+      '点下方「带我去设置」进「连接与模型 › 连接配置」，按接口选择协议（OpenAI Chat / Responses / Anthropic Claude / Google Gemini 原生），填好接口地址（Base URL）与 API Key，点「刷新列表」选模型并保存。',
+      '点「测试默认连接」显示连通后，回到主界面直接发消息就能起飞；聊天顶栏点「透视」可实时核对发给模型的完整提示词。',
     ],
     nav: { kind: 'section', section: 'connections' },
     navLabel: '连接与模型 · 连接配置',
     tourNote: '现在就可以先填好 API 并测试连通，点右下角「继续教程」回到下一步。',
   },
   'q-plugin': {
-    title: '插件在哪装（高频四件套开箱免装）',
+    title: '扩展与皮肤在哪装（高频四件套开箱免装）',
     lines: [
       '酒馆助手垫片、EJS 提示词模板、结构化记忆表格与剧情小手机已原生开箱内置，无需手装插件直接生效。',
-      '如需安装或管理额外扩展插件、技能包与预设资源，点下方「带我去设置」进「Agent 与任务 › 扩展资产库」。',
+      '如需安装第三方皮肤、挂件或技能流程，点下方「带我去设置」进「Agent 与任务 › 扩展资产库」，在「扩展与皮肤工坊」支持 .zip 离线包与免 Git 仓库链接一键直装。',
     ],
     nav: { kind: 'panel', panel: 'assets' },
     navLabel: 'Agent 与任务 · 扩展资产库',

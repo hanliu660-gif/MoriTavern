@@ -273,10 +273,14 @@ function openDataManagement(): void {
   display: block;
 }
 .mori-cover-sub {
-  font-size: var(--text-2xs);
+  font-size: 9px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
   color: var(--sv-ink-dim);
+  max-width: 100%;
+  text-align: center;
+  white-space: nowrap;
 }
 .mori-hero-body {
   flex: 1 1 280px;
@@ -294,12 +298,14 @@ function openDataManagement(): void {
 .mori-seal {
   display: inline-flex;
   align-items: center;
-  padding: var(--space-0-5) var(--space-2);
+  padding: 4px 10px;
   border-radius: 999px;
   background: var(--sv-pink-deep);
   color: var(--sv-accent-fg);
   font-size: var(--text-2xs);
   font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 .mori-kit-meta {
   font-size: var(--text-xs);
@@ -462,6 +468,8 @@ function openDataManagement(): void {
 @media (max-width: 767px) {
   .mori-stage { margin-top: var(--space-2); }
   .mori-hero { padding: var(--space-3-5); }
-  .mori-cover { width: 72px; height: 84px; }
+  .mori-cover { width: 72px; height: 84px; padding: 4px; }
+  .mori-cover-logo { width: 42px; height: 42px; }
+  .mori-cover-sub { font-size: 8px; letter-spacing: 0.02em; }
 }
 </style>

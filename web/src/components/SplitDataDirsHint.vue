@@ -47,10 +47,26 @@ const emit = defineEmits<{
       信息截成省略号;② 左对齐:居中排版对多行路径最难读。 */
 .sv-split-dirs-hint {
   align-items: flex-start;
+  justify-content: space-between;
+  color: var(--sv-ink);
+  background: var(--sv-surface-elevated);
+  border-bottom: var(--bw-thin) solid var(--sv-line-strong);
 }
 .sv-split-dirs-hint .sv-render-hint-text {
   white-space: normal;
   text-align: left;
   line-height: 1.5;
+  flex: 1;
+  word-break: break-all;
+}
+.sv-split-dirs-hint .sv-icon-btn {
+  flex: none;
+  align-self: flex-start;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: var(--sv-ink-soft);
 }
 </style>

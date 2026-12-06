@@ -622,6 +622,22 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; store.worldBooksOpen = true"
+          >
+            <span>世界书管理</span><b>打开</b>
+          </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; store.scriptsOpen = true"
+          >
+            <span>脚本与正则管理</span><b>打开</b>
+          </button>
+          <button
+            type="button"
+            class="sv-topbar-more-item"
             role="menuitemcheckbox"
             :aria-checked="store.audioOpen"
             @click="openAudioPlayerFromMenu"

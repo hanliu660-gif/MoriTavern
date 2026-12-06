@@ -205,7 +205,8 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
 .sv-brand h1 { font-size: var(--text-sm); letter-spacing: 0.04em; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sv-conn { padding: 2px var(--space-1-5); font-size: 11px; }
 .sv-appmode { position: relative; }
-.sv-appmode button { position: relative; z-index: 1; }
+.sv-appmode button { position: relative; z-index: 1; gap: 5px; }
+.sv-appmode-idx { margin-right: 3px; opacity: 0.75; }
 .sv-appmode.has-thumb button.active { background: transparent; box-shadow: none; }
 .sv-conn-action {
   border: 0;

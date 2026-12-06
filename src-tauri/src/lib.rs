@@ -156,6 +156,23 @@ fn exit_now(app: &tauri::AppHandle) {
 /// 缺此属性时 Android 能编译通过但启动即闪退(找不到原生入口)。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 桌面便携版覆盖重启后清理上一次让位的 MoriTavern.old*.exe / 残留 .new.exe
+    #[cfg(all(desktop, windows))]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_lowercase();
+                    if (name.starts_with("moritavern.old") && name.ends_with(".exe"))
+                        || name == "moritavern.new.exe"
+                    {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+
     tauri::Builder::default()
         // 导出保存对话框 + 文件写入(用户自由选择导出位置)
         .plugin(tauri_plugin_dialog::init())

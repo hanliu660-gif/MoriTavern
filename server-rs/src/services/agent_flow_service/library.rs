@@ -198,7 +198,7 @@ pub fn coding_pack_flows() -> Vec<AgentFlowConfig> {
             id: "builtin-code-review".into(),
             name: "代码审查流程".into(),
             description: Some(
-                "Kedai 内置编码流程:只读侦察 → 逐项审查 → 核验结论 → 出具报告。\
+                "MoriTavern 内置编码流程:只读侦察 → 逐项审查 → 核验结论 → 出具报告。\
                  全程只下发只读工具,审查不会改动工作区。"
                     .into(),
             ),
@@ -261,7 +261,7 @@ pub fn coding_pack_flows() -> Vec<AgentFlowConfig> {
             id: "builtin-code-impl".into(),
             name: "实现·自测·复盘流程".into(),
             description: Some(
-                "Kedai 内置编码流程:阅读与计划 → 最小实现 → 跑验证并修复 → 复盘核验 → 交付摘要。\
+                "MoriTavern 内置编码流程:阅读与计划 → 最小实现 → 跑验证并修复 → 复盘核验 → 交付摘要。\
                  自测步骤可执行命令;命令被拒或失败时如实报告,不假装通过。"
                     .into(),
             ),
@@ -357,7 +357,7 @@ pub fn literary_pack_flows() -> Vec<AgentFlowConfig> {
             id: "builtin-lit-chapter".into(),
             name: "章节续写流程".into(),
             description: Some(
-                "Kedai 内置文学流程:列推进要点 → 成文 → 反思 → 修订定稿。\
+                "MoriTavern 内置文学流程:列推进要点 → 成文 → 反思 → 修订定稿。\
                  用于按目标与上文续写章节;全程不下发工具,只改文本。"
                     .into(),
             ),
@@ -419,7 +419,7 @@ pub fn literary_pack_flows() -> Vec<AgentFlowConfig> {
             id: "builtin-lit-polish".into(),
             name: "润色去 AI 腔流程".into(),
             description: Some(
-                "Kedai 内置文学流程:标出 AI 腔重灾区 → 重写 → 复查 → 定稿。\
+                "MoriTavern 内置文学流程:标出 AI 腔重灾区 → 重写 → 复查 → 定稿。\
                  用于把已有正文改写成更自然的文字;不改情节走向,全程不下发工具。"
                     .into(),
             ),
@@ -482,7 +482,7 @@ pub fn literary_pack_flows() -> Vec<AgentFlowConfig> {
             id: "builtin-lit-consistency".into(),
             name: "一致性校对流程".into(),
             description: Some(
-                "Kedai 内置文学流程:提取既定事实 → 比对矛盾 → 出具问题清单;\
+                "MoriTavern 内置文学流程:提取既定事实 → 比对矛盾 → 出具问题清单;\
                  只校对、不改写正文,全程不下发工具。"
                     .into(),
             ),
@@ -532,7 +532,7 @@ pub fn literary_pack_flows() -> Vec<AgentFlowConfig> {
             id: "builtin-lit-voice".into(),
             name: "人物声音校准流程".into(),
             description: Some(
-                "Kedai 内置文学流程:摘既有台词特征 → 形成声音卡 → 按卡改写 → 复查。\
+                "MoriTavern 内置文学流程:摘既有台词特征 → 形成声音卡 → 按卡改写 → 复查。\
                  用于让角色说话「像他自己」;不改情节走向,全程不下发工具。"
                     .into(),
             ),
@@ -598,7 +598,7 @@ pub fn builtin_task_flow() -> AgentFlowConfig {
         id: "builtin-task-general".into(),
         name: "通用任务执行流程".into(),
         description: Some(
-            "Kedai 任务模式通用内置流程:先按目标调用工具完成调研/实施,再复核结果并给出清晰结论。".into(),
+            "MoriTavern 任务模式通用内置流程:先按目标调用工具完成调研/实施,再复核结果并给出清晰结论。".into(),
         ),
         enabled: true,
         max_parallel_nodes: None,
@@ -636,7 +636,7 @@ pub fn builtin_flow() -> AgentFlowConfig {
         id: "builtin-coordination".into(),
         name: "文学创作协调流程".into(),
         description: Some(
-            "Kedai 内置协调流程:起草正文(先计划后正文)→ 反思质量 → 修订输出;与酒馆宏、世界书、mvu 变量协议(function calling 优先)对齐。"
+            "MoriTavern 内置协调流程:起草正文(先计划后正文)→ 反思质量 → 修订输出;与酒馆宏、世界书、mvu 变量协议(function calling 优先)对齐。"
                 .into(),
         ),
         enabled: true,
@@ -734,7 +734,7 @@ pub fn builtin_demo_flows() -> Vec<AgentFlowConfig> {
         id: "builtin-research-demo".into(),
         name: "多路调研示范流程".into(),
         description: Some(
-            "Kedai 内置画布示范流程:拆解研究目标 → 两路并行调研(事实与现状 / 问题与风险)\
+            "MoriTavern 内置画布示范流程:拆解研究目标 → 两路并行调研(事实与现状 / 问题与风险)\
              → 交叉核验 → 严格档输出综合报告。演示二维画布的四种组织形态:并行分支、\
              多上游汇合、反思核验、收紧输出的最终节点(两条支路并行执行,会成倍消耗 token)。"
                 .into(),

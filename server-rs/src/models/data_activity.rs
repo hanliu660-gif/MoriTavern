@@ -37,7 +37,7 @@ impl DataActivity {
         let mut state = self.state.lock().expect("数据迁移活动锁已中毒");
         match state.phase {
             Phase::Moving => return Err("数据位置正在迁移，请等待迁移完成后重启"),
-            Phase::RestartRequired => return Err("数据位置迁移已完成，请重启 Kedai 后继续操作"),
+            Phase::RestartRequired => return Err("数据位置迁移已完成，请重启 MoriTavern 后继续操作"),
             Phase::Open => {}
         }
         state.active += 1;
@@ -52,7 +52,7 @@ impl DataActivity {
         let mut state = self.state.lock().expect("数据迁移活动锁已中毒");
         match state.phase {
             Phase::Moving => return Err("已有数据位置迁移正在执行，请等待完成"),
-            Phase::RestartRequired => return Err("数据位置迁移已完成，请先重启 Kedai"),
+            Phase::RestartRequired => return Err("数据位置迁移已完成，请先重启 MoriTavern"),
             Phase::Open => {}
         }
         if state.active > 0 {

@@ -35,7 +35,7 @@ export function detectCardPluginsClient(dataRaw: Record<string, unknown> | undef
       enabled: true,
       source: 'character_card',
       description:
-        '角色卡内嵌的酒馆助手插件:分阶段人设等条目按 stat_data 变量实时渲染(EJS 模板),模型回复中的 <UpdateVariable>/<JSONPatch> 自动剥离并应用,会话状态随对话推进。kedai 已内置完整兼容实现,无需额外安装。',
+        '角色卡内嵌的酒馆助手插件:分阶段人设等条目按 stat_data 变量实时渲染(EJS 模板),模型回复中的 <UpdateVariable>/<JSONPatch> 自动剥离并应用,会话状态随对话推进。MoriTavern 已内置完整兼容实现,无需额外安装。',
       features,
     },
   ];

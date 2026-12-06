@@ -62,7 +62,7 @@ export function normalizeFlowFile(raw: unknown): {
   const obj = raw as Record<string, unknown>;
   if (obj[FLOW_BUNDLE_KEY] !== undefined && obj[FLOW_BUNDLE_KEY] !== FLOW_BUNDLE_VERSION) {
     throw new Error(
-      `流程包版本不支持(${String(obj[FLOW_BUNDLE_KEY])}),请升级 Kedai 后再导入`,
+      `流程包版本不支持(${String(obj[FLOW_BUNDLE_KEY])}),请升级 MoriTavern 后再导入`,
     );
   }
   const asFlow = (v: unknown): AgentFlowConfig | null =>
@@ -598,7 +598,7 @@ export function parseImportBundle(
       throw new Error(`不是有效的综合导出件:${IMPORT_BUNDLE_KEY} 应为整数`);
     }
     if (v > IMPORT_BUNDLE_VERSION) {
-      throw new Error(`文件由更新版本的 Kedai 导出(bundle v${v}),请升级后再导入`);
+      throw new Error(`文件由更新版本的 MoriTavern 导出(bundle v${v}),请升级后再导入`);
     }
     const sectionsObj = obj.sections;
     if (!isObject(sectionsObj)) {
@@ -773,4 +773,4 @@ export function parseImportBundle(
 
 /** 帮助文案:文件选择区下方的支持范围说明(组件与测试共用一处文案) */
 export const IMPORT_FILE_HINT =
-  '支持：角色卡（PNG / CHARX / JSON）、聊天记录（.jsonl）、世界书、酒馆预设、独立正则、快速回复 QR、Persona、Kedai 综合导出件（bundle v1）、流程、技能、插件与 .md/.txt 文本。';
+  '支持：角色卡（PNG / CHARX / JSON）、聊天记录（.jsonl）、世界书、酒馆预设、独立正则、快速回复 QR、Persona、森屿酒馆综合导出件（bundle v1）、流程、技能、插件与 .md/.txt 文本。';

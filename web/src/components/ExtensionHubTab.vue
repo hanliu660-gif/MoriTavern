@@ -260,7 +260,7 @@ onMounted(() => {
           v-model="branchInput"
           type="text"
           class="sv-input ext-branch-input"
-          placeholder="分支（选填，默认 main）"
+          placeholder="分支（默认 main）"
           :disabled="busy"
         />
         <button type="button" class="sv-btn primary sv-btn-sm" :disabled="busy" @click="onInstallUrl(false)">
@@ -406,10 +406,12 @@ onMounted(() => {
   align-items: center;
 }
 .ext-url-input {
-  flex: 1 1 240px;
+  flex: 2 1 240px;
+  min-width: 0;
 }
 .ext-branch-input {
-  width: 150px;
+  flex: 1 1 160px;
+  min-width: 150px;
 }
 .ext-sec {
   display: flex;

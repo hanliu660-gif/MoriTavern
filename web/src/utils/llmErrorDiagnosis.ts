@@ -152,7 +152,7 @@ export function diagnoseLlmError(input: {
   if (lower.includes('524') || lower.includes('socket hang up') || code === 'timeout' || lower.includes('超时')) {
     return {
       title: '首字或传输超时（524 / 124s）',
-      tip: '长文/高思考容易撞到代理 124s 断流：建议把思考降到「低」，或切换「假流式」模型（Kedai 已自动放宽假流式超时至 600 秒）。',
+      tip: '长文/高思考容易撞到代理 124s 断流：建议把思考降到「低」，或切换「假流式」模型（森屿酒馆已自动放宽假流式超时至 600 秒）。',
       action: input.reasoningEffort !== 'low' ? 'lower_reasoning' : undefined,
       actionLabel: '一键降为低思考',
     };
@@ -184,7 +184,7 @@ export function diagnoseLlmError(input: {
   ) {
     return {
       title: '主域名连接受阻 / 疑似 DNS 污染',
-      tip: '可在「连接配置」填入公益站备用镜像域名（主域名不通时 Kedai 自动无缝切换），或在桌面开启 TUN / DoH 加密 DNS。',
+      tip: '可在「连接配置」填入公益站备用镜像域名（主域名不通时森屿酒馆自动无缝切换），或在桌面开启 TUN / DoH 加密 DNS。',
       action: 'open_connections',
       actionLabel: '去填备用域名',
     };

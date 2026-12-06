@@ -463,7 +463,7 @@ async function runExport(): Promise<void> {
     msg.value =
       warnings.length > 0
         ? { kind: 'ok', text: `已导出（跳过 ${warnings.length} 个解析失败的插件文件）。` }
-        : { kind: 'ok', text: '已导出 Kedai 综合导出件。' };
+        : { kind: 'ok', text: '已导出森屿酒馆综合导出件。' };
   } catch (e) {
     msg.value = { kind: 'err', text: `导出失败：${(e as Error).message}` };
   } finally {
@@ -661,10 +661,10 @@ async function runExport(): Promise<void> {
           </div>
         </div>
 
-        <!-- ===== 页签 3：导出（Kedai + ST） ===== -->
+        <!-- ===== 页签 3：导出（MoriTavern + ST） ===== -->
         <div v-show="tab === 'export'" class="sv-stack">
           <div class="sv-field-label">
-            <span class="sv-supreme pink" /> Kedai 综合导出件（bundle v1）
+            <span class="sv-supreme pink" /> 森屿酒馆综合导出件（bundle v1）
           </div>
           <p class="sv-note impb-summary">
             当前模式：{{ appMode === 'task' ? '任务（①预设条目 / ⑥预设正则 不适用）' : '角色扮演' }}；不含 API 连接与密钥。
@@ -682,7 +682,7 @@ async function runExport(): Promise<void> {
           </div>
           <div class="sv-btn-row">
             <button type="button" class="sv-btn primary sv-btn-fill" :disabled="exporting" @click="runExport">
-              {{ exporting ? '导出中…' : '导出 Kedai 综合导出件（JSON）' }}
+              {{ exporting ? '导出中…' : '导出森屿酒馆综合导出件（JSON）' }}
             </button>
           </div>
           <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
@@ -700,8 +700,12 @@ async function runExport(): Promise<void> {
 </template>
 
 <style scoped>
-.impb-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-paper); margin-bottom: var(--space-3); }
-.impb-tab { flex: 1; min-width: 120px; border: 0; background: transparent; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 600; color: var(--sv-ink-dim); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.impb-tabs { display: flex; flex-wrap: nowrap; gap: var(--space-1); padding: var(--space-1); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-paper); margin-bottom: var(--space-3); overflow-x: auto; scrollbar-width: none; }
+.impb-tabs::-webkit-scrollbar { display: none; }
+.impb-tab { flex: 1 0 auto; min-width: 0; white-space: nowrap; border: 0; background: transparent; padding: var(--space-1-5) var(--space-2); border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 600; color: var(--sv-ink-dim); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+@media (max-width: 480px) {
+  .impb-tab { padding: var(--space-1-5) var(--space-1-5); font-size: 11px; }
+}
 .impb-tab.active { background: var(--sv-ink); color: var(--sv-white); }
 .impb-dropzone { border: var(--bw-thin) dashed var(--sv-line); border-radius: var(--radius-md); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); background: var(--sv-paper); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .impb-dropzone.dragging { border-color: var(--sv-ink); background: var(--sv-white); }

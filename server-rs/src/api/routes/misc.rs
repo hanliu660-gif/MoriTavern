@@ -2,8 +2,8 @@
 // (自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
 use crate::api::{
-    audio, aux_api, characters, computer_use, data_location, exec, extensions, group_chat,
-    import_export, imports, macros, mcp, phone_sim, plugins, resource, screen, skills,
+    app_update, audio, aux_api, characters, computer_use, data_location, exec, extensions,
+    group_chat, import_export, imports, macros, mcp, phone_sim, plugins, resource, screen, skills,
     slash_commands, sync, tasks, tts, user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
@@ -12,6 +12,11 @@ use std::sync::Arc;
 
 pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // 应用内手动更新：状态查询 / 流式下载校验 / 双端覆盖应用 / 重置
+        .route("/api/app-update/status", get(app_update::status))
+        .route("/api/app-update/start", post(app_update::start))
+        .route("/api/app-update/apply", post(app_update::apply))
+        .route("/api/app-update/reset", post(app_update::reset))
         // 数据位置(盘符选择):状态查询 + 选择/迁移(2026-11)
         .route(
             "/api/data-location",

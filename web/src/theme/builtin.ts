@@ -5,7 +5,7 @@ import type { ThemeDefinition } from './registry';
 export const DEFAULT_THEME: ThemeDefinition = {
   id: 'default',
   name: '纸面 · 至上主义',
-  description: '淡粉纸面、黑方块与红斜线；Kedai 的原始构成主义骨架。',
+  description: '淡粉纸面、黑方块与红斜线；经典的构成主义纸面骨架。',
 };
 
 // 注意(2026-11-03):这里**刻意不带 tokens**。
