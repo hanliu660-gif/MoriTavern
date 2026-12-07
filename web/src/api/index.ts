@@ -33,4 +33,5 @@ export * from './exec';
 export * from './computerUse';
 export * from './dataLocation';
 export * from './stMigrate';
+export * from './kedaiMigrate';
 export * from './extensions';

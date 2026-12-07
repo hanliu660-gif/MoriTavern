@@ -49,6 +49,8 @@ pub mod group_chat_service;
 pub mod image_service;
 // 全栈生图服务(A+B+C:5大后端/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
 pub mod image_gen;
+// 原生 Kedai 整库探测、只读扫描与完整迁入（含全部累计 Token 用量、配置与媒体目录）
+pub mod kedai_migrate_service;
 pub mod kaleido_state_service;
 // Android Keystore 桥接(JNI):API Key 加密存储,仅 android 目标编译
 #[cfg(target_os = "android")]

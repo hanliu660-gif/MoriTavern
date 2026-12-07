@@ -3,8 +3,8 @@
 use crate::api::app_state::AppState;
 use crate::api::{
     app_update, audio, aux_api, characters, computer_use, data_location, exec, extensions,
-    group_chat, import_export, imports, macros, mcp, phone_sim, plugins, resource, screen, skills,
-    slash_commands, sync, tasks, tts, user_scripts, workspace,
+    group_chat, import_export, imports, kedai_migrate, macros, mcp, phone_sim, plugins, resource,
+    screen, skills, slash_commands, sync, tasks, tts, user_scripts, workspace,
 };
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -81,6 +81,10 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
             "/api/import/chat/jsonl",
             post(import_export::import_chat_jsonl),
         )
+        // 原生 Kedai 整库探测、扫描与完整迁入（含全局/会话/任务累计用量与媒体/配置）
+        .route("/api/kedai-migrate/detect", get(kedai_migrate::detect))
+        .route("/api/kedai-migrate/scan", post(kedai_migrate::scan_local))
+        .route("/api/kedai-migrate/import", post(kedai_migrate::import_local))
         // 综合导出(IMPHUB bundle v1):一次取回当前模式可用的全部段(下载件 = 综合导入的输入)
         .route("/api/export/bundle", get(import_export::export_bundle))
         .route("/api/export/rescue-bundle", get(import_export::export_rescue_bundle))

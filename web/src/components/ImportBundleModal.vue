@@ -29,6 +29,7 @@ import {
   sniffStJsonAsset,
 } from '../utils/stFileSniffer';
 const StMigrateTab = defineAsyncComponent(() => import('./StMigrateTab.vue'));
+const KedaiMigrateTab = defineAsyncComponent(() => import('./KedaiMigrateTab.vue'));
 const StNativeExportPanel = defineAsyncComponent(() => import('./StNativeExportPanel.vue'));
 
 const store = useAppStore();
@@ -40,10 +41,11 @@ const close = (): void => {
 };
 useDialogFocus(modalMask, close);
 
-// ===== 3 页签 =====
-type ModalTab = 'st-migrate' | 'import' | 'export';
-const tab = ref<ModalTab>(appMode.value === 'task' ? 'import' : 'st-migrate');
+// ===== 4 页签 =====
+type ModalTab = 'st-migrate' | 'kedai-migrate' | 'import' | 'export';
+const tab = ref<ModalTab>(appMode.value === 'task' ? 'kedai-migrate' : 'st-migrate');
 const pendingMigrateZip = ref<File | null>(null);
+const pendingKedaiFile = ref<File | null>(null);
 
 // ===== 文件拖拽导入页签状态 =====
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -96,6 +98,13 @@ async function processPickedFile(file: File): Promise<void> {
   pickedName.value = file.name;
   resetImportState();
   try {
+    // -1. 原生 Kedai SQLite 数据库（.db）直接转交「原生 Kedai 迁入」页签
+    if (/\.db$/i.test(file.name)) {
+      pendingKedaiFile.value = file;
+      tab.value = 'kedai-migrate';
+      return;
+    }
+
     // 0. 备份 ZIP 包（ST / TT / SillyDroid）自动转交「一键迁入」页签解压预览，防止用户拖错页签报 JSON 解析失败
     if (appMode.value !== 'task' && /\.zip(?:\.\d+)?$/i.test(file.name)) {
       pendingMigrateZip.value = file;
@@ -483,7 +492,7 @@ async function runExport(): Promise<void> {
       </div>
 
       <div class="sv-modal-body">
-        <!-- 3 页签分段胶囊 -->
+        <!-- 4 页签分段胶囊 -->
         <div class="impb-tabs">
           <button
             v-if="appMode !== 'task'"
@@ -493,6 +502,14 @@ async function runExport(): Promise<void> {
             @click="tab = 'st-migrate'"
           >
             生态一键迁入
+          </button>
+          <button
+            type="button"
+            class="impb-tab"
+            :class="{ active: tab === 'kedai-migrate' }"
+            @click="tab = 'kedai-migrate'"
+          >
+            原生 Kedai 迁入
           </button>
           <button
             type="button"
@@ -514,6 +531,9 @@ async function runExport(): Promise<void> {
 
         <!-- ===== 页签 1：酒馆生态一键迁入 ===== -->
         <StMigrateTab v-if="appMode !== 'task' && tab === 'st-migrate'" :initial-zip="pendingMigrateZip" />
+
+        <!-- ===== 页签 2：原生 Kedai 整库迁入（含全部累计 Token 与配置/图片/插件） ===== -->
+        <KedaiMigrateTab v-if="tab === 'kedai-migrate'" :initial-file="pendingKedaiFile" />
 
         <!-- ===== 页签 2：文件导入 ===== -->
         <div v-show="tab === 'import'" class="sv-stack">

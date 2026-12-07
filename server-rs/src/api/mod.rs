@@ -31,6 +31,7 @@ pub mod image_gen;
 pub mod import_export;
 pub mod imports;
 pub mod kaleido;
+pub mod kedai_migrate;
 pub mod macros;
 pub mod mcp;
 pub mod memory;
@@ -146,6 +147,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let zip_migrate_routes = Router::new()
         .route("/api/st-migrate/scan-zip", post(st_migrate::scan_zip))
         .route("/api/st-migrate/import-zip", post(st_migrate::import_zip))
+        .route("/api/kedai-migrate/scan-file", post(kedai_migrate::scan_file))
+        .route("/api/kedai-migrate/import-file", post(kedai_migrate::import_file))
         .layer(DefaultBodyLimit::max(1024 * 1024 * 1024));
 
     let regular_routes = Router::new()
