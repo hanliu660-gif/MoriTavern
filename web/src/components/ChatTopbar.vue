@@ -401,11 +401,15 @@ function onDocumentKeydown(event: KeyboardEvent): void {
 function onExternalAuthorNote(): void {
   if (currentSessionId.value) authorNoteOpen.value = true;
 }
+function onExternalPromptInspector(): void {
+  if (currentSessionId.value) promptInspectorOpen.value = true;
+}
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('kedai:open-author-note', onExternalAuthorNote);
+  window.addEventListener('kedai:open-prompt-inspector', onExternalPromptInspector);
   window.addEventListener('kedai:back', onAndroidBack);
   window.addEventListener('kedai:close-local-modals', onCloseLocalModals);
   void loadPresetBindings();
@@ -414,6 +418,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('keydown', onDocumentKeydown);
   window.removeEventListener('kedai:open-author-note', onExternalAuthorNote);
+  window.removeEventListener('kedai:open-prompt-inspector', onExternalPromptInspector);
   window.removeEventListener('kedai:back', onAndroidBack);
   window.removeEventListener('kedai:close-local-modals', onCloseLocalModals);
 });

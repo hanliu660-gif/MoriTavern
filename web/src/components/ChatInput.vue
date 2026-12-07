@@ -14,8 +14,10 @@ import { useImageGenStore } from '../stores/imageGen';
 import { parseImgSlashCommand } from '../utils/imageTags';
 import { useSlidingIndicator } from '../composables/useSlidingIndicator';
 import { isAndroid } from '../platform';
+import { useQuickBar } from '../utils/quickBar';
 const ModelPicker = defineAsyncComponent(() => import('./ModelPicker.vue'));
 const GroupChatBar = defineAsyncComponent(() => import('./GroupChatBar.vue'));
+const QuickBar = defineAsyncComponent(() => import('./QuickBar.vue'));
 
 const store = useAppStore();
 const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models, reasoningEffort, quickReplies } = storeToRefs(store);
@@ -93,6 +95,11 @@ const MODES: Array<{ key: AgentMode; label: string; shortDesc: string; title: st
 const composerRootRef = ref<HTMLElement | null>(null);
 const mobileDrawerOpen = ref(false);
 const mobileQrOpen = ref(false);
+const quickBar = useQuickBar();
+const quickBarExpanded = ref(false);
+const showCollapsibleQuickBarTrigger = computed(
+  () => quickBar.config.value.enabled && quickBar.config.value.displayMode === 'collapsible',
+);
 const hasMobileComposerTweaks = computed(() => agentMode.value !== 'fast' || reasoningEffort.value !== 'auto');
 const modeSegRef = ref<HTMLElement | null>(null);
 const authSegRef = ref<HTMLElement | null>(null);
@@ -113,10 +120,33 @@ function toggleMobileDrawer(): void {
     closeMobileDrawer();
     return;
   }
+  quickBarExpanded.value = false;
   mobileDrawerOpen.value = true;
   if (quickReplies.value.length === 0) {
     void store.loadQuickReplies().catch(() => {});
   }
+}
+function toggleQuickBarPanel(): void {
+  if (quickBarExpanded.value) {
+    quickBarExpanded.value = false;
+    return;
+  }
+  closeMobileDrawer();
+  quickBarExpanded.value = true;
+}
+function onQuickBarPrompt(payload: string, autoSend: boolean): void {
+  const content = payload.trim();
+  if (!content) return;
+  text.value = text.value.trim() ? `${text.value}\n\n${content}` : content;
+  if (autoSend && !generating.value && !draft.value.sending) {
+    void send();
+    return;
+  }
+  textareaRef.value?.focus();
+}
+function onOpenQuickBarManagerFromDrawer(): void {
+  closeMobileDrawer();
+  quickBar.openManager();
 }
 function toggleMobileQr(): void {
   syncQuickAutoSend();
@@ -132,28 +162,32 @@ function pickFileFromMobileDrawer(): void {
 function onDocPointerDown(e: PointerEvent): void {
   const target = e.target as Node | null;
   if (quickMenuOpen.value && target && !quickWrapRef.value?.contains(target)) quickMenuOpen.value = false;
-  if (mobileDrawerOpen.value && target && !composerRootRef.value?.contains(target)) {
+  if ((mobileDrawerOpen.value || quickBarExpanded.value) && target && !composerRootRef.value?.contains(target)) {
     const el = target instanceof Element ? target : null;
     if (el?.closest('.sv-mp-sheet, .sv-mp-backdrop')) return;
     closeMobileDrawer();
+    quickBarExpanded.value = false;
   }
 }
 function onDocKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') {
     quickMenuOpen.value = false;
     closeMobileDrawer();
+    quickBarExpanded.value = false;
   }
 }
 function onAndroidBack(e: Event): void {
-  if (!mobileDrawerOpen.value && !quickMenuOpen.value) return;
+  if (!mobileDrawerOpen.value && !quickMenuOpen.value && !quickBarExpanded.value) return;
   e.preventDefault();
   quickMenuOpen.value = false;
   closeMobileDrawer();
+  quickBarExpanded.value = false;
 }
 function onCloseLocalModals(e: Event): void {
-  if (!mobileDrawerOpen.value && !quickMenuOpen.value) return;
+  if (!mobileDrawerOpen.value && !quickMenuOpen.value && !quickBarExpanded.value) return;
   quickMenuOpen.value = false;
   closeMobileDrawer();
+  quickBarExpanded.value = false;
   e.preventDefault();
 }
 
@@ -535,6 +569,14 @@ async function onModelSelect(value: string): Promise<void> {
       @change="onFilePicked"
     />
 
+    <!-- 可自定义快捷栏（默认关闭；支持常驻横滑或折叠按需弹出） -->
+    <QuickBar
+      v-if="quickBar.config.value.enabled"
+      :expanded="quickBarExpanded"
+      @close="quickBarExpanded = false"
+      @fill-prompt="onQuickBarPrompt"
+    />
+
     <!-- 手机端 `+` 折叠功能面板：把低频的模型/模式/思考强度/快捷回复/附件统一收拢，日常聊卡零打扰 -->
     <Transition name="sv-pop">
       <div v-if="narrowViewport && mobileDrawerOpen" class="sv-mobile-composer-drawer" role="region" aria-label="更多输入选项">
@@ -654,6 +696,23 @@ async function onModelSelect(value: string): Promise<void> {
             </button>
           </div>
         </div>
+
+        <div class="sv-mcd-row">
+          <span class="sv-mcd-label">快捷栏</span>
+          <div class="sv-mcd-qbar-ops">
+            <button
+              type="button"
+              class="sv-mcd-qbar-btn"
+              :class="{ active: quickBar.config.value.enabled }"
+              @click="quickBar.setEnabled(!quickBar.config.value.enabled)"
+            >
+              {{ quickBar.config.value.enabled ? '已启用' : '未启用' }}
+            </button>
+            <button type="button" class="sv-mcd-qbar-btn" @click="onOpenQuickBarManagerFromDrawer">
+              自定义按钮…
+            </button>
+          </div>
+        </div>
       </div>
     </Transition>
 
@@ -682,7 +741,7 @@ async function onModelSelect(value: string): Promise<void> {
         v-model="text"
         :rows="narrowViewport ? 1 : 2"
         :placeholder="composerPlaceholder"
-        @focus="narrowViewport && closeMobileDrawer()"
+        @focus="narrowViewport && (closeMobileDrawer(), quickBarExpanded = false)"
         @input="updateSlashMenu"
         @blur="closeSlashMenu"
         @compositionstart="composing = true"
@@ -691,8 +750,24 @@ async function onModelSelect(value: string): Promise<void> {
         @keydown="onKeydown"
       />
 
-      <!-- 手机端行内发送/停止键 -->
+      <!-- 手机端行内发送/停止键（启用折叠式快捷栏时紧邻发送键放一枚清爽小开关） -->
       <template v-if="narrowViewport">
+        <button
+          v-if="showCollapsibleQuickBarTrigger"
+          type="button"
+          class="sv-mobile-qbar-btn"
+          :class="{ open: quickBarExpanded }"
+          :aria-expanded="quickBarExpanded"
+          aria-label="展开快捷栏"
+          title="展开 / 收起自定义快捷栏"
+          @click="toggleQuickBarPanel"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="18" rx="1.8" />
+            <rect x="14" y="3" width="7" height="7" rx="1.8" />
+            <rect x="14" y="14" width="7" height="7" rx="1.8" />
+          </svg>
+        </button>
         <button
           v-if="generating"
           type="button"
@@ -846,6 +921,25 @@ async function onModelSelect(value: string): Promise<void> {
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
           </svg>
           <span class="sv-btn-label">附件</span>
+        </button>
+
+        <!-- 桌面端折叠式快捷栏触发键（仅开启折叠模式时出现，不影响默认 4 按钮排布） -->
+        <button
+          v-if="showCollapsibleQuickBarTrigger"
+          type="button"
+          class="sv-btn-attach"
+          :class="{ 'is-qbar-open': quickBarExpanded }"
+          :aria-expanded="quickBarExpanded"
+          aria-label="展开快捷栏"
+          title="展开 / 收起自定义快捷栏"
+          @click="toggleQuickBarPanel"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="18" rx="1.8" />
+            <rect x="14" y="3" width="7" height="7" rx="1.8" />
+            <rect x="14" y="14" width="7" height="7" rx="1.8" />
+          </svg>
+          <span class="sv-btn-label">快捷栏</span>
         </button>
 
         <!-- 停止 / 发送(SENDFIX-2:「停止中」为等服务端收尾的过渡态,期间不可发送) -->
@@ -1228,6 +1322,53 @@ async function onModelSelect(value: string): Promise<void> {
   .sv-mcd-chip.warn {
     outline: 1px dashed var(--sv-pink-deep);
   }
+  .sv-mcd-qbar-ops {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .sv-mcd-qbar-btn {
+    min-height: 32px;
+    padding: 0 8px;
+    border: 1px solid var(--sv-line-strong);
+    border-radius: 10px;
+    background: var(--sv-surface);
+    color: var(--sv-ink-soft);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sv-mcd-qbar-btn.active {
+    border-color: var(--sv-pink-deep);
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+  }
+  .sv-mobile-qbar-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    margin-bottom: 1px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--sv-ink-soft);
+    cursor: pointer;
+  }
+  .sv-mobile-qbar-btn.open {
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+  }
+}
+.sv-btn-attach.is-qbar-open {
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
 }
 .sv-think-pill {
   flex: none;

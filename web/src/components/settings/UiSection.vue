@@ -18,6 +18,7 @@ import {
 } from '../../theme';
 import { PALETTES, paletteById } from '../../theme/palettes';
 import { TRANSCRIPT_MODE_LABELS, TRANSCRIPT_MODES, TRANSCRIPT_MODE_TITLES } from '../../utils/taskTranscript';
+import { useQuickBar } from '../../utils/quickBar';
 import type { ChatLayoutStyle, HtmlRenderDepth } from '../../stores/uiPrefs';
 
 const CHAT_LAYOUT_OPTIONS: Array<{ value: ChatLayoutStyle; label: string }> = [
@@ -45,6 +46,7 @@ const { characterLabel, confirmRevokeScriptAuthorization } = props.state;
 
 const store = useAppStore();
 const { scriptAuthorizations } = storeToRefs(store);
+const quickBar = useQuickBar();
 
 /** 主题三档(NIGHT-1)。'system' 是默认值,与 web/public/theme-boot.js 的 DEFAULT_MODE 一致。 */
 const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
@@ -186,6 +188,30 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
             @click="setMotionMode(opt.value)"
           >
             {{ opt.label }}
+          </button>
+        </div>
+      </div>
+      <div class="sv-data-row">
+        <div class="info">
+          <b>自定义快捷栏（Quick Bar）</b>
+          <span>在聊天输入框上方自由钉入常用功能（小手机、世界书、记忆表等）、扩展挂件或自定义快捷指令；支持常驻横滑或折叠按需弹出，默认关闭不占阅读空间。</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+          <button
+            type="button"
+            class="sv-btn ghost"
+            :class="{ 'sv-btn-on': quickBar.config.value.enabled }"
+            :aria-pressed="quickBar.config.value.enabled"
+            @click="quickBar.setEnabled(!quickBar.config.value.enabled)"
+          >
+            {{ quickBar.config.value.enabled ? '已启用' : '已关闭' }}
+          </button>
+          <button
+            type="button"
+            class="sv-btn ghost"
+            @click="quickBar.openManager()"
+          >
+            配置按钮…
           </button>
         </div>
       </div>

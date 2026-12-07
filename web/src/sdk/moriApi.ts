@@ -5,6 +5,13 @@
 import { themeRegistry, type ThemeDefinition } from '../theme/registry';
 import { showToast } from '../composables/useFeedback';
 import { listExtensions, type InstalledExtensionRecord } from '../api/extensions';
+import {
+  listQuickBarRuntimeActions,
+  openQuickBarManager,
+  registerQuickBarAction,
+  unregisterQuickBarAction,
+  type QuickBarRuntimeAction,
+} from '../utils/quickBar';
 
 export const MORI_API_VERSION = 1;
 
@@ -96,6 +103,7 @@ export interface MoriTavernPublicApi {
     themes: boolean;
     widgets: boolean;
     promptInspector: boolean;
+    quickBar: boolean;
     nativeDialects: readonly string[];
     tavernHelperSandbox: boolean;
   }>;
@@ -116,6 +124,12 @@ export interface MoriTavernPublicApi {
   readonly extensions: Readonly<{
     syncThemes: typeof syncInstalledThemeExtensions;
   }>;
+  readonly quickBar: Readonly<{
+    register: (action: QuickBarRuntimeAction) => () => void;
+    unregister: (id: string) => boolean;
+    list: () => QuickBarRuntimeAction[];
+    openManager: () => void;
+  }>;
 }
 
 export function buildMoriPublicApi(): MoriTavernPublicApi {
@@ -125,6 +139,7 @@ export function buildMoriPublicApi(): MoriTavernPublicApi {
       themes: true,
       widgets: true,
       promptInspector: true,
+      quickBar: true,
       nativeDialects: Object.freeze(['chat-completions', 'responses', 'anthropic', 'gemini']),
       tavernHelperSandbox: true,
     }),
@@ -146,6 +161,12 @@ export function buildMoriPublicApi(): MoriTavernPublicApi {
     }),
     extensions: Object.freeze({
       syncThemes: syncInstalledThemeExtensions,
+    }),
+    quickBar: Object.freeze({
+      register: registerQuickBarAction,
+      unregister: unregisterQuickBarAction,
+      list: listQuickBarRuntimeActions,
+      openManager: openQuickBarManager,
     }),
   });
 }

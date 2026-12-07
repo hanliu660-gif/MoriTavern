@@ -39,6 +39,9 @@ const TaskBoard = lazyMain(() => import('./components/TaskBoard.vue'));
 const AudioPlayer = lazyModal(() => import('./components/AudioPlayer.vue'), '音频播放器', 'audioOpen');
 /** 移动端酒馆快捷工具箱抽屉（懒加载，首屏零体积） */
 const MobileToolboxSheet = defineAsyncComponent(() => import('./components/MobileToolboxSheet.vue'));
+/** 自定义快捷栏管理弹窗 & 扩展小挂件弹窗（按需懒加载，首屏零体积） */
+const QuickBarManagerModal = defineAsyncComponent(() => import('./components/QuickBarManagerModal.vue'));
+const ExtensionWidgetModal = defineAsyncComponent(() => import('./components/ExtensionWidgetModal.vue'));
 /** 老用户升级后的数据位置强制弹窗(新用户由教程第二步选择;教程打开时本组件让位)。 */
 const DataLocationGate = defineAsyncComponent(() => import('./components/DataLocationGate.vue'));
 /** 全栈生图全屏灯箱 / 局部重绘画板 / 划词浮标（全部异步懒加载，首屏零体积） */
@@ -49,6 +52,9 @@ const SelectionIllustPill = defineAsyncComponent(() => import('./components/imag
 const store = useAppStore();
 const imgStore = useImageGenStore();
 const toolboxOpen = ref(false);
+const quickBarManagerOpen = ref(false);
+const quickWidgetOpen = ref(false);
+const quickWidgetId = ref<string | null>(null);
 initSafeModeGuard();
 useReplyNotify();
 useAutoSync();
@@ -84,6 +90,14 @@ function closeDrawers(): void {
  *  返回 true 表示实际关闭了至少一个其他界面，供手机底栏「设置」键判断是“收掉上层界面并直达设置”还是“再次点击收起设置”。 */
 function closeTransientModals(opts: { keepSettings?: boolean } = {}): boolean {
   let closedAny = false;
+  if (quickBarManagerOpen.value) {
+    quickBarManagerOpen.value = false;
+    closedAny = true;
+  }
+  if (quickWidgetOpen.value) {
+    quickWidgetOpen.value = false;
+    closedAny = true;
+  }
   if (imgStore.inpaintTarget) {
     imgStore.closeInpaint();
     closedAny = true;
@@ -143,6 +157,23 @@ function onNavAgent(): void {
 function onNavSettings(): void {
   toolboxOpen.value = false;
   openSettingsFromNav();
+}
+function onOpenQuickBarManager(): void {
+  toolboxOpen.value = false;
+  quickBarManagerOpen.value = true;
+}
+function onOpenWidget(ev: Event): void {
+  const id = (ev as CustomEvent<string>).detail;
+  if (!id || typeof id !== 'string') return;
+  toolboxOpen.value = false;
+  quickWidgetId.value = id;
+  quickWidgetOpen.value = true;
+}
+function onOpenNamedModal(ev: Event): void {
+  const flag = (ev as CustomEvent<string>).detail;
+  if (!flag || !MODAL_FLAGS.includes(flag as (typeof MODAL_FLAGS)[number])) return;
+  closeDrawers();
+  storeFlags[flag] = true;
 }
 
 /** 从底部导航点击「设置」:
@@ -216,6 +247,14 @@ async function handleAndroidBack(): Promise<void> {
     const ev = new CustomEvent('kedai:back', { cancelable: true });
     window.dispatchEvent(ev);
     if (ev.defaultPrevented) return;
+  }
+  if (quickWidgetOpen.value) {
+    quickWidgetOpen.value = false;
+    return;
+  }
+  if (quickBarManagerOpen.value) {
+    quickBarManagerOpen.value = false;
+    return;
   }
   // 弹窗 flag 集合单点定义在 web/src/modals.ts;逆序即「后声明者在上层」
   for (let i = MODAL_FLAGS.length - 1; i >= 0; i--) {
@@ -420,6 +459,9 @@ onMounted(() => {
   window.addEventListener('kedai:nav-toolbox', onNavToolbox);
   window.addEventListener('kedai:nav-agent', onNavAgent);
   window.addEventListener('kedai:nav-settings', onNavSettings);
+  window.addEventListener('kedai:open-quickbar-manager', onOpenQuickBarManager);
+  window.addEventListener('kedai:open-widget', onOpenWidget);
+  window.addEventListener('kedai:open-modal', onOpenNamedModal);
   void registerBackButton();
   void registerCloseRequestListener();
 });
@@ -431,6 +473,9 @@ onUnmounted(() => {
   window.removeEventListener('kedai:nav-toolbox', onNavToolbox);
   window.removeEventListener('kedai:nav-agent', onNavAgent);
   window.removeEventListener('kedai:nav-settings', onNavSettings);
+  window.removeEventListener('kedai:open-quickbar-manager', onOpenQuickBarManager);
+  window.removeEventListener('kedai:open-widget', onOpenWidget);
+  window.removeEventListener('kedai:open-modal', onOpenNamedModal);
   unregisterCloseRequestListener();
 });
 
@@ -594,6 +639,16 @@ watch(
     </Transition>
     <Transition name="sv-modal">
       <ImageInpaintModal v-if="imgStore.inpaintTarget" />
+    </Transition>
+    <Transition name="sv-modal">
+      <QuickBarManagerModal :open="quickBarManagerOpen" @close="quickBarManagerOpen = false" />
+    </Transition>
+    <Transition name="sv-modal">
+      <ExtensionWidgetModal
+        :open="quickWidgetOpen"
+        :extension-id="quickWidgetId"
+        @close="quickWidgetOpen = false"
+      />
     </Transition>
 
     <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
