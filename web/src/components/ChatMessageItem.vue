@@ -35,6 +35,7 @@ import { stripInlineImageTagsForDisplay } from '../utils/imageTags';
 import type { GeneratedImageSlot } from '../api/imageGen';
 import { extractRouteHealth } from '../api/routeGuard';
 import { resolveMessageSpeaker } from '../utils/groupSpeaker';
+import type { CharacterRenderTemplates, RenderTemplateEntry } from '../utils/renderTemplates';
 const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
 const MessageIllustCard = defineAsyncComponent(() => import('./image-gen/MessageIllustCard.vue'));
 const RouteHealthPill = defineAsyncComponent(() => import('./RouteHealthPill.vue'));
@@ -65,6 +66,10 @@ const props = defineProps<{
   scriptAuthorized?: boolean;
   /** 超出前端渲染深度时延后重型 HTML/iframe 渲染 */
   deferHeavyHtml?: boolean;
+  /** 角色卡 [RENDER:BEFORE] / [RENDER:AFTER] 展示层 EJS 界面模板 */
+  renderTemplates?: CharacterRenderTemplates;
+  /** 会话实时 MVU 变量修订号（最新楼层在变量更新后自动刷新 [RENDER:*] 界面） */
+  mvuRev?: number;
 }>();
 
 const emit = defineEmits<{
@@ -436,6 +441,43 @@ function renderMessageHtml(text: string, scopeId: string, depth: number): string
   return md;
 }
 
+/** [RENDER:BEFORE]/[RENDER:AFTER] 展示层 EJS 模板槽位渲染：
+ *  在真实 V8 隔离文档中按当前楼层/实时 stat_data 执行，不进 LLM 提示词。 */
+function buildRenderSlotHtml(entries: RenderTemplateEntry[] | undefined, slot: 'before' | 'after'): string {
+  if (!entries || entries.length === 0) return '';
+  if (props.m.role !== 'assistant' || props.m.streaming) return '';
+  if (!props.renderHtml || !props.scriptAuthorized || props.deferHeavyHtml) return '';
+  const depth = props.depth ?? 0;
+  const isLast = depth === 0;
+  const floorMvu = !isLast
+    ? ((props.m.extra?.mvu as { stat_data?: Record<string, unknown>; display_data?: Record<string, unknown> } | undefined) ?? null)
+    : null;
+  const revSuffix = isLast ? `-r${props.mvuRev ?? 0}` : '';
+  return entries
+    .map((tpl) => {
+      const seed = `rt-${slot}-${props.m.id}-${String(tpl.id)}${revSuffix}`;
+      const nonce = inlineCardNonce(seed);
+      registerInlineCard(nonce, tpl.content, {
+        isEjsTemplate: true,
+        messageMvu: floorMvu,
+        messageContent: props.m.content,
+        isLast,
+      });
+      return buildInlineCardHtml(seed, tpl.title);
+    })
+    .join('');
+}
+
+const renderBeforeHtml = computed<string>(() => {
+  void props.mvuRev;
+  return buildRenderSlotHtml(props.renderTemplates?.before, 'before');
+});
+
+const renderAfterHtml = computed<string>(() => {
+  void props.mvuRev;
+  return buildRenderSlotHtml(props.renderTemplates?.after, 'after');
+});
+
 /** 状态栏是否以纯文本气泡展示:HTML 渲染开启且角色卡有状态栏脚本时,
  *  状态栏已由 HTML 卡片承载,隐藏纯文本气泡避免重复。 */
 const statusBarVisible = computed<boolean>(() => {
@@ -726,6 +768,11 @@ defineExpose({ rootEl });
           :has-content="Boolean(displayText(m).trim())"
         />
         <div
+          v-if="renderBeforeHtml"
+          class="sv-render-slot sv-render-slot-before"
+          v-html="renderBeforeHtml"
+        ></div>
+        <div
           v-if="!m.streaming || displayText(m).length > 0 || !thinkingText"
           class="sv-msg-bubble sv-msg-md"
           :class="{
@@ -734,6 +781,11 @@ defineExpose({ rootEl });
             'sv-msg-html': renderHtml,
           }"
           v-html="html"
+        ></div>
+        <div
+          v-if="renderAfterHtml"
+          class="sv-render-slot sv-render-slot-after"
+          v-html="renderAfterHtml"
         ></div>
         <!-- 截断提示(可观测性问题①,2026-09-15):上游 finish_reason=length 表示
              触达 max_tokens、正文被腰斩。任务模式的调用情况面板早有「截断」徽标,
@@ -934,6 +986,9 @@ defineExpose({ rootEl });
 .sv-chat-prose :deep(> p), .sv-chat-reply :deep(> div > p) { margin: 0; text-wrap: pretty; }
 .sv-chat-prose :deep(> p + p), .sv-chat-reply :deep(> div > p + p) { margin-block-start: .55em; }
 .sv-msg-actions { margin-block-start: var(--space-1); }
+.sv-render-slot { width: 100%; }
+.sv-render-slot-before { margin-block-end: var(--space-2); }
+.sv-render-slot-after { margin-block-start: var(--space-2); }
 .sv-msg:focus-within .sv-msg-actions { opacity: 1; }
 .sv-msg-more-wrap {
   position: relative;

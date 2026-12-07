@@ -17,8 +17,16 @@
 // 消息滚出视口后对应的壳被卸载,再滚回来会重新渲染并重新登记,不会缺内容。
 
 export interface InlineCardPayload {
-  /** 完整 HTML 文档原文(已剥 markdown 代码围栏) */
+  /** 完整 HTML 文档原文(已剥 markdown 代码围栏) 或 [RENDER:*] EJS 模板原文 */
   html: string;
+  /** 为 true 时由隔离沙箱内真实 V8 EJS 编译器先渲染再挂载 DOM */
+  isEjsTemplate?: boolean;
+  /** 本楼层绑定快照（历史楼层回放用；缺省取会话实时 mvuVariables） */
+  messageMvu?: { stat_data?: Record<string, unknown>; display_data?: Record<string, unknown> } | null;
+  /** 当前消息原文（供 EJS chat_message / message 读取） */
+  messageContent?: string;
+  /** 是否最新楼层（供 EJS is_last 读取） */
+  isLast?: boolean;
 }
 
 /** 保留条目上限(按最近使用淘汰;96 条避免长会话/多卡切换后命中渲染缓存却丢失载荷) */
@@ -26,12 +34,16 @@ const MAX_ENTRIES = 96;
 
 const payloads = new Map<string, InlineCardPayload>();
 
-/** 登记一份待投递的整页文档(nonce 与 iframe 壳的 data 属性同源) */
-export function registerInlineCard(nonce: string, html: string): void {
+/** 登记一份待投递的整页文档或 [RENDER:*] EJS 模板(nonce 与 iframe 壳的 data 属性同源) */
+export function registerInlineCard(
+  nonce: string,
+  html: string,
+  meta?: Omit<InlineCardPayload, 'html'>,
+): void {
   if (!nonce || typeof html !== 'string' || !html) return;
   // 先删后插:命中的条目移到队尾,淘汰时优先丢弃未再被渲染的旧文档
   payloads.delete(nonce);
-  payloads.set(nonce, { html });
+  payloads.set(nonce, meta ? { html, ...meta } : { html });
   while (payloads.size > MAX_ENTRIES) {
     const oldest = payloads.keys().next();
     if (oldest.done) break;
@@ -148,15 +160,16 @@ export function inlineCardNonce(seed: string): string {
   return stableFrameNonce(`inline\u0001${seed}`);
 }
 
-/** 构建「整页脚本卡」的 iframe 壳(文档正文另行登记,由 useResourceFrames 投递) */
-export function buildInlineCardHtml(seed: string): string {
+/** 构建「整页脚本卡 / [RENDER:*] 模板界面」的 iframe 壳(文档正文另行登记,由 useResourceFrames 投递) */
+export function buildInlineCardHtml(seed: string, title = '角色卡界面'): string {
   const nonce = inlineCardNonce(seed);
   const safeSeed = escapeAttr(seed);
+  const safeTitle = escapeAttr(title || '角色卡界面');
   return (
     `<div class="sv-resource-card sv-inline-card" id="sv-inl-${safeSeed}" data-kd-resource="1" data-kd-inline-card="1" ` +
     `data-kd-resource-nonce="${escapeAttr(nonce)}" data-kd-inline-nonce="${escapeAttr(nonce)}">` +
     `<div class="sv-resource-card-head">` +
-    `<span class="sv-resource-card-title">角色卡界面</span>` +
+    `<span class="sv-resource-card-title">${safeTitle}</span>` +
     `<span class="sv-resource-card-side">` +
     `<button type="button" class="sv-resource-card-wide" data-kd-resource-collapse="1" aria-expanded="true">收起</button>` +
     `<button type="button" class="sv-resource-card-wide" data-kd-resource-wide="1">宽屏</button>` +
@@ -164,8 +177,8 @@ export function buildInlineCardHtml(seed: string): string {
     `</div>` +
     `<iframe class="sv-resource-card-frame" data-kd-resource-frame="1" data-kd-inline-frame="1" ` +
     `sandbox="allow-scripts allow-popups allow-forms allow-modals" referrerpolicy="no-referrer" ` +
-    `src="/resource-frame.html#${escapeAttr(nonce)}" title="角色卡界面"></iframe>` +
-    `<div class="sv-resource-card-note">角色卡界面由作者脚本在隔离文档中装配;若未显示,可关闭 HTML 渲染查看纯文本正文。</div>` +
+    `src="/resource-frame.html#${escapeAttr(nonce)}" title="${safeTitle}"></iframe>` +
+    `<div class="sv-resource-card-note">${safeTitle}由角色卡模板在隔离文档中装配;若未显示,可关闭 HTML 渲染查看纯文本正文。</div>` +
     `</div>`
   );
 }

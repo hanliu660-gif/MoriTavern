@@ -67,6 +67,8 @@ export interface UseResourceFramesOptions {
    * 只读用途:不回写、不暴露世界书写入口。
    */
   messages?: Ref<Array<{ id: string | number; role: string; content: string }>>;
+  /** 当前用户显示名(供 [RENDER:*] EJS 模板 user / name1 全局使用) */
+  userName?: Ref<string>;
   /**
    * 框架内脚本要「往聊天里发一条用户消息并开始一轮生成」时回调(可选)。
    *
@@ -254,9 +256,11 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       // 整页脚本卡:正文来自渲染期登记的内联文档(no fetch,作者服务器不参与);
       // 登记表因容量淘汰而缺失时不下发,等下次渲染/hydrate 重试。
       let html: string;
+      let inlineMeta: ReturnType<typeof inlineCardPayload> | undefined;
       if (entry.inlineNonce) {
         const payload = inlineCardPayload(entry.inlineNonce);
         if (!payload) return;
+        inlineMeta = payload;
         html = payload.html;
       } else {
         const body = await fetchResourceHtml(url);
@@ -330,28 +334,32 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           ? rawBook.name.trim()
           : (ch?.chara_name || ch?.name || 'character-book');
         try {
+          // 排除巨型 [RENDER:BEFORE]/[RENDER:AFTER] 界面源码本身，避免单条 600KB+ 界面模板撑爆世界书下发上限
+          const compactEntries = mergedEntries.filter((e) => {
+            const c = String((e as { comment?: unknown; name?: unknown } | null)?.comment ?? (e as { name?: unknown } | null)?.name ?? '');
+            return !/\[render\s*:\s*(?:before|after)\]/i.test(c);
+          });
           // 必须先序列化剥离 Vue 响应式 Proxy(data_raw 来自 Pinia ref),否则 postMessage 抛 DataCloneError
-          const serialized = JSON.stringify({ name: wbName, entries: mergedEntries });
-          if (serialized.length <= 512 * 1024) {
+          const serialized = JSON.stringify({ name: wbName, entries: compactEntries });
+          if (serialized.length <= 1024 * 1024) {
             worldbook = JSON.parse(serialized) as { name: string; entries: unknown[] };
           }
         } catch {
           /* 循环引用等异常:不下发 */
         }
       }
-      // MVU 变量快照:框架内 window.Mvu 读它就够了;写回见 mvu-replace 上行。
-      // 必须转成纯 JSON 再投递——pinia ref 里是 Vue 响应式代理,直接 postMessage 会
-      // 抛 DataCloneError(#<Object> could not be cloned),整条 boot 失败、卡片空白。
+      // MVU 变量快照:框架内 window.Mvu 与 [RENDER:*] EJS 读它就够了;写回见 mvu-replace 上行。
+      // 优先使用楼层绑定的 messageMvu 快照（历史楼层回放用），否则取当前会话实时 mvuVariables。
       let mvuSnapshot: MvuVarsSnapshot | null = null;
-      const rawMvu = opts.mvuVariables?.value;
+      const rawMvu = inlineMeta?.messageMvu ?? opts.mvuVariables?.value;
       if (rawMvu) {
         try {
           // 整树解包:存储侧的 stat_data 叶子是 MagVarUpdate 的 [值, 原因] 对,而酒馆生态的
           // 作者脚本只认裸值(卡里满屏 `typeof v === 'string'`)——不解包则任何列表都过滤成空。
           // 写回方向由 store 的 replaceMvuVariables 包回(wrapStatTree),见 mvu/unwrap.ts。
           mvuSnapshot = {
-            stat_data: sanitizePlaneObject(unwrapStatTree(rawMvu.stat_data)),
-            display_data: sanitizePlaneObject(unwrapStatTree(rawMvu.display_data)),
+            stat_data: sanitizePlaneObject(unwrapStatTree(rawMvu.stat_data ?? {})),
+            display_data: sanitizePlaneObject(unwrapStatTree(rawMvu.display_data ?? rawMvu.stat_data ?? {})),
           };
         } catch {
           mvuSnapshot = null; // 循环引用等异常:按无变量继续 boot
@@ -368,12 +376,25 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         floorIndex = list.length - 1;
       }
       const lastMessageId = Math.max(0, list.length - 1);
+      const chatMessagesForEjs = inlineMeta?.isEjsTemplate
+        ? list.slice(-40).map((item, idx) => ({
+            message_id: Math.max(0, list.length - Math.min(40, list.length)) + idx,
+            role: item.role,
+            message: String(item.content ?? ''),
+          }))
+        : undefined;
       win.postMessage(
         {
           channel: 'kedai-resource-frame-v1',
           nonce,
           type: 'boot',
           html,
+          isEjsTemplate: Boolean(inlineMeta?.isEjsTemplate),
+          messageContent: inlineMeta?.messageContent ?? (list[floorIndex]?.content ?? ''),
+          isLast: inlineMeta?.isLast ?? (floorIndex === lastMessageId),
+          charName: ch?.chara_name || ch?.name || '',
+          userName: opts.userName?.value || '用户',
+          chatMessages: chatMessagesForEjs,
           snapshot,
           charData,
           greetings,
@@ -381,6 +402,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           lastMessageId,
           worldbook,
           mvu: mvuSnapshot,
+          mvuUnwrapped: true,
         },
         '*',
       );
@@ -566,12 +588,20 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       if (card) setCardCollapsed(card, true);
       return;
     }
+    if (m.type === 'render-empty') {
+      // [RENDER:BEFORE]/[RENDER:AFTER] 条件未命中产出空串时直接隐藏容器，不留白框
+      const card = entry.frame.closest<HTMLElement>('[data-kd-resource="1"]');
+      if (card) card.style.display = 'none';
+      return;
+    }
     if (m.type === 'height') {
       // 整页卡是自然高度的长页,固定 520px 会截断;按文档上报的高度自适应。
       // 宽屏态由 CSS flex 撑满,不受这里的 inline height 影响(裁剪在 32~4000 之外的异常值)。
       // 下限取 32:收起的折叠面板(如思维链折叠条)内容仅一行标题,确保能完整缩回。
       const h = Number((m as { height?: unknown }).height);
       if (Number.isFinite(h) && h >= 32) {
+        const card = entry.frame.closest<HTMLElement>('[data-kd-resource="1"]');
+        if (card && card.style.display === 'none') card.style.display = '';
         const clamped = Math.min(Math.round(h), 4000);
         if (entry.frame.dataset.kdContentHeight !== String(clamped)) {
           entry.frame.dataset.kdContentHeight = String(clamped);

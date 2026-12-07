@@ -19,6 +19,12 @@ import { useHtmlRenderDepth } from '../composables/useHtmlRenderDepth';
 import { safeModeActive } from '../composables/useSafeMode';
 import { createScriptBlocksRender } from '../scriptBlocksRender';
 import { mergedRegexScripts } from '../utils/regexMerge';
+import {
+  EMPTY_RENDER_TEMPLATES,
+  extractRenderTemplates,
+  type CharacterRenderTemplates,
+} from '../utils/renderTemplates';
+import { getCharacterWorldEntries } from '../api/worldbooks';
 import type { UiMessage } from '../sseReducer';
 import ChatInput from './ChatInput.vue';
 import ChatMessageItem from './ChatMessageItem.vue';
@@ -41,6 +47,44 @@ const {
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
 const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
+
+/** 角色卡 [RENDER:BEFORE]/[RENDER:AFTER] 展示层 EJS 界面模板（对齐 ST-Prompt-Template） */
+const renderTemplates = ref<CharacterRenderTemplates>(EMPTY_RENDER_TEMPLATES);
+const mvuRev = ref(0);
+watch(mvuVariables, () => {
+  mvuRev.value += 1;
+});
+
+async function loadCharacterRenderTemplates(): Promise<void> {
+  const id = currentCharacterId.value;
+  if (!id) {
+    renderTemplates.value = EMPTY_RENDER_TEMPLATES;
+    return;
+  }
+  try {
+    const live = await getCharacterWorldEntries(id);
+    if (currentCharacterId.value !== id) return;
+    if (live.length > 0) {
+      renderTemplates.value = extractRenderTemplates(live);
+      return;
+    }
+  } catch {
+    /* 实时条目拉取失败时回退 data_raw.character_book */
+  }
+  try {
+    const detail = await store.fetchCharacterDetail(id);
+    if (currentCharacterId.value !== id) return;
+    const rawEntries = (detail?.data_raw as { character_book?: { entries?: unknown } } | undefined)
+      ?.character_book?.entries;
+    renderTemplates.value = extractRenderTemplates(rawEntries);
+  } catch {
+    if (currentCharacterId.value === id) renderTemplates.value = EMPTY_RENDER_TEMPLATES;
+  }
+}
+
+watch([currentCharacterId, renderScriptHash], () => {
+  void loadCharacterRenderTemplates();
+}, { immediate: true });
 
 /** 会话标题放在正文页眉，不与顶栏的角色名混排。 */
 const currentSessionTitle = computed(
@@ -215,6 +259,7 @@ const frames = useResourceFrames({
   currentCharacterId,
   mvuVariables,
   messages,
+  userName,
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
   onCardSend: handleCardSend,
   onCardFill: handleCardFill,
@@ -322,6 +367,8 @@ watch(
       renderHtml.value,
       currentScripts.value.length,
       renderScriptHash.value,
+      renderTemplates.value.hash,
+      mvuRev.value,
       currentScriptAuthorized.value,
       editingId.value ?? 0,
       listEpoch.value,
@@ -510,6 +557,8 @@ function bindRowRef(id: number, target: unknown): void {
               :scripts="currentScripts"
               :script-hash="renderScriptHash"
               :script-authorized="currentScriptAuthorized && !safeModeActive"
+              :render-templates="renderTemplates"
+              :mvu-rev="mvuRev"
               :depth="messages.length - 1 - i"
               @start-edit="startEdit"
               @save-edit="saveEdit"

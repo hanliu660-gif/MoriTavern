@@ -10,8 +10,8 @@ use crate::agents::engine::worldbook::{
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::parsing::assistant::{
-    apply_entry_decorators, collect_generate_entries_with, collect_init_vars,
-    render_assistant_content_diag, RenderCtx,
+    apply_entry_decorators, collect_generate_entries_with, collect_init_vars, parse_inject_tag,
+    render_assistant_content_diag, InjectTag, RenderCtx,
 };
 use crate::parsing::regex_script::extract_regex_scripts;
 use crate::parsing::world_book::{
@@ -156,7 +156,8 @@ pub async fn compat(
     }
     let flat_entries: Vec<WorldEntry> = all_entries.iter().map(|(e, _)| e.clone()).collect();
 
-    let mut avars = collect_init_vars(&flat_entries);
+    let init_avars = collect_init_vars(&flat_entries);
+    let mut avars = init_avars.clone();
     if let Some(sid) = sid_opt.as_deref() {
         let saved = state.sessions.load_assistant_vars(sid);
         if !saved.is_empty() {
@@ -168,6 +169,17 @@ pub async fn compat(
         .tree()
         .as_object()
         .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    let diff_from_init_keys: Vec<String> = avars
+        .tree()
+        .as_object()
+        .map(|cur| {
+            let init_obj = init_avars.tree().as_object();
+            cur.iter()
+                .filter(|(k, v)| init_obj.and_then(|o| o.get(*k)) != Some(*v))
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
         .unwrap_or_default();
 
     let mut rctx_filter = RenderCtx::new(&mut avars);
@@ -237,6 +249,7 @@ pub async fn compat(
         .collect();
     let mut entry_traces: Vec<Value> = Vec::new();
     let mut ejs_error_entries: Vec<Value> = Vec::new();
+    let mut render_templates: Vec<Value> = Vec::new();
     let mut enabled_count = 0usize;
     let mut constant_count = 0usize;
 
@@ -248,6 +261,19 @@ pub async fn compat(
         }
         if e.enabled && e.constant {
             constant_count += 1;
+        }
+        let inj_tag = parse_inject_tag(&e.comment);
+        if matches!(inj_tag, InjectTag::RenderBefore | InjectTag::RenderAfter) {
+            render_templates.push(json!({
+                "id": e.id,
+                "comment": e.comment,
+                "source": src,
+                "enabled": e.enabled,
+                "tag": if matches!(inj_tag, InjectTag::RenderBefore) { "RENDER:BEFORE" } else { "RENDER:AFTER" },
+                "raw_chars": e.content.chars().count(),
+                "sent_to_llm": false,
+            }));
+            continue;
         }
         let dec = parse_entry_decorators(e);
         let force_activate = dec.has("@@activate");
@@ -364,6 +390,7 @@ pub async fn compat(
                 "role": m.role,
                 "chars": m.content.chars().count(),
                 "has_update_variable": lower.contains("<updatevariable"),
+                "has_mvu_snapshot": m.extra.get("mvu").is_some(),
                 "has_html_doc": lower.contains("<!doctype") || lower.contains("<html"),
                 "tail_preview": tail_chars(&m.content, 180),
             })
@@ -415,6 +442,7 @@ pub async fn compat(
             "enabled_entries": enabled_count,
             "constant_entries": constant_count,
             "generate_tag_entries": gen_entries.len(),
+            "render_templates": render_templates,
             "active_entries_round0": active_entry_count,
             "effective_recursion_depth": eff_rec_depth,
             "effective_buckets": bucket_chars(&buckets_eff),
@@ -425,6 +453,7 @@ pub async fn compat(
         "mvu": {
             "has_init_vars": has_init_vars,
             "var_keys": var_keys,
+            "diff_from_init_keys": diff_from_init_keys,
             "worldbook_mentions_update_variable": wb_has_update_tag,
             "auto_injected_st_protocol": auto_injected_st_protocol,
         },

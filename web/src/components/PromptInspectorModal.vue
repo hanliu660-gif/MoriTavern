@@ -417,6 +417,9 @@ watch(
             <span class="pi-chip">
               MVU协议自动补齐：<strong>{{ compatMvu?.auto_injected_st_protocol ? '已补挂 @D0' : (compatMvu?.worldbook_mentions_update_variable ? '卡自带' : '无变量树') }}</strong>
             </span>
+            <span v-if="Array.isArray(compatWb?.render_templates) && (compatWb?.render_templates as unknown[]).length > 0" class="pi-chip">
+              展示层 [RENDER] 模板：<strong>{{ (compatWb?.render_templates as unknown[]).length }} 条（已排除出模型提示词）</strong>
+            </span>
           </div>
           <div v-if="compatEjsErrors.length > 0" style="margin-top: 8px">
             <p class="pi-muted"><strong>EJS 报错条目（{{ compatEjsErrors.length }}）：</strong></p>

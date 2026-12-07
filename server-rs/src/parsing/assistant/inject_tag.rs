@@ -144,6 +144,15 @@ pub fn collect_generate_entries_with(
         match parse_inject_tag(&e.comment) {
             // 无标签 / 初始变量条目不进生成收集
             InjectTag::None | InjectTag::InitialVariables => rest.push(e.clone()),
+            // RENDER:BEFORE / RENDER:AFTER 仅在前端展示层由真实 V8 沙箱渲染，
+            // 提示词收集阶段跳过 Rust 侧 EJS 求值，避免重复解析数百 KB 前端界面源码与误报日志
+            tag @ (InjectTag::RenderBefore | InjectTag::RenderAfter) => {
+                generated.push(GenerateEntry {
+                    tag,
+                    entry: e.clone(),
+                    rendered: String::new(),
+                });
+            }
             tag => {
                 let rendered = render_assistant_content_with(&e.content, ctx);
                 generated.push(GenerateEntry {

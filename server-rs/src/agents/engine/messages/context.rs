@@ -425,20 +425,23 @@ impl AgentEngine {
         }
         // GENERATE 注入分类:BEFORE 拼 system 开头、AFTER 拼 system 末尾;
         // GENERATE:idx / GENERATE:REGEX 转 @INJECT 插入消息数组。
-        // RENDER:BEFORE / RENDER:AFTER 与 GENERATE 同路并入 system 首/尾(酒馆原版
-        // RENDER 仅影响显示渲染、不影响生成;kedai 无独立显示渲染管道,故并入生成注入,
-        // 语义差异见 plan6-ecosystem-devtools.md 6a 实施记录,前端显示渲染留扩展位)。
+        // [RENDER:BEFORE] / [RENDER:AFTER] 严格对齐酒馆原版 ST-Prompt-Template 语义：
+        // 仅作用于前端消息展示层（由隔离沙箱在真实 V8 中按 stat_data 渲染交互界面），
+        // 绝不进入 LLM 生成提示词（此前误并入 generate_after 会把 600KB+ 前端 HTML/EJS
+        // 源码整块灌进 llm_messages[0]，单轮平白烧掉 47 万 Token 并冲毁模型注意力）。
         let mut generate_before: Vec<String> = Vec::new();
         let mut generate_after: Vec<String> = Vec::new();
         for ge in &generate_entries {
             match &ge.tag {
-                crate::parsing::assistant::InjectTag::GenerateBefore
-                | crate::parsing::assistant::InjectTag::RenderBefore => {
+                crate::parsing::assistant::InjectTag::GenerateBefore => {
                     generate_before.push(ge.rendered.clone());
                 }
-                crate::parsing::assistant::InjectTag::GenerateAfter
-                | crate::parsing::assistant::InjectTag::RenderAfter => {
+                crate::parsing::assistant::InjectTag::GenerateAfter => {
                     generate_after.push(ge.rendered.clone());
+                }
+                crate::parsing::assistant::InjectTag::RenderBefore
+                | crate::parsing::assistant::InjectTag::RenderAfter => {
+                    // 仅前端展示层渲染，严禁送入 LLM 提示词
                 }
                 crate::parsing::assistant::InjectTag::GenerateIndex { idx, before } => {
                     // 第 idx 条消息(0-based,非 system)的开头/结尾 = 该位置前/后插入
