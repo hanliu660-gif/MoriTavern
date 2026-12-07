@@ -332,9 +332,36 @@ function formatSessionUpdatedAt(raw: string): string {
 }
 
 function onAndroidBack(e: Event): void {
+  if (promptInspectorOpen.value) {
+    e.preventDefault();
+    promptInspectorOpen.value = false;
+    return;
+  }
+  if (authorNoteOpen.value) {
+    e.preventDefault();
+    authorNoteOpen.value = false;
+    return;
+  }
   if (!moreOpen.value) return;
   e.preventDefault();
   moreOpen.value = false;
+}
+
+function onCloseLocalModals(e: Event): void {
+  let closed = false;
+  if (promptInspectorOpen.value) {
+    promptInspectorOpen.value = false;
+    closed = true;
+  }
+  if (authorNoteOpen.value) {
+    authorNoteOpen.value = false;
+    closed = true;
+  }
+  if (moreOpen.value) {
+    moreOpen.value = false;
+    closed = true;
+  }
+  if (closed) e.preventDefault();
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -356,6 +383,7 @@ onMounted(() => {
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('kedai:open-author-note', onExternalAuthorNote);
   window.addEventListener('kedai:back', onAndroidBack);
+  window.addEventListener('kedai:close-local-modals', onCloseLocalModals);
   void loadPresetBindings();
 });
 onBeforeUnmount(() => {
@@ -363,6 +391,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocumentKeydown);
   window.removeEventListener('kedai:open-author-note', onExternalAuthorNote);
   window.removeEventListener('kedai:back', onAndroidBack);
+  window.removeEventListener('kedai:close-local-modals', onCloseLocalModals);
 });
 </script>
 

@@ -6,22 +6,25 @@ import { useAppStore } from '../store';
 import type { ModalFlag } from '../modals';
 
 const props = defineProps<{ open: boolean }>();
-const emit = defineEmits<{ (e: 'close'): void }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'before-open'): void }>();
 
 const store = useAppStore();
 
 function openModal(flag: ModalFlag): void {
   emit('close');
+  emit('before-open');
   store[flag] = true;
 }
 
 function openAuthorNote(): void {
   emit('close');
+  emit('before-open');
   window.dispatchEvent(new Event('kedai:open-author-note'));
 }
 
 function openPromptInject(): void {
   emit('close');
+  emit('before-open');
   store.openSettingsAt('prompt');
 }
 </script>
@@ -72,7 +75,7 @@ function openPromptInject(): void {
             <b>艺术画廊</b>
             <span>插画与书页导出</span>
           </button>
-          <button type="button" class="sv-tb-item" @click="emit('close'); store.openSettingsAt('imageGen')">
+          <button type="button" class="sv-tb-item" @click="emit('close'); emit('before-open'); store.openSettingsAt('imageGen')">
             <b>生图工作台</b>
             <span>引擎/画风/DNA</span>
           </button>

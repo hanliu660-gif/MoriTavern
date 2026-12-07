@@ -3,7 +3,7 @@
 // 弹窗懒加载(前端性能优化):模态弹窗组件统一在 web/src/modals.ts 注册表声明,
 // 首屏 bundle 不再包含其实现,首次打开对应弹窗时才加载 chunk;
 // <Transition name="sv-modal"> 包裹与开合过渡语义不变(由注册表 v-for 派生)。
-import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from './store';
 import { getDataDirs } from './api/diagnostics';
 import { lazyModal } from './asyncModal';
@@ -80,9 +80,52 @@ function closeDrawers(): void {
   store.hideAgentPanel();
 }
 
-/** 底部导航抽屉互斥开合:开一个时收起另一个,避免两层抽屉叠加。
+/** 收起所有覆盖在主界面/设置之上的其他模态与浮层（保留新手引导与退出确认）。
+ *  返回 true 表示实际关闭了至少一个其他界面，供手机底栏「设置」键判断是“收掉上层界面并直达设置”还是“再次点击收起设置”。 */
+function closeTransientModals(opts: { keepSettings?: boolean } = {}): boolean {
+  let closedAny = false;
+  if (imgStore.inpaintTarget) {
+    imgStore.closeInpaint();
+    closedAny = true;
+  }
+  if (imgStore.lightbox) {
+    imgStore.closeLightbox();
+    closedAny = true;
+  }
+  for (const key of MODAL_FLAGS) {
+    if (key === 'onboardingOpen' || key === 'exitConfirmOpen') continue;
+    if (opts.keepSettings && key === 'settingsOpen') continue;
+    if (storeFlags[key]) {
+      storeFlags[key] = false;
+      closedAny = true;
+    }
+  }
+  if (storeFlags['audioOpen']) {
+    storeFlags['audioOpen'] = false;
+    closedAny = true;
+  }
+  if (typeof window !== 'undefined') {
+    const ev = new CustomEvent('kedai:close-local-modals', { cancelable: true });
+    window.dispatchEvent(ev);
+    if (ev.defaultPrevented) closedAny = true;
+  }
+  return closedAny;
+}
+
+/** 是否有更高层全屏弹窗盖在综合设置之上（用于决定底栏「设置」高亮态） */
+const hasModalAboveSettings = computed(() => {
+  if (imgStore.inpaintTarget || imgStore.lightbox) return true;
+  for (const key of MODAL_FLAGS) {
+    if (key === 'settingsOpen' || key === 'onboardingOpen' || key === 'exitConfirmOpen') continue;
+    if (storeFlags[key]) return true;
+  }
+  return false;
+});
+
+/** 底部导航抽屉互斥开合:开一个时收起另一个以及遮挡的全屏模态,避免两层抽屉/全屏页叠加。
  *  Agent 抽屉走 toggleAgentPanel(收起时记抑制,生成不会再自动弹);左栏为程序性退让。 */
 function toggleDrawer(which: 'sidebar' | 'agent'): void {
+  closeTransientModals();
   if (which === 'sidebar') {
     const next = !store.sidebarOpen;
     store.hideAgentPanel();
@@ -93,10 +136,14 @@ function toggleDrawer(which: 'sidebar' | 'agent'): void {
   }
 }
 
-/** 从底部导航打开综合设置:先收起抽屉,避免抽屉叠在弹窗下 */
+/** 从底部导航点击「设置」:
+ *  1) 先收起抽屉与任何压在设置上层的其他界面（世界书/小手机/画廊/导入/灯箱/作者注/透视镜等）；
+ *  2) 若刚才收掉了上层其他界面 → 一步直达综合设置（哪怕设置之前被压在底层）；
+ *  3) 若当前已在综合设置且无上层遮挡 → 再次点击即收起综合设置，与左侧三键交互统一。 */
 function openSettingsFromNav(): void {
   closeDrawers();
-  store.settingsOpen = true;
+  const closedOthers = closeTransientModals({ keepSettings: true });
+  store.settingsOpen = closedOthers ? true : !store.settingsOpen;
 }
 
 /** 底部导航音频开关:开合音频播放器并收起抽屉 */
@@ -542,7 +589,7 @@ watch(
       </button>
       <button
         class="sv-mobile-nav-item"
-        :class="{ active: store.settingsOpen }"
+        :class="{ active: store.settingsOpen && !hasModalAboveSettings }"
         @click="toolboxOpen = false; openSettingsFromNav()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -553,7 +600,11 @@ watch(
       </button>
     </nav>
 
-    <MobileToolboxSheet :open="toolboxOpen" @close="toolboxOpen = false" />
+    <MobileToolboxSheet
+      :open="toolboxOpen"
+      @close="toolboxOpen = false"
+      @before-open="closeTransientModals()"
+    />
 
     <!-- 各模态弹窗:统一 <Transition name="sv-modal"> 开合过渡。
          列表/组件/顺序均来自 web/src/modals.ts 单点注册表(声明顺序 = 渲染顺序,
