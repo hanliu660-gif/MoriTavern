@@ -66,21 +66,82 @@ function parseScriptFolder(raw: unknown, path: string): ScriptFolder {
   return folder;
 }
 
+function isRegexScriptLike(v: unknown): boolean {
+  if (!isRecord(v)) return false;
+  const hasFind = typeof v.findRegex === 'string' || typeof v.find_regex === 'string';
+  const hasReplace = typeof v.replaceString === 'string' || typeof v.replace_string === 'string';
+  const hasName = typeof v.scriptName === 'string' || typeof v.script_name === 'string';
+  return hasFind && (hasReplace || hasName);
+}
+
 /**
- * 解析导入的脚本树 JSON:顶层必须为数组,元素为 script / folder(文件夹内再含一层 script)。
+ * 检测导入 JSON 是否为 SillyTavern 正则脚本（单条 `{ findRegex, ... }`、数组或 `{ regex_scripts: [...] }`）。
+ * 命中时返回原始正则对象数组，供弹窗自动分流写入全局正则库，避免用户误传正则文件时被「顶层应为数组」拦住。
+ */
+export function extractRegexScriptsFromImport(raw: unknown): Record<string, unknown>[] | null {
+  if (isRecord(raw) && isRegexScriptLike(raw)) return [raw];
+  if (Array.isArray(raw)) {
+    if (raw.length > 0 && raw.every((x) => isRecord(x) && isRegexScriptLike(x))) {
+      return raw as Record<string, unknown>[];
+    }
+    return null;
+  }
+  if (isRecord(raw)) {
+    const ext = isRecord(raw.extensions) ? raw.extensions : null;
+    const candidate = raw.regex_scripts ?? raw.regexScripts ?? ext?.regex_scripts ?? ext?.regexScripts;
+    if (Array.isArray(candidate) && candidate.length > 0 && candidate.every((x) => isRecord(x) && isRegexScriptLike(x))) {
+      return candidate as Record<string, unknown>[];
+    }
+  }
+  return null;
+}
+
+function unwrapScriptList(raw: unknown): unknown[] | null {
+  if (Array.isArray(raw)) {
+    // 兼容 TavernHelper 元组包装形式 `[["scripts", [...]], ["variables", {...}]]`
+    const scriptsTuple = raw.find(
+      (entry) => Array.isArray(entry) && entry[0] === 'scripts' && Array.isArray(entry[1]),
+    ) as [string, unknown[]] | undefined;
+    if (scriptsTuple) return scriptsTuple[1];
+    return raw;
+  }
+  if (!isRecord(raw)) return null;
+  if (raw.type === 'script' || raw.type === 'folder') {
+    return [raw];
+  }
+  // 单条脚本对象缺省 type（具备 name + content，且不是正则对象）
+  if (typeof raw.name === 'string' && typeof raw.content === 'string' && !isRegexScriptLike(raw)) {
+    return [{ ...raw, type: 'script' }];
+  }
+  if (Array.isArray(raw.scripts)) return raw.scripts;
+  if ('tavern_helper' in raw) return unwrapScriptList(raw.tavern_helper);
+  if (isRecord(raw.extensions) && 'tavern_helper' in raw.extensions) {
+    return unwrapScriptList(raw.extensions.tavern_helper);
+  }
+  if (isRecord(raw.data)) return unwrapScriptList(raw.data);
+  return null;
+}
+
+/**
+ * 解析导入的脚本树 JSON:支持脚本数组、单条脚本对象、单个文件夹对象、以及 `{ scripts / tavern_helper }` 包装结构。
  * 校验失败抛错(含中文消息);id 一律重分配(仿 onFlowImport 恒分配新 id,避免与既有脚本撞车)。
  */
 export function parseScriptTreeImport(raw: unknown): ScriptTree {
-  if (!Array.isArray(raw)) throw new Error('脚本文件格式错误:顶层应为数组');
+  const list = unwrapScriptList(raw);
+  if (!list) {
+    throw new Error('脚本文件格式错误:未识别到酒馆助手脚本列表（支持脚本数组、单条脚本或含 scripts/tavern_helper 的 JSON）');
+  }
   const tree: ScriptTree = [];
-  for (let i = 0; i < raw.length; i++) {
-    const node = raw[i];
+  for (let i = 0; i < list.length; i++) {
+    const node = list[i];
     const path = `[${i}]`;
     if (!isRecord(node)) throw new Error(`「${path}」应为对象`);
     if (node.type === 'folder') {
       tree.push(parseScriptFolder(node, path));
     } else if (node.type === 'script') {
       tree.push(parseScriptNode(node, path));
+    } else if (typeof node.name === 'string' && typeof node.content === 'string' && !('type' in node)) {
+      tree.push(parseScriptNode({ ...node, type: 'script' }, path));
     } else {
       throw new Error(`「${path}」存在未知类型:${String(node.type)}(仅支持 script/folder)`);
     }

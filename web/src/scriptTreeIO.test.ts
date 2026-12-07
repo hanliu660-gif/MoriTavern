@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseScriptTreeImport, stripByExportWith } from './scriptTreeIO';
+import { extractRegexScriptsFromImport, parseScriptTreeImport, stripByExportWith } from './scriptTreeIO';
 import type { ScriptTreeNode } from './api';
 
 describe('parseScriptTreeImport(导入解析 + id 重分配,6e)', () => {
@@ -58,9 +58,49 @@ describe('parseScriptTreeImport(导入解析 + id 重分配,6e)', () => {
     expect(s.button).toBeUndefined();
   });
 
-  it('非法输入抛错(非数组 / 未知 type / 缺字段)', () => {
-    expect(() => parseScriptTreeImport({})).toThrow(/顶层应为数组/);
-    expect(() => parseScriptTreeImport(null)).toThrow(/顶层应为数组/);
+  it('兼容单条脚本对象、单个文件夹、包装对象与 TavernHelper 元组格式', () => {
+    const single = parseScriptTreeImport({
+      type: 'script',
+      name: '单条 MVU',
+      content: 'console.log(1)',
+    });
+    expect(single).toHaveLength(1);
+    expect(single[0].name).toBe('单条 MVU');
+
+    const wrapped = parseScriptTreeImport({
+      extensions: {
+        tavern_helper: [['scripts', [{ type: 'script', name: '元组内脚本', content: 'ok()' }]]],
+      },
+    });
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped[0].name).toBe('元组内脚本');
+
+    const folderObj = parseScriptTreeImport({
+      type: 'folder',
+      name: '单文件夹',
+      scripts: [{ type: 'script', name: '子项', content: 'x()' }],
+    });
+    expect(folderObj).toHaveLength(1);
+    expect(folderObj[0].type).toBe('folder');
+  });
+
+  it('extractRegexScriptsFromImport 识别单条/数组/包装正则 JSON 且不误伤脚本树', () => {
+    const singleRegex = {
+      id: 'r1',
+      scriptName: '思维链折叠',
+      findRegex: '<think>([\\s\\S]*?)</think>',
+      replaceString: '<details>$1</details>',
+      placement: [2],
+    };
+    expect(extractRegexScriptsFromImport(singleRegex)).toEqual([singleRegex]);
+    expect(extractRegexScriptsFromImport([singleRegex])).toEqual([singleRegex]);
+    expect(extractRegexScriptsFromImport({ extensions: { regex_scripts: [singleRegex] } })).toEqual([singleRegex]);
+    expect(extractRegexScriptsFromImport({ type: 'script', name: 'JS', content: '1' })).toBeNull();
+  });
+
+  it('非法输入抛错(非脚本结构 / 未知 type / 缺字段)', () => {
+    expect(() => parseScriptTreeImport({})).toThrow(/脚本文件格式错误/);
+    expect(() => parseScriptTreeImport(null)).toThrow(/脚本文件格式错误/);
     expect(() =>
       parseScriptTreeImport([{ type: 'widget', name: 'x' }]),
     ).toThrow(/未知类型/);

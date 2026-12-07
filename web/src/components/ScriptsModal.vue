@@ -9,7 +9,7 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { isAndroid } from '../platform';
 import * as api from '../api';
-import { parseScriptTreeImport, stripByExportWith } from '../scriptTreeIO';
+import { extractRegexScriptsFromImport, parseScriptTreeImport, stripByExportWith } from '../scriptTreeIO';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import {
@@ -229,12 +229,46 @@ async function importNow(file: File): Promise<void> {
   try {
     const text = await file.text();
     const parsed: unknown = JSON.parse(text);
-    trees.value = parseScriptTreeImport(parsed);
+    // 智能识别：玩家常把 SillyTavern 单条/多条「正则脚本 JSON」拖进本页，自动分流导入全局正则库
+    const regexItems = extractRegexScriptsFromImport(parsed);
+    if (regexItems && regexItems.length > 0) {
+      await store.ensureRegexScriptsLoaded();
+      const existing = store.regexScripts;
+      const seen = new Set(
+        existing.map(
+          (r) => `${(r.script_name ?? '').trim().toLowerCase()}\u0001${r.find_regex ?? ''}`,
+        ),
+      );
+      const added: unknown[] = [];
+      for (const rawItem of regexItems) {
+        const name = String(rawItem.script_name ?? rawItem.scriptName ?? '').trim().toLowerCase();
+        const find = String(rawItem.find_regex ?? rawItem.findRegex ?? '');
+        const key = `${name}\u0001${find}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added.push(rawItem);
+      }
+      if (added.length === 0) {
+        msg.value = {
+          kind: 'ok',
+          text: `识别为正则脚本（${regexItems.length} 条），均已存在于全局正则库中，无需重复导入。`,
+        };
+      } else {
+        await store.saveRegexScripts([...existing, ...added]);
+        msg.value = {
+          kind: 'ok',
+          text: `识别为正则脚本，已自动导入 ${added.length} 条到全局正则库并立即生效（可在「外观与体验 → 扩展与插件 → 预设正则」查看）。`,
+        };
+      }
+      return;
+    }
+    const incoming = parseScriptTreeImport(parsed);
+    trees.value = [...trees.value, ...incoming];
     imported.value = true;
     editing.value = null;
     msg.value = {
       kind: 'ok',
-      text: `已导入 ${trees.value.length} 个节点(id 已重分配;点「保存脚本」写入)`,
+      text: `已导入 ${incoming.length} 个脚本节点（id 已自动重分配；点下方「保存导入的脚本」写入）`,
     };
   } catch (err) {
     msg.value = { kind: 'err', text: `导入失败:${(err as Error).message}` };
@@ -301,7 +335,7 @@ onMounted(() => {
             @change="onImportPicked"
           />
           <p class="sv-note" style="margin: var(--space-2) 0 0; line-height: 1.7">
-            本页管理<b>酒馆助手变量脚本</b>（随角色卡 <code>extensions.tavern_helper</code> 保存，负责后端变量处理）。日常界面美化、思维链折叠与去标签属于「正则脚本」，请点右上角按钮前往「提示词注入」。
+            本页管理<b>酒馆助手 JS 变量脚本</b>（例如底部「MVU 诊断 / 快捷按钮」与后台变量脚本，导卡时已自动随卡载入，普通游玩无需手动配置）。点「导入」同时兼容单条/多条脚本与 <b>ST 正则 `.json`</b>（正则会自动归入全局正则库）。
           </p>
           <details class="sv-note" style="margin-top: var(--space-1-5)">
             <summary style="cursor: pointer">展开技术细节（沙箱 / 作用域 / 导入导出）</summary>
@@ -344,14 +378,11 @@ onMounted(() => {
             <button class="sv-btn ghost sv-btn-sm" @click="newFolder">＋ 新增文件夹</button>
           </div>
           <SkeletonBlock v-if="!loaded" :lines="3" />
-          <div v-else-if="msg?.kind === 'err' && trees.length === 0" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-            <p style="font-size: 12px; color: var(--sv-red)">{{ msg.text }}</p>
-          </div>
           <div v-else-if="scope === 'character' && !characterId" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
             <p style="font-size: 12px">请选择角色以查看/编辑其角色卡脚本。</p>
           </div>
           <div v-else-if="trees.length === 0" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-            <p style="font-size: 12px">暂无脚本，点击「新增脚本」创建。</p>
+            <p style="font-size: 12px">暂无脚本，点击「新增脚本」创建或点上方「导入」载入 JSON。</p>
           </div>
           <div v-else class="sv-scripts-layout">
             <!-- 树形列表 -->
