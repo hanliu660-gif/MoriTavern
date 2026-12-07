@@ -11,7 +11,7 @@
 // 本弹窗取代了此前的 SkillsModal 与 PluginsModal:技能的内容编辑并入技能页签
 // (但**不含**三项高级设置——按 2026-10-09 拍板删除其 UI,DB 列与导入字段保留兼容);
 // 插件的「角色卡内嵌插件」检测面随之退役(kedai 已内置实现,无需用户操作)。
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
@@ -31,6 +31,20 @@ type TabKey = 'hub' | 'skills' | 'flows' | 'plugins' | 'regex';
 
 const store = useAppStore();
 const { skills, agentFlowLibrary, regexScripts } = storeToRefs(store);
+const isTaskMode = computed(() => store.appMode === 'task');
+const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() =>
+  isTaskMode.value
+    ? [
+        { key: 'hub', label: '扩展与皮肤工坊' },
+        { key: 'skills', label: '技能' },
+        { key: 'flows', label: '流程' },
+        { key: 'plugins', label: '插件' },
+      ]
+    : [
+        { key: 'hub', label: '扩展与皮肤工坊' },
+        { key: 'regex', label: '预设正则' },
+      ],
+);
 
 const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
@@ -39,6 +53,15 @@ const close = (): void => {
 useDialogFocus(modalMask, close);
 
 const tab = ref<TabKey>('hub');
+watch(
+  visibleTabs,
+  (list) => {
+    if (!list.some((t) => t.key === tab.value)) {
+      tab.value = list[0]?.key ?? 'hub';
+    }
+  },
+  { immediate: true },
+);
 /** 每个页签各自记忆选中的文件夹(空串 = 未分组;仅 skills/flows/plugins 用) */
 const selectedFolder = ref<Record<TabKey, string>>({ hub: '', skills: '', flows: '', plugins: '', regex: '' });
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -246,6 +269,16 @@ function moveFlow(f: api.AgentFlowConfig, folder: string): void {
   }, `已移动流程「${f.name || '未命名'}」`);
 }
 
+/** 兼容旧库遗留的内置流程描述前缀（Kedai 内置 → MoriTavern 内置），不动用户自定义说明 */
+function formatFlowDesc(f: api.AgentFlowConfig): string {
+  const raw = f.description || '';
+  if (!raw) return '无说明';
+  if (typeof f.id === 'string' && f.id.startsWith('builtin-')) {
+    return raw.replace(/^Kedai\s*内置/, 'MoriTavern 内置');
+  }
+  return raw;
+}
+
 /** 流程的步骤编辑在「综合设置 → Agent 与任务 → 执行流程」;这里只做组织,跳过去编辑 */
 function editFlow(): void {
   store.assetsOpen = false;
@@ -311,13 +344,26 @@ async function deleteRegex(r: api.RegexScript): Promise<void> {
   }, `已删除正则「${r.script_name}」`);
 }
 
-onMounted(() => {
-  // 四份数据都拉一次:页签切换是纯前端过滤,不值得每切一次再请求一轮。
-  // 正则库的失败不挡其余页签(ensureRegexScriptsLoaded 同样吞错,这里显式 catch)。
+async function loadTaskAssets(): Promise<void> {
   void store.loadSkills();
   void store.loadAgentFlow();
   void loadPlugins().catch((e) => flash('err', `插件加载失败:${(e as Error).message}`));
-  void store.loadRegexScripts().catch(() => {});
+}
+
+onMounted(() => {
+  if (isTaskMode.value) {
+    void loadTaskAssets();
+  } else {
+    void store.loadRegexScripts().catch(() => {});
+  }
+});
+
+watch(isTaskMode, (task) => {
+  if (task) {
+    void loadTaskAssets();
+  } else {
+    void store.loadRegexScripts().catch(() => {});
+  }
 });
 </script>
 
@@ -332,13 +378,14 @@ onMounted(() => {
       </div>
 
       <div class="sv-modal-body">
-        <!-- 页签 -->
+        <!-- 页签（角色扮演：工坊 + 预设正则；任务模式：工坊 + 技能/流程/插件） -->
         <div class="sv-mode" style="margin-bottom: var(--space-3)">
-          <button :class="{ active: tab === 'hub' }" @click="tab = 'hub'">扩展与皮肤工坊</button>
-          <button :class="{ active: tab === 'skills' }" @click="tab = 'skills'">技能</button>
-          <button :class="{ active: tab === 'flows' }" @click="tab = 'flows'">流程</button>
-          <button :class="{ active: tab === 'plugins' }" @click="tab = 'plugins'">插件</button>
-          <button :class="{ active: tab === 'regex' }" @click="tab = 'regex'">预设正则</button>
+          <button
+            v-for="item in visibleTabs"
+            :key="item.key"
+            :class="{ active: tab === item.key }"
+            @click="tab = item.key"
+          >{{ item.label }}</button>
         </div>
 
         <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
@@ -430,7 +477,7 @@ onMounted(() => {
                     {{ f.name || '未命名流程' }}
                     <span v-if="!f.enabled" class="sv-badge-off">未启用</span>
                   </div>
-                  <div class="sv-char-desc">{{ f.description || '无说明' }} · {{ f.steps.length }} 步</div>
+                  <div class="sv-char-desc">{{ formatFlowDesc(f) }} · {{ f.steps.length }} 步</div>
                 </div>
                 <div class="asset-item-actions">
                   <select class="sv-select asset-move" @change="onMoveSelect($event, (fo) => moveFlow(f, fo))">

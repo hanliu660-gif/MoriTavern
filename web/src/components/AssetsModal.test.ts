@@ -40,13 +40,25 @@ vi.mock('../api', async (importOriginal) => {
   };
 });
 
+vi.mock('../api/extensions', () => ({
+  listExtensions: vi.fn().mockResolvedValue({ safe_mode: false, extensions: [], starters: [] }),
+  installExtensionBytes: vi.fn(),
+  installExtensionUrl: vi.fn(),
+  installStarterExtension: vi.fn(),
+  setExtensionSafeMode: vi.fn(),
+  toggleExtension: vi.fn(),
+  uninstallExtension: vi.fn(),
+  updateExtensionFromSource: vi.fn(),
+}));
+
 import * as api from '../api';
 import { useAppStore } from '../store';
 import AssetsModal from './AssetsModal.vue';
 
-async function mountModal() {
+async function mountModal(mode: 'roleplay' | 'task' = 'roleplay') {
   setActivePinia(createPinia());
   const store = useAppStore();
+  store.appMode = mode;
   const wrapper = mount(AssetsModal);
   await flushPromises();
   return { store, wrapper };
@@ -73,17 +85,25 @@ describe('AssetsModal(附件管理)', () => {
     memStorage.clear();
   });
 
-  it('四页签按序渲染;默认技能页签带文件夹树', async () => {
-    const { wrapper } = await mountModal();
-    const tabs = wrapper.findAll('.sv-mode button').map((b) => b.text());
-    expect(tabs).toEqual(['技能', '流程', '插件', '预设正则']);
-    expect(wrapper.find('.asset-folders').exists()).toBe(true);
-    expect(wrapper.text()).toContain('未分组');
+  it('角色扮演模式仅显示「扩展与皮肤工坊」「预设正则」；任务模式显示「扩展与皮肤工坊」「技能」「流程」「插件」', async () => {
+    const { wrapper: rpWrap } = await mountModal('roleplay');
+    expect(rpWrap.findAll('.sv-mode button').map((b) => b.text())).toEqual(['扩展与皮肤工坊', '预设正则']);
+
+    const { wrapper: taskWrap } = await mountModal('task');
+    expect(taskWrap.findAll('.sv-mode button').map((b) => b.text())).toEqual(['扩展与皮肤工坊', '技能', '流程', '插件']);
+
+    // 切到技能页签验证文件夹树
+    await taskWrap.findAll('.sv-mode button')[1].trigger('click');
+    await flushPromises();
+    expect(taskWrap.find('.asset-folders').exists()).toBe(true);
+    expect(taskWrap.text()).toContain('未分组');
   });
 
-  it('技能列表按选中文件夹过滤;「移动到…」调 updateSkill 带 folder', async () => {
+  it('任务模式技能列表按选中文件夹过滤;「移动到…」调 updateSkill 带 folder', async () => {
     vi.mocked(api.listSkills).mockResolvedValue([skill('s1', '写作', 'A'), skill('s2', '翻译', '')]);
-    const { wrapper } = await mountModal();
+    const { wrapper } = await mountModal('task');
+    await wrapper.findAll('.sv-mode button')[1].trigger('click');
+    await flushPromises();
 
     // 默认选中「未分组」:只显示 s2
     expect(wrapper.text()).toContain('翻译');
@@ -102,10 +122,35 @@ describe('AssetsModal(附件管理)', () => {
     expect(api.updateSkill).toHaveBeenCalledWith('s1', { folder: '' });
   });
 
+  it('任务模式流程页签将旧库残留的 Kedai 内置描述平滑展示为 MoriTavern 内置', async () => {
+    vi.mocked(api.getAgentFlow).mockResolvedValue({
+      library: {
+        current_flow_id: 'builtin-coordination',
+        flows: [
+          {
+            id: 'builtin-coordination',
+            name: '文学创作协调流程',
+            description: 'Kedai 内置协调流程:起草正文',
+            enabled: true,
+            steps: [],
+          },
+        ],
+      },
+      config: null,
+    });
+    const { wrapper } = await mountModal('task');
+    await wrapper.findAll('.sv-mode button')[2].trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('MoriTavern 内置协调流程');
+    expect(wrapper.text()).not.toContain('Kedai 内置');
+  });
+
   it('技能删除:确认后调 deleteSkill', async () => {
     vi.mocked(api.listSkills).mockResolvedValue([skill('s1', '写作', '')]);
     vi.stubGlobal('confirm', vi.fn(() => true));
-    const { wrapper } = await mountModal();
+    const { wrapper } = await mountModal('task');
+    await wrapper.findAll('.sv-mode button')[1].trigger('click');
+    await flushPromises();
 
     const del = wrapper.findAll('.asset-item button').find((b) => b.text() === '删除');
     await del?.trigger('click');
@@ -119,10 +164,10 @@ describe('AssetsModal(附件管理)', () => {
       files: ['a.json'],
     });
     vi.stubGlobal('confirm', vi.fn(() => true));
-    const { wrapper } = await mountModal();
+    const { wrapper } = await mountModal('task');
 
-    // 切到插件页签(索引 2)
-    await wrapper.findAll('.sv-mode button')[2].trigger('click');
+    // 切到插件页签(索引 3)
+    await wrapper.findAll('.sv-mode button')[3].trigger('click');
     await flushPromises();
     const folder = wrapper.findAll('.asset-folder').find((b) => b.text().includes('工具'));
     expect(folder, '插件页签应出现「工具」文件夹').toBeTruthy();
@@ -151,10 +196,10 @@ describe('AssetsModal(附件管理)', () => {
       count: 1,
       skipped: 0,
     });
-    const { wrapper } = await mountModal();
+    const { wrapper } = await mountModal('roleplay');
 
-    // 切到预设正则页签(索引 3)
-    await wrapper.findAll('.sv-mode button')[3].trigger('click');
+    // 切到预设正则页签(索引 1)
+    await wrapper.findAll('.sv-mode button')[1].trigger('click');
     await flushPromises();
     // 正则无 folder:不渲染文件夹树
     expect(wrapper.find('.asset-folders').exists()).toBe(false);

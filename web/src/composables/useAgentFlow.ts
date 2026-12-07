@@ -76,7 +76,11 @@ export function useAgentFlow() {
     flowDraft.value = cur ? (JSON.parse(JSON.stringify(cur)) as api.AgentFlowConfig) : null;
     flowId.value = cur?.id ?? null;
     flowName.value = cur?.name ?? '';
-    flowDesc.value = cur?.description ?? '';
+    const rawDesc = cur?.description ?? '';
+    flowDesc.value =
+      typeof cur?.id === 'string' && cur.id.startsWith('builtin-')
+        ? rawDesc.replace(/^Kedai\s*内置/, 'MoriTavern 内置')
+        : rawDesc;
   }
 
   /** 切换流程:确认后改选中并重载草稿(丢弃未保存修改) */

@@ -188,7 +188,7 @@ describe('流程搬运 7a:文件归一', () => {
 
   it('版本键不是 1 → 明确拒绝(不静默丢字段);无法识别 → 中文错误', () => {
     expect(() => normalizeFlowFile({ kedai_flow_bundle: 2, flows: [flowOf('f1', 'x')] })).toThrow(
-      /升级 Kedai/,
+      /升级 MoriTavern/,
     );
     expect(() => normalizeFlowFile({ flows: [{ name: '没有 steps' }] })).toThrow(/steps 数组/);
     expect(() => normalizeFlowFile({ note: '随便一个 JSON' })).toThrow(/无法识别/);

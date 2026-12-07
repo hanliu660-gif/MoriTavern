@@ -102,8 +102,19 @@ impl AgentFlowLibrary {
     }
 }
 
-/// 库加载收尾:未选择流程时默认指向第一个(升级/迁移兜底)
+/// 库加载收尾:未选择流程时默认指向第一个，并平滑替换历史内置流程残留的旧品牌前缀
 fn finalize_library(mut lib: AgentFlowLibrary) -> AgentFlowLibrary {
+    for flow in &mut lib.flows {
+        if flow.id.starts_with("builtin-") {
+            if let Some(desc) = flow.description.as_mut() {
+                if let Some(rest) = desc.strip_prefix("Kedai 内置") {
+                    *desc = format!("MoriTavern 内置{rest}");
+                } else if let Some(rest) = desc.strip_prefix("Kedai内置") {
+                    *desc = format!("MoriTavern 内置{rest}");
+                }
+            }
+        }
+    }
     if lib.current_flow_id.is_none() && !lib.flows.is_empty() {
         lib.current_flow_id = lib.flows.first().map(|f| f.id.clone());
     }
