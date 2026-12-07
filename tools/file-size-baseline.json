@@ -2,13 +2,6 @@
   "generated": "2026-10-25",
   "threshold": 1000,
   "note": "C-2E 基线:超千行非测试源文件只降不升。拆分后跑 --update;确需增长用 --update --force 并在提交正文说明。",
-  "files": {
-    "server-rs/src/api/tasks.rs": 1016,
-    "server-rs/src/connectors/mock.rs": 1274,
-    "server-rs/src/services/task_engine/runtime_check.rs": 1042,
-    "server-rs/src/services/undo_service.rs": 1079,
-    "server-rs/src/services/world_book_service.rs": 1013,
-    "server-rs/src/tools/screenshot.rs": 1153
-  },
+  "files": {},
   "updated": "2026-12-07"
 }
