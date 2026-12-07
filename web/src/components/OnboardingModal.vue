@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 新手教程 v3（2026-12 交互重做）：
 //   ① 首屏沉浸双模式卡片 + 双色实时换肤胶囊；
-//   ② 启航页置顶「老玩家 10 秒搬家双通道」（SillyTavern 一键迁入 + 局域网同步）；
+//   ② 引导页置顶「老玩家 10 秒搬家双通道」（SillyTavern 一键迁入 + 局域网同步）；
 //   ③ 讲解步骤配可视化分步圆点导航 + 精炼要点卡 + 无遮罩悬浮回导条。
 import { computed, onMounted, ref } from 'vue';
 import { useAppStore } from '../store';
@@ -188,13 +188,25 @@ function jumpToStep(stepIdx: number): void {
   if (target >= 0 && target < screens.value.length) screenIndex.value = target;
 }
 
+const TASK_ONLY_SECTIONS = new Set(['agent', 'flow', 'mcp', 'exec', 'coding', 'literary', 'vision']);
+const ROLEPLAY_ONLY_SECTIONS = new Set(['prompt', 'userPersona', 'imageGen', 'tts']);
+const ROLEPLAY_ONLY_PANELS = new Set(['worldbooks', 'memory', 'records', 'scripts', 'quickReplies', 'imageGallery', 'groupChat', 'phoneSim']);
+
 function goSettings(nav: SettingsNavRequest): void {
   openedSettingsByTour.value = true;
   minimized.value = true;
   if (nav.kind === 'panel') {
+    if (ROLEPLAY_ONLY_PANELS.has(nav.panel) && store.appMode !== 'roleplay') {
+      store.setAppMode('roleplay');
+    }
     if (!openedPanelsByTour.value.includes(nav.panel)) openedPanelsByTour.value.push(nav.panel);
     store.openSettingsPanel(nav.panel);
   } else {
+    if (TASK_ONLY_SECTIONS.has(nav.section) && store.appMode !== 'task') {
+      store.setAppMode('task');
+    } else if (ROLEPLAY_ONLY_SECTIONS.has(nav.section) && store.appMode !== 'roleplay') {
+      store.setAppMode('roleplay');
+    }
     store.openSettingsAt(nav.section);
   }
 }
@@ -249,7 +261,7 @@ useDialogFocus(modalMask, () => {
     <div class="sv-modal md ob-modal" role="dialog" aria-label="新手教程">
       <div class="sv-modal-head">
         <div class="ob-head-title">
-          <h2><span class="sv-supreme pink" /> 新手启航</h2>
+          <h2><span class="sv-supreme pink" /> 新手引导</h2>
           <span v-if="progress" class="ob-head-pill">{{ progress.n }} / {{ progress.m }}</span>
         </div>
         <button class="sv-btn ghost sv-btn-square" title="跳过教程" @click="finish">✕</button>
@@ -263,9 +275,9 @@ useDialogFocus(modalMask, () => {
         <!-- S1 偏好与实时换肤 -->
         <template v-if="current.kind === 'pref'">
           <div class="ob-hero">
-            <div class="ob-step-label">偏好选择 · 60 秒完成启航</div>
+            <div class="ob-step-label">偏好选择</div>
             <h3 class="ob-title">欢迎来到 MoriTavern（森屿酒馆）</h3>
-            <p class="ob-lead">开箱免装「酒馆助手 / EJS 模板 / 记忆表格 / 剧情小手机」四件套，先挑一套顺眼的配色，再选主模式。</p>
+            <p class="ob-lead">内置酒馆助手垫片、EJS 模板、记忆表格与剧情小手机，先选一套顺眼的配色与常用模式。</p>
           </div>
 
           <div class="ob-palettes" role="group" aria-label="主题配色与明暗预览">
@@ -364,10 +376,10 @@ useDialogFocus(modalMask, () => {
           <div class="ob-opts">
             <button type="button" class="ob-opt ob-opt-fast" @click="pickScope('quickstart')">
               <span class="ob-opt-head">
-                <span class="ob-opt-title">1. ⚡ 快速玩酒馆 · 极速起飞（5 步 · 最省心）</span>
+                <span class="ob-opt-title">1. 快速上手（5 步）</span>
                 <span class="ob-opt-badge">推荐</span>
               </span>
-              <span class="ob-opt-desc">只讲导卡、导预设、填 API、装扩展与改正则，30 秒直接开聊</span>
+              <span class="ob-opt-desc">只讲导卡、导预设、填 API、扩展与正则，几步直接开聊</span>
             </button>
             <button type="button" class="ob-opt" @click="pickScope('preferred')">
               <span class="ob-opt-title">2. 只看我选的模式（完整版 · {{ preferredPlanLen }} 步）</span>
@@ -459,8 +471,8 @@ useDialogFocus(modalMask, () => {
         <!-- 结束屏 -->
         <template v-else>
           <div class="ob-hero">
-            <div class="ob-step-label">启航完成</div>
-            <h3 class="ob-title">教程已结束，开始你的第一段旅程吧</h3>
+            <div class="ob-step-label">引导完成</div>
+            <h3 class="ob-title">教程已结束，开始使用吧</h3>
             <p class="ob-line">
               之后想查任何入口，随时在「综合设置 › 高级与关于 · 关于与教程」点场景速查卡一键直达。
             </p>

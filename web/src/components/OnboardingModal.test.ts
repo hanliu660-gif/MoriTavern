@@ -99,34 +99,34 @@ describe('首启教程 · 三问', () => {
     await clickText(wrapper, '1. 角色扮演');
     expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBe('roleplay');
     expect(wrapper.text()).toContain('是否开始教学流程');
-    expect(wrapper.text()).toContain('快速玩酒馆 · 极速起飞');
+    expect(wrapper.text()).toContain('1. 快速上手');
     expect(wrapper.text()).toContain('4. 不需要，直接开聊');
   });
 
-  it('快速玩酒馆 5 步起飞：逐一走过导卡/导预设/填 API/插件/正则并支持带我去设置', async () => {
+  it('快速上手 5 步：逐一走过导卡/导预设/填 API/扩展/正则并支持带我去设置', async () => {
     const { wrapper, store } = mountTour();
     await clickText(wrapper, '1. 角色扮演');
-    await clickText(wrapper, '快速玩酒馆 · 极速起飞');
+    await clickText(wrapper, '1. 快速上手');
     expect(wrapper.text()).toContain('1 / 5');
-    expect(wrapper.text()).toContain('怎么导角色卡');
+    expect(wrapper.text()).toContain('导入角色卡');
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain('2 / 5');
-    expect(wrapper.text()).toContain('怎么导预设');
+    expect(wrapper.text()).toContain('导入预设');
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain('3 / 5');
-    expect(wrapper.text()).toContain('怎么填 API');
+    expect(wrapper.text()).toContain('填写 API');
     await clickText(wrapper, '带我去设置');
     expect(store.settingsOpen).toBe(true);
     expect(wrapper.find('.ob-bar').exists()).toBe(true);
     await clickText(wrapper, '继续教程');
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain('4 / 5');
-    expect(wrapper.text()).toContain('扩展与皮肤在哪装');
+    expect(wrapper.text()).toContain('扩展、皮肤');
     await clickText(wrapper, '下一步');
     expect(wrapper.text()).toContain('5 / 5');
-    expect(wrapper.text()).toContain('正则在哪改');
+    expect(wrapper.text()).toContain('正则与前端交互卡');
     await clickText(wrapper, '完成教程');
-    expect(wrapper.text()).toContain('启航完成');
+    expect(wrapper.text()).toContain('引导完成');
   });
 
   it('未选择数据位置:第二步选择盘符 → 写指针并请求重启', async () => {
@@ -314,7 +314,7 @@ describe('首启教程 · 跳过与完成', () => {
 
   it('结束屏「开始使用」关闭教程,二次挂载仍从第一问开始(认真学习过的用户已写标记)', async () => {
     const { wrapper, store } = mountTour();
-    await answerQuestions(wrapper, '1. 角色扮演', '快速玩酒馆 · 极速起飞');
+    await answerQuestions(wrapper, '1. 角色扮演', '1. 快速上手');
     for (let i = 0; i < 4; i++) await clickText(wrapper, '下一步');
     await clickText(wrapper, '完成教程');
     await clickText(wrapper, '开始使用');
