@@ -15,6 +15,7 @@ vi.stubGlobal('localStorage', {
 
 import { useAppStore } from '../store';
 import ChatTopbar from './ChatTopbar.vue';
+import { formatSessionUpdatedAt } from './chat/useChatTopbarController';
 
 function mountTopbar() {
   setActivePinia(createPinia());
@@ -66,5 +67,10 @@ describe('ChatTopbar 顶栏', () => {
     await stats.trigger('click');
     expect(store.optimizeOpen).toBe(true);
     wrapper.unmount();
+  });
+
+  it('formatSessionUpdatedAt 格式化有效时间并忽略非法日期', () => {
+    expect(formatSessionUpdatedAt('not-a-date')).toBe('');
+    expect(formatSessionUpdatedAt('2026-12-08T06:15:00Z')).toMatch(/\d{2}\/\d{2}/);
   });
 });

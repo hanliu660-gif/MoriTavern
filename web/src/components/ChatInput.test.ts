@@ -27,6 +27,7 @@ vi.mock('../api', async (importOriginal) => {
 
 import { useAppStore } from '../store';
 import ChatInput from './ChatInput.vue';
+import { isImage, MODES } from './chat/useChatInputController';
 // 源码级契约(?raw 由 vite 提供,仓内先例:modals.test.ts / ExitConfirmModal.test.ts)。
 // 注意读的是 .vue 而不是 .css:本仓 vitest 配置为 css:false,`?raw` 对 .css 返回**空串**
 // (2026-09-27 实测 length=0),对 .vue/.ts 才拿得到文本。
@@ -208,5 +209,11 @@ describe('ChatInput 图像附件(视觉能力包 D2)', () => {
     wrapper.unmount();
 
     expect(revokeUrl).toHaveBeenCalledWith('blob:mock-unmount');
+  });
+
+  it('useChatInputController 导出的模式常量与图片判定 helper 保持一致', () => {
+    expect(MODES.map((m) => m.key)).toEqual(['fast', 'deep', 'agent', 'custom']);
+    expect(isImage(new File(['x'], 'a.png', { type: 'image/png' }))).toBe(true);
+    expect(isImage(new File(['x'], 'a.txt', { type: 'text/plain' }))).toBe(false);
   });
 });
