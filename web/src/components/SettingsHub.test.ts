@@ -502,4 +502,35 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
     await nextTick();
     expect(store.settingsOpen).toBe(false);
   });
+
+  it('「正则与脚本」收归「酒馆与创作」，「高级与关于」中的 5 个开发者调试工具默认折叠可一键展开', async () => {
+    const { wrapper } = mountHub();
+
+    const dialogDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('酒馆与创作'));
+    await dialogDomain?.trigger('click');
+    const dialogLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(dialogLabels.some((l) => l.includes('正则与脚本'))).toBe(true);
+
+    const aboutDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('高级与关于'));
+    await aboutDomain?.trigger('click');
+
+    // 默认折叠：只展示「关于与教程」，不直接暴露 5 个底层调试项
+    const collapsedLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(collapsedLabels).toEqual(['关于与教程']);
+    const toggle = wrapper.find('.hub-dev-toggle');
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.text()).toContain('开发者调试工具');
+
+    // 点开后展开全部 5 个底层调试工具并附中文说明
+    await toggle.trigger('click');
+    const expandedLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    for (const devLabel of ['优化面板', '提示词管理（旧版6层）', '契约编辑', '宏调试', '事件监控']) {
+      expect(expandedLabels.some((l) => l.includes(devLabel)), `展开后应包含 ${devLabel}`).toBe(true);
+    }
+    wrapper.unmount();
+  });
 });

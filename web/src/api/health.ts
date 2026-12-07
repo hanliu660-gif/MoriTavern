@@ -7,6 +7,8 @@ export interface HealthInfo {
   ts: number;
   /** 后端 crate 版本号 */
   version?: string;
+  /** 已激活的前端热补丁版本（无热补丁时为 null/undefined） */
+  web_patch_version?: string | null;
   /** 内嵌前端 web/dist 的内容哈希(FNV-1a,16 位十六进制) */
   build_id?: string;
   /** 构建时间(Unix 秒,字符串) */

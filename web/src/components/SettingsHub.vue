@@ -28,10 +28,11 @@ onMounted(async () => {
 const buildInfoText = computed(() => {
   const b = buildInfo.value;
   if (!b?.version) return '';
+  const ver = b.web_patch_version ? `v${b.web_patch_version} (热补丁)` : `v${b.version}`;
   const time = b.build_time
     ? new Date(Number(b.build_time) * 1000).toLocaleString('zh-CN', { hour12: false })
     : '未知时间';
-  return `v${b.version} · 构建 ${time} · 指纹 ${b.build_id ? b.build_id.slice(0, 8) : '--------'}`;
+  return `${ver} · 构建 ${time} · 指纹 ${b.build_id ? b.build_id.slice(0, 8) : '--------'}`;
 });
 
 const close = (): void => {
@@ -136,6 +137,7 @@ const domains: Domain[] = [
       { type: 'section', key: 'userPersona', label: '用户设定与面具' },
       { type: 'action', key: 'worldbooks', label: '世界书', run: openPanel('worldBooksOpen') },
       { type: 'action', key: 'quickReplies', label: '快速回复', run: openPanel('quickRepliesOpen') },
+      { type: 'action', key: 'scripts', label: '正则与脚本', run: openPanel('scriptsOpen') },
       { type: 'section', key: 'imageGen', label: '生图工作台' },
       { type: 'action', key: 'imageGallery', label: '艺术画廊', run: openPanel('imageGalleryOpen') },
       { type: 'action', key: 'groupChat', label: '多角色群聊', run: openPanel('groupChatOpen') },
@@ -171,7 +173,6 @@ const domains: Domain[] = [
     items: [
       { type: 'section', key: 'about', label: '关于与教程' },
       { type: 'action', key: 'optimize', label: '优化面板', run: openPanel('optimizeOpen') },
-      { type: 'action', key: 'scripts', label: '脚本管理', run: openPanel('scriptsOpen') },
       { type: 'action', key: 'prompts', label: '提示词管理（旧版6层）', run: openPanel('promptsOpen') },
       { type: 'action', key: 'contracts', label: '契约编辑', run: openPanel('contractsOpen') },
       { type: 'action', key: 'macros', label: '宏调试', run: openPanel('macrosOpen') },
@@ -212,6 +213,25 @@ const ACTION_DESCRIPTIONS: Partial<Record<string, string>> = {
   importBundle: '批量导入或导出技能、执行流程、世界书与配置包（任务模式自动过滤角色专属段）。',
   assets: '统一管理技能、自定义流程、插件与预设正则等资产。',
 };
+
+/** 旧版与底层开发者调试工具：默认折叠在「高级与关于 → 开发者调试工具」下，避免干扰普通玩家 */
+const DEV_TOOL_KEYS: ReadonlySet<string> = new Set([
+  'optimize',
+  'prompts',
+  'contracts',
+  'macros',
+  'events',
+]);
+
+const DEV_TOOL_HINTS: Readonly<Record<string, string>> = {
+  optimize: '底层上下文与性能调优参数',
+  prompts: '兼容旧版 6 层静态提示词（新用户请用「提示词注入」）',
+  contracts: '约束 AI 输出格式的底层规则（写卡/插件作者用）',
+  macros: '测试 {{user}} / {{char}} 等模板变量替换结果',
+  events: '实时查看前后端事件总线触发日志（排查故障用）',
+};
+
+const showDevTools = ref(false);
 
 /** 按顶层模式过滤二级 section 与 action 项;过滤后为空的功能域整域隐藏 */
 const visibleDomains = computed<Domain[]>(() =>
@@ -262,6 +282,24 @@ const currentItems = computed<HubItem[]>(
   () => visibleDomains.value.find((d) => d.key === activeDomain.value)?.items ?? [],
 );
 
+/** 当前功能域的常规二级项（不含默认折叠的底层开发者工具） */
+const currentNormalItems = computed<HubItem[]>(() =>
+  currentItems.value.filter((it) => !DEV_TOOL_KEYS.has(it.key)),
+);
+
+/** 当前功能域的底层开发者调试工具（默认折叠，供写卡/排障使用） */
+const currentDevItems = computed<HubItem[]>(() =>
+  currentItems.value.filter((it) => DEV_TOOL_KEYS.has(it.key)),
+);
+
+function normalItemsOf(d: Domain): HubItem[] {
+  return d.items.filter((it) => !DEV_TOOL_KEYS.has(it.key));
+}
+
+function devItemsOf(d: Domain): HubItem[] {
+  return d.items.filter((it) => DEV_TOOL_KEYS.has(it.key));
+}
+
 /** 当前功能域是否存在内嵌 section(纯 action 域不显示上一个域的 SettingsModal，防止图文错位) */
 const activeDomainHasSection = computed(() =>
   currentItems.value.some((it) => it.type === 'section'),
@@ -308,6 +346,7 @@ function onInlinePanelEvent(ev: Event): void {
     d.items.some((it) => it.type === 'action' && it.key === key),
   );
   if (domain) activeDomain.value = domain.key;
+  if (DEV_TOOL_KEYS.has(key)) showDevTools.value = true;
   activeInlineKey.value = key;
 }
 
@@ -396,6 +435,7 @@ watch(
       );
       if (domain) {
         activeDomain.value = domain.key;
+        if (DEV_TOOL_KEYS.has(request.panel)) showDevTools.value = true;
         activeInlineKey.value = request.panel;
       }
       return;
@@ -538,7 +578,7 @@ watch(
             </div>
             <div class="sv-hub-mc-items">
               <button
-                v-for="it in d.items"
+                v-for="it in normalItemsOf(d)"
                 :key="`${d.key}-${it.type}-${it.key}`"
                 type="button"
                 class="sv-hub-mc-chip"
@@ -547,6 +587,26 @@ watch(
                 }"
                 @click="selectFromMobileCatalog(d.key, it)"
               >{{ it.label }}</button>
+              <button
+                v-if="devItemsOf(d).length > 0"
+                type="button"
+                class="sv-hub-mc-chip sv-hub-mc-dev-toggle"
+                :aria-expanded="showDevTools"
+                @click="showDevTools = !showDevTools"
+              >{{ showDevTools ? '▾' : '▸' }} 开发者调试 ({{ devItemsOf(d).length }})</button>
+              <template v-if="showDevTools">
+                <button
+                  v-for="it in devItemsOf(d)"
+                  :key="`${d.key}-dev-${it.type}-${it.key}`"
+                  type="button"
+                  class="sv-hub-mc-chip sv-hub-mc-dev-chip"
+                  :title="DEV_TOOL_HINTS[it.key] || it.label"
+                  :class="{
+                    active: activeDomain === d.key && ((it.type === 'section' && !activeInlineKey && activeSection === it.key) || (it.type === 'action' && activeInlineKey === it.key)),
+                  }"
+                  @click="selectFromMobileCatalog(d.key, it)"
+                >{{ it.label }}</button>
+              </template>
             </div>
           </div>
         </div>
@@ -594,7 +654,7 @@ watch(
           <div ref="hubSubRef" class="hub-sub">
             <div class="hub-sub-label">{{ activeDomainLabel }}</div>
             <button
-              v-for="it in currentItems"
+              v-for="it in currentNormalItems"
               :key="`${it.type}-${it.key}`"
               class="hub-sub-item"
               :class="{
@@ -605,6 +665,37 @@ watch(
               <span class="hub-sub-mark" />
               <span>{{ it.label }}</span>
             </button>
+            <button
+              v-if="currentDevItems.length > 0"
+              type="button"
+              class="hub-dev-toggle"
+              :class="{ open: showDevTools }"
+              :aria-expanded="showDevTools"
+              title="供写卡与排查故障使用的底层工具，普通游玩无需调整"
+              @click="showDevTools = !showDevTools"
+            >
+              <span class="hub-dev-caret">{{ showDevTools ? '▾' : '▸' }}</span>
+              <span>开发者调试工具</span>
+              <span class="hub-dev-count">{{ currentDevItems.length }}</span>
+            </button>
+            <template v-if="showDevTools">
+              <button
+                v-for="it in currentDevItems"
+                :key="`dev-${it.type}-${it.key}`"
+                class="hub-sub-item hub-dev-item"
+                :title="DEV_TOOL_HINTS[it.key] || it.label"
+                :class="{
+                  active: (it.type === 'section' && !activeInlineKey && activeSection === it.key) || (it.type === 'action' && activeInlineKey === it.key),
+                }"
+                @click="onItemClick(it)"
+              >
+                <span class="hub-sub-mark" />
+                <span class="hub-dev-text">
+                  <span>{{ it.label }}</span>
+                  <span v-if="DEV_TOOL_HINTS[it.key]" class="hub-dev-hint">{{ DEV_TOOL_HINTS[it.key] }}</span>
+                </span>
+              </button>
+            </template>
           </div>
 
           <!-- 版本与构建指纹:测试版/便携版指纹一致即两版同步 -->
@@ -736,6 +827,64 @@ watch(
   border: var(--bw-thin) solid var(--sv-line-strong);
   font-size: var(--text-2xs);
   color: var(--sv-ink-faint);
+}
+.hub-dev-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: var(--space-1-5);
+  padding: 5px var(--space-2);
+  border: var(--bw-thin) dashed var(--sv-line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sv-ink-faint);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard);
+}
+.hub-dev-toggle:hover,
+.hub-dev-toggle.open {
+  color: var(--sv-ink-dim);
+  border-color: var(--sv-ink-faint);
+  background: var(--sv-surface-elevated);
+}
+.hub-dev-caret {
+  font-size: 10px;
+  line-height: 1;
+}
+.hub-dev-count {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--sv-surface-elevated);
+  border: var(--bw-thin) solid var(--sv-line);
+  font-size: 10px;
+  color: var(--sv-ink-faint);
+}
+.hub-dev-item {
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.hub-dev-item .hub-sub-mark {
+  margin-top: 7px;
+}
+.hub-dev-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  white-space: normal;
+}
+.hub-dev-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--sv-ink-faint);
+  font-weight: 400;
 }
 .sv-hub-head-actions {
   display: inline-flex;
@@ -985,8 +1134,31 @@ watch(
     border-color: var(--sv-pink-deep);
     box-shadow: none;
   }
-  .hub-sub-mark {
+  .hub-sub-mark,
+  .hub-dev-hint {
     display: none;
+  }
+  .hub-dev-toggle {
+    width: auto;
+    margin-top: 0;
+    border-radius: 999px;
+    padding: 5px 10px;
+    flex: none;
+  }
+  .hub-dev-item {
+    align-items: center;
+    padding: 5px 12px;
+  }
+  .hub-dev-text {
+    white-space: nowrap;
+  }
+  .sv-hub-mc-dev-toggle {
+    border-style: dashed;
+    color: var(--sv-ink-soft);
+    background: transparent;
+  }
+  .sv-hub-mc-dev-chip {
+    border-style: dashed;
   }
   .sv-hub-content {
     padding: var(--space-3);
