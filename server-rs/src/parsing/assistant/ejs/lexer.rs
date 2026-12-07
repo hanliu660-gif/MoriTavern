@@ -45,6 +45,9 @@ pub(crate) enum Kw {
     Catch,
     Finally,
     Throw,
+    Await,
+    Delete,
+    New,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +87,9 @@ pub(crate) enum P {
     PlusPlus,
     MinusMinus,
     Arrow,
+    DotDotDot,
+    QuestionDot,
+    QuestionQuestion,
 }
 
 /// 对子表达式 lex(模板字符串 `${...}` 内部),遇到顶层 `}` 停止
@@ -393,6 +399,9 @@ fn lex_one(src: &str, start: usize, allow_regex: bool) -> Result<(Tok, usize), S
                 "catch" => Some(Kw::Catch),
                 "finally" => Some(Kw::Finally),
                 "throw" => Some(Kw::Throw),
+                "await" => Some(Kw::Await),
+                "delete" => Some(Kw::Delete),
+                "new" => Some(Kw::New),
                 _ => None,
             };
             match kw {
@@ -410,6 +419,7 @@ fn lex_one(src: &str, start: usize, allow_regex: bool) -> Result<(Tok, usize), S
                 match &src[i..i + 3] {
                     "===" => Some((P::EqEqEq, i + 3)),
                     "!==" => Some((P::NotEqEq, i + 3)),
+                    "..." => Some((P::DotDotDot, i + 3)),
                     _ => None,
                 }
             } else {
@@ -435,6 +445,8 @@ fn lex_one(src: &str, start: usize, allow_regex: bool) -> Result<(Tok, usize), S
                         "++" => Some((P::PlusPlus, i + 2)),
                         "--" => Some((P::MinusMinus, i + 2)),
                         "=>" => Some((P::Arrow, i + 2)),
+                        "?." => Some((P::QuestionDot, i + 2)),
+                        "??" => Some((P::QuestionQuestion, i + 2)),
                         _ => None,
                     }
                 } else {

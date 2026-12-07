@@ -113,21 +113,34 @@ pub async fn compat(
         .map(|sid| state.sessions.get_messages(sid))
         .unwrap_or_default();
 
-    let (inject_mode, active_preset_name, preset_has_update_tag, preset_prompt_count) = {
-        let pi = state
+    let (inject_mode, active_preset_name, preset_has_update_tag, preset_prompt_count, preset_regex_scripts) = {
+        let mut cfg = state
             .prompt_inject
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let cfg = pi.get();
+            .unwrap_or_else(|e| e.into_inner())
+            .get()
+            .clone();
+        if let Some(cid) = cid_opt.as_deref() {
+            crate::services::preset_library_service::PresetLibraryService::apply_character_binding(
+                &state.config.data_dir,
+                cid,
+                &mut cfg,
+            );
+        }
         let mode_str = format!("{:?}", cfg.mode);
         if let Some(doc) = cfg.st_preset.as_ref() {
             let has_uv = doc
                 .prompts
                 .iter()
                 .any(|p| p.content.to_lowercase().contains("<updatevariable"));
-            (mode_str, Some(doc.name.clone()), has_uv, doc.prompts.len())
+            let pregs = if mode_str == "StPreset" {
+                doc.extract_regex_scripts()
+            } else {
+                Vec::new()
+            };
+            (mode_str, Some(doc.name.clone()), has_uv, doc.prompts.len(), pregs)
         } else {
-            (mode_str, None, false, 0)
+            (mode_str, None, false, 0, Vec::new())
         }
     };
 
@@ -360,6 +373,18 @@ pub async fn compat(
                 "max_depth": s.max_depth,
             }));
         }
+    }
+    for s in preset_regex_scripts {
+        regex_list.push(json!({
+            "scope": "preset",
+            "name": s.script_name,
+            "enabled": s.enabled,
+            "placement": s.placement,
+            "markdown_only": s.markdown_only,
+            "prompt_only": s.prompt_only,
+            "min_depth": s.min_depth,
+            "max_depth": s.max_depth,
+        }));
     }
     if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
         for s in extract_regex_scripts(raw) {

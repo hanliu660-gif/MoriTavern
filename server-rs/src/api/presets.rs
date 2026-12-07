@@ -493,6 +493,48 @@ pub async fn apply_preset_sampling(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ActiveRegexQuery {
+    #[serde(default)]
+    pub character_id: Option<String>,
+}
+
+/// GET /api/presets/active-regex：返回当前生效 ST 预设（优先单卡专属绑定，其次全局 ST 预设）的专属正则脚本，
+/// 供前端显示层自动随预设切换（零污染全局正则库）。
+pub async fn active_preset_regex_scripts(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<ActiveRegexQuery>,
+) -> Response {
+    let mut cfg = state
+        .prompt_inject
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get()
+        .clone();
+    if let Some(cid) = q.character_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        crate::services::preset_library_service::PresetLibraryService::apply_character_binding(
+            &state.config.data_dir,
+            cid,
+            &mut cfg,
+        );
+    }
+    let (preset_name, scripts) =
+        if cfg.mode == InjectMode::StPreset {
+            match cfg.st_preset.as_ref() {
+                Some(doc) => (Some(doc.name.clone()), doc.extract_regex_scripts()),
+                None => (None, Vec::new()),
+            }
+        } else {
+            (None, Vec::new())
+        };
+    Json(json!({
+        "ok": true,
+        "preset_name": preset_name,
+        "scripts": scripts,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
 pub struct PreviewQuery {
     #[serde(default)]
     pub session_id: Option<String>,

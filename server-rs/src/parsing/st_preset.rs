@@ -216,6 +216,32 @@ pub struct StPresetDocument {
     pub raw_extra: Map<String, Value>,
 }
 
+impl StPresetDocument {
+    /// 提取当前 ST 预设专属作用域正则脚本（来自无损透传的 `raw_extra.extensions.regex_scripts` 或顶层 `regex_scripts`），
+    /// 切换 ST 预设时自动跟随生效，避免 9 个预设的上百条正则互相污染全局正则库。
+    pub fn extract_regex_scripts(&self) -> Vec<crate::parsing::regex_script::RegexScript> {
+        let candidates = [
+            self.raw_extra
+                .get("extensions")
+                .and_then(|e| e.get("regex_scripts"))
+                .and_then(Value::as_array),
+            self.raw_extra
+                .get("regex_scripts")
+                .and_then(Value::as_array),
+        ];
+        for arr in candidates.into_iter().flatten() {
+            let out: Vec<_> = arr
+                .iter()
+                .filter_map(crate::parsing::regex_script::normalize_script)
+                .collect();
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        Vec::new()
+    }
+}
+
 impl Default for StPresetDocument {
     fn default() -> Self {
         let mut doc = Self {
@@ -764,5 +790,40 @@ mod tests {
         assert_eq!(reparsed_abs.injection_position, INJECTION_POSITION_ABSOLUTE);
         assert_eq!(reparsed_abs.injection_depth, Some(2));
         assert_eq!(reparsed_abs.injection_order, 50);
+    }
+
+    #[test]
+    fn extracts_preset_scoped_regex_scripts_from_raw_extra() {
+        let raw = r#"{
+            "name": "小猫之神",
+            "prompts": [],
+            "prompt_order": [],
+            "extensions": {
+                "regex_scripts": [
+                    {
+                        "id": "r1",
+                        "scriptName": "思维链折叠",
+                        "findRegex": "<think_nya>([\\s\\S]*?)</think_nya>",
+                        "replaceString": "<details>$1</details>",
+                        "placement": [2],
+                        "markdownOnly": true,
+                        "promptOnly": false,
+                        "disabled": false
+                    }
+                ]
+            }
+        }"#;
+        let doc = parse_st_preset_native(raw, None).unwrap();
+        let scripts = doc.extract_regex_scripts();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].script_name, "思维链折叠");
+        assert!(scripts[0].markdown_only);
+        assert!(scripts[0].enabled);
+
+        let dup = crate::parsing::regex_script::deduplicate_regex_scripts(vec![
+            scripts[0].clone(),
+            scripts[0].clone(),
+        ]);
+        assert_eq!(dup.len(), 1);
     }
 }

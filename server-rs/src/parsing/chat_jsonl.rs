@@ -141,6 +141,21 @@ pub fn parse_st_jsonl(text: &str) -> Result<ParsedStJsonl, String> {
         if let Some(swipe_id) = obj.get("swipe_id").and_then(|v| v.as_u64()) {
             extra.insert("swipe_id".into(), json!(swipe_id));
         }
+        // 还原 ST / TauriTavern / 酒馆助手每楼层 MVU 变量快照（variables[swipe_id].stat_data）
+        if !extra.contains_key("mvu") {
+            let swipe_idx = obj.get("swipe_id").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let var_slot = match obj.get("variables") {
+                Some(Value::Array(arr)) => arr.get(swipe_idx).or_else(|| arr.first()),
+                Some(v @ Value::Object(_)) => Some(v),
+                _ => None,
+            };
+            if let Some(stat_data) = var_slot
+                .and_then(|v| v.get("stat_data"))
+                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+            {
+                extra.insert("mvu".into(), json!({ "stat_data": stat_data }));
+            }
+        }
 
         messages.push(StMessage {
             id: None,
@@ -224,7 +239,7 @@ pub fn format_st_jsonl(
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
-        let row = json!({
+        let mut row = json!({
             "name": name,
             "is_user": is_user,
             "is_system": is_system,
@@ -232,8 +247,20 @@ pub fn format_st_jsonl(
             "mes": m.content,
             "swipes": swipes,
             "swipe_id": swipe_id,
-            "extra": Value::Object(extra_obj),
+            "extra": Value::Object(extra_obj.clone()),
         });
+        if let Some(stat_data) = extra_obj
+            .get("mvu")
+            .and_then(|v| v.get("stat_data"))
+            .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+        {
+            if let Some(map) = row.as_object_mut() {
+                map.insert(
+                    "variables".into(),
+                    json!([{ "stat_data": stat_data }]),
+                );
+            }
+        }
         lines.push(row.to_string());
     }
     lines.join("\n")
@@ -279,5 +306,39 @@ mod tests {
         let bad = "{\"user_name\":\"u\",\"character_name\":\"c\"}\n{\"mes\":\"ok\",\"is_user\":true}\n{broken json}\n";
         let err = parse_st_jsonl(bad).unwrap_err();
         assert!(err.contains("第 3 行"), "err: {err}");
+    }
+
+    #[test]
+    fn jsonl_roundtrips_mvu_variables_stat_data_by_swipe_id() {
+        let raw = "{\"user_name\":\"千夏\",\"character_name\":\"雨宮家\"}\n\
+            {\"name\":\"雨宮家\",\"is_user\":false,\"mes\":\"晚安\",\"swipe_id\":1,\
+            \"variables\":[{\"stat_data\":{\"好感\":10}},{\"stat_data\":{\"好感\":88,\"地点\":\"客厅\"}}]}\n";
+        let parsed = parse_st_jsonl(raw).expect("应解析含 variables.stat_data 的 JSONL");
+        assert_eq!(parsed.messages.len(), 1);
+        let mvu = parsed.messages[0]
+            .extra
+            .as_ref()
+            .and_then(|e| e.get("mvu"))
+            .and_then(|m| m.get("stat_data"))
+            .expect("应提取 swipe_id=1 对应的 stat_data");
+        assert_eq!(mvu["好感"], json!(88));
+        assert_eq!(mvu["地点"], json!("客厅"));
+
+        let exported = format_st_jsonl(
+            &parsed.messages,
+            &parsed.user_name,
+            &parsed.character_name,
+            &parsed.create_date,
+            Some(&parsed.chat_metadata),
+        );
+        let reparsed = parse_st_jsonl(&exported).expect("导出后应保留 MVU stat_data");
+        let mvu2 = reparsed.messages[0]
+            .extra
+            .as_ref()
+            .and_then(|e| e.get("mvu"))
+            .and_then(|m| m.get("stat_data"))
+            .expect("回读应保留 stat_data");
+        assert_eq!(mvu2["好感"], json!(88));
+        assert_eq!(mvu2["地点"], json!("客厅"));
     }
 }

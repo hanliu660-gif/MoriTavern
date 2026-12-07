@@ -54,6 +54,27 @@ impl<'a, 'd> Env<'a, 'd> {
             };
             top.insert("variables".into(), value_to_js(&root));
         }
+        // ST-Prompt-Template 兼容常量：lastUserMessage / lastCharMessage（供按需世界书脚本扫描最新发言）
+        if let Some(history) = ctx.history {
+            if !top.contains_key("lastUserMessage") {
+                let last_u = history
+                    .iter()
+                    .rev()
+                    .find(|m| m.role.eq_ignore_ascii_case("user"))
+                    .map(|m| m.content.clone())
+                    .unwrap_or_default();
+                top.insert("lastUserMessage".into(), JsValue::Str(last_u));
+            }
+            if !top.contains_key("lastCharMessage") {
+                let last_a = history
+                    .iter()
+                    .rev()
+                    .find(|m| m.role.eq_ignore_ascii_case("assistant"))
+                    .map(|m| m.content.clone())
+                    .unwrap_or_default();
+                top.insert("lastCharMessage".into(), JsValue::Str(last_a));
+            }
+        }
         Env {
             scopes: vec![Rc::new(RefCell::new(top))],
             vars,
@@ -187,6 +208,26 @@ fn builtin_global(name: &str) -> Option<JsValue> {
             ("values".into(), JsValue::Builtin(Builtin::ObjValues)),
             ("entries".into(), JsValue::Builtin(Builtin::ObjEntries)),
         ])),
+        "Array" => Some(JsValue::Obj(vec![
+            ("isArray".into(), JsValue::Builtin(Builtin::ArrayIsArray)),
+            ("from".into(), JsValue::Builtin(Builtin::ArrayFrom)),
+        ])),
+        "Error" => Some(JsValue::Builtin(Builtin::ErrorCtor)),
+        "_" | "lodash" => Some(JsValue::Obj(vec![
+            ("get".into(), JsValue::Builtin(Builtin::LodashGet)),
+            ("has".into(), JsValue::Builtin(Builtin::LodashHas)),
+            ("isEmpty".into(), JsValue::Builtin(Builtin::LodashIsEmpty)),
+            ("isArray".into(), JsValue::Builtin(Builtin::ArrayIsArray)),
+            ("isObject".into(), JsValue::Builtin(Builtin::LodashIsObject)),
+            (
+                "isPlainObject".into(),
+                JsValue::Builtin(Builtin::LodashIsPlainObject),
+            ),
+            ("cloneDeep".into(), JsValue::Builtin(Builtin::LodashCloneDeep)),
+            ("uniq".into(), JsValue::Builtin(Builtin::LodashUniq)),
+            ("clamp".into(), JsValue::Builtin(Builtin::LodashClamp)),
+            ("includes".into(), JsValue::Builtin(Builtin::LodashIncludes)),
+        ])),
         _ => None,
     }
 }
@@ -202,9 +243,12 @@ pub(super) fn get_prop(recv: &JsValue, prop: &str) -> JsValue {
             "endsWith" => JsValue::Method(Builtin::StrEndsWith, Box::new(recv.clone())),
             "split" => JsValue::Method(Builtin::StrSplit, Box::new(recv.clone())),
             "trim" => JsValue::Method(Builtin::StrTrim, Box::new(recv.clone())),
+            "trimStart" | "trimLeft" => JsValue::Method(Builtin::StrTrimStart, Box::new(recv.clone())),
             "trimEnd" | "trimRight" => JsValue::Method(Builtin::StrTrimEnd, Box::new(recv.clone())),
             "repeat" => JsValue::Method(Builtin::StrRepeat, Box::new(recv.clone())),
             "replace" => JsValue::Method(Builtin::StrReplace, Box::new(recv.clone())),
+            "replaceAll" => JsValue::Method(Builtin::StrReplaceAll, Box::new(recv.clone())),
+            "match" => JsValue::Method(Builtin::StrMatch, Box::new(recv.clone())),
             "charAt" => JsValue::Method(Builtin::StrCharAt, Box::new(recv.clone())),
             "indexOf" => JsValue::Method(Builtin::StrIndexOf, Box::new(recv.clone())),
             "slice" => JsValue::Method(Builtin::StrSlice, Box::new(recv.clone())),
@@ -228,6 +272,21 @@ pub(super) fn get_prop(recv: &JsValue, prop: &str) -> JsValue {
             "map" => JsValue::Method(Builtin::ArrMap, Box::new(recv.clone())),
             "filter" => JsValue::Method(Builtin::ArrFilter, Box::new(recv.clone())),
             "find" => JsValue::Method(Builtin::ArrFind, Box::new(recv.clone())),
+            "slice" => JsValue::Method(Builtin::ArrSlice, Box::new(recv.clone())),
+            "sort" => JsValue::Method(Builtin::ArrSort, Box::new(recv.clone())),
+            "some" => JsValue::Method(Builtin::ArrSome, Box::new(recv.clone())),
+            "every" => JsValue::Method(Builtin::ArrEvery, Box::new(recv.clone())),
+            "concat" => JsValue::Method(Builtin::ArrConcat, Box::new(recv.clone())),
+            "reduce" => JsValue::Method(Builtin::ArrReduce, Box::new(recv.clone())),
+            _ => JsValue::Undefined,
+        },
+        JsValue::Regex(..) => match prop {
+            "test" => JsValue::Method(Builtin::RegexTest, Box::new(recv.clone())),
+            "exec" => JsValue::Method(Builtin::RegexExec, Box::new(recv.clone())),
+            _ => JsValue::Undefined,
+        },
+        JsValue::Builtin(Builtin::Str) => match prop {
+            "fromCharCode" => JsValue::Builtin(Builtin::StrFromCharCode),
             _ => JsValue::Undefined,
         },
         JsValue::Obj(fields) => fields

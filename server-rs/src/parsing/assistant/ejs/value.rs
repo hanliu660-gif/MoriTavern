@@ -29,6 +29,7 @@ pub(crate) enum JsValue {
 /// 赋值会写入外部作用域——与 JS 语义一致)
 #[derive(Debug, Clone)]
 pub(crate) struct JsFn {
+    pub(super) name: Option<String>,
     pub(super) params: Vec<crate::parsing::assistant::ejs::ast::FuncParam>,
     pub(super) body: FnBody,
     pub(super) captured: Vec<Rc<RefCell<HashMap<String, JsValue>>>>,
@@ -115,6 +116,31 @@ pub(crate) enum Builtin {
     SetGlobalVar,
     SetLocalVar,
     SetMessageVar,
+    // ===== 现代 JS / 正则 / 数组 / Lodash 补齐（真实社区卡压测覆盖） =====
+    RegexTest,
+    RegexExec,
+    StrMatch,
+    StrTrimStart,
+    StrReplaceAll,
+    StrFromCharCode,
+    ArrSlice,
+    ArrSort,
+    ArrSome,
+    ArrEvery,
+    ArrConcat,
+    ArrReduce,
+    ArrayIsArray,
+    ArrayFrom,
+    ErrorCtor,
+    LodashGet,
+    LodashHas,
+    LodashIsEmpty,
+    LodashIsObject,
+    LodashIsPlainObject,
+    LodashCloneDeep,
+    LodashUniq,
+    LodashClamp,
+    LodashIncludes,
 }
 
 pub(super) fn fmt_num(n: f64) -> String {

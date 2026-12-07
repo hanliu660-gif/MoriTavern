@@ -116,6 +116,16 @@ export async function applyPresetSampling(id: string): Promise<{
   return request(`/presets/${encodeURIComponent(id)}/apply-sampling`, { method: 'POST' });
 }
 
+export async function getActivePresetRegexScripts(
+  characterId?: string | null,
+): Promise<import('./types').RegexScript[]> {
+  const tail = characterId ? `?character_id=${encodeURIComponent(characterId)}` : '';
+  const res = await request<{ ok: boolean; scripts?: import('./types').RegexScript[] }>(
+    `/presets/active-regex${tail}`,
+  );
+  return Array.isArray(res.scripts) ? res.scripts : [];
+}
+
 export async function previewPresetMessages(params?: {
   sessionId?: string | null;
   characterId?: string | null;

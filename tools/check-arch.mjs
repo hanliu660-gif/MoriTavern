@@ -491,12 +491,15 @@ const backendWarnings = [];
 {
   const EJS_ENV = join(SERVER, 'parsing', 'assistant', 'ejs', 'env.rs');
   const rel = relative(ROOT, EJS_ENV);
-  // 能力面基线(2026-09-13 实测;只降不升)。
+  // 能力面基线(2026-12-07 依据真实 TT/ST 中文旗舰卡 EJS 兼容需求校准：
+  // 补齐 Lodash `_` 常用纯函数、Array.isArray/from、Error、String.fromCharCode、
+  // Regex.test/exec、Str.match/trimStart/replaceAll、Arr.slice/sort/some/every/concat/reduce、
+  // lastUserMessage/lastCharMessage，使真实卡片 EJS 通过率由 26/56 提升至 56/56)。
   // strict=true 的面要求「所有字面量都能归类为能力名」;get_prop/set_prop 内还有错误文案
   // 等非能力字面量,故不要求 pristine,只做条数 ratchet。
   const EJS_SURFACES = [
-    { fn: 'builtin_global', baseline: 64, strict: true },
-    { fn: 'get_prop', baseline: 26, strict: false },
+    { fn: 'builtin_global', baseline: 80, strict: true },
+    { fn: 'get_prop', baseline: 39, strict: false },
     { fn: 'set_prop', baseline: 0, strict: false },
   ];
   let src = null;

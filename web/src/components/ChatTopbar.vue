@@ -90,12 +90,16 @@ async function onPickCharacterMask(personaId: string | null): Promise<void> {
 }
 const {
   currentSessionId, currentCharacterId, sessions, currentCharacter, currentCharacterName,
-  currentGreetings, renderHtml, currentScriptAuthorized, regexScripts,
+  currentGreetings, renderHtml, currentScriptAuthorized, regexScripts, presetRegexScripts,
 } = storeToRefs(store);
 
-/** 当前角色正则脚本 + 全局预设正则库(渲染引导条的可渲染判定) */
+/** 当前角色正则脚本 + 生效 ST 预设正则 + 全局正则库(渲染引导条的可渲染判定) */
 const currentScripts = computed(() =>
-  mergedRegexScripts(regexScripts.value, currentCharacter.value?.regex_scripts ?? []),
+  mergedRegexScripts(
+    regexScripts.value,
+    currentCharacter.value?.regex_scripts ?? [],
+    presetRegexScripts.value,
+  ),
 );
 
 /**

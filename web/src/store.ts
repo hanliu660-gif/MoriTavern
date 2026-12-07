@@ -110,8 +110,9 @@ export const useAppStore = defineStore('app', () => {
     selectAgentFlow: genSettings.selectAgentFlow,
     deleteAgentFlow: genSettings.deleteAgentFlow,
     importAgentFlows: genSettings.importAgentFlows,
-    // 全局正则库(IMPHUB ⑥):整体读写(启停/删除/导入都走整体写)
+    // 全局正则库(IMPHUB ⑥) + 当前生效 ST 预设专属正则
     loadRegexScripts: regexScriptsStore.loadRegexScripts,
+    loadPresetRegexScripts: regexScriptsStore.loadPresetRegexScripts,
     ensureRegexScriptsLoaded: regexScriptsStore.ensureRegexScriptsLoaded,
     saveRegexScripts: regexScriptsStore.saveRegexScripts,
     // 任务模式

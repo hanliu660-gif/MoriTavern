@@ -119,3 +119,48 @@ fn wuwa_value_text_mvu_state_injection_renders_indented_nested_object() {
         "嵌套对象应带完整缩进:\n{out}"
     );
 }
+
+#[test]
+fn real_tt_card_ejs_patterns_regex_lodash_spread_destructure_delete_sort() {
+    let mut vars = AssistantVars::from_value(json!({
+        "世界": { "天数": 7, "隐藏": "secret" },
+        "列表": [{ "seq": 3, "n": "C" }, { "seq": 1, "n": "A" }, { "seq": 2, "n": "B" }]
+    }));
+    let tpl = r#"<%
+const day = _.get(variables, '世界.天数', 1);
+const miss = getvar('不存在.字段', { defaults: '默认值' });
+const reHit = /^NO\.\d+$/.test('NO.42');
+const m = '## 兽人（12）〔兽娘/亚人〕'.match(/^#{1,4}\s*([^（(]+?)\s*[（(]\d+[）)]\s*(?:〔([^〕]*)〕)?/);
+const tags = m ? m[2].split(/[\/、]/) : [];
+const base = [1, 2];
+const merged = [...base, 3];
+const objA = { x: 1, drop: 9 };
+delete objA.drop;
+const objB = { ...objA, y: 2 };
+let pairs = [];
+for (const [k, v] of Object.entries(objB)) {
+  pairs.push(k + '=' + v);
+}
+const items = [{ seq: 3, n: 'C' }, { seq: 1, n: 'A' }, { seq: 2, n: 'B' }];
+items.sort(function (a, b) { return a.seq - b.seq; });
+const sortedNames = items.map(x => x.n).join('');
+const tagPrefix = String.fromCharCode(60) + '%';
+const sd = { keep: { ok: 1, _meta: 'x' } };
+(function strip(o) {
+  if (!o || typeof o !== 'object') return;
+  for (const k of Object.keys(o)) {
+    if (k === '_meta') delete o[k];
+    else strip(o[k]);
+  }
+})(sd);
+const isArr = Array.isArray(merged);
+const val = null ?? 'fallback';
+const opt = undefined?.a?.b ?? 'none';
+%><%= day %>|<%= miss %>|<%= reHit %>|<%= m[1] %>|<%= tags.join(',') %>|<%= merged.length %>|<%= pairs.join(',') %>|<%= sortedNames %>|<%= tagPrefix %>|<%= sd.keep._meta ?? 'gone' %>|<%= isArr %>|<%= val %>|<%= opt %>"#;
+    let (out, errs) = render_template(tpl, &mut vars, &[]);
+    assert!(errs.is_empty(), "意外错误: {errs:?}");
+    assert_eq!(
+        out,
+        "7|默认值|true|兽人|兽娘,亚人|3|x=1,y=2|ABC|<%|gone|true|fallback|none"
+    );
+}

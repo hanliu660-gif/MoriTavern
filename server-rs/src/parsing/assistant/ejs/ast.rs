@@ -20,7 +20,7 @@ pub(super) enum Stmt {
         body: Box<Stmt>,
     },
     ForOf {
-        name: String,
+        names: Vec<String>,
         iter: Expr,
         body: Box<Stmt>,
     },
@@ -60,10 +60,12 @@ pub(super) enum Expr {
     Member {
         obj: Box<Expr>,
         prop: String,
+        optional: bool,
     },
     Index {
         obj: Box<Expr>,
         idx: Box<Expr>,
+        optional: bool,
     },
     Call {
         callee: Box<Expr>,
@@ -93,13 +95,26 @@ pub(super) enum Expr {
         op: UpdateOp,
         prefix: bool,
     },
-    Array(Vec<Expr>),
-    Object(Vec<(String, Expr)>),
+    Array(Vec<ArrayItem>),
+    Object(Vec<ObjectItem>),
     Func {
+        name: Option<String>,
         params: Vec<FuncParam>,
         body: FnBody,
     },
     Template(Vec<Expr>),
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum ArrayItem {
+    Expr(Expr),
+    Spread(Expr),
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum ObjectItem {
+    Field(String, Expr),
+    Spread(Expr),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,11 +123,14 @@ pub(super) enum UnOp {
     Neg,
     Pos,
     Typeof,
+    Await,
+    Delete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum BinOp {
     Or,
+    Nullish,
     And,
     Eq,
     NotEq,

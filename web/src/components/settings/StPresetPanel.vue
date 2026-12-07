@@ -137,6 +137,7 @@ async function onFilePicked(e: Event): Promise<void> {
     if (res.imported_regex > 0) {
       await store.loadRegexScripts().catch(() => {});
     }
+    void store.loadPresetRegexScripts(store.currentCharacterId);
     const regexNote = res.imported_regex > 0 ? `，同步导入 ${res.imported_regex} 条预设正则` : '';
     setMsg(`已导入并激活预设「${res.preset.name}」（采样参数未自动覆盖${regexNote}）`);
   } catch (err) {
@@ -153,7 +154,8 @@ async function onActivateSelected(): Promise<void> {
     const res = await api.activatePreset(selectedId.value);
     presets.value = res.presets;
     emit('synced', res.config);
-    setMsg(`已切换预设「${res.preset.name}」（未覆盖当前采样参数）`);
+    void store.loadPresetRegexScripts(store.currentCharacterId);
+    setMsg(`已切换预设「${res.preset.name}」（未覆盖当前采样参数，已同步该预设专属正则）`);
   } catch (err) {
     setMsg(`切换失败：${(err as Error).message}`, true);
   } finally {
@@ -187,6 +189,7 @@ async function onDeleteSelected(): Promise<void> {
     presets.value = res.presets;
     selectedId.value = res.active_id ?? res.presets[0]?.id ?? '';
     await store.loadPromptInject();
+    void store.loadPresetRegexScripts(store.currentCharacterId);
     if (store.promptInject) {
       emit('synced', JSON.parse(JSON.stringify(store.promptInject)) as api.PromptInjectConfig);
     }

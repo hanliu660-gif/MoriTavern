@@ -16,10 +16,25 @@ import * as api from '../api';
 export const useRegexScriptsStore = defineStore('app.regexScripts', () => {
   /** 全局正则库(整体) */
   const regexScripts = ref<api.RegexScript[]>([]);
+  /** 当前生效 ST 预设自带的专属作用域正则（切预设/切单卡绑定预设时自动切换，不污染全局正则库） */
+  const presetRegexScripts = ref<api.RegexScript[]>([]);
   /** 是否已成功加载过(避免每次角色切换都重新拉取;失败保持 false 以便重试) */
   const regexScriptsLoaded = ref(false);
-  /** 显示层渲染版本号:全局正则加载/保存后递增,驱动主聊天缓存即时失效而不误吊销 JS 授权 */
+  /** 显示层渲染版本号:全局或预设正则变化后递增,驱动主聊天缓存即时失效而不误吊销 JS 授权 */
   const renderScriptVersion = ref(0);
+
+  /** 拉取当前生效 ST 预设专属作用域正则；失败静默降级为空，不阻断聊天 */
+  async function loadPresetRegexScripts(characterId?: string | null): Promise<void> {
+    try {
+      const next = await api.getActivePresetRegexScripts(characterId);
+      const prevSig = JSON.stringify(presetRegexScripts.value);
+      const nextSig = JSON.stringify(next);
+      presetRegexScripts.value = next;
+      if (prevSig !== nextSig) renderScriptVersion.value += 1;
+    } catch {
+      /* 单测 mock 或网络瞬断时静默保持原值 */
+    }
+  }
 
   /** 拉取全局正则库(整体替换);失败抛错由调用方决定提示方式,且不置 loaded(可重试) */
   async function loadRegexScripts(): Promise<void> {
@@ -54,9 +69,11 @@ export const useRegexScriptsStore = defineStore('app.regexScripts', () => {
 
   return {
     regexScripts,
+    presetRegexScripts,
     regexScriptsLoaded,
     renderScriptVersion,
     loadRegexScripts,
+    loadPresetRegexScripts,
     ensureRegexScriptsLoaded,
     saveRegexScripts,
   };

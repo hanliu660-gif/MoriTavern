@@ -26,15 +26,28 @@ fn extract_settings_regex(settings: &Value) -> Vec<Value> {
 }
 
 /// 从 `settings.json` 解析 `world_info.charLore`（角色额外世界书绑定）和 `world_info.globalSelect`
+/// 兼容旧版 ST（顶层 `world_info`）与 TauriTavern / 新版 ST（`world_info_settings.world_info`）
 fn extract_world_info_bindings(settings: &Value) -> (HashMap<String, Vec<String>>, HashSet<String>) {
     let mut char_lore: HashMap<String, Vec<String>> = HashMap::new();
     let mut global_select: HashSet<String> = HashSet::new();
-    let Some(wi) = settings.get("world_info") else {
+    let wi = settings
+        .get("world_info")
+        .or_else(|| {
+            settings
+                .get("world_info_settings")
+                .and_then(|w| w.get("world_info"))
+        });
+    let Some(wi) = wi else {
         return (char_lore, global_select);
     };
     if let Some(arr) = wi.get("charLore").and_then(|v| v.as_array()) {
         for item in arr {
-            let Some(name) = item.get("name").and_then(|v| v.as_str()).map(str::trim) else {
+            let Some(name) = item
+                .get("name")
+                .or_else(|| item.get("file"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+            else {
                 continue;
             };
             let books: Vec<String> = item
@@ -60,6 +73,27 @@ fn extract_world_info_bindings(settings: &Value) -> (HashMap<String, Vec<String>
         }
     }
     (char_lore, global_select)
+}
+
+/// 从角色卡 raw JSON 提取 `extensions.world` 与内嵌 `character_book` 存在性
+fn inspect_card_world_link(data_raw: &Value) -> (Option<String>, Option<String>, bool) {
+    let root = data_raw.get("data").unwrap_or(data_raw);
+    let ext_world = root
+        .get("extensions")
+        .and_then(|e| e.get("world"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase());
+    let cb = root.get("character_book");
+    let cb_name = cb
+        .and_then(|b| b.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase());
+    let has_embedded = !crate::parsing::world_book::character_book_entries(data_raw).is_empty();
+    (ext_world, cb_name, has_embedded)
 }
 
 /// 解析 ST `QuickReplies/*.json`（兼容 v2 `{ qrList: [...] }` 与条目数组）
@@ -332,18 +366,36 @@ pub fn execute_st_import(
 
     // 映射表：avatar_stem / chara_name (lowercase) -> Kedai character_id
     let mut char_lookup: HashMap<String, String> = HashMap::new();
+    // 角色卡无内嵌 character_book 时的外链世界书（ext.world -> cid）
+    let mut char_world_only_links: HashMap<String, String> = HashMap::new();
+    // 已有内嵌 character_book 的角色卡同名世界书（TT/ST 会在 worlds/ 另存副本，避免重复双倍注入）
+    let mut embedded_book_names: HashSet<String> = HashSet::new();
     for c in svcs.characters.list() {
         char_lookup.insert(c.name.to_lowercase(), c.id.clone());
         char_lookup.insert(c.chara_name.to_lowercase(), c.id.clone());
+        if let Some(raw) = c.data_raw.as_ref() {
+            let (ext_w, cb_n, has_emb) = inspect_card_world_link(raw);
+            if has_emb {
+                if let Some(w) = ext_w {
+                    embedded_book_names.insert(w);
+                }
+                if let Some(n) = cb_n {
+                    embedded_book_names.insert(n);
+                }
+            } else if let Some(w) = ext_w {
+                char_world_only_links.entry(w).or_insert_with(|| c.id.clone());
+            }
+        }
     }
 
     // 1. 角色卡（流式单文件落库）
     if opts.characters {
         source.for_each_subdir_file("characters", &["png", "charx", "json"], |rel_name, bytes| {
             let stem = stem_of(rel_name);
-            let parsed_name = parse_character_card(&bytes, rel_name)
-                .ok()
-                .map(|c| c.name)
+            let parsed = parse_character_card(&bytes, rel_name).ok();
+            let parsed_name = parsed
+                .as_ref()
+                .map(|c| c.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| stem.clone());
             let dup = char_lookup
@@ -352,7 +404,20 @@ pub fn execute_st_import(
                 .cloned();
             if skip_existing && dup.is_some() {
                 if let Some(cid) = dup {
-                    char_lookup.insert(stem.to_lowercase(), cid);
+                    char_lookup.insert(stem.to_lowercase(), cid.clone());
+                    if let Some(card) = parsed.as_ref() {
+                        let (ext_w, cb_n, has_emb) = inspect_card_world_link(&card.data);
+                        if has_emb {
+                            if let Some(w) = ext_w {
+                                embedded_book_names.insert(w);
+                            }
+                            if let Some(n) = cb_n {
+                                embedded_book_names.insert(n);
+                            }
+                        } else if let Some(w) = ext_w {
+                            char_world_only_links.entry(w).or_insert(cid);
+                        }
+                    }
                 }
                 report.characters.skipped += 1;
                 return;
@@ -362,6 +427,19 @@ pub fn execute_st_import(
                     char_lookup.insert(stem.to_lowercase(), rec.id.clone());
                     char_lookup.insert(rec.chara_name.to_lowercase(), rec.id.clone());
                     char_lookup.insert(rec.name.to_lowercase(), rec.id.clone());
+                    if let Some(card) = parsed.as_ref() {
+                        let (ext_w, cb_n, has_emb) = inspect_card_world_link(&card.data);
+                        if has_emb {
+                            if let Some(w) = ext_w {
+                                embedded_book_names.insert(w);
+                            }
+                            if let Some(n) = cb_n {
+                                embedded_book_names.insert(n);
+                            }
+                        } else if let Some(w) = ext_w {
+                            char_world_only_links.entry(w).or_insert_with(|| rec.id.clone());
+                        }
+                    }
                     report.characters.imported += 1;
                 }
                 Err(e) => {
@@ -375,7 +453,7 @@ pub fn execute_st_import(
         });
     }
 
-    // 2. 世界书 + 还原 world_info.charLore / globalSelect 绑定
+    // 2. 世界书 + 还原 world_info.charLore / globalSelect 绑定（防重复注入与非全局书误全开）
     if opts.worldbooks {
         let (char_lore, global_select) = settings_val
             .as_ref()
@@ -383,7 +461,7 @@ pub fn execute_st_import(
             .unwrap_or_default();
         let mut book_to_char: HashMap<String, String> = HashMap::new();
         for (char_key, books) in &char_lore {
-            let stem_key = stem_of(char_key).to_lowercase();
+            let stem_key = stem_of(char_key).trim().to_lowercase();
             let cid = char_lookup
                 .get(char_key)
                 .or_else(|| char_lookup.get(&stem_key))
@@ -391,7 +469,7 @@ pub fn execute_st_import(
             if let Some(cid) = cid {
                 for b in books {
                     book_to_char
-                        .entry(b.to_lowercase())
+                        .entry(b.trim().to_lowercase())
                         .or_insert_with(|| cid.clone());
                 }
             }
@@ -400,24 +478,39 @@ pub fn execute_st_import(
             .world_books
             .list()
             .into_iter()
-            .map(|w| w.name.to_lowercase())
+            .map(|w| w.name.trim().to_lowercase())
             .collect();
 
+        let mut auto_disabled_count = 0usize;
         source.for_each_subdir_file("worlds", &["json"], |rel_name, bytes| {
             let name = stem_of(rel_name);
-            let lower = name.to_lowercase();
+            let lower = name.trim().to_lowercase();
             if skip_existing && existing_wbs.contains(&lower) {
                 report.worldbooks.skipped += 1;
                 return;
             }
-            let bind_cid = book_to_char.get(&lower).map(String::as_str);
+            // 归属策略（对齐 ST/TT 语义）：
+            // 1) charLore.extraBooks 明确绑定的扩展书 → 绑到对应角色并启用；
+            // 2) 角色卡无内嵌 character_book 时的 ext.world 外链书 → 绑到对应角色并启用；
+            // 3) settings 中 globalSelect 明确勾选的全局书 → 全局启用；
+            // 4) 其余（含角色卡已有内嵌 character_book 的 worlds/ 重复副本、未在全局启用的书）→
+            //    保留导入但默认置为禁用，绝不污染所有角色或双倍注入 Token！
+            let bind_cid = book_to_char
+                .get(&lower)
+                .or_else(|| char_world_only_links.get(&lower))
+                .map(String::as_str);
+            let is_global_selected = global_select.contains(&lower);
+            let is_embedded_dup = embedded_book_names.contains(&lower) && !is_global_selected;
+            let should_enable = if bind_cid.is_some() {
+                !is_embedded_dup
+            } else {
+                is_global_selected
+            };
             match svcs.world_books.upload(&bytes, rel_name, bind_cid) {
                 Ok(wb) => {
-                    if bind_cid.is_none() && !global_select.is_empty() {
-                        let should_enable = global_select.contains(&lower);
-                        if !should_enable {
-                            let _ = svcs.world_books.update(&wb.id, Some(false), None, None);
-                        }
+                    if !should_enable {
+                        let _ = svcs.world_books.update(&wb.id, Some(false), None, None);
+                        auto_disabled_count += 1;
                     }
                     report.worldbooks.imported += 1;
                 }
@@ -427,9 +520,14 @@ pub fn execute_st_import(
                 }
             }
         });
+        if auto_disabled_count > 0 {
+            report.warnings.push(format!(
+                "已自动将 {auto_disabled_count} 本非全局或角色卡内嵌重复副本的世界书设为默认关闭（可在世界书管理中随时手动启用），避免跨角色串台与 Token 翻倍"
+            ));
+        }
     }
 
-    // 3. 聊天记录 .jsonl（流式单会话导入）
+    // 3. 聊天记录 .jsonl（流式单会话导入 + 无损还原 MVU variables.stat_data 变量进度）
     if opts.chats {
         source.for_each_chat_file(|folder, fname, bytes| {
             if bytes.is_empty() {
@@ -455,10 +553,25 @@ pub fn execute_st_import(
                     return;
                 }
             };
+            // 提取最后一楼带 MVU stat_data 的快照，导入后直接写入会话变量树
+            let last_mvu_stat = parsed.messages.iter().rev().find_map(|m| {
+                m.extra
+                    .as_ref()
+                    .and_then(|e| e.get("mvu"))
+                    .and_then(|v| v.get("stat_data"))
+                    .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+                    .cloned()
+            });
             let title = format!("ST 迁入 · {}", stem_of(fname));
             match svcs.sessions.create(&cid, Some(&title)) {
                 Ok(sess) => match svcs.sessions.import_chat(&sess.id, parsed.messages) {
-                    Ok(_) => report.chats.imported += 1,
+                    Ok(_) => {
+                        if let Some(stat_data) = last_mvu_stat {
+                            let avars = crate::parsing::assistant::AssistantVars::from_value(stat_data);
+                            let _ = svcs.sessions.save_assistant_vars(&sess.id, &avars);
+                        }
+                        report.chats.imported += 1;
+                    }
                     Err(e) => {
                         report.chats.failed += 1;
                         report
@@ -631,4 +744,214 @@ pub fn execute_st_import(
     }
 
     report
+}
+
+#[cfg(test)]
+mod tt_audit_tests {
+    use super::*;
+    use crate::parsing::assistant::{
+        collect_init_vars, render_assistant_content_diag, RenderCtx, RenderCtxData,
+    };
+    use crate::parsing::preset::extract_st_preset_regex_scripts;
+    use crate::parsing::world_book::{character_book_entries, collect_entries};
+    use crate::services::st_migrate::open_zip_file_st_source;
+    use std::path::Path;
+
+    #[test]
+    #[ignore]
+    fn audit_real_tt_archive() {
+        let zip_path = std::env::var("TT_AUDIT_ZIP").expect("请设置环境变量 TT_AUDIT_ZIP");
+        let src = open_zip_file_st_source(Path::new(&zip_path), "tt-audit.zip")
+            .expect("打开 TT ZIP 失败");
+        println!("=== Source: {} ===", src.resolved_dir());
+        let (skipped_secrets, skipped_backups) = src.detect_skipped_noise();
+        println!("skipped_secrets={skipped_secrets}, skipped_backups={skipped_backups}");
+
+        let mut card_ok = 0usize;
+        let mut card_err = 0usize;
+        let mut ejs_total = 0usize;
+        let mut ejs_ok = 0usize;
+        let mut ejs_fail = 0usize;
+        println!("\n=== 1. Characters & Real EJS Entries ===");
+        src.for_each_subdir_file("characters", &["png", "charx", "json"], |name, bytes| {
+            match parse_character_card(&bytes, name) {
+                Ok(card) => {
+                    card_ok += 1;
+                    let entries = character_book_entries(&card.data);
+                    let mut avars = collect_init_vars(&entries);
+                    let mut c_ejs = 0usize;
+                    let mut c_err = 0usize;
+                    for e in &entries {
+                        if !e.content.contains("<%") {
+                            continue;
+                        }
+                        ejs_total += 1;
+                        c_ejs += 1;
+                        let mut rctx = RenderCtx {
+                            vars: &mut avars,
+                            data: RenderCtxData {
+                                world_entries: Some(&entries),
+                                ..Default::default()
+                            },
+                        };
+                        let (_out, errs, fell) =
+                            render_assistant_content_diag(&e.content, &mut rctx);
+                        if errs.is_empty() {
+                            ejs_ok += 1;
+                        } else {
+                            ejs_fail += 1;
+                            c_err += 1;
+                            println!(
+                                "  [EJS FAIL] card={} entry={} (enabled={}, fell={}): {:?}",
+                                card.name, e.comment, e.enabled, fell, errs
+                            );
+                        }
+                    }
+                    println!(
+                        "  [CARD OK] {} ({name}) entries={} init_vars={} ejs={}/{} ok",
+                        card.name,
+                        entries.len(),
+                        avars.tree().as_object().map(|o| o.len()).unwrap_or(0),
+                        c_ejs - c_err,
+                        c_ejs
+                    );
+                }
+                Err(e) => {
+                    card_err += 1;
+                    println!("  [CARD FAIL] {name}: {e}");
+                }
+            }
+        });
+
+        println!("\n=== 2. Presets (OpenAI Settings) ===");
+        let mut pr_ok = 0usize;
+        let mut pr_err = 0usize;
+        let mut total_preset_regex = 0usize;
+        src.for_each_subdir_file("OpenAI Settings", &["json"], |name, bytes| {
+            let text = String::from_utf8_lossy(&bytes);
+            match parse_st_preset_native(&text, Some(name)) {
+                Ok(doc) => {
+                    pr_ok += 1;
+                    let regs = extract_st_preset_regex_scripts(&text).unwrap_or_default();
+                    total_preset_regex += regs.len();
+                    println!(
+                        "  [PRESET OK] {} prompts={} order={} preset_regex={}",
+                        doc.name,
+                        doc.prompts.len(),
+                        doc.prompt_order.len(),
+                        regs.len()
+                    );
+                }
+                Err(e) => {
+                    pr_err += 1;
+                    println!("  [PRESET FAIL] {name}: {e}");
+                }
+            }
+        });
+
+        println!("\n=== 3. Worldbooks ===");
+        let mut wb_ok = 0usize;
+        let mut wb_err = 0usize;
+        src.for_each_subdir_file("worlds", &["json"], |name, bytes| {
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(v) => {
+                    let ents = collect_entries(&v);
+                    wb_ok += 1;
+                    println!("  [WB OK] {name} entries={}", ents.len());
+                }
+                Err(e) => {
+                    wb_err += 1;
+                    println!("  [WB FAIL] {name}: {e}");
+                }
+            }
+        });
+
+        println!("\n=== 4. Chats ===");
+        let mut ch_ok = 0usize;
+        let mut ch_err = 0usize;
+        src.for_each_chat_file(|folder, fname, bytes| {
+            let text = String::from_utf8_lossy(&bytes);
+            match parse_st_jsonl(&text) {
+                Ok(p) => {
+                    ch_ok += 1;
+                    let mvu_msgs = p
+                        .messages
+                        .iter()
+                        .filter(|m| m.extra.as_ref().and_then(|e| e.get("mvu")).is_some())
+                        .count();
+                    println!(
+                        "  [CHAT OK] {folder}/{fname} msgs={} mvu_snapshots={}",
+                        p.messages.len(),
+                        mvu_msgs
+                    );
+                }
+                Err(e) => {
+                    ch_err += 1;
+                    println!("  [CHAT FAIL] {folder}/{fname}: {e}");
+                }
+            }
+        });
+
+        println!(
+            "\n=== SUMMARY ===\ncards: {card_ok} ok / {card_err} fail\npresets: {pr_ok} ok / {pr_err} fail (preset_regex_total={total_preset_regex})\nworldbooks: {wb_ok} ok / {wb_err} fail\nchats: {ch_ok} ok / {ch_err} fail\nejs: {ejs_ok}/{ejs_total} ok ({ejs_fail} fail)"
+        );
+        assert_eq!(card_err, 0);
+        assert_eq!(pr_err, 0);
+        assert_eq!(wb_err, 0);
+        assert_eq!(ch_err, 0);
+        assert_eq!(ejs_fail, 0, "全部真实卡片 EJS 应 100% 通过");
+    }
+
+    #[test]
+    fn extract_world_info_bindings_reads_tt_nested_settings_and_global_select() {
+        let tt_settings = serde_json::json!({
+            "world_info_settings": {
+                "world_info": {
+                    "globalSelect": ["全局书A"],
+                    "charLore": [
+                        { "file": "雨宮家.png", "extraBooks": ["附加书B"] }
+                    ]
+                }
+            }
+        });
+        let (char_lore, globals) = extract_world_info_bindings(&tt_settings);
+        assert!(globals.contains("全局书a"));
+        assert_eq!(
+            char_lore.get("雨宮家.png").map(Vec::as_slice),
+            Some(&["附加书B".to_string()][..])
+        );
+
+        let empty_global = serde_json::json!({
+            "world_info_settings": {
+                "world_info": { "globalSelect": [], "charLore": [] }
+            }
+        });
+        let (c2, g2) = extract_world_info_bindings(&empty_global);
+        assert!(g2.is_empty());
+        assert!(c2.is_empty());
+    }
+
+    #[test]
+    fn inspect_card_world_link_distinguishes_embedded_book_from_external_world() {
+        let embedded = serde_json::json!({
+            "data": {
+                "extensions": { "world": "雨宫家" },
+                "character_book": { "name": "雨宫家", "entries": [{ "content": "hi" }] }
+            }
+        });
+        let (ext_world, embedded_name, has_embedded) = inspect_card_world_link(&embedded);
+        assert_eq!(ext_world.as_deref(), Some("雨宫家"));
+        assert_eq!(embedded_name.as_deref(), Some("雨宫家"));
+        assert!(has_embedded);
+
+        let external_only = serde_json::json!({
+            "data": {
+                "extensions": { "world": "外挂世界书" }
+            }
+        });
+        let (ext_world2, embedded_name2, has_embedded2) = inspect_card_world_link(&external_only);
+        assert_eq!(ext_world2.as_deref(), Some("外挂世界书"));
+        assert_eq!(embedded_name2, None);
+        assert!(!has_embedded2);
+    }
 }

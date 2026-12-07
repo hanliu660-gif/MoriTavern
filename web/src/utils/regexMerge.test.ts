@@ -34,4 +34,12 @@ describe('mergedRegexScripts(全局 + 卡级)', () => {
     expect(mergedRegexScripts([], [])).toEqual([]);
     expect(mergedRegexScripts(null, null)).toEqual([]);
   });
+
+  it('三层合并:全局 → 预设专属 → 卡级，且按 (script_name, find_regex) 去重避免重复生效', () => {
+    const g = [script('re-1', '思维链折叠'), script('re-g', '全局独有')];
+    const p = [script('re-1', '思维链折叠'), script('re-p', '小猫面板')];
+    const c = [script('re-c', '角色卡界面')];
+    const out = mergedRegexScripts(g, c, p);
+    expect(out.map((s) => s.script_name)).toEqual(['思维链折叠', '全局独有', '小猫面板', '角色卡界面']);
+  });
 });

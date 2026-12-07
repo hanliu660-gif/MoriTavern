@@ -47,6 +47,19 @@ fn is_zero_u8(v: &u8) -> bool {
     *v == 0
 }
 
+/// 正则脚本去重（按 `(script_name.to_lowercase(), find_regex)` 保留首次出现，避免预设专属正则与全局库重复执行）
+pub fn deduplicate_regex_scripts(scripts: Vec<RegexScript>) -> Vec<RegexScript> {
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(scripts.len());
+    for s in scripts {
+        let key = (s.script_name.trim().to_lowercase(), s.find_regex.clone());
+        if seen.insert(key) {
+            out.push(s);
+        }
+    }
+    out
+}
+
 /// 从角色卡 data_raw 提取正则脚本(extensions.regex_scripts 或顶层 regex_scripts)
 pub fn extract_regex_scripts(data_raw: &Value) -> Vec<RegexScript> {
     let candidates = [

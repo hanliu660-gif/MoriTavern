@@ -68,6 +68,10 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
         )
         .route("/api/presets/import", post(presets::import_preset))
         .route(
+            "/api/presets/active-regex",
+            get(presets::active_preset_regex_scripts),
+        )
+        .route(
             "/api/presets/preview",
             get(presets::preview_assembled_messages),
         )

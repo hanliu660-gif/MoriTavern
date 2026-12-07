@@ -2,19 +2,29 @@
 // binary_eval/strict_eq/read_target/write_target。函数调用经 exec.rs 的 call 分发。
 use super::ast::*;
 use super::env::*;
-use super::exec::call;
+use super::exec::call_mut_args;
 use super::value::*;
 
 pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
     match expr {
         Expr::Literal(v) => Ok(v.clone()),
         Expr::Ident(name) => Ok(env.lookup(name).unwrap_or(JsValue::Undefined)),
-        Expr::Member { obj, prop } => {
+        Expr::Member {
+            obj,
+            prop,
+            optional,
+        } => {
             let recv = eval_expr(env, obj)?;
+            if *optional && matches!(recv, JsValue::Null | JsValue::Undefined) {
+                return Ok(JsValue::Undefined);
+            }
             Ok(get_prop(&recv, prop))
         }
-        Expr::Index { obj, idx } => {
+        Expr::Index { obj, idx, optional } => {
             let recv = eval_expr(env, obj)?;
+            if *optional && matches!(recv, JsValue::Null | JsValue::Undefined) {
+                return Ok(JsValue::Undefined);
+            }
             let key = eval_expr(env, idx)?;
             match (recv, key) {
                 (JsValue::Arr(items), JsValue::Num(n)) => {
@@ -41,22 +51,59 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
             for a in args {
                 args_val.push(eval_expr(env, a)?);
             }
-            // 方法调用:保留接收者
+            let ref_arg_mask: Vec<bool> = args_val
+                .iter()
+                .map(|v| matches!(v, JsValue::Obj(_) | JsValue::Arr(_)))
+                .collect();
+            let writeback_ref_args = |env: &mut Env, is_user_fn: bool, vals: &[JsValue]| {
+                if !is_user_fn {
+                    return;
+                }
+                for ((expr, val), was_ref) in args.iter().zip(vals.iter()).zip(ref_arg_mask.iter()) {
+                    if *was_ref {
+                        if let Ok(target) = expr_to_assign_target(expr) {
+                            let _ = write_target(env, &target, val.clone());
+                        }
+                    }
+                }
+            };
+            // 方法调用:保留接收者；数组 push/sort 原地回写到变量绑定
             match callee.as_ref() {
-                Expr::Member { obj, prop } => {
+                Expr::Member { obj, prop, .. } => {
                     let recv = eval_expr(env, obj)?;
                     let f = get_prop(&recv, prop);
-                    call(env, &f, Some(&recv), &args_val)
+                    let is_user_fn = matches!(f, JsValue::Fn(_));
+                    let res = call_mut_args(env, &f, Some(&recv), &mut args_val)?;
+                    writeback_ref_args(env, is_user_fn, &args_val);
+                    if matches!(recv, JsValue::Arr(_)) && prop == "push" {
+                        if let Ok(target) = expr_to_assign_target(obj) {
+                            let _ = write_target(env, &target, res.clone());
+                        }
+                        if let JsValue::Arr(items) = &res {
+                            return Ok(JsValue::Num(items.len() as f64));
+                        }
+                    } else if matches!(recv, JsValue::Arr(_)) && prop == "sort" {
+                        if let Ok(target) = expr_to_assign_target(obj) {
+                            let _ = write_target(env, &target, res.clone());
+                        }
+                    }
+                    Ok(res)
                 }
-                Expr::Index { obj, idx } => {
+                Expr::Index { obj, idx, .. } => {
                     let recv = eval_expr(env, obj)?;
                     let key = eval_expr(env, idx)?;
                     let f = get_prop(&recv, &js_to_string(&key));
-                    call(env, &f, Some(&recv), &args_val)
+                    let is_user_fn = matches!(f, JsValue::Fn(_));
+                    let res = call_mut_args(env, &f, Some(&recv), &mut args_val)?;
+                    writeback_ref_args(env, is_user_fn, &args_val);
+                    Ok(res)
                 }
                 _ => {
                     let f = eval_expr(env, callee)?;
-                    call(env, &f, None, &args_val)
+                    let is_user_fn = matches!(f, JsValue::Fn(_));
+                    let res = call_mut_args(env, &f, None, &mut args_val)?;
+                    writeback_ref_args(env, is_user_fn, &args_val);
+                    Ok(res)
                 }
             }
         }
@@ -78,12 +125,16 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                 };
                 return Ok(JsValue::Str(t.to_string()));
             }
+            if matches!(op, UnOp::Delete) {
+                return delete_expr(env, expr);
+            }
             let v = eval_expr(env, expr)?;
             match op {
                 UnOp::Not => Ok(JsValue::Bool(!truthy(&v))),
                 UnOp::Neg => Ok(JsValue::Num(-js_to_num(&v))),
                 UnOp::Pos => Ok(JsValue::Num(js_to_num(&v))),
-                UnOp::Typeof => unreachable!(),
+                UnOp::Await => Ok(v),
+                UnOp::Typeof | UnOp::Delete => unreachable!(),
             }
         }
         Expr::Binary { op, left, right } => {
@@ -98,6 +149,12 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                 }
                 BinOp::Or => {
                     if truthy(&l) {
+                        return Ok(l);
+                    }
+                    return eval_expr(env, right);
+                }
+                BinOp::Nullish => {
+                    if !matches!(l, JsValue::Null | JsValue::Undefined) {
                         return Ok(l);
                     }
                     return eval_expr(env, right);
@@ -155,19 +212,43 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
         }
         Expr::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
-            for i in items {
-                out.push(eval_expr(env, i)?);
+            for item in items {
+                match item {
+                    ArrayItem::Expr(e) => out.push(eval_expr(env, e)?),
+                    ArrayItem::Spread(e) => match eval_expr(env, e)? {
+                        JsValue::Arr(xs) => out.extend(xs),
+                        JsValue::Str(s) => out.extend(s.chars().map(|c| JsValue::Str(c.to_string()))),
+                        _ => {}
+                    },
+                }
             }
             Ok(JsValue::Arr(out))
         }
         Expr::Object(fields) => {
-            let mut out = Vec::with_capacity(fields.len());
-            for (k, e) in fields {
-                out.push((k.clone(), eval_expr(env, e)?));
+            let mut out: Vec<(String, JsValue)> = Vec::with_capacity(fields.len());
+            let mut insert_or_replace = |k: String, v: JsValue| {
+                if let Some((_, existing)) = out.iter_mut().find(|(ek, _)| ek == &k) {
+                    *existing = v;
+                } else {
+                    out.push((k, v));
+                }
+            };
+            for item in fields {
+                match item {
+                    ObjectItem::Field(k, e) => insert_or_replace(k.clone(), eval_expr(env, e)?),
+                    ObjectItem::Spread(e) => {
+                        if let JsValue::Obj(src) = eval_expr(env, e)? {
+                            for (k, v) in src {
+                                insert_or_replace(k, v);
+                            }
+                        }
+                    }
+                }
             }
             Ok(JsValue::Obj(out))
         }
-        Expr::Func { params, body } => Ok(JsValue::Fn(JsFn {
+        Expr::Func { name, params, body } => Ok(JsValue::Fn(JsFn {
+            name: name.clone(),
             params: params.clone(),
             body: body.clone(),
             captured: env.capture(),
@@ -202,7 +283,7 @@ fn binary_eval(op: BinOp, l: JsValue, r: JsValue) -> JsValue {
         BinOp::Mul => JsValue::Num(js_to_num(&l) * js_to_num(&r)),
         BinOp::Div => JsValue::Num(js_to_num(&l) / js_to_num(&r)),
         BinOp::Mod => JsValue::Num(js_to_num(&l) % js_to_num(&r)),
-        BinOp::And | BinOp::Or => unreachable!("短路已在上层处理"),
+        BinOp::And | BinOp::Or | BinOp::Nullish => unreachable!("短路已在上层处理"),
     }
 }
 
@@ -249,6 +330,42 @@ fn read_target(env: &mut Env, target: &AssignTarget) -> Result<JsValue, String> 
     }
 }
 
+fn expr_to_assign_target(e: &Expr) -> Result<AssignTarget, String> {
+    match e {
+        Expr::Ident(n) => Ok(AssignTarget::Ident(n.clone())),
+        Expr::Member { obj, prop, .. } => Ok(AssignTarget::Member(obj.clone(), prop.clone())),
+        Expr::Index { obj, idx, .. } => Ok(AssignTarget::Index(obj.clone(), idx.clone())),
+        _ => Err("目标不可回写".into()),
+    }
+}
+
+fn delete_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
+    match expr {
+        Expr::Member { obj, prop, .. } => {
+            let mut recv = eval_expr(env, obj)?;
+            if let JsValue::Obj(ref mut fields) = recv {
+                fields.retain(|(k, _)| k != prop);
+                if let Ok(target) = expr_to_assign_target(obj) {
+                    let _ = write_target(env, &target, recv);
+                }
+            }
+            Ok(JsValue::Bool(true))
+        }
+        Expr::Index { obj, idx, .. } => {
+            let mut recv = eval_expr(env, obj)?;
+            let key = js_to_string(&eval_expr(env, idx)?);
+            if let JsValue::Obj(ref mut fields) = recv {
+                fields.retain(|(k, _)| k != &key);
+                if let Ok(target) = expr_to_assign_target(obj) {
+                    let _ = write_target(env, &target, recv);
+                }
+            }
+            Ok(JsValue::Bool(true))
+        }
+        _ => Ok(JsValue::Bool(true)),
+    }
+}
+
 fn write_target(env: &mut Env, target: &AssignTarget, value: JsValue) -> Result<(), String> {
     match target {
         AssignTarget::Ident(name) => {
@@ -257,7 +374,11 @@ fn write_target(env: &mut Env, target: &AssignTarget, value: JsValue) -> Result<
         }
         AssignTarget::Member(obj, prop) => {
             let mut recv = eval_expr(env, obj)?;
-            set_prop(&mut recv, prop, value)
+            set_prop(&mut recv, prop, value)?;
+            if let Ok(parent_target) = expr_to_assign_target(obj) {
+                write_target(env, &parent_target, recv)?;
+            }
+            Ok(())
         }
         AssignTarget::Index(obj, idx) => {
             let mut recv = eval_expr(env, obj)?;
@@ -271,7 +392,6 @@ fn write_target(env: &mut Env, target: &AssignTarget, value: JsValue) -> Result<
                         }
                         items[i] = value;
                     }
-                    Ok(())
                 }
                 JsValue::Obj(fields) => {
                     if let Some((_, v)) = fields.iter_mut().find(|(kk, _)| kk == &k) {
@@ -279,10 +399,13 @@ fn write_target(env: &mut Env, target: &AssignTarget, value: JsValue) -> Result<
                     } else {
                         fields.push((k, value));
                     }
-                    Ok(())
                 }
-                _ => Ok(()),
+                _ => {}
             }
+            if let Ok(parent_target) = expr_to_assign_target(obj) {
+                write_target(env, &parent_target, recv)?;
+            }
+            Ok(())
         }
     }
 }

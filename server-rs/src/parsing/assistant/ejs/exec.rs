@@ -213,18 +213,44 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
             }
             Ok(Flow::Normal)
         }
-        Stmt::ForOf { name, iter, body } => {
+        Stmt::ForOf { names, iter, body } => {
             let it = eval_expr(env, iter)?;
             let items: Vec<JsValue> = match &it {
                 JsValue::Arr(a) => a.clone(),
                 JsValue::Str(s) => s.chars().map(|c| JsValue::Str(c.to_string())).collect(),
+                JsValue::Obj(fields) => fields
+                    .iter()
+                    .map(|(k, _)| JsValue::Str(k.clone()))
+                    .collect(),
                 _ => Vec::new(),
             };
             for item in items {
                 // 资源预算:数组可被脚本放大,同样计入循环步数
                 charge_step()?;
                 env.push_scope();
-                env.declare(name, item);
+                if names.len() == 1 {
+                    env.declare(&names[0], item);
+                } else {
+                    match item {
+                        JsValue::Arr(elems) => {
+                            for (i, n) in names.iter().enumerate() {
+                                env.declare(n, elems.get(i).cloned().unwrap_or(JsValue::Undefined));
+                            }
+                        }
+                        other => {
+                            for (i, n) in names.iter().enumerate() {
+                                env.declare(
+                                    n,
+                                    if i == 0 {
+                                        other.clone()
+                                    } else {
+                                        JsValue::Undefined
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
                 let flow = exec(env, body)?;
                 if matches!(flow, Flow::Break | Flow::Return(_)) {
                     env.pop_scope();
@@ -253,6 +279,7 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
         }
         Stmt::Function { name, params, body } => {
             let f = JsValue::Fn(JsFn {
+                name: Some(name.clone()),
                 params: params.clone(),
                 body: FnBody::Block(body.clone()),
                 captured: env.capture(),
@@ -291,12 +318,27 @@ pub(super) fn call(
     recv: Option<&JsValue>,
     args: &[JsValue],
 ) -> Result<JsValue, String> {
+    let mut owned = args.to_vec();
+    call_mut_args(env, f, recv, &mut owned)
+}
+
+/// 调用函数并回写被函数体原地修改的对象/数组参数（对齐 JS 引用语义，如递归 `strip(o)` 删 `$meta`）
+pub(super) fn call_mut_args(
+    env: &mut Env,
+    f: &JsValue,
+    recv: Option<&JsValue>,
+    args: &mut [JsValue],
+) -> Result<JsValue, String> {
     match f {
         JsValue::Fn(fun) => {
             if env.depth >= MAX_CALL_DEPTH {
                 return Err("函数调用深度超限".into());
             }
             let mut scope = HashMap::new();
+            // 具名函数表达式内部可递归调用自身（如 `(function strip(o) { strip(o[k]); })(sd)`）
+            if let Some(ref fn_name) = fun.name {
+                scope.insert(fn_name.clone(), JsValue::Fn(fun.clone()));
+            }
             // 1) 先绑定显式传入的参数
             for (i, p) in fun.params.iter().enumerate() {
                 if let Some(v) = args.get(i) {
@@ -331,8 +373,9 @@ pub(super) fn call(
                 }
             }
             // 作用域链 = 定义处捕获的链 + 本次调用参数
+            let arg_scope = Rc::new(RefCell::new(scope));
             let mut sub_scopes = fun.captured.clone();
-            sub_scopes.push(Rc::new(RefCell::new(scope)));
+            sub_scopes.push(Rc::clone(&arg_scope));
             let vars = &mut *env.vars;
             let out = &mut *env.out;
             let mut sub = Env {
@@ -342,7 +385,7 @@ pub(super) fn call(
                 out,
                 ctx: &mut *env.ctx,
             };
-            match &fun.body {
+            let result = match &fun.body {
                 FnBody::Block(stmts) => {
                     let mut flow = Flow::Normal;
                     for s in stmts {
@@ -357,7 +400,23 @@ pub(super) fn call(
                     }
                 }
                 FnBody::Expr(e) => eval_expr(&mut sub, e),
+            };
+            if result.is_ok() {
+                let borrowed = arg_scope.borrow();
+                for (i, p) in fun.params.iter().enumerate() {
+                    if let (Some(slot), Some(after)) = (args.get_mut(i), borrowed.get(&p.name)) {
+                        let same_ref_kind = matches!(
+                            (&*slot, after),
+                            (JsValue::Obj(_), JsValue::Obj(_))
+                                | (JsValue::Arr(_), JsValue::Arr(_))
+                        );
+                        if same_ref_kind {
+                            *slot = after.clone();
+                        }
+                    }
+                }
             }
+            result
         }
         JsValue::Builtin(b) => call_builtin(env, *b, recv, args),
         JsValue::Method(b, bound_recv) => call_builtin(env, *b, Some(bound_recv.as_ref()), args),
@@ -386,23 +445,19 @@ fn call_builtin(
         }
         Builtin::GetVar => {
             let path = arg_str(0);
-            // 计划二:scopes 上下文存在时读合并视图(message→chat树→chat扁平→…);
-            // chat 树以 env.vars(实时权威)优先——scopes.chat_tree 为回合边界镜像,
-            // 渲染回合内 @@var/EJS setvar(stat_data 路径)写入必须实时可读。
-            // 无 scopes 保持既有行为(直接读变量树)
-            match env.ctx.scopes.as_deref() {
+            let raw = match env.ctx.scopes.as_deref() {
                 Some(sv) => {
                     if let Some(v) = env.vars.get_value(&path) {
-                        Ok(value_to_js(v))
+                        value_to_js(v)
                     } else {
-                        Ok(sv
-                            .view(&path)
+                        sv.view(&path)
                             .map(|v| value_to_js(&v))
-                            .unwrap_or(JsValue::Undefined))
+                            .unwrap_or(JsValue::Undefined)
                     }
                 }
-                None => Ok(env.vars.get_js(&path)),
-            }
+                None => env.vars.get_js(&path),
+            };
+            Ok(super::exec_ext::apply_getvar_default(raw, args.get(1)))
         }
         Builtin::SetVar => {
             let path = arg_str(0);
@@ -509,21 +564,7 @@ fn call_builtin(
         Builtin::StrIncludes => Ok(JsValue::Bool(recv_str().contains(&arg_str(0)))),
         Builtin::StrStartsWith => Ok(JsValue::Bool(recv_str().starts_with(&arg_str(0)))),
         Builtin::StrEndsWith => Ok(JsValue::Bool(recv_str().ends_with(&arg_str(0)))),
-        Builtin::StrSplit => {
-            let sep = arg_str(0);
-            let parts: Vec<JsValue> = if sep.is_empty() {
-                recv_str()
-                    .chars()
-                    .map(|c| JsValue::Str(c.to_string()))
-                    .collect()
-            } else {
-                recv_str()
-                    .split(&sep)
-                    .map(|s| JsValue::Str(s.to_string()))
-                    .collect()
-            };
-            Ok(JsValue::Arr(parts))
-        }
+        Builtin::StrSplit => super::exec_ext::str_split(&recv_str(), &arg(0)),
         Builtin::StrTrim => Ok(JsValue::Str(recv_str().trim().to_string())),
         Builtin::StrTrimEnd => Ok(JsValue::Str(recv_str().trim_end().to_string())),
         Builtin::StrRepeat => {
@@ -660,32 +701,11 @@ fn call_builtin(
             }
             Ok(JsValue::Undefined)
         }
-        Builtin::MatchChatMessages => {
-            // matchChatMessages(关键词[, role]):检查聊天历史是否含任一关键词(大小写不敏感,
-            // 子串匹配);role 缺省/undefined = 不限角色;无历史上下文返回 false
-            let history = env.ctx.history.unwrap_or(&[]);
-            if history.is_empty() {
-                return Ok(JsValue::Bool(false));
-            }
-            let keywords: Vec<String> = match &arg(0) {
-                JsValue::Arr(items) => items.iter().map(js_to_string).collect(),
-                v => vec![js_to_string(v)],
-            };
-            let role = match args.get(1) {
-                Some(v) if !matches!(v, JsValue::Undefined) => js_to_string(v),
-                _ => String::new(),
-            };
-            let hit = history.iter().any(|m| {
-                if !role.is_empty() && !m.role.eq_ignore_ascii_case(&role) {
-                    return false;
-                }
-                let lower = m.content.to_lowercase();
-                keywords
-                    .iter()
-                    .any(|k| !k.is_empty() && lower.contains(&k.to_lowercase()))
-            });
-            Ok(JsValue::Bool(hit))
-        }
+        Builtin::MatchChatMessages => super::exec_ext::match_chat_messages(
+            env.ctx.history.unwrap_or(&[]),
+            &arg(0),
+            args.get(1),
+        ),
         // ===== ST-Prompt-Template 兼容:读取类函数(经渲染上下文真实读取) =====
         // getwi/getWorldInfo(world?, uidOrName?, data?):按 id 或 comment(大小写不敏感)
         // 在世界书条目中查找,命中后对其 content 嵌套渲染(共享上下文;world_info 注入局部变量)
@@ -892,11 +912,23 @@ fn call_builtin(
             Ok(JsValue::Undefined)
         }
         // ===== 计划二 · 7 作用域变量 builtin =====
-        // 读:scopes 上下文存在时按作用域取值(缺失回退链);None 回退旧行为(树根即 stat_data)
-        Builtin::GetGlobalVar => scoped_get(env, Scope::Global, &arg_str(0)),
-        Builtin::GetMessageVar => scoped_get(env, Scope::Message, &arg_str(0)),
-        Builtin::GetCharacterVar => scoped_get(env, Scope::Character, &arg_str(0)),
-        Builtin::GetPresetVar => scoped_get(env, Scope::Preset, &arg_str(0)),
+        // 读:scopes 上下文存在时按作用域取值(缺失回退链 + { defaults } 兜底)
+        Builtin::GetGlobalVar => Ok(super::exec_ext::apply_getvar_default(
+            scoped_get(env, Scope::Global, &arg_str(0))?,
+            args.get(1),
+        )),
+        Builtin::GetMessageVar => Ok(super::exec_ext::apply_getvar_default(
+            scoped_get(env, Scope::Message, &arg_str(0))?,
+            args.get(1),
+        )),
+        Builtin::GetCharacterVar => Ok(super::exec_ext::apply_getvar_default(
+            scoped_get(env, Scope::Character, &arg_str(0))?,
+            args.get(1),
+        )),
+        Builtin::GetPresetVar => Ok(super::exec_ext::apply_getvar_default(
+            scoped_get(env, Scope::Preset, &arg_str(0))?,
+            args.get(1),
+        )),
         // 写:setGlobalVar → global;setLocalVar → chat 树;setMessageVar → message 作用域
         Builtin::SetGlobalVar => scoped_set(env, Scope::Global, &arg_str(0), arg(1)),
         Builtin::SetLocalVar => scoped_set(env, Scope::Chat, &arg_str(0), arg(1)),
@@ -945,6 +977,7 @@ fn call_builtin(
                 Err(_) => Ok(JsValue::Undefined),
             }
         }
+        other => super::exec_ext::call_ext_builtin(env, other, recv, args),
     }
 }
 

@@ -356,7 +356,8 @@ impl AgentEngine {
             }
             world_entries.push(e);
         }
-        // 提前收集后端提示词侧正则脚本(全局在前 + 角色卡在后),同时供世界书组装期(placement=5)与历史消息(placement=1/2)使用
+        // 提前收集后端提示词侧正则脚本（全局在前 → 当前生效 ST 预设专属正则 → 角色卡在后，按名+模式去重），
+        // 同时供世界书组装期(placement=5)与历史消息(placement=1/2)使用
         let mut prompt_regex: Vec<RegexScript> = Vec::new();
         if let Some(ref regex_svc) = self.regex_service {
             let global = regex_svc
@@ -367,9 +368,16 @@ impl AgentEngine {
                 .clone();
             prompt_regex.extend(global);
         }
+        if inject_snapshot.mode == crate::services::prompt_inject_service::InjectMode::StPreset {
+            if let Some(ref doc) = inject_snapshot.st_preset {
+                prompt_regex.extend(doc.extract_regex_scripts());
+            }
+        }
         if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
             prompt_regex.extend(extract_regex_scripts(raw));
         }
+        let mut prompt_regex =
+            crate::parsing::regex_script::deduplicate_regex_scripts(prompt_regex);
         prompt_regex.retain(|s| s.enabled && (s.prompt_only || !s.markdown_only));
         let regex_macro_ctx = RegexMacroCtx {
             user_name: &user_name,

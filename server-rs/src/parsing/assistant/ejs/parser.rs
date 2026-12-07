@@ -146,10 +146,14 @@ impl<'a> Parser<'a> {
             Tok::Kw(Kw::For) => {
                 self.next();
                 self.expect_p(P::LParen, "for")?;
-                // for (var x of expr) / for (x of expr)
+                // for (var x of expr) / for (const [k, v] of expr) / for (x of expr)
                 if matches!(
                     self.peek(),
-                    Tok::Kw(Kw::Var) | Tok::Kw(Kw::Let) | Tok::Kw(Kw::Const) | Tok::Ident(_)
+                    Tok::Kw(Kw::Var)
+                        | Tok::Kw(Kw::Let)
+                        | Tok::Kw(Kw::Const)
+                        | Tok::Ident(_)
+                        | Tok::P(P::LBracket)
                 ) {
                     let save = self.pos;
                     let decl_kw = matches!(
@@ -159,13 +163,58 @@ impl<'a> Parser<'a> {
                     if decl_kw {
                         self.next();
                     }
-                    let name = self.expect_ident("for 循环变量")?;
-                    if matches!(self.peek(), Tok::Kw(Kw::Of) | Tok::Kw(Kw::In)) {
+                    let names_opt: Option<Vec<String>> = if matches!(self.peek(), Tok::P(P::LBracket))
+                    {
                         self.next();
-                        let iter = self.parse_expr()?;
-                        self.expect_p(P::RParen, "for...of")?;
-                        let body = Box::new(self.parse_stmt()?);
-                        return Ok(Stmt::ForOf { name, iter, body });
+                        let mut ns = Vec::new();
+                        let mut ok = true;
+                        loop {
+                            match self.peek() {
+                                Tok::P(P::RBracket) => {
+                                    self.next();
+                                    break;
+                                }
+                                Tok::Ident(_) => {
+                                    if let Ok(n) = self.expect_ident("for 解构变量") {
+                                        ns.push(n);
+                                    } else {
+                                        ok = false;
+                                        break;
+                                    }
+                                    if matches!(self.peek(), Tok::P(P::Comma)) {
+                                        self.next();
+                                    } else if matches!(self.peek(), Tok::P(P::RBracket)) {
+                                        self.next();
+                                        break;
+                                    } else {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                _ => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if ok && !ns.is_empty() {
+                            Some(ns)
+                        } else {
+                            None
+                        }
+                    } else if let Ok(name) = self.expect_ident("for 循环变量") {
+                        Some(vec![name])
+                    } else {
+                        None
+                    };
+                    if let Some(names) = names_opt {
+                        if matches!(self.peek(), Tok::Kw(Kw::Of) | Tok::Kw(Kw::In)) {
+                            self.next();
+                            let iter = self.parse_expr()?;
+                            self.expect_p(P::RParen, "for...of")?;
+                            let body = Box::new(self.parse_stmt()?);
+                            return Ok(Stmt::ForOf { names, iter, body });
+                        }
                     }
                     // 不是 for...of,回退经典 for
                     self.pos = save;
@@ -420,11 +469,16 @@ impl<'a> Parser<'a> {
 
     fn parse_or(&mut self) -> Result<Expr, String> {
         let mut left = self.parse_and()?;
-        while matches!(self.peek(), Tok::P(P::OrOr)) {
+        while matches!(self.peek(), Tok::P(P::OrOr) | Tok::P(P::QuestionQuestion)) {
+            let op = if matches!(self.peek(), Tok::P(P::QuestionQuestion)) {
+                BinOp::Nullish
+            } else {
+                BinOp::Or
+            };
             self.next();
             let right = self.parse_and()?;
             left = Expr::Binary {
-                op: BinOp::Or,
+                op,
                 left: Box::new(left),
                 right: Box::new(right),
             };
@@ -549,6 +603,24 @@ impl<'a> Parser<'a> {
                     expr: Box::new(self.parse_unary()?),
                 })
             }
+            Tok::Kw(Kw::Await) => {
+                self.next();
+                Ok(Expr::Unary {
+                    op: UnOp::Await,
+                    expr: Box::new(self.parse_unary()?),
+                })
+            }
+            Tok::Kw(Kw::Delete) => {
+                self.next();
+                Ok(Expr::Unary {
+                    op: UnOp::Delete,
+                    expr: Box::new(self.parse_unary()?),
+                })
+            }
+            Tok::Kw(Kw::New) => {
+                self.next();
+                self.parse_postfix()
+            }
             Tok::P(P::Bang) => {
                 self.next();
                 Ok(Expr::Unary {
@@ -623,7 +695,28 @@ impl<'a> Parser<'a> {
                     expr = Expr::Member {
                         obj: Box::new(expr),
                         prop,
+                        optional: false,
                     };
+                }
+                Tok::P(P::QuestionDot) => {
+                    self.next();
+                    if matches!(self.peek(), Tok::P(P::LBracket)) {
+                        self.next();
+                        let idx = self.parse_expr()?;
+                        self.expect_p(P::RBracket, "可选下标访问")?;
+                        expr = Expr::Index {
+                            obj: Box::new(expr),
+                            idx: Box::new(idx),
+                            optional: true,
+                        };
+                    } else {
+                        let prop = self.expect_ident("可选成员访问")?;
+                        expr = Expr::Member {
+                            obj: Box::new(expr),
+                            prop,
+                            optional: true,
+                        };
+                    }
                 }
                 Tok::P(P::LBracket) => {
                     self.next();
@@ -632,6 +725,7 @@ impl<'a> Parser<'a> {
                     expr = Expr::Index {
                         obj: Box::new(expr),
                         idx: Box::new(idx),
+                        optional: false,
                     };
                 }
                 Tok::P(P::PlusPlus) => {
@@ -696,6 +790,7 @@ impl<'a> Parser<'a> {
                     self.next();
                     let body = self.parse_arrow_body()?;
                     return Ok(Expr::Func {
+                        name: None,
                         params: vec![FuncParam {
                             name,
                             default: None,
@@ -710,12 +805,16 @@ impl<'a> Parser<'a> {
             Tok::Kw(Kw::Null) => Ok(Expr::Literal(JsValue::Null)),
             Tok::Kw(Kw::Undefined) => Ok(Expr::Literal(JsValue::Undefined)),
             Tok::Kw(Kw::Function) => {
-                // function 表达式:function (params) { body } 或 function name(...)
-                if let Tok::Ident(_) = self.peek() {
+                // function 表达式:function (params) { body } 或具名递归 function name(...)
+                let fn_name = if let Tok::Ident(n) = self.peek().clone() {
                     self.next();
-                }
+                    Some(n)
+                } else {
+                    None
+                };
                 let (params, body) = self.parse_func_tail()?;
                 Ok(Expr::Func {
+                    name: fn_name,
                     params,
                     body: FnBody::Block(body),
                 })
@@ -778,7 +877,11 @@ impl<'a> Parser<'a> {
                     self.expect_p(P::RParen, "箭头函数参数")?;
                     self.expect_p(P::Arrow, "箭头函数")?;
                     let body = self.parse_arrow_body()?;
-                    return Ok(Expr::Func { params, body });
+                    return Ok(Expr::Func {
+                        name: None,
+                        params,
+                        body,
+                    });
                 }
                 self.pos = save;
                 let e = self.parse_expr()?;
@@ -790,7 +893,11 @@ impl<'a> Parser<'a> {
                 loop {
                     match self.peek() {
                         Tok::P(P::RBracket) => break,
-                        _ => items.push(self.parse_assign()?),
+                        Tok::P(P::DotDotDot) => {
+                            self.next();
+                            items.push(ArrayItem::Spread(self.parse_assign()?));
+                        }
+                        _ => items.push(ArrayItem::Expr(self.parse_assign()?)),
                     }
                     if matches!(self.peek(), Tok::P(P::Comma)) {
                         self.next();
@@ -802,11 +909,15 @@ impl<'a> Parser<'a> {
                 Ok(Expr::Array(items))
             }
             Tok::P(P::LBrace) => {
-                // 对象字面量 { key: value, ... }
+                // 对象字面量 { key: value, ...spread }
                 let mut fields = Vec::new();
                 loop {
                     match self.peek() {
                         Tok::P(P::RBrace) => break,
+                        Tok::P(P::DotDotDot) => {
+                            self.next();
+                            fields.push(ObjectItem::Spread(self.parse_assign()?));
+                        }
                         Tok::Ident(_) | Tok::Str(_) | Tok::Num(_) => {
                             let key = match self.next() {
                                 Tok::Ident(s) | Tok::Str(s) => s,
@@ -820,7 +931,7 @@ impl<'a> Parser<'a> {
                                 // 简写 { a }
                                 Expr::Ident(key.clone())
                             };
-                            fields.push((key, value));
+                            fields.push(ObjectItem::Field(key, value));
                         }
                         other => return Err(format!("对象字面量键格式错误: {other:?}")),
                     }
@@ -852,8 +963,8 @@ impl<'a> Parser<'a> {
 fn expr_to_target(e: Expr) -> Result<AssignTarget, String> {
     match e {
         Expr::Ident(name) => Ok(AssignTarget::Ident(name)),
-        Expr::Member { obj, prop } => Ok(AssignTarget::Member(obj, prop)),
-        Expr::Index { obj, idx } => Ok(AssignTarget::Index(obj, idx)),
+        Expr::Member { obj, prop, .. } => Ok(AssignTarget::Member(obj, prop)),
+        Expr::Index { obj, idx, .. } => Ok(AssignTarget::Index(obj, idx)),
         other => Err(format!("赋值目标无效: {other:?}")),
     }
 }

@@ -42,7 +42,7 @@ const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
-  regexScripts, sessions,
+  regexScripts, presetRegexScripts, sessions,
 } = storeToRefs(store);
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
@@ -84,6 +84,10 @@ async function loadCharacterRenderTemplates(): Promise<void> {
 
 watch([currentCharacterId, renderScriptHash], () => {
   void loadCharacterRenderTemplates();
+}, { immediate: true });
+
+watch(currentCharacterId, (cid) => {
+  void store.loadPresetRegexScripts(cid);
 }, { immediate: true });
 
 /** 会话标题放在正文页眉，不与顶栏的角色名混排。 */
@@ -174,7 +178,11 @@ watch(scrollArea, (el, old) => {
 /** 当前角色正则脚本 + 全局正则库(显示层生效;合并顺序:全局在前、卡级在后,
  *  见 utils/regexMerge.ts。全局库变化会同时改 currentScriptHash 使渲染缓存失效) */
 const currentScripts = computed(() =>
-  mergedRegexScripts(regexScripts.value, currentCharacter.value?.regex_scripts ?? []),
+  mergedRegexScripts(
+    regexScripts.value,
+    currentCharacter.value?.regex_scripts ?? [],
+    presetRegexScripts.value,
+  ),
 );
 
 /** 角色卡是否含渲染 HTML 状态栏的脚本(命中 <StatusPlaceHolderImpl/> 占位符) */
