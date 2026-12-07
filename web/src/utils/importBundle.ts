@@ -773,4 +773,4 @@ export function parseImportBundle(
 
 /** 帮助文案:文件选择区下方的支持范围说明(组件与测试共用一处文案) */
 export const IMPORT_FILE_HINT =
-  '支持：角色卡（PNG / CHARX / JSON）、聊天记录（.jsonl）、世界书、酒馆预设、独立正则、快速回复 QR、Persona、森屿酒馆综合导出件（bundle v1）、流程、技能、插件与 .md/.txt 文本。';
+  '支持角色卡（PNG / CHARX / JSON）、聊天记录（.jsonl）、世界书、预设、正则、快速回复、人设、综合备份包（bundle v1）及流程、技能与插件文件。';

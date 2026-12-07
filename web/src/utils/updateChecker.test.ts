@@ -48,10 +48,9 @@ describe('updateChecker', () => {
         },
       ],
     };
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => manifest,
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).includes('WebPatch')) return { ok: false, status: 404 };
+      return { ok: true, status: 200, json: async () => manifest };
     }) as unknown as typeof fetch;
 
     const newer = await checkForAppUpdate('0.4.5+st.1', { isAndroid: false, fetchImpl: mockFetch });
@@ -90,15 +89,89 @@ describe('updateChecker', () => {
     expect(pickPlatformFile(combined, true)?.sha256).toBe('apksha');
     expect(pickPlatformFile(combined, false)?.sha256).toBe('winsha');
 
-    const mockFetch = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, status: 404 })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => combined }) as unknown as typeof fetch;
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).includes('MoriTavern.json')) {
+        return { ok: true, status: 200, json: async () => combined };
+      }
+      return { ok: false, status: 404 };
+    }) as unknown as typeof fetch;
 
     const res = await checkForAppUpdate('0.4.5+st.1', { isAndroid: true, fetchImpl: mockFetch });
     expect(res.status).toBe('up-to-date');
     if (res.status === 'up-to-date') {
       expect(res.file.sha256).toBe('apksha');
+    }
+  });
+
+  it('routes 4-segment hotfix versions (0.4.7.1 -> 0.4.7.2) to web-patch when base matches, and prefers full upgrade when base advances', async () => {
+    expect(parseVersionTuple('0.4.7.1')).toEqual([0, 4, 7, 1]);
+    expect(parseVersionTuple('0.4.7+1')).toEqual([0, 4, 7, 1]);
+    expect(formatVersionLabel('0.4.7+1')).toBe('0.4.7.1');
+    expect(formatVersionLabel('MoriTavern-v0.4.7.2-webpatch.zip')).toBe('0.4.7.2');
+
+    const full0471 = {
+      name: 'MoriTavern-Android',
+      count: 1,
+      latest: {
+        name: 'MoriTavern-v0.4.7.1-android-arm64.apk',
+        size: 49_000_000,
+        sha256: 'fullsha',
+        updated_at: '2026-12-07 08:00',
+        url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.7.1-android-arm64.apk',
+      },
+      files: [],
+    };
+    const patches = {
+      name: 'MoriTavern-WebPatch',
+      count: 2,
+      latest: null,
+      files: [
+        {
+          name: 'MoriTavern-v0.4.8.1-webpatch.zip',
+          size: 1_400_000,
+          sha256: 'otherbasesha',
+          updated_at: '2026-12-08 01:00',
+          url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-WebPatch/MoriTavern-v0.4.8.1-webpatch.zip',
+        },
+        {
+          name: 'MoriTavern-v0.4.7.2-webpatch.zip',
+          size: 1_400_000,
+          sha256: 'patch0472sha',
+          updated_at: '2026-12-07 09:00',
+          url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-WebPatch/MoriTavern-v0.4.7.2-webpatch.zip',
+        },
+      ],
+    };
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).includes('WebPatch')) {
+        return { ok: true, status: 200, json: async () => patches };
+      }
+      return { ok: true, status: 200, json: async () => full0471 };
+    }) as unknown as typeof fetch;
+
+    // 1. On 0.4.7+1 (same base as full 0.4.7.1): selects compatible 0.4.7.2 web-patch, ignores 0.4.8.1
+    const rPatch = await checkForAppUpdate('0.4.7+1', { isAndroid: true, fetchImpl: mockFetch });
+    expect(rPatch.status).toBe('update-available');
+    if (rPatch.status === 'update-available') {
+      expect(rPatch.updateKind).toBe('web-patch');
+      expect(rPatch.remoteVersion).toBe('0.4.7.2');
+      expect(rPatch.file.sha256).toBe('patch0472sha');
+    }
+
+    // 2. Once 0.4.7.2 web-patch is already active: reports up-to-date
+    const rDone = await checkForAppUpdate('0.4.7+1', {
+      isAndroid: true,
+      fetchImpl: mockFetch,
+      activeWebPatchVersion: '0.4.7.2',
+    });
+    expect(rDone.status).toBe('up-to-date');
+
+    // 3. On older 0.4.7 full base when full 0.4.7.1 exists: requires full upgrade first
+    const rFull = await checkForAppUpdate('0.4.7', { isAndroid: true, fetchImpl: mockFetch });
+    expect(rFull.status).toBe('update-available');
+    if (rFull.status === 'update-available') {
+      expect(rFull.updateKind).toBe('full');
+      expect(rFull.remoteVersion).toBe('0.4.7.1');
     }
   });
 });

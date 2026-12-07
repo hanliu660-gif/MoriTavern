@@ -215,9 +215,10 @@ pub(crate) async fn spa_fallback(
     err_with_code(ErrorCode::NotFound, "Not Found", StatusCode::NOT_FOUND)
 }
 
-/// 读取前端资源。发布版默认只使用内嵌 dist；仅显式设置 KEDAI_WEB_DIST 时启用磁盘覆盖。
-/// 磁盘分支用 tokio::fs(B-1:不在 tokio worker 上做同步文件 IO);
-/// 内嵌分支是编译期嵌入的内存数据,保持同步零开销。
+/// 读取前端资源优先级：
+/// 1) 显式 KEDAI_WEB_DIST（开发/调试覆盖）；
+/// 2) 已校验且与当前主程序基线一致的前端热补丁（`<data_dir>/web-patches/active/`，1.4 MB 双端通用）；
+/// 3) 二进制编译期内嵌 `web/dist`（零开销兜底）。
 async fn read_file_or_embedded(state: &AppState, rel: &str) -> Option<Vec<u8>> {
     if !valid_static_relative_path(rel) {
         return None;
@@ -226,6 +227,20 @@ async fn read_file_or_embedded(state: &AppState, rel: &str) -> Option<Vec<u8>> {
         if let (Ok(root), Ok(disk)) = (
             tokio::fs::canonicalize(web_dist).await,
             tokio::fs::canonicalize(web_dist.join(rel)).await,
+        ) {
+            if disk.starts_with(&root) {
+                if let Ok(bytes) = tokio::fs::read(&disk).await {
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+    if let Some(patch_dir) =
+        crate::services::web_patch_service::active_patch_dir_if_valid(&state.config.data_dir)
+    {
+        if let (Ok(root), Ok(disk)) = (
+            tokio::fs::canonicalize(&patch_dir).await,
+            tokio::fs::canonicalize(patch_dir.join(rel)).await,
         ) {
             if disk.starts_with(&root) {
                 if let Ok(bytes) = tokio::fs::read(&disk).await {

@@ -83,7 +83,7 @@ use crate::api::app_state::AppState;
 use axum::extract::{DefaultBodyLimit, Query};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -140,7 +140,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let health_data_dir = state.config.data_dir.to_string_lossy().to_string();
     // health 的依赖探测句柄(Arc 克隆,使 handler 闭包不持有整个 AppState)
     let health_db = state.db.clone();
-    Router::new()
+    // 大体积迁移 ZIP 路由独立限流（最大 1GB）：
+    // Axum 的 DefaultBodyLimit 外层会用 Limited(35MB) 包装请求体，内层子路由无法放大外层上限；
+    // 因此必须把常规路由（35MB）与迁移 ZIP 路由（1GB）分别挂好限流后再 merge，再统一套鉴权/CORS/request_id。
+    let zip_migrate_routes = Router::new()
+        .route("/api/st-migrate/scan-zip", post(st_migrate::scan_zip))
+        .route("/api/st-migrate/import-zip", post(st_migrate::import_zip))
+        .layer(DefaultBodyLimit::max(1024 * 1024 * 1024));
+
+    let regular_routes = Router::new()
         // 健康检查:顺带暴露构建指纹(version/build_id/build_time,均由 build.rs 在
         // 编译期注入),测试版与便携版是否同步可经此端点直接比对,见 MAINTENANCE.md。
         .route(
@@ -163,12 +171,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                     } else {
                         probe_db(&db, false)
                     };
+                    let web_patch_ver = crate::services::web_patch_service::load_compatible_meta(
+                        std::path::Path::new(&data_dir),
+                    )
+                    .map(|m| m.patch_version);
                     Json(json!({
                         // 冻结点:恒 true(liveness)。src-tauri 的 health_ok() 以此字段
                         // 判定「已有实例在运行」,用于单实例复用/端口竞态,不得改为依赖态。
                         "ok": true,
                         "ts": chrono::Utc::now().timestamp_millis(),
                         "version": env!("CARGO_PKG_VERSION"),
+                        "web_patch_version": web_patch_ver,
                         "build_id": crate::assets_dist_hash(),
                         "build_time": crate::assets_build_time(),
                         "data_dir": data_dir,
@@ -202,6 +215,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(routes::agent::agent_routes())
         .merge(routes::content::content_routes())
         .merge(routes::misc::misc_routes())
+        // 常规上传 body 限制:axum 默认 2MB,角色卡/世界书/预设 30MB 上限放行到 35MB
+        .layer(DefaultBodyLimit::max(35 * 1024 * 1024));
+
+    regular_routes
+        .merge(zip_migrate_routes)
         // 前端静态(生产:磁盘 dist 或内嵌);SPA 回退
         .fallback(static_files::spa_fallback)
         // 方法不允许(如 DELETE /api/health / GET /api/chat/send):axum 默认回 405
@@ -214,10 +232,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             data_activity::guard,
         ))
         .layer(axum::middleware::from_fn_with_state(state, security::guard))
-        // 上传 body 限制:axum 默认 2MB,角色卡/世界书/预设 30MB 上限(MAX_UPLOAD/MAX_PRESET)
-        // 会被先拦下,这里放行到 35MB(multipart 封装有少量 overhead),再由 handler 内精确校验;
-        // agent 执行流程保存(JSON body)同样受此上限覆盖。
-        .layer(DefaultBodyLimit::max(35 * 1024 * 1024))
         // CORS:仅放行本机来源(浏览器同源页面本不需要 CORS;此限制用于挡住恶意网页
         // 跨域读取/触发本地服务,同时兼容开发模式 Vite(5173)与桌面窗口)。
         .layer(

@@ -4,7 +4,6 @@ use crate::api::{
     contract_history, contracts, image_gen, kaleido, memory_tables, presets, prompt_inject,
     quick_replies, regex_scripts, route_guard, st_migrate, user_persona, world_books,
 };
-use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, patch, post, put};
 use axum::Router;
 use std::sync::Arc;
@@ -112,18 +111,10 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             get(quick_replies::list).post(quick_replies::create),
         )
         .route("/api/quick-replies/export", get(quick_replies::export_st))
-        // SillyTavern 一键扫描与迁入(本地目录只读探测/扫描/迁入 + 256MB 官方备份 ZIP)
+        // SillyTavern 一键扫描与迁入(本地目录只读探测/扫描/迁入；ZIP 路由在 api/mod.rs 单独挂载 1GB 上限，避免被全局 35MB 限流拦截 413)
         .route("/api/st-migrate/detect", get(st_migrate::detect))
         .route("/api/st-migrate/scan", post(st_migrate::scan_local))
         .route("/api/st-migrate/import", post(st_migrate::import_local))
-        .route(
-            "/api/st-migrate/scan-zip",
-            post(st_migrate::scan_zip).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
-        )
-        .route(
-            "/api/st-migrate/import-zip",
-            post(st_migrate::import_zip).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
-        )
         .route(
             "/api/quick-replies/{id}",
             put(quick_replies::update).delete(quick_replies::delete),

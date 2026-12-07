@@ -14,6 +14,8 @@ pub mod agent_session_service;
 pub mod agent_subtask_service;
 // 应用内手动触发的下载校验与双端覆盖升级服务
 pub mod app_update_service;
+// 轻量化前端热补丁（Web Patch）校验、激活与回滚服务
+pub mod web_patch_service;
 // 产物提交服务(submit 工具):把最终产物写成设备文件交付(仅 Android 沙箱档可用)
 pub mod artifact_submit;
 pub mod audio_service;

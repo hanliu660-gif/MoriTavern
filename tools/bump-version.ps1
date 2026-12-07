@@ -20,13 +20,17 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
+# 支持四段小补丁号（如 0.4.7.1 → 自动规范为合法 Cargo/npm SemVer 0.4.7+1，前端/发布页统一显示 0.4.7.1）
+$DisplayVersion = $Version
+if ($Version -match '^(\d+\.\d+\.\d+)\.(\d+)$') {
+    $Version = "$($Matches[1])+$($Matches[2])"
+    Write-Host "[信息] 四段版本号 $DisplayVersion 自动映射为 Cargo/npm 合法 SemVer: $Version（界面与发布名显示 $DisplayVersion）" -ForegroundColor Cyan
+}
+
 # 版本号须为合法 semver:核心三段 + 可选预发布后缀(`-beta` / `-rc.1` 等)
-# + 可选 build metadata(`+st.1` 等,2026-11-07 起支持,用于本机独立派生线标识)。
-# 注意:后缀必须用 `-` / `+` 连接——cargo 只接受 `0.3.0-beta`,**不接受** `0.3.0beta`
-# (报 unexpected character 'b' after patch version number),故按 semver 校验,
-# 并在拒绝时给出可操作的提示。
+# + 可选 build metadata(`+1` / `+st.1` 等)。
 if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\+[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
-    throw "版本号格式非法:「$Version」。支持 x.y.z、x.y.z-预发布(如 0.3.0-beta)或 x.y.z+build(如 0.4.2+st.1);后缀必须用 - / + 连接。"
+    throw "版本号格式非法:「$Version」。支持 x.y.z、x.y.z.n（如 0.4.7.1）、x.y.z-预发布或 x.y.z+build。"
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

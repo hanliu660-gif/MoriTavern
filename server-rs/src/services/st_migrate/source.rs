@@ -9,9 +9,9 @@ use crate::parsing::card_containers::read_zip_entries_filtered;
 
 use super::DetectedStInstall;
 
-/// ST 备份 ZIP 单条目上限(32 MiB)与累计解压上限(256 MiB)
-pub const MAX_ST_ZIP_ENTRY_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_ST_ZIP_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+/// ST/TT 备份 ZIP 单条目上限(64 MiB)与累计解压上限(512 MiB;跳过图片/缓存/备份目录)
+pub const MAX_ST_ZIP_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_ST_ZIP_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 
 /// 统一只读数据源抽象：本机目录 或 ZIP 内存映像
 pub enum StSource {

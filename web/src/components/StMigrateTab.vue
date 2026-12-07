@@ -217,7 +217,7 @@ watch(
           :class="{ active: sourceMode === 'local' }"
           @click="sourceMode = 'local'"
         >
-          本机 ST / TT 目录
+          本机目录
         </button>
         <button
           type="button"
@@ -225,17 +225,17 @@ watch(
           :class="{ active: sourceMode === 'zip' }"
           @click="sourceMode = 'zip'"
         >
-          备份 ZIP（ST / TT / SillyDroid）
+          备份 ZIP
         </button>
       </div>
-      <span class="stm-safe-badge">只读源目录 · 绝不读取 secrets.json</span>
+      <span class="stm-safe-badge">只读扫描 · 跳过密钥文件</span>
     </div>
 
     <!-- 来源 A：本机目录 -->
     <div v-if="sourceMode === 'local'" class="stm-card">
       <div class="stm-card-head">
-        <b>扫描本机 SillyTavern / TauriTavern（TT）</b>
-        <button type="button" class="sv-btn ghost sm shrink-0 whitespace-nowrap" :disabled="detecting" @click="runDetect">
+        <b>探测本机酒馆数据目录</b>
+        <button type="button" class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap" :disabled="detecting" @click="runDetect">
           {{ detecting ? '探测中…' : '重新探测' }}
         </button>
       </div>
@@ -254,7 +254,7 @@ watch(
         </button>
       </div>
       <p v-else class="sv-note stm-zero-margin">
-        未自动探测到常见路径；请粘贴 SillyTavern 或 TauriTavern（TT）根目录 / data/default-user 目录路径（手机端请切到右侧「备份 ZIP」）。
+        未自动探测到常见目录；可手动粘贴酒馆数据根目录或用户目录路径（手机端请切到右侧「备份 ZIP」）。
       </p>
 
       <div class="stm-path-row">
@@ -262,12 +262,12 @@ watch(
           v-model="manualPath"
           type="text"
           class="sv-input stm-path-input"
-          placeholder="例如：D:\SillyTavern 或 %APPDATA%\com.tauritavern.client"
+          placeholder="粘贴酒馆数据根目录或 data/default-user 路径"
           @keydown.enter="runLocalScan"
         />
         <button
           type="button"
-          class="sv-btn primary"
+          class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
           :disabled="scanning || !manualPath.trim()"
           @click="runLocalScan"
         >
@@ -283,7 +283,7 @@ watch(
       </div>
     </div>
 
-    <!-- 来源 B：官方备份 ZIP -->
+    <!-- 来源 B：备份 ZIP -->
     <div v-else class="stm-card">
       <div
         class="stm-dropzone"
@@ -293,11 +293,11 @@ watch(
         @drop.prevent="onZipDrop"
         @click="zipInput?.click()"
       >
-        <b>{{ zipFile ? zipFile.name : '拖拽或点击选择 ST / TT / SillyDroid 备份 ZIP' }}</b>
+        <b class="stm-drop-title">{{ zipFile ? zipFile.name : '选择或拖拽酒馆生态备份 ZIP' }}</b>
         <span class="sv-note stm-zero-margin">
-          支持 SillyTavern、TauriTavern（TT）与 SillyDroid 导出的标准 ZIP 备份包（最大 256MB；自动跳过 secrets.json 与 backups/）。
+          兼容主流酒馆客户端导出的标准备份包（最大 1GB，自动跳过密钥与冗余备份）。
         </span>
-        <button type="button" class="sv-btn primary sm" :disabled="scanning">
+        <button type="button" class="sv-btn primary sv-btn-sm" :disabled="scanning">
           {{ scanning ? '正在解压预览…' : zipFile ? '更换 ZIP 文件' : '选择备份 ZIP' }}
         </button>
       </div>
@@ -388,35 +388,36 @@ watch(
 <style scoped>
 .stm-root { display: flex; flex-direction: column; gap: var(--space-3); }
 .stm-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.stm-pill-bar { display: inline-flex; padding: var(--space-0-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-paper); gap: var(--space-1); }
-.stm-pill { border: 0; background: transparent; padding: var(--space-1-5) var(--space-3); border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 600; color: var(--sv-ink-dim); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.stm-pill.active { background: var(--sv-ink); color: var(--sv-white); }
-.stm-safe-badge { font-size: var(--text-2xs); font-weight: 600; padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-paper); color: var(--sv-ink-dim); }
-.stm-card { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-3); background: var(--sv-white); display: flex; flex-direction: column; gap: var(--space-2-5); }
-.stm-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-sm); }
+.stm-pill-bar { display: inline-flex; padding: 3px; border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-surface); gap: 4px; }
+.stm-pill { border: 0; background: transparent; padding: 5px 12px; border-radius: calc(var(--radius) - 2px); font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink-soft); cursor: pointer; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.stm-pill.active { background: var(--sv-pink-deep); color: var(--sv-accent-fg); }
+.stm-safe-badge { font-size: var(--text-2xs); font-weight: 700; padding: 3px 9px; border-radius: 999px; border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface); color: var(--sv-ink-dim); white-space: nowrap; }
+.stm-card { border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-3); background: var(--sv-surface-elevated); display: flex; flex-direction: column; gap: var(--space-2-5); }
+.stm-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-sm); color: var(--sv-ink); }
 .stm-detected-list { display: flex; flex-direction: column; gap: var(--space-1-5); }
-.stm-detected-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-sm); background: var(--sv-paper); cursor: pointer; text-align: left; }
-.stm-detected-item.active { border-color: var(--sv-ink); background: var(--sv-white); }
+.stm-detected-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius); background: var(--sv-surface); color: var(--sv-ink); cursor: pointer; text-align: left; }
+.stm-detected-item.active { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .stm-detected-path { font-size: var(--text-xs); font-weight: 600; word-break: break-all; }
 .stm-detected-meta { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
-.stm-path-row { display: flex; gap: var(--space-2); align-items: center; }
-.stm-path-input { flex: 1; min-width: 0; }
-.stm-dropzone { border: var(--bw-thin) dashed var(--sv-line); border-radius: var(--radius-md); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); cursor: pointer; background: var(--sv-paper); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
-.stm-dropzone.dragging { border-color: var(--sv-ink); background: var(--sv-white); }
+.stm-path-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.stm-path-input { flex: 1 1 200px; min-width: 0; }
+.stm-dropzone { border: var(--bw-thin) dashed var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); cursor: pointer; background: var(--sv-surface); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.stm-dropzone.dragging { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.stm-drop-title { font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); word-break: break-all; line-height: 1.4; max-width: 100%; }
 .stm-scan-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); color: var(--sv-ink-dim); }
 .stm-conflict-row { display: flex; align-items: center; gap: var(--space-1-5); }
-.stm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-2); }
-.stm-cat { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-2-5); display: flex; flex-direction: column; gap: var(--space-1); background: var(--sv-white); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out); }
-.stm-cat.checked { border-color: var(--sv-ink); }
+.stm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--space-2); }
+.stm-cat { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius); padding: var(--space-2-5); display: flex; flex-direction: column; gap: var(--space-1); background: var(--sv-surface-elevated); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out); }
+.stm-cat.checked { border-color: var(--sv-pink-deep); }
 .stm-cat.empty { opacity: 0.55; cursor: default; }
-.stm-cat-top { display: flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-sm); }
+.stm-cat-top { display: flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-sm); color: var(--sv-ink); }
 .stm-cat-count { margin-left: auto; font-size: var(--text-2xs); font-weight: 600; color: var(--sv-ink-dim); }
 .stm-cat-desc { font-size: var(--text-2xs); color: var(--sv-ink-dim); line-height: 1.4; }
 .stm-cat-preview { font-size: var(--text-2xs); color: var(--sv-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stm-cat-warn { font-size: var(--text-2xs); color: var(--sv-red); }
-.stm-warnings { border-left: var(--bw-thin) solid var(--sv-line); padding-left: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
-.stm-sticky-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-white); }
-.stm-receipt { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1-5); background: var(--sv-paper); }
+.stm-warnings { border-left: 2px solid var(--sv-line-strong); padding-left: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+.stm-sticky-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-paper); box-shadow: var(--shadow-sm); }
+.stm-receipt { border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1-5); background: var(--sv-surface-elevated); }
 .stm-receipt-row { display: flex; justify-content: space-between; font-size: var(--text-xs); }
 .stm-zero-margin { margin: 0; }
 </style>

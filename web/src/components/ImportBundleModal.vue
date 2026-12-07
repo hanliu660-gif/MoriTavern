@@ -492,7 +492,7 @@ async function runExport(): Promise<void> {
             :class="{ active: tab === 'st-migrate' }"
             @click="tab = 'st-migrate'"
           >
-            一键迁入 ST / TT
+            生态一键迁入
           </button>
           <button
             type="button"
@@ -500,7 +500,7 @@ async function runExport(): Promise<void> {
             :class="{ active: tab === 'import' }"
             @click="tab = 'import'"
           >
-            文件拖拽导入
+            文件导入
           </button>
           <button
             type="button"
@@ -508,14 +508,14 @@ async function runExport(): Promise<void> {
             :class="{ active: tab === 'export' }"
             @click="tab = 'export'"
           >
-            导出（MoriTavern + ST）
+            备份导出
           </button>
         </div>
 
-        <!-- ===== 页签 1：一键迁入 SillyTavern / TauriTavern(TT) / SillyDroid ===== -->
+        <!-- ===== 页签 1：酒馆生态一键迁入 ===== -->
         <StMigrateTab v-if="appMode !== 'task' && tab === 'st-migrate'" :initial-zip="pendingMigrateZip" />
 
-        <!-- ===== 页签 2：文件拖拽导入 ===== -->
+        <!-- ===== 页签 2：文件导入 ===== -->
         <div v-show="tab === 'import'" class="sv-stack">
           <div
             class="impb-dropzone"
@@ -525,9 +525,9 @@ async function runExport(): Promise<void> {
             @drop.prevent="onFileDrop"
             @click="fileInput?.click()"
           >
-            <b>{{ pickedName || '拖拽文件到此处，或点击选择任意 ST / TT / MoriTavern 文件' }}</b>
+            <b class="impb-drop-title">{{ pickedName || '拖拽或点击选择角色卡、预设、世界书或备份文件' }}</b>
             <span class="sv-note impb-summary">{{ IMPORT_FILE_HINT }}</span>
-            <button type="button" class="sv-btn primary sm">选择文件</button>
+            <button type="button" class="sv-btn primary sv-btn-sm">选择文件</button>
           </div>
           <!-- 宽进文件选择：不限制严苛 MIME，避免 Android 浏览器将 .jsonl 置灰无法选取 -->
           <input ref="fileInput" type="file" class="hidden" @change="onFilePicked" />
@@ -700,16 +700,14 @@ async function runExport(): Promise<void> {
 </template>
 
 <style scoped>
-.impb-tabs { display: flex; flex-wrap: nowrap; gap: var(--space-1); padding: var(--space-1); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); background: var(--sv-paper); margin-bottom: var(--space-3); overflow-x: auto; scrollbar-width: none; }
+.impb-tabs { display: flex; flex-wrap: nowrap; gap: 4px; padding: 3px; border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-surface); margin-bottom: var(--space-3); overflow-x: auto; scrollbar-width: none; }
 .impb-tabs::-webkit-scrollbar { display: none; }
-.impb-tab { flex: 1 0 auto; min-width: 0; white-space: nowrap; border: 0; background: transparent; padding: var(--space-1-5) var(--space-2); border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 600; color: var(--sv-ink-dim); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-@media (max-width: 480px) {
-  .impb-tab { padding: var(--space-1-5) var(--space-1-5); font-size: 11px; }
-}
-.impb-tab.active { background: var(--sv-ink); color: var(--sv-white); }
-.impb-dropzone { border: var(--bw-thin) dashed var(--sv-line); border-radius: var(--radius-md); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); background: var(--sv-paper); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
-.impb-dropzone.dragging { border-color: var(--sv-ink); background: var(--sv-white); }
-.impb-section { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-2-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1-5); background: var(--sv-white); }
+.impb-tab { flex: 1 1 0; min-width: 0; white-space: nowrap; border: 0; background: transparent; padding: 6px 10px; border-radius: calc(var(--radius) - 2px); font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink-soft); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.impb-tab.active { background: var(--sv-pink-deep); color: var(--sv-accent-fg); }
+.impb-dropzone { border: var(--bw-thin) dashed var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); background: var(--sv-surface); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.impb-dropzone.dragging { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.impb-drop-title { font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); word-break: break-all; line-height: 1.4; max-width: 100%; }
+.impb-section { border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-2-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1-5); background: var(--sv-surface-elevated); }
 .impb-head { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); }
 .impb-count { margin-left: auto; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .impb-summary { margin: 0; }

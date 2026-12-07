@@ -59,8 +59,40 @@ export function applyAppUpdate(): Promise<ApplyUpdateResponse> {
   });
 }
 
+export interface WebPatchStatus {
+  active: boolean;
+  base_core: string;
+  patch_version: string | null;
+  sha256: string | null;
+  applied_at: string | null;
+  file_count: number;
+}
+
+export interface ApplyWebPatchPayload {
+  url: string;
+  expected_sha256: string;
+  patch_version: string;
+}
+
 export function resetAppUpdate(): Promise<AppUpdateStatus> {
   return request<AppUpdateStatus>('/app-update/reset', {
+    method: 'POST',
+  });
+}
+
+export function getWebPatchStatus(): Promise<WebPatchStatus> {
+  return request<WebPatchStatus>('/app-update/web-patch/status');
+}
+
+export function applyWebPatch(payload: ApplyWebPatchPayload): Promise<WebPatchStatus> {
+  return request<WebPatchStatus>('/app-update/web-patch/apply', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function rollbackWebPatch(): Promise<WebPatchStatus> {
+  return request<WebPatchStatus>('/app-update/web-patch/rollback', {
     method: 'POST',
   });
 }

@@ -5,10 +5,14 @@ import { useAppStore } from '../../store';
 import { health } from '../../api/health';
 import {
   applyAppUpdate,
+  applyWebPatch,
   getAppUpdateStatus,
+  getWebPatchStatus,
   resetAppUpdate,
+  rollbackWebPatch,
   startAppUpdateDownload,
   type AppUpdateStatus,
+  type WebPatchStatus,
 } from '../../api/appUpdate';
 import { ABOUT_SECTIONS, aboutSectionLines, type AboutSectionCopy } from '../../utils/tutorialCopy';
 import { emitOpenExternal } from '../../composables/useExternalLinks';
@@ -18,6 +22,7 @@ import {
   OTA_PORTAL_URL,
   checkForAppUpdate,
   formatFileSize,
+  formatVersionLabel,
   type UpdateCheckResult,
 } from '../../utils/updateChecker';
 
@@ -32,7 +37,7 @@ const props = withDefaults(
   },
 );
 
-const FALLBACK_VERSION = '0.4.7';
+const FALLBACK_VERSION = '0.4.7+1';
 const version = ref(FALLBACK_VERSION);
 onMounted(async () => {
   try {
@@ -42,13 +47,17 @@ onMounted(async () => {
     // 后端不可达:保留兜底版本号
   }
   try {
-    updateJob.value = await getAppUpdateStatus();
-    if (
-      updateJob.value.phase === 'downloading' ||
-      updateJob.value.phase === 'verifying'
-    ) {
-      startPollingJob();
+    const [job, patch] = await Promise.all([
+      getAppUpdateStatus().catch(() => null),
+      getWebPatchStatus().catch(() => null),
+    ]);
+    if (job) {
+      updateJob.value = job;
+      if (job.phase === 'downloading' || job.phase === 'verifying') {
+        startPollingJob();
+      }
     }
+    if (patch) webPatch.value = patch;
   } catch {
     // 忽略旧后端无此端点
   }
@@ -71,7 +80,9 @@ function jumpTo(section: AboutSectionCopy): void {
 const checkingUpdate = ref(false);
 const updateResult = ref<UpdateCheckResult | null>(null);
 const updateJob = ref<AppUpdateStatus | null>(null);
+const webPatch = ref<WebPatchStatus | null>(null);
 const applyingUpdate = ref(false);
+const applyingWebPatch = ref(false);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let autoApplyTriggered = false;
 
@@ -125,14 +136,62 @@ async function onCheckUpdate(): Promise<void> {
   if (checkingUpdate.value) return;
   checkingUpdate.value = true;
   try {
+    const patch = await getWebPatchStatus().catch(() => webPatch.value);
+    if (patch) webPatch.value = patch;
     const [res, job] = await Promise.all([
-      checkForAppUpdate(version.value),
+      checkForAppUpdate(version.value, {
+        activeWebPatchVersion: patch?.active ? patch.patch_version : null,
+      }),
       getAppUpdateStatus().catch(() => updateJob.value),
     ]);
     updateResult.value = res;
     if (job) updateJob.value = job;
   } finally {
     checkingUpdate.value = false;
+  }
+}
+
+async function onApplyWebPatch(): Promise<void> {
+  if (
+    applyingWebPatch.value ||
+    !updateResult.value ||
+    updateResult.value.status !== 'update-available' ||
+    updateResult.value.updateKind !== 'web-patch'
+  ) {
+    return;
+  }
+  applyingWebPatch.value = true;
+  try {
+    const { file, remoteVersion } = updateResult.value;
+    webPatch.value = await applyWebPatch({
+      url: file.url,
+      expected_sha256: file.sha256,
+      patch_version: remoteVersion,
+    });
+    showToast(`轻量化热补丁 ${remoteVersion} 校验通过，正在刷新界面…`, 'success');
+    setTimeout(() => {
+      window.location.reload();
+    }, 550);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '安装轻量化热补丁失败', 'error');
+  } finally {
+    applyingWebPatch.value = false;
+  }
+}
+
+async function onRollbackWebPatch(): Promise<void> {
+  if (applyingWebPatch.value) return;
+  applyingWebPatch.value = true;
+  try {
+    webPatch.value = await rollbackWebPatch();
+    showToast('已回滚至应用内置界面，正在刷新…', 'success');
+    setTimeout(() => {
+      window.location.reload();
+    }, 450);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '回滚失败', 'error');
+  } finally {
+    applyingWebPatch.value = false;
   }
 }
 
@@ -220,7 +279,20 @@ const changelog: string[] = [
 
     <div class="sv-data-row about-block">
       <div class="info">
-        <b>MoriTavern（森屿酒馆）{{ version }}</b>
+        <b>
+          MoriTavern（森屿酒馆）{{ formatVersionLabel(webPatch?.active && webPatch.patch_version ? webPatch.patch_version : version) }}
+          <span v-if="webPatch?.active" class="about-patch-pill">热补丁</span>
+        </b>
+        <span v-if="webPatch?.active">
+          主程序基线：{{ formatVersionLabel(version) }} · 已加载轻量化界面热补丁（{{ webPatch.file_count }} 个文件）
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm"
+            style="margin-left: 6px"
+            :disabled="applyingWebPatch"
+            @click="onRollbackWebPatch"
+          >回滚内置界面</button>
+        </span>
         <span>作者：千飞夏</span>
         <span>特别鸣谢：基于开源项目 Sata1949/kedai（MIT 协议）深度二次开发，衷心感谢原作者十七凌云的开源贡献。</span>
         <span>本地优先、免费开源，绝不上传聊天记录与 API 密钥。</span>
@@ -240,12 +312,40 @@ const changelog: string[] = [
         <span>仅在你手动点击时请求 <code>ota.huyasi.top</code> 只读版本清单，绝不静默联网或自动热更新。</span>
         <div v-if="updateResult" class="about-update-card">
           <template v-if="updateResult.status === 'update-available'">
-            <span class="about-update-tag is-new">发现新版本 {{ updateResult.remoteVersion }}</span>
+            <span class="about-update-tag is-new">
+              {{
+                updateResult.updateKind === 'web-patch'
+                  ? `发现轻量化界面热补丁 ${updateResult.remoteVersion}（免重装 · 省流量）`
+                  : `发现新版本 ${updateResult.remoteVersion}`
+              }}
+            </span>
             <span class="about-update-meta">
               {{ updateResult.file.name }} · {{ formatFileSize(updateResult.file.size) }} · {{ updateResult.file.updated_at }}
             </span>
             <span class="about-update-sha">SHA256：{{ updateResult.file.sha256 }}</span>
 
+            <!-- 轻量化热补丁分支（~1.4 MB 双端通用，校验后 1 秒刷新生效） -->
+            <template v-if="updateResult.updateKind === 'web-patch'">
+              <div class="about-update-actions">
+                <button
+                  type="button"
+                  class="sv-btn primary sv-btn-sm"
+                  :disabled="applyingWebPatch"
+                  @click="onApplyWebPatch"
+                >
+                  {{ applyingWebPatch ? '正在下载并校验 SHA-256…' : '一键应用轻量化热补丁（秒级生效）' }}
+                </button>
+                <button type="button" class="sv-btn ghost sv-btn-sm" @click="copySha256(updateResult.file.sha256)">
+                  复制 SHA256
+                </button>
+              </div>
+              <span class="about-job-note">
+                仅更新前端界面与脚本垫片，无需重装整包；若遇异常可随时点上方「回滚内置界面」。
+              </span>
+            </template>
+
+            <!-- 整包覆盖升级分支（Windows 热替换重启 / Android 系统覆盖安装） -->
+            <template v-else>
             <!-- 应用内下载、SHA-256 校验与覆盖升级进度区 -->
             <div v-if="updateJob && updateJob.phase !== 'idle'" class="about-job-box">
               <div class="about-job-head">
@@ -324,6 +424,7 @@ const changelog: string[] = [
             <span v-if="!canInAppUpgrade && updateJob?.capability_note" class="about-job-note">
               {{ updateJob.capability_note }}
             </span>
+            </template>
           </template>
           <template v-else-if="updateResult.status === 'up-to-date'">
             <span class="about-update-tag is-ok">当前已是最新版本（{{ updateResult.remoteVersion }}）</span>
@@ -519,5 +620,16 @@ const changelog: string[] = [
   margin-top: 2px;
   color: var(--sv-ink-dim);
   font-size: var(--text-2xs);
+}
+.about-patch-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  vertical-align: middle;
 }
 </style>

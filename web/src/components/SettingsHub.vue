@@ -3,7 +3,7 @@
 // 2026-09 入口整合:侧边栏底部原 4 个工具按钮(脚本管理/宏调试/记忆库/仓库索引)全部收进
 // 「界面与工具」功能域,与既有 quickActions 去重;左栏由「9 分区 + 14 快速操作」共 23 项
 // 压平列表改为「5 功能域 → 二级项」两层结构,降低视觉密度。
-import { ref, computed, watch, onMounted, onUnmounted, type Component } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, type Component } from 'vue';
 import { useAppStore } from '../store';
 import { health, type HealthInfo } from '../api/health';
 // 独立面板组件与 flag 均复用弹窗注册表(web/src/modals.ts 单点定义,零重复打包)
@@ -427,6 +427,39 @@ const activeLabel = computed(() => {
   return item ? `${domain.label} · ${item.label}` : domain.label;
 });
 
+/** 手机端「全部目录」抽屉开关（收起冗余两排一级域与模式条，只留紧凑两行顶栏） */
+const mobileCatalogOpen = ref(false);
+const hubSubRef = ref<HTMLElement | null>(null);
+
+/** 当前激活子项的短标题（手机顶栏居中展示，避免 390px 屏幕被「域 · 项」截断） */
+const activeShortTitle = computed(() => {
+  if (activeInlineKey.value) {
+    const act = currentItems.value.find(
+      (it) => it.type === 'action' && it.key === activeInlineKey.value,
+    );
+    if (act) return act.label;
+  }
+  const item = currentItems.value.find(
+    (it) => it.type === 'section' && it.key === activeSection.value,
+  );
+  return item?.label ?? activeDomainLabel.value;
+});
+
+function scrollActiveSubIntoView(): void {
+  void nextTick(() => {
+    const el = hubSubRef.value?.querySelector<HTMLElement>('.hub-sub-item.active');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
+    }
+  });
+}
+
+function selectFromMobileCatalog(domainKey: string, item: HubItem): void {
+  activeDomain.value = domainKey;
+  onItemClick(item);
+  mobileCatalogOpen.value = false;
+}
+
 /** 右侧长内容区一键回到顶部（放在弹窗右上角，不遮挡内容且所有设置分区通用） */
 const contentEl = ref<HTMLElement | null>(null);
 const showScrollTop = ref(false);
@@ -436,29 +469,86 @@ function onContentScroll(): void {
 function scrollContentToTop(): void {
   contentEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
 }
-watch([activeDomain, activeSection, activeInlineKey], () => {
-  if (contentEl.value) contentEl.value.scrollTop = 0;
-  showScrollTop.value = false;
-});
+watch(
+  [activeDomain, activeSection, activeInlineKey],
+  () => {
+    if (contentEl.value) contentEl.value.scrollTop = 0;
+    showScrollTop.value = false;
+    scrollActiveSubIntoView();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
   <div class="sv-modal-mask" @click.self="close">
     <div ref="dialogEl" class="sv-modal sv-hub-modal" role="dialog" aria-modal="true" aria-labelledby="sv-settings-title" tabindex="-1">
-      <div class="sv-modal-head">
-        <h2 id="sv-settings-title" class="flex items-center gap-2">
+      <div class="sv-modal-head sv-hub-head">
+        <button
+          type="button"
+          class="sv-btn ghost sv-btn-sm sv-hub-mobile-dir-btn"
+          :aria-expanded="mobileCatalogOpen"
+          @click="mobileCatalogOpen = !mobileCatalogOpen"
+        >
+          <span>☰ 全部目录</span>
+          <span class="sv-hub-dir-count">{{ visibleDomains.length }}</span>
+        </button>
+        <h2 id="sv-settings-title" class="flex items-center gap-2 sv-hub-desktop-title">
           <span class="sv-supreme pink" /> 综合设置
         </h2>
+        <span class="sv-hub-mobile-title" :title="activeLabel">{{ activeShortTitle }}</span>
         <div class="sv-hub-head-actions">
           <button
             v-show="showScrollTop"
             type="button"
-            class="sv-btn ghost sv-btn-sm"
+            class="sv-btn ghost sv-btn-sm sv-hub-top-btn"
             aria-label="回到顶部"
             title="回到当前设置页顶部"
             @click="scrollContentToTop"
-          >↑ 回到顶部</button>
+          >↑<span class="sv-hub-top-label"> 回到顶部</span></button>
           <button class="sv-btn ghost sv-btn-square" aria-label="关闭综合设置" @click="close">✕</button>
+        </div>
+      </div>
+
+      <!-- 手机端「全部目录」折叠抽屉（含模式切换 + 全部 6 域分组直达，桌面端隐藏） -->
+      <div v-if="mobileCatalogOpen" class="sv-hub-mobile-catalog" role="dialog" aria-label="全部设置目录">
+        <div class="sv-hub-mc-mode">
+          <span class="sv-hub-context-label">配置模式</span>
+          <div class="sv-hub-mc-seg" role="group" aria-label="切换配置模式">
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :class="{ 'sv-btn-on': store.appMode === 'roleplay' }"
+              @click="switchSettingsMode('roleplay')"
+            >角色扮演</button>
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :class="{ 'sv-btn-on': store.appMode === 'task' }"
+              @click="switchSettingsMode('task')"
+            >任务</button>
+          </div>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="mobileCatalogOpen = false">收起</button>
+        </div>
+        <div class="sv-hub-mc-groups">
+          <div v-for="d in visibleDomains" :key="d.key" class="sv-hub-mc-group">
+            <div class="sv-hub-mc-head">
+              <span class="sv-supreme" :class="d.dot" style="width: 8px; height: 8px; flex: none" />
+              <span>{{ d.label }}</span>
+            </div>
+            <div class="sv-hub-mc-items">
+              <button
+                v-for="it in d.items"
+                :key="`${d.key}-${it.type}-${it.key}`"
+                type="button"
+                class="sv-hub-mc-chip"
+                :class="{
+                  active: activeDomain === d.key && ((it.type === 'section' && !activeInlineKey && activeSection === it.key) || (it.type === 'action' && activeInlineKey === it.key)),
+                }"
+                @click="selectFromMobileCatalog(d.key, it)"
+              >{{ it.label }}</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -501,7 +591,7 @@ watch([activeDomain, activeSection, activeInlineKey], () => {
           </button>
 
           <!-- 二级:当前功能域下的分区与工具(缩进区分层级) -->
-          <div class="hub-sub">
+          <div ref="hubSubRef" class="hub-sub">
             <div class="hub-sub-label">{{ activeDomainLabel }}</div>
             <button
               v-for="it in currentItems"
@@ -812,13 +902,156 @@ watch([activeDomain, activeSection, activeInlineKey], () => {
   line-height: var(--lh-body);
   color: var(--sv-ink-dim);
 }
+.sv-hub-mobile-dir-btn,
+.sv-hub-mobile-title,
+.sv-hub-mobile-catalog {
+  display: none;
+}
+.sv-hub-dir-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: 10px;
+  font-weight: 800;
+}
 @media (max-width: 767px) {
-  .sv-hub-context-hint { display: none; }
-  .sv-hub-nav { flex-direction: row; }
+  .sv-hub-head {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-2-5);
+  }
+  .sv-hub-desktop-title,
+  .sv-hub-context-bar,
+  .sv-hub-context-hint,
+  .sv-hub-top-label,
+  .sv-hub-content-title,
+  .sv-hub-nav > .sv-hub-nav-item,
+  .hub-build-stamp {
+    display: none !important;
+  }
+  .sv-hub-mobile-dir-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    white-space: nowrap;
+    padding: 5px 10px;
+    border-radius: 999px;
+  }
+  .sv-hub-mobile-title {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    font-size: var(--text-sm);
+    font-weight: 800;
+    color: var(--sv-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sv-hub-top-btn {
+    padding: 5px 9px;
+    min-width: 32px;
+  }
+  /* 手机端导航只留 1 条清爽的横向子项胶囊条（42px 高），把竖向视野全部还给内容区 */
+  .sv-hub-nav {
+    flex-direction: row;
+    padding: var(--space-1-5) var(--space-2-5);
+    gap: 0;
+  }
   .hub-sub {
-    padding-right: 24px;
+    margin: 0;
+    padding: 2px 24px 2px 0;
+    border-left: 0;
     -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%);
     mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%);
+  }
+  .hub-sub-item {
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: var(--text-xs);
+    border: var(--bw-thin) solid var(--sv-line);
+    background: var(--sv-surface-elevated);
+  }
+  .hub-sub-item.active {
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+    border-color: var(--sv-pink-deep);
+    box-shadow: none;
+  }
+  .hub-sub-mark {
+    display: none;
+  }
+  .sv-hub-content {
+    padding: var(--space-3);
+  }
+  .sv-hub-mobile-catalog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    padding: var(--space-2-5) var(--space-3);
+    border-bottom: var(--bw-thin) solid var(--sv-line-strong);
+    background: var(--sv-surface);
+    max-height: 58vh;
+    overflow-y: auto;
+    flex: none;
+  }
+  .sv-hub-mc-mode {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
+    border-bottom: var(--bw-thin) solid var(--sv-line);
+  }
+  .sv-hub-mc-seg {
+    display: inline-flex;
+    gap: 4px;
+    margin-right: auto;
+  }
+  .sv-hub-mc-seg .sv-btn-on {
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+    border-color: var(--sv-pink-deep);
+  }
+  .sv-hub-mc-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+  }
+  .sv-hub-mc-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-xs);
+    font-weight: 800;
+    color: var(--sv-ink-soft);
+    margin-bottom: 6px;
+  }
+  .sv-hub-mc-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sv-hub-mc-chip {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: var(--bw-thin) solid var(--sv-line-strong);
+    background: var(--sv-surface-elevated);
+    color: var(--sv-ink);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+  .sv-hub-mc-chip.active {
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+    border-color: var(--sv-pink-deep);
+    font-weight: 700;
   }
 }
 </style>

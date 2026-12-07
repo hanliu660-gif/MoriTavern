@@ -22,7 +22,7 @@ use crate::services::st_migrate::{
     scan_st_source, StMigrateOptions, StMigrateServices,
 };
 
-const MAX_ZIP_UPLOAD: usize = 256 * 1024 * 1024;
+const MAX_ZIP_UPLOAD: usize = 1024 * 1024 * 1024;
 
 fn make_services(state: &AppState) -> StMigrateServices<'_> {
     StMigrateServices {
@@ -92,7 +92,7 @@ pub async fn scan_zip(
     body: axum::body::Bytes,
 ) -> Response {
     if body.len() > MAX_ZIP_UPLOAD {
-        return validation("备份 ZIP 超过 256MB 上限");
+        return validation("备份 ZIP 超过 1GB 上限");
     }
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -175,7 +175,7 @@ pub async fn import_zip(
     body: axum::body::Bytes,
 ) -> Response {
     if body.len() > MAX_ZIP_UPLOAD {
-        return validation("备份 ZIP 超过 256MB 上限");
+        return validation("备份 ZIP 超过 1GB 上限");
     }
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)

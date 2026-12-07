@@ -23,9 +23,12 @@ export interface OtaChannelManifest {
   files?: OtaFileEntry[];
 }
 
+export type UpdateKind = 'full' | 'web-patch';
+
 export type UpdateCheckResult =
   | {
       status: 'update-available' | 'up-to-date';
+      updateKind: UpdateKind;
       currentVersion: string;
       remoteVersion: string;
       file: OtaFileEntry;
@@ -40,9 +43,9 @@ export type UpdateCheckResult =
 
 export type VersionTuple = [number, number, number, number];
 
-/** 从版本号或安装包文件名中解析 [major, minor, patch, stRev] */
+/** 从版本号或安装包文件名中解析 [major, minor, patch, revision]（支持 0.4.7.1 / 0.4.7+1 / 0.4.5+st.2） */
 export function parseVersionTuple(input: string): VersionTuple | null {
-  const m = input.match(/v?(\d+)\.(\d+)\.(\d+)(?:[+._-]st[._-]?(\d+))?/i);
+  const m = input.match(/v?(\d+)\.(\d+)\.(\d+)(?:(?:\.|[+_-](?:st[._-]?)?)(\d+))?/i);
   if (!m) return null;
   return [
     Number(m[1]),
@@ -64,7 +67,8 @@ export function formatVersionLabel(input: string): string {
   const t = parseVersionTuple(input);
   if (!t) return input;
   const base = `${t[0]}.${t[1]}.${t[2]}`;
-  return t[3] > 0 ? `${base}+st.${t[3]}` : base;
+  if (t[3] <= 0) return base;
+  return /[+._-]st[._-]?\d+/i.test(input) ? `${base}+st.${t[3]}` : `${base}.${t[3]}`;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -131,6 +135,37 @@ export interface CheckUpdateOptions {
   isAndroid?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** 当前已激活的前端热补丁版本（若有，用于与远端热补丁对比，避免重复提示） */
+  activeWebPatchVersion?: string | null;
+}
+
+function sameCoreBase(a: VersionTuple, b: VersionTuple): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+/** 从热补丁清单中挑出与当前主程序核心三段版本一致、且版本号最高的 .zip 补丁 */
+export function pickCompatibleWebPatch(
+  manifest: OtaChannelManifest,
+  baseTuple: VersionTuple,
+): OtaFileEntry | null {
+  const pool =
+    manifest.files && manifest.files.length > 0
+      ? manifest.files
+      : manifest.latest
+        ? [manifest.latest]
+        : [];
+  let best: OtaFileEntry | null = null;
+  let bestVer: VersionTuple | null = null;
+  for (const f of pool) {
+    if (!f.name.toLowerCase().endsWith('.zip')) continue;
+    const t = parseVersionTuple(f.name);
+    if (!t || !sameCoreBase(t, baseTuple)) continue;
+    if (!bestVer || compareVersionTuples(t, bestVer) > 0) {
+      best = f;
+      bestVer = t;
+    }
+  }
+  return best;
 }
 
 export async function checkForAppUpdate(
@@ -144,7 +179,17 @@ export async function checkForAppUpdate(
 
   try {
     let channel = primaryChannel;
-    let resp = await fetchManifest(`${OTA_META_BASE}/${encodeURIComponent(primaryChannel)}.json`, fetchImpl, timeoutMs);
+    const [primaryResp, webPatchResp] = await Promise.all([
+      fetchManifest(
+        `${OTA_META_BASE}/${encodeURIComponent(primaryChannel)}.json`,
+        fetchImpl,
+        timeoutMs,
+      ),
+      fetchManifest(`${OTA_META_BASE}/MoriTavern-WebPatch.json`, fetchImpl, timeoutMs).catch(
+        () => ({ ok: false as const, status: 404 }),
+      ),
+    ]);
+    let resp = primaryResp;
     if (!resp.ok && resp.status === 404) {
       channel = 'MoriTavern';
       resp = await fetchManifest(`${OTA_META_BASE}/MoriTavern.json`, fetchImpl, timeoutMs);
@@ -176,18 +221,60 @@ export async function checkForAppUpdate(
       };
     }
 
-    const curTuple = parseVersionTuple(currentVersion);
+    const baseTuple = parseVersionTuple(currentVersion);
+    const patchActiveTuple = opts.activeWebPatchVersion
+      ? parseVersionTuple(opts.activeWebPatchVersion)
+      : null;
+    const effectiveTuple =
+      baseTuple && patchActiveTuple && compareVersionTuples(patchActiveTuple, baseTuple) > 0
+        ? patchActiveTuple
+        : baseTuple;
     const remoteTuple = parseVersionTuple(picked.name);
     const remoteVersion = formatVersionLabel(picked.name);
-    const hasUpdate =
-      curTuple !== null && remoteTuple !== null
-        ? compareVersionTuples(remoteTuple, curTuple) > 0
+
+    // 规则 1：整包版本高于当前主程序（说明有 Rust 后端 / 原生壳升级）→ 强制走整包覆盖
+    const hasFullUpdate =
+      baseTuple !== null && remoteTuple !== null
+        ? compareVersionTuples(remoteTuple, baseTuple) > 0
         : false;
+    if (hasFullUpdate) {
+      return {
+        status: 'update-available',
+        updateKind: 'full',
+        currentVersion,
+        remoteVersion,
+        file: picked,
+        channel,
+      };
+    }
+
+    // 规则 2：主程序已是最新整包 → 检查是否存在同基线、更高版本的轻量化前端热补丁（~1.4 MB）
+    if (baseTuple && effectiveTuple && webPatchResp.ok) {
+      const compatiblePatch = pickCompatibleWebPatch(webPatchResp.data, baseTuple);
+      const patchTuple = compatiblePatch ? parseVersionTuple(compatiblePatch.name) : null;
+      if (
+        compatiblePatch &&
+        patchTuple &&
+        compareVersionTuples(patchTuple, effectiveTuple) > 0
+      ) {
+        return {
+          status: 'update-available',
+          updateKind: 'web-patch',
+          currentVersion: opts.activeWebPatchVersion || currentVersion,
+          remoteVersion: formatVersionLabel(compatiblePatch.name),
+          file: compatiblePatch,
+          channel: 'MoriTavern-WebPatch',
+        };
+      }
+    }
 
     return {
-      status: hasUpdate ? 'update-available' : 'up-to-date',
-      currentVersion,
-      remoteVersion,
+      status: 'up-to-date',
+      updateKind: 'full',
+      currentVersion: opts.activeWebPatchVersion || currentVersion,
+      remoteVersion: opts.activeWebPatchVersion
+        ? formatVersionLabel(opts.activeWebPatchVersion)
+        : remoteVersion,
       file: picked,
       channel,
     };

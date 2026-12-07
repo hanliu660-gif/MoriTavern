@@ -12,11 +12,14 @@ use std::sync::Arc;
 
 pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
     Router::new()
-        // 应用内手动更新：状态查询 / 流式下载校验 / 双端覆盖应用 / 重置
+        // 应用内手动更新：状态查询 / 流式下载校验 / 双端覆盖应用 / 重置 + 轻量化前端热补丁
         .route("/api/app-update/status", get(app_update::status))
         .route("/api/app-update/start", post(app_update::start))
         .route("/api/app-update/apply", post(app_update::apply))
         .route("/api/app-update/reset", post(app_update::reset))
+        .route("/api/app-update/web-patch/status", get(app_update::web_patch_status))
+        .route("/api/app-update/web-patch/apply", post(app_update::web_patch_apply))
+        .route("/api/app-update/web-patch/rollback", post(app_update::web_patch_rollback))
         // 数据位置(盘符选择):状态查询 + 选择/迁移(2026-11)
         .route(
             "/api/data-location",

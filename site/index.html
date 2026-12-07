@@ -1020,7 +1020,7 @@
         <div>
           <div class="brand-title">
             <span>MoriTavern · 森屿酒馆</span>
-            <span id="nav-ver" class="ver-pill">v0.4.7</span>
+            <span id="nav-ver" class="ver-pill">v0.4.7.1</span>
           </div>
           <div class="brand-sub">作者：千飞夏 · MIT 开源免费 · 双端原生 AI 角色扮演客户端</div>
         </div>
@@ -1123,24 +1123,24 @@
         <article class="dl-card">
           <div class="dl-top">
             <div class="dl-title">🪟 Windows 64 位便携版</div>
-            <span id="win-ver" class="dl-badge">v0.4.7</span>
+            <span id="win-ver" class="dl-badge">v0.4.7.1</span>
           </div>
           <div class="dl-well">
             <div class="dl-well-row">
-              <strong id="win-name">MoriTavern-v0.4.7-win64-portable.zip</strong>
-              <span id="win-size" class="dl-well-sub">18.74 MB</span>
+              <strong id="win-name">MoriTavern-v0.4.7.1-win64-portable.zip</strong>
+              <span id="win-size" class="dl-well-sub">18.77 MB</span>
             </div>
             <div class="dl-well-row dl-well-sub">
               <span>解压即用 MoriTavern.exe · 需内置 WebView2</span>
               <span id="win-time">2026-12-07</span>
             </div>
             <div class="sha-row">
-              <code id="win-sha" class="sha-code">36f1cc9263dae861cd4c0b055552eea397bdc5e6d045826fc67a24dd2d6d48ca</code>
+              <code id="win-sha" class="sha-code">bb2471a4da3b552b35b9b180d4eec607ee904dbe117635cf2884dfe25d6e49e1</code>
               <button type="button" class="copy-btn" data-copy="win-sha">复制 SHA256</button>
             </div>
           </div>
           <div class="dl-actions">
-            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.7-win64-portable.zip">高速直链下载（OTA）</a>
+            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.7.1-win64-portable.zip">高速直链下载（OTA）</a>
             <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
           </div>
           <p class="dl-note">个人开源项目未购商业代码签名，首次运行若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」即可。解压即用，所有数据仅保存在本机。</p>
@@ -1150,24 +1150,24 @@
         <article class="dl-card">
           <div class="dl-top">
             <div class="dl-title">🤖 Android 签名安装版</div>
-            <span id="apk-ver" class="dl-badge">v0.4.7</span>
+            <span id="apk-ver" class="dl-badge">v0.4.7.1</span>
           </div>
           <div class="dl-well">
             <div class="dl-well-row">
-              <strong id="apk-name">MoriTavern-v0.4.7-android-arm64.apk</strong>
-              <span id="apk-size" class="dl-well-sub">47.01 MB</span>
+              <strong id="apk-name">MoriTavern-v0.4.7.1-android-arm64.apk</strong>
+              <span id="apk-size" class="dl-well-sub">47.09 MB</span>
             </div>
             <div class="dl-well-row dl-well-sub">
               <span>Android 11 (API 30+) · arm64-v8a</span>
               <span id="apk-time">2026-12-07</span>
             </div>
             <div class="sha-row">
-              <code id="apk-sha" class="sha-code">3d925d56892269d18b29e6c7a499e1e507f34a2add51986226ab7b85dac090b3</code>
+              <code id="apk-sha" class="sha-code">8706abff2453c7a14d472647fd9b106b83ef08db0d6cdd0496553e46f9dc5c67</code>
               <button type="button" class="copy-btn" data-copy="apk-sha">复制 SHA256</button>
             </div>
           </div>
           <div class="dl-actions">
-            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.7-android-arm64.apk">高速直链下载（OTA）</a>
+            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.7.1-android-arm64.apk">高速直链下载（OTA）</a>
             <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
           </div>
           <p class="dl-note">免装 Termux，安装即用；内置 30 秒极速起飞引导，开启系统通知权限即可息屏等待回复。</p>
@@ -1492,8 +1492,8 @@
         return (n / (1024 * 1024)).toFixed(2) + ' MB';
       }
       function parseVersion(name) {
-        const m = String(name || '').match(/v(\d+\.\d+\.\d+)(?:-(st\.\d+|beta\.\d+|rc\.\d+))?/i);
-        if (!m) return 'v0.4.7';
+        const m = String(name || '').match(/v(\d+\.\d+\.\d+(?:\.\d+)?)(?:-(st\.\d+|beta\.\d+|rc\.\d+))?/i);
+        if (!m) return 'v0.4.7.1';
         return m[2] ? ('v' + m[1] + '+' + m[2]) : ('v' + m[1]);
       }
 
