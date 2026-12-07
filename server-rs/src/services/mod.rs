@@ -21,7 +21,7 @@ pub mod artifact_submit;
 pub mod audio_service;
 pub mod aux_api_service;
 pub mod background_llm;
-pub mod branch_meta_service;
+pub use kedai_media::branch_meta_service;
 pub mod cache_diagnostics;
 pub mod cache_guard;
 // characters.data_raw 读改写单一入口(防丢更新):世界书/脚本/契约三处共用
@@ -45,19 +45,18 @@ pub mod extension_hub;
 // 任务执行者库:任务模式的执行者与角色扮演角色卡解耦(独立实体 + 指令段注入)
 pub mod executor_service;
 pub mod group_chat_service;
-// 图像通道落盘/校验/data URL 组装(2026-10-02 视觉能力包 D2)
-pub mod image_service;
+// 图像通道落盘/校验/data URL 组装(2026-10-02 视觉能力包 D2；已拆至独立 crate kedai-media)
+pub use kedai_media::image_service;
 // 全栈生图服务(A+B+C:5大后端/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
 pub mod image_gen;
 // 原生 Kedai 整库探测、只读扫描与完整迁入（含全部累计 Token 用量、配置与媒体目录）
 pub mod kedai_migrate_service;
 pub mod kaleido_state_service;
-// Android Keystore 桥接(JNI):API Key 加密存储,仅 android 目标编译
+// Android Keystore 桥接(JNI)与共享 JNI 桥基础设施(已拆至独立 crate kedai-secrets)
 #[cfg(target_os = "android")]
-pub mod keystore_android;
-// 共享 JNI 桥基础设施(VM/类缓存),仅 android 目标编译
+pub use kedai_secrets::keystore_android;
 #[cfg(target_os = "android")]
-pub mod jni_bridge;
+pub use kedai_secrets::jni_bridge;
 pub mod memory_service;
 // Android 原生能力桥接(外链/分享/前台服务保活),仅 android 目标编译
 #[cfg(target_os = "android")]
@@ -68,13 +67,15 @@ pub mod preset_library_service;
 pub mod prompt_inject_service;
 pub mod prompt_kit;
 pub mod quick_reply_service;
-// 全局正则库(IMPHUB ⑥,2026-10-09):跨角色的显示层正则,data/regex_scripts.json
-pub mod regex_service;
+// 全局正则库(IMPHUB ⑥；已拆至独立 crate kedai-media)
+pub use kedai_media::regex_service;
 pub mod route_guard_service;
 pub mod memory_table_service;
-pub mod sync_service;
+// 多端增量同步引擎(LAN/WebDAV/E2EE Cloud；已拆至独立 crate kedai-sync)
+pub use kedai_sync::sync_service;
 pub mod runtime_prompt_service;
-pub mod secret_store;
+// 平台凭据加密存储(DPAPI/Keystore；已拆至独立 crate kedai-secrets)
+pub use kedai_secrets::secret_store;
 pub mod session_fork;
 pub mod session_service;
 pub mod settings_service;
@@ -87,7 +88,7 @@ pub(crate) mod task_core;
 // 任务引擎(批次 4 六模式):模式执行器底座 + solo/plan;设计见 docs/功能.md
 pub mod task_engine;
 pub mod token_service;
-pub mod tts_service;
+pub use kedai_media::tts_service;
 // 角色卡脚本授权台账(2026-09-14):后端脚本执行门(fail-closed),补 known-limitations L12
 pub mod script_authorization_service;
 // 安卓无障碍截图桥(Rust 侧字符串进出;status 解析/PNG 魔数等纯函数跨平台可宿主单测,

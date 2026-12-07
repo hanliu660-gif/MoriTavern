@@ -34,11 +34,10 @@ fn hkdf_derive_32(ikm: &[u8], info: &[u8]) -> [u8; 32] {
     let salt = hkdf::Salt::new(hkdf::HKDF_SHA256, b"mori-e2ee-hkdf-v1");
     let prk = salt.extract(ikm);
     let info_slices = [info];
-    let okm = prk
-        .expand(&info_slices, Len32)
-        .expect("HKDF expand 32 bytes never fails");
     let mut out = [0u8; 32];
-    okm.fill(&mut out).expect("HKDF fill 32 bytes never fails");
+    if let Ok(okm) = prk.expand(&info_slices, Len32) {
+        let _ = okm.fill(&mut out);
+    }
     out
 }
 

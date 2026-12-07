@@ -1,0 +1,289 @@
+# MoriTavern 双端云端并行构建与自动发布流水线（Windows 便携版 + Android ARM64 APK）
+#
+# 触发方式：
+#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.12 && git push moritavern v0.4.12`）自动构建并发布 GitHub Release
+#   2) GitHub Actions 页面手动点 `Run workflow`（可选仅构建产物不发 Release）
+#
+# 可选 Secrets（在 GitHub Repo → Settings → Secrets and variables → Actions 配置）：
+#   - ANDROID_KEYSTORE_BASE64   : Android 签名 keystore 文件的 Base64 编码
+#   - KEDAI_KEYSTORE_PASSWORD   : keystore 密码
+#   - KEDAI_KEY_ALIAS           : 签名 key alias
+#   - KEDAI_KEY_PASSWORD        : key 密码
+#   （未配置签名 Secrets 时会产出 unsigned APK，不会阻断构建验证）
+#   - OTA_SSH_KEY               : 可选，Huyasi OTA 服务器 SSH 私钥（配置后自动同步 OTA 节点）
+#   - OTA_HOST                  : 可选，OTA 服务器 SSH 地址（如 root@ota.huyasi.top）
+#
+# 工具链版本与仓库根 `rust-toolchain.toml` 严格一致（由 tools/check-doc-claims.mjs 校验）。
+name: release-dual
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: '构建完成后自动创建/更新 GitHub Release'
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-dual-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Portable
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      win_name: ${{ steps.pkg.outputs.win_name }}
+      win_sha: ${{ steps.pkg.outputs.win_sha }}
+      win_size: ${{ steps.pkg.outputs.win_size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: meta
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust (锁 1.97.1,真值源 rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@1.97.1
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: win-dist-v1
+
+      - name: Install frontend deps & build web/dist
+        run: |
+          npm ci
+          npm run build -w web
+
+      - name: Build Windows portable (dist profile, thin LTO)
+        shell: pwsh
+        env:
+          RUSTC_WRAPPER: ''
+        run: cargo build --profile dist --bin kedai-portable
+
+      - name: Package MoriTavern Win64 portable ZIP
+        id: pkg
+        shell: pwsh
+        run: |
+          $v = "${{ steps.meta.outputs.version }}"
+          $stage = "dist\stage-win"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\dist\kedai-portable.exe" "$stage\MoriTavern.exe" -Force
+          . .\tools\Write-BuildStamp.ps1
+          Write-KedaiBuildStamp -Root (Get-Location).Path -ExePath "$stage\MoriTavern.exe" | Out-Null
+          $zipName = "MoriTavern-v$v-win64-portable.zip"
+          $zipPath = "dist\$zipName"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
+          $sha = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          $mb = "{0:N2} MB" -f ((Get-Item $zipPath).Length / 1MB)
+          echo "win_name=$zipName" >> $env:GITHUB_OUTPUT
+          echo "win_sha=$sha" >> $env:GITHUB_OUTPUT
+          echo "win_size=$mb" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: win64-portable
+          path: dist/${{ steps.pkg.outputs.win_name }}
+          retention-days: 14
+
+  build-android:
+    name: Build Android ARM64 APK
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      apk_name: ${{ steps.pkg.outputs.apk_name }}
+      apk_sha: ${{ steps.pkg.outputs.apk_sha }}
+      apk_size: ${{ steps.pkg.outputs.apk_size }}
+      signed: ${{ steps.keystore.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: meta
+        run: |
+          V="$(node -p "require('./package.json').version")"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Rust (锁 1.97.1,真值源 rust-toolchain.toml) + aarch64-linux-android
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-arm64-v1
+
+      - name: Configure Android SDK / NDK & libclang
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq libclang-dev
+          PREBUILT="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          CLANG_VER="$(ls -d "$PREBUILT"/lib/clang/* | sort -V | tail -1)"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=-isystem $PREBUILT/sysroot/usr/include/aarch64-linux-android -isystem $PREBUILT/sysroot/usr/include -isystem $CLANG_VER/include" >> "$GITHUB_ENV"
+
+      - name: Decode Android release keystore (if configured)
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            KS_PATH="$GITHUB_WORKSPACE/src-tauri/gen/android/release-ci.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+            echo "KEDAI_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install frontend deps & build web/dist
+        run: |
+          npm ci
+          npm run build -w web
+
+      - name: Build Android ARM64 APK
+        env:
+          RUSTC_WRAPPER: ''
+          KEDAI_KEYSTORE_PASSWORD: ${{ secrets.KEDAI_KEYSTORE_PASSWORD }}
+          KEDAI_KEY_ALIAS: ${{ secrets.KEDAI_KEY_ALIAS }}
+          KEDAI_KEY_PASSWORD: ${{ secrets.KEDAI_KEY_PASSWORD }}
+        run: npx --no-install @tauri-apps/cli android build --apk --target aarch64
+
+      - name: Collect APK & compute SHA-256
+        id: pkg
+        run: |
+          set -euo pipefail
+          V="${{ steps.meta.outputs.version }}"
+          SIGNED="${{ steps.keystore.outputs.signed }}"
+          APK_SRC="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)"
+          mkdir -p dist/android-ci
+          if [ "$SIGNED" = "true" ]; then
+            APK_NAME="MoriTavern-v${V}-android-arm64.apk"
+          else
+            APK_NAME="MoriTavern-v${V}-android-arm64-unsigned.apk"
+          fi
+          cp "$APK_SRC" "dist/android-ci/$APK_NAME"
+          SHA="$(sha256sum "dist/android-ci/$APK_NAME" | awk '{print $1}')"
+          SIZE_MB="$(awk -v b="$(stat -c%s "dist/android-ci/$APK_NAME")" 'BEGIN { printf "%.2f MB", b / 1048576 }')"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$SIZE_MB" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/android-ci/${{ steps.pkg.outputs.apk_name }}
+          retention-days: 14
+
+  publish-release:
+    name: Publish Dual-Platform Release
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-android]
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Write summary
+        run: |
+          {
+            echo "## MoriTavern v${{ needs.build-windows.outputs.version }} 云端双端构建完成"
+            echo ""
+            echo "| 平台 | 文件 | 体积 | SHA-256 |"
+            echo "| --- | --- | --- | --- |"
+            echo "| Windows x64 | \`${{ needs.build-windows.outputs.win_name }}\` | ${{ needs.build-windows.outputs.win_size }} | \`${{ needs.build-windows.outputs.win_sha }}\` |"
+            echo "| Android ARM64 | \`${{ needs.build-android.outputs.apk_name }}\` | ${{ needs.build-android.outputs.apk_size }} | \`${{ needs.build-android.outputs.apk_sha }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V="${{ needs.build-windows.outputs.version }}"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${V}"
+          fi
+          NOTES=$(cat <<EOF
+          ## MoriTavern ${TAG}
+
+          ### 校验信息
+          - Windows 便携版：\`${{ needs.build-windows.outputs.win_name }}\`（${{ needs.build-windows.outputs.win_size }}）
+            SHA256: \`${{ needs.build-windows.outputs.win_sha }}\`
+          - Android ARM64：\`${{ needs.build-android.outputs.apk_name }}\`（${{ needs.build-android.outputs.apk_size }}）
+            SHA256: \`${{ needs.build-android.outputs.apk_sha }}\`
+          EOF
+          )
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --title "MoriTavern ${TAG}" \
+              --notes "$NOTES"
+          fi
+
+      - name: Sync to Huyasi OTA (optional, when OTA_SSH_KEY & signed APK are configured)
+        if: needs.build-android.outputs.signed == 'true'
+        env:
+          OTA_SSH_KEY: ${{ secrets.OTA_SSH_KEY }}
+          OTA_HOST: ${{ secrets.OTA_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OTA_SSH_KEY:-}" ] || [ -z "${OTA_HOST:-}" ]; then
+            echo "OTA_SSH_KEY / OTA_HOST 未配置，跳过自动同步 Huyasi OTA。"
+            exit 0
+          fi
+          V="${{ needs.build-windows.outputs.version }}"
+          WIN_NAME="${{ needs.build-windows.outputs.win_name }}"
+          APK_NAME="${{ needs.build-android.outputs.apk_name }}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$OTA_SSH_KEY" > ~/.ssh/ota_id
+          chmod 600 ~/.ssh/ota_id
+          SSH_OPTS="-i ~/.ssh/ota_id -o StrictHostKeyChecking=no"
+          scp $SSH_OPTS "release-assets/$WIN_NAME" "${OTA_HOST}:/data/ota/files/Apps/MoriTavern-Windows/"
+          scp $SSH_OPTS "release-assets/$APK_NAME" "${OTA_HOST}:/data/ota/files/Apps/MoriTavern-Android/"
+          ssh $SSH_OPTS "$OTA_HOST" \
+            "/usr/local/bin/ota-publish 'MoriTavern-Windows' '$V' '/data/ota/files/Apps/MoriTavern-Windows/$WIN_NAME' 'MoriTavern v$V 自动云端构建发布' && \
+             /usr/local/bin/ota-publish 'MoriTavern-Android' '$V' '/data/ota/files/Apps/MoriTavern-Android/$APK_NAME' 'MoriTavern v$V 自动云端构建发布'"

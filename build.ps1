@@ -490,11 +490,13 @@ if ($BuildPortable) {
     } else {
         Write-Host "[3/3] 构建便携版 dist\MoriTavern-portable\MoriTavern.exe(与测试版同一份前端) ..." -ForegroundColor Green
         # 默认 -KeepTarget:便携版脚本收尾不再整删 target,下次构建走增量(-Clean 时才清)。
-        if ($Clean) {
-            & "$Root\tools\build-portable.ps1" -NoWeb @distArg
-        } else {
-            & "$Root\tools\build-portable.ps1" -NoWeb -KeepTarget @distArg
+        # 使用哈希表 splatting 传入命名开关，避免数组 @distArg 被错误绑定到位置参数 $OutputDir（导致生成 .\- 怪目录）
+        $portableParams = @{
+            NoWeb      = $true
+            KeepTarget = (-not $Clean)
+            Dist       = [bool]$Dist
         }
+        & "$Root\tools\build-portable.ps1" @portableParams
     }
 }
 

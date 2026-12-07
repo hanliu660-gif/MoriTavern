@@ -4,6 +4,9 @@ members = [
     "crates/kedai-assets",
     "crates/kedai-test-support",
     "crates/kedai-core",
+    "crates/kedai-secrets",
+    "crates/kedai-sync",
+    "crates/kedai-media",
     "crates/kedai-contracts",
     "crates/kedai-slash",
     "crates/kedai-scripts",
@@ -16,7 +19,8 @@ members = [
 exclude = ["launcher", "sync-server"]
 
 [profile.dev]
-debug = 1
+# 仅保留行号表（比完整 DWARF/PDB 体积缩小 60%~80%，防止 target/debug 膨胀到数十 GB，同时保留完整 panic 源码行号）
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
