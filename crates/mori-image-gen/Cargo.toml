@@ -11,14 +11,11 @@ mori-connectors = { path = "../mori-connectors" }
 mori-media = { path = "../mori-media" }
 mori-secrets = { path = "../mori-secrets" }
 base64 = "0.22"
-chrono = "0.4"
 flate2 = "1"
-futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 regex = "1.13"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }

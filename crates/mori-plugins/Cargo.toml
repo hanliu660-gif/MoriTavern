@@ -10,7 +10,6 @@ mori-core = { path = "../mori-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures = "0.3"
-tracing = "0.1"
 
 [dev-dependencies]
 mori-test-support = { path = "../mori-test-support" }
