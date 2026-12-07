@@ -546,6 +546,27 @@ const providerLabels: Record<ImageProviderKind, string> = {
                   <span>引导系数 CFG</span>
                   <input v-model.number="selectedProfile.cfg_scale" type="number" step="0.5" min="0" max="30" @input="markDirty" />
                 </label>
+                <label v-if="selectedProfile.provider === 'novelai'" class="kd-ig-field">
+                  <span>CFG Rescale（引导重缩放）</span>
+                  <input
+                    v-model.number="selectedProfile.nai_cfg_rescale"
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    max="1"
+                    placeholder="0 ~ 1（如 0.6）"
+                    @input="markDirty"
+                  />
+                </label>
+                <label v-if="selectedProfile.provider === 'novelai'" class="kd-ig-field">
+                  <span>负面词预设 (ucPreset)</span>
+                  <select v-model.number="selectedProfile.nai_uc_preset" @change="markDirty">
+                    <option :value="0">0 · 重度（Heavy，官方默认）</option>
+                    <option :value="1">1 · 轻度（Light）</option>
+                    <option :value="2">2 · 人物专注（Human Focus）</option>
+                    <option :value="3">3 · 无（None，完全自定义负面词）</option>
+                  </select>
+                </label>
                 <div class="kd-ig-field">
                   <span>采样器 Sampler</span>
                   <div class="kd-ig-combo">
@@ -598,7 +619,10 @@ const providerLabels: Record<ImageProviderKind, string> = {
               </template>
               <template v-if="selectedProfile.provider === 'novelai'">
                 <label><input v-model="selectedProfile.nai_quality_toggle" type="checkbox" @change="markDirty" /> 自动附加官方质量标签 (qualityToggle)</label>
-                <label><input v-model="selectedProfile.nai_smea" type="checkbox" @change="markDirty" /> 开启 SMEA</label>
+                <template v-if="selectedProfile.nai_version === 'v3'">
+                  <label><input v-model="selectedProfile.nai_smea" type="checkbox" @change="markDirty" /> 开启 SMEA（仅 V3）</label>
+                  <label><input v-model="selectedProfile.nai_smea_dyn" type="checkbox" @change="markDirty" /> 开启 SMEA DYN（仅 V3）</label>
+                </template>
               </template>
               <template v-if="selectedProfile.provider === 'sd_webui'">
                 <label><input v-model="selectedProfile.sd_enable_hr" type="checkbox" @change="markDirty" /> 开启高清修复 (Hires.fix)</label>
