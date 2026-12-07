@@ -671,7 +671,7 @@ async function copySha256(sha: string): Promise<void> {
   height: 100%;
   border-radius: 999px;
   background: var(--sv-accent, var(--sv-blue));
-  transition: width 180ms ease;
+  transition: width var(--dur-fast) var(--ease-standard);
 }
 .upd-job-fill.is-done {
   background: var(--sv-green);

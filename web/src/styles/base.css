@@ -46,7 +46,7 @@ output {
 select:not([multiple]):not([data-native-select]) {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: 30px;
+  padding-right: var(--space-8);
   cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%2364748b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -61,9 +61,9 @@ html[data-palette='mori'] .sv-sidebar select:not([multiple]):not([data-native-se
 select:not([multiple]):not([data-native-select]):hover:not(:disabled) {
   border-color: var(--sv-pink-medium);
 }
-select[data-sv-select-open='true'] {
-  border-color: var(--sv-pink-deep) !important;
-  box-shadow: var(--shadow-pink-strong) !important;
+html select[data-sv-select-open='true']:not([multiple]):not([data-native-select]) {
+  border-color: var(--sv-pink-deep);
+  box-shadow: var(--shadow-pink-strong);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 10l4-4 4 4' stroke='%2364748b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 html[data-theme='dark'] select[data-sv-select-open='true'] {

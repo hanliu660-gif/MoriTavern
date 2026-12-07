@@ -1260,7 +1260,7 @@ watch(
   height: 100%;
   border-radius: 999px;
   background: var(--sv-pink-deep);
-  transition: width 240ms var(--ease-standard);
+  transition: width var(--dur-normal) var(--ease-standard);
 }
 .kd-quota-fill.warn {
   background: #d9822b;

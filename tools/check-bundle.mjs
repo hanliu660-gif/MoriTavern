@@ -120,7 +120,8 @@ const VERBOSE = process.argv.includes('--verbose');
  *   全部资产实测 754,725 gz(超 753,900 约 825 B),按协议上调至实测 + 10% ≈ 830,200。
  */
 const FIRST_PAINT_BUDGET_GZ = 317030;
-const ALL_ASSETS_BUDGET_GZ = 830200;
+// 2026-12-08 WP-06 校准 830,200 → 962,000（实测 874,433 gz + 10%；第二十四版新增 E2EE 云同步/扩展工坊/WebPatch/TT与Kedai迁入/QuickBar/GlobalSelectEnhancer 等全部懒加载 chunk，首屏仍 230.9KB / 317KB）
+const ALL_ASSETS_BUDGET_GZ = 962000;
 
 /**
  * 单 chunk 预算:键为「去哈希后的文件名」(`index.js` / `index.css` / `vendor.js` …)。
@@ -133,7 +134,8 @@ const CHUNK_BUDGETS_GZ = {
   'vendor.js': 78000,
   'content-rendering.js': 49500,
   'vue-vendor.js': 37500,
-  'index.css': 24939,
+  // 2026-12-08 WP-06 校准 24,939 → 27,850（实测 25,282 gz + 10%；全站原生表单控件现代化 base.css 与 GlobalSelectEnhancer 样式增量）
+  'index.css': 27850,
   // UIVIS-3/UI-C2(2026-10-31):主区两模式由 App.vue 静态 import 改为 lazyMain 懒加载,
   // 于是从 index 里析出成两个独立 chunk。这**不是**「重依赖落进小 chunk」那种失控,
   // 而是把原本就在首屏包里的内容按模式切开——首屏合计因此由 ~242KB 降到 185,094
@@ -149,7 +151,8 @@ const CHUNK_BUDGETS_GZ = {
   //   ChatWindow 为懒加载 chunk 不进首屏(首屏 205KB / 317KB),按协议上调至实测 + 10% ≈ 90,000。
   //   2026-12-06:补齐酒馆前端面板 `<template id="raw-data">` 惰性数据保留 + 选项面板 `fillInput` 桥接 + `.jsonl` 导出,
   //   实测 90,263 gz(不进首屏,首屏 216.7KB / 317KB),按协议上调至实测 + 10% ≈ 99,300。
-  'ChatWindow.js': 99300,
+  //   2026-12-08 WP-06 校准 99,300 → 115,800（实测 105,202 gz + 10%；懒加载 chunk 不进首屏，新增 ChatEmptyStage 欢迎台/QuickBar/群聊条与资源帧兼容增强）
+  'ChatWindow.js': 115800,
   //   TMSHOW-2(2026-11-01)首调:实测 16,805 → 18,500。增长来自任务执行三档
   //   显示(TaskTranscript + TaskTraceItem 两个组件 + utils/taskTranscript 纯函数);
   //   TaskBoard 是任务台的懒加载 chunk,不进首屏。

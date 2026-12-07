@@ -1016,13 +1016,15 @@ watch(
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
   }
-  .sv-hub-desktop-title,
-  .sv-hub-context-bar,
-  .sv-hub-context-hint,
-  .sv-hub-top-label,
-  .sv-hub-content-title,
-  .hub-build-stamp {
-    display: none !important;
+  .sv-hub-modal :is(
+    .sv-hub-desktop-title,
+    .sv-hub-context-bar,
+    .sv-hub-context-hint,
+    .sv-hub-top-label,
+    .sv-hub-content-title,
+    .hub-build-stamp
+  ) {
+    display: none;
   }
   .sv-hub-mobile-brand {
     display: inline-block;

@@ -544,7 +544,7 @@ watch(
 .stm-progress-box { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface-elevated); }
 .stm-progress-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--text-2xs); color: var(--sv-ink-dim); }
 .stm-progress-track { width: 100%; height: 6px; border-radius: 999px; background: var(--sv-line); overflow: hidden; }
-.stm-progress-fill { height: 100%; background: var(--sv-pink-deep); transition: width 160ms ease-out; }
+.stm-progress-fill { height: 100%; background: var(--sv-pink-deep); transition: width var(--dur-fast) var(--ease-out); }
 .stm-scan-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); color: var(--sv-ink-dim); }
 .stm-conflict-row { display: flex; align-items: center; gap: var(--space-1-5); }
 .stm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--space-2); }

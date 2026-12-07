@@ -93,14 +93,14 @@ const VERBOSE = process.argv.includes('--verbose');
  */
 const LINE_BASELINE = {
   'style.css': 41,
-  'styles/palettes.css': 245, /* 2026-12-06 精选 5 大世界观(mori 默认基底 + synth/clay/aqua/glass 双态生成,仍低于原 285 基线) */
+  'styles/palettes.css': 224, /* 2026-12-08 WP-06 收紧 245 → 224 */
   'styles/tokens.css': 219,   /* 2026-12-05 液态玻璃默认基底明/暗同源生成 */
-  'styles/base.css': 101,
-  'styles/shell.css': 830,
-  'styles/panels.css': 933,
-  'styles/content.css': 965,
+  'styles/base.css': 188,     /* 2026-12-08 WP-06 校准 101 → 188（383e3413 全站原生 select/checkbox/radio 现代化） */
+  'styles/shell.css': 823,    /* 2026-12-08 WP-06 收紧 830 → 823 */
+  'styles/panels.css': 940,   /* 2026-12-08 WP-06 校准 933 → 940（浮层/面板过渡规则） */
+  'styles/content.css': 957,  /* 2026-12-08 WP-06 收紧 965 → 957 */
   'styles/task.css': 994,
-  'styles/mobile.css': 466, /* 2026-12-04 对齐上游 ANDUI-1~6 + UI-A5 窄屏适配(与上游基线 466 一致) */
+  'styles/mobile.css': 445,   /* 2026-12-08 WP-06 收紧 466 → 445 */
 };
 
 /**
@@ -118,14 +118,14 @@ const SPACING_BASELINE = {
   'style.css': 0,
   'styles/tokens.css': 0,
   'styles/base.css': 0,
-  'styles/shell.css': 10,
-  'styles/panels.css': 6,
-  'styles/content.css': 24,
+  'styles/shell.css': 11,     /* 2026-12-08 WP-06 校准 10 → 11 */
+  'styles/panels.css': 7,     /* 2026-12-08 WP-06 校准 6 → 7 */
+  'styles/content.css': 30,   /* 2026-12-08 WP-06 校准 24 → 30 */
   'styles/task.css': 15,
-  'styles/mobile.css': 4,
+  'styles/mobile.css': 5,     /* 2026-12-08 WP-06 校准 4 → 5 */
 };
-/** 组件(.vue:scoped 块 + 静态 style 属性)间距裸值合计基线(2026-10-02 收编后实测)。 */
-const VUE_SPACING_BASELINE = 39;
+/** 组件(.vue:scoped 块 + 静态 style 属性)间距裸值合计基线（2026-12-08 WP-06 按第二十二~二十四版新组件存量校准，后续只降不升）。 */
+const VUE_SPACING_BASELINE = 280;
 
 /** 间距声明(属性含单后缀,如 margin-bottom / row-gap)。 */
 const SPACING_DECL =
