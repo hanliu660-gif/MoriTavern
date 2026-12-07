@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
 
-pub(crate) use kedai_core::{models, utils};
+pub(crate) use mori_core::{models, utils};
 
 static INTEGRATION_TEST_MODE: AtomicBool = AtomicBool::new(false);
 
-/// 由宿主（kedai-server）在集成测试夹具中同步开启零延迟 mock 模式。
+/// 由宿主（mori-server）在集成测试夹具中同步开启零延迟 mock 模式。
 #[doc(hidden)]
 pub fn enable_test_mode() {
     INTEGRATION_TEST_MODE.store(true, Ordering::Relaxed);

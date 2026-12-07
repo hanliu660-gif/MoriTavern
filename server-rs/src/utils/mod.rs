@@ -21,6 +21,6 @@ pub mod retry;
 // Windows 进程派生常量:仅 windows 编译(引用方须在 #[cfg(windows)] 块内使用)
 #[cfg(windows)]
 pub mod win;
-// 测试临时目录守卫:由独立 dev-only crate `kedai-test-support` 提供,仅单元测试重导出
+// 测试临时目录守卫:由独立 dev-only crate `mori-test-support` 提供,仅单元测试重导出
 #[cfg(test)]
-pub use kedai_test_support as test_support;
+pub use mori_test_support as test_support;

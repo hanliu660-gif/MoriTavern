@@ -1,4 +1,4 @@
-// kedai-agent:headless 单次任务入口(HARNESS3-5;定位 = 开发/评测工具,不进产品面叙事)。
+// mori-agent:headless 单次任务入口(HARNESS3-5;定位 = 开发/评测工具,不进产品面叙事)。
 //
 // 一题一进程:读题面文件 → 建一个绑定 `--workspace` 沙箱的 solo 任务 → 进程内直跑到底 →
 // 写出结构化 JSON(status / summary / files_changed / usage)+ 退出码(0/1/2)。
@@ -17,10 +17,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use kedai_server::api::app_state::AppState;
-use kedai_server::api::workspace::validate_workspace;
-use kedai_server::config;
-use kedai_server::models::types::{TaskRecord, TaskRunMode, TaskStatus};
+use mori_server::api::app_state::AppState;
+use mori_server::api::workspace::validate_workspace;
+use mori_server::config;
+use mori_server::models::types::{TaskRecord, TaskRunMode, TaskStatus};
 use serde_json::json;
 
 /// 等待上限缺省值(秒):0 = 不限。取 1h——比单命令上限(1800s)与单次模型调用上限留足叠加余量。
@@ -31,10 +31,10 @@ const STOP_SETTLE_SECS: u64 = 10;
 const POLL_INTERVAL_MS: u64 = 250;
 
 const USAGE: &str = "\
-kedai-agent:headless 单次任务入口(开发/评测用)
+mori-agent:headless 单次任务入口(开发/评测用)
 
 用法:
-  kedai-agent --prompt-file <题面> --workspace <沙箱目录> --out <结果 JSON>
+  mori-agent --prompt-file <题面> --workspace <沙箱目录> --out <结果 JSON>
               [--mode solo] [--timeout-secs N]
 
 选项:
@@ -141,7 +141,7 @@ async fn run() -> i32 {
         Ok(a) => a,
         Err(e) => {
             eprintln!("[错误] {e}");
-            eprintln!("用法见 kedai-agent --help");
+            eprintln!("用法见 mori-agent --help");
             return 2;
         }
     };
@@ -312,7 +312,7 @@ async fn run() -> i32 {
     let db = state.db.clone();
     let tid = task_id.clone();
     let changes = state
-        .db_call(move || kedai_server::services::task_change_service::list(&db, &tid))
+        .db_call(move || mori_server::services::task_change_service::list(&db, &tid))
         .await
         .unwrap_or_default();
     let files: Vec<serde_json::Value> = changes

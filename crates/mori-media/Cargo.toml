@@ -6,7 +6,7 @@ description = "MoriTavern 图像通道 / 多角色 TTS / 剧情分支元数据 /
 license = "MIT"
 
 [dependencies]
-kedai-core = { path = "../kedai-core" }
+mori-core = { path = "../mori-core" }
 mori-secrets = { path = "../mori-secrets" }
 base64 = "0.22"
 chrono = "0.4"
@@ -26,7 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 [dev-dependencies]
-kedai-test-support = { path = "../kedai-test-support" }
+mori-test-support = { path = "../mori-test-support" }
 
 [lints.rust]
 linker_messages = "allow"

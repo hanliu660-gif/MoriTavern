@@ -978,7 +978,7 @@ async fn client_sends_default_user_agent() {
         .unwrap_or_default();
     assert!(
         raw.to_ascii_lowercase()
-            .contains("\r\nuser-agent: kedai-server/"),
+            .contains("\r\nuser-agent: mori-server/"),
         "请求必须携带默认 User-Agent,实际请求头:\n{raw}"
     );
 }

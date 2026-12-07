@@ -77,7 +77,7 @@ pub fn same_path(left: &Path, right: &Path) -> io::Result<bool> {
 pub fn trusted_images(executable: &Path) -> Vec<PathBuf> {
     let mut images = vec![executable.to_path_buf()];
     if let Some(directory) = executable.parent() {
-        images.push(directory.join("kedai-server.exe"));
+        images.push(directory.join("mori-server.exe"));
     }
     if let Some(root) = executable
         .ancestors()
@@ -86,14 +86,14 @@ pub fn trusted_images(executable: &Path) -> Vec<PathBuf> {
         for relative in [
             "dist/MoriTavern-portable/MoriTavern.exe",
             "dist/Kedai-portable/Kedai.exe",
-            "dist/kedai-server.exe",
-            "server-rs/target/debug/kedai-server.exe",
-            "server-rs/target/release/kedai-server.exe",
-            "src-tauri/target/debug/kedai-desktop.exe",
-            "src-tauri/target/release/kedai-desktop.exe",
-            "src-tauri/target/debug/kedai-portable.exe",
-            "src-tauri/target/release/kedai-portable.exe",
-            "src-tauri/target/release/kedai-server.exe",
+            "dist/mori-server.exe",
+            "server-rs/target/debug/mori-server.exe",
+            "server-rs/target/release/mori-server.exe",
+            "src-tauri/target/debug/mori-desktop.exe",
+            "src-tauri/target/release/mori-desktop.exe",
+            "src-tauri/target/debug/mori-portable.exe",
+            "src-tauri/target/release/mori-portable.exe",
+            "src-tauri/target/release/mori-server.exe",
         ] {
             images.push(root.join(relative));
         }

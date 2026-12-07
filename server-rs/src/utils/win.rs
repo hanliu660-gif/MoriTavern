@@ -1,7 +1,7 @@
 // Windows 进程派生常量(单一出处)。
 //
 // 为什么需要这个模块(2026-09-18 实测):
-// 桌面版(Kedai.exe / kedai-portable.exe)入口带 `windows_subsystem = "windows"`,
+// 桌面版(Kedai.exe / mori-portable.exe)入口带 `windows_subsystem = "windows"`,
 // 进程**没有控制台**。Windows 下由无控制台的父进程派生控制台程序(如 `cmd /C ...`)
 // 时,系统会为该子进程**新建一个可见控制台窗口**——stdio 重定向(piped)并不能阻止
 // 窗口创建。任务模式每次 bash 工具调用都走 `cmd /C`,于是模型每轮调工具就闪一个

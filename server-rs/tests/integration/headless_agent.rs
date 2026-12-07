@@ -1,4 +1,4 @@
-// kedai-agent headless 单次入口的端到端测试(HARNESS3-5,2026-10-01)。
+// mori-agent headless 单次入口的端到端测试(HARNESS3-5,2026-10-01)。
 //
 // 用 `CARGO_BIN_EXE` 子进程**真跑入口本体**——本批交付的形态就是「一题一进程、不起服务」,
 // 进程内复用的 AppState/任务引擎只有以子进程方式才被完整检验(而不是直接调函数)。
@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use kedai_test_support::TempDataDir;
+use mori_test_support::TempDataDir;
 
 struct RunOut {
     code: i32,
@@ -19,7 +19,7 @@ struct RunOut {
 
 /// 启动 bin 并等待退出(上限 120s;超时 kill 后 panic——防挂死拖垮测试进程)。
 fn run_headless(args: &[String], data: &Path, scratch: &Path) -> RunOut {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kedai-agent"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mori-agent"))
         .args(args)
         .env("CONNECTOR", "mock")
         .env("DATA_DIR", data)
@@ -28,7 +28,7 @@ fn run_headless(args: &[String], data: &Path, scratch: &Path) -> RunOut {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("启动 kedai-agent 失败");
+        .expect("启动 mori-agent 失败");
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         match child.try_wait() {
@@ -43,7 +43,7 @@ fn run_headless(args: &[String], data: &Path, scratch: &Path) -> RunOut {
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
-                    panic!("kedai-agent 超时未退出");
+                    panic!("mori-agent 超时未退出");
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }

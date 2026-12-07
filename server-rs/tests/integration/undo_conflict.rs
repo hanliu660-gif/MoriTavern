@@ -22,7 +22,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{send_json, test_lock};
 use http_body_util::BodyExt;
-use kedai_server::api::app_state::AppState;
+use mori_server::api::app_state::AppState;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -38,11 +38,11 @@ fn test_state() -> (&'static Arc<AppState>, &'static axum::Router) {
         std::env::set_var("CONNECTOR", "mock");
         std::env::set_var("DATA_DIR", &dir);
         std::env::set_var("LOG_LEVEL", "error");
-        let mut config = kedai_server::config::AppConfig::from_env();
+        let mut config = mori_server::config::AppConfig::from_env();
         config.auth_required = false;
         AppState::new(config).expect("构造 AppState 失败")
     });
-    let router = ROUTER.get_or_init(|| kedai_server::api::build_router(state.clone()));
+    let router = ROUTER.get_or_init(|| mori_server::api::build_router(state.clone()));
     (state, router)
 }
 

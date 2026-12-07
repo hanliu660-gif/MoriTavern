@@ -6,7 +6,7 @@ description = "MoriTavern 生图引擎协议层(NovelAI V4.5 / ComfyUI / SD WebU
 license = "MIT"
 
 [dependencies]
-kedai-core = { path = "../kedai-core" }
+mori-core = { path = "../mori-core" }
 mori-connectors = { path = "../mori-connectors" }
 mori-media = { path = "../mori-media" }
 mori-secrets = { path = "../mori-secrets" }

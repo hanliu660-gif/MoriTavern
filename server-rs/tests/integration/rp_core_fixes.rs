@@ -6,10 +6,10 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::contracts::KaleidoMeta;
-use kedai_server::parsing::assistant::AssistantVars;
-use kedai_server::services::kaleido_state_service::KaleidoStateService;
-use kedai_server::services::session_service::SessionService;
+use mori_server::contracts::KaleidoMeta;
+use mori_server::parsing::assistant::AssistantVars;
+use mori_server::services::kaleido_state_service::KaleidoStateService;
+use mori_server::services::session_service::SessionService;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -30,7 +30,7 @@ fn app_with_state() -> &'static (axum::Router, TestHandles) {
     INSTANCE.get_or_init(|| {
         let holder: Arc<Mutex<Option<TestHandles>>> = Arc::new(Mutex::new(None));
         let holder_c = holder.clone();
-        let app = kedai_server::build_test_app_configured(move |state| {
+        let app = mori_server::build_test_app_configured(move |state| {
             *holder_c.lock().unwrap() = Some(TestHandles {
                 sessions: state.sessions.clone(),
                 kaleido_state: state.kaleido_state.clone(),

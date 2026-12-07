@@ -1,6 +1,6 @@
 //! TQUAL-19/20：子 agent 的连接、工作区和只读工具面必须与父任务一致。
 use axum::{http::StatusCode, routing::post, Json, Router};
-use kedai_test_support::TempDataDir;
+use mori_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{
@@ -373,7 +373,7 @@ async fn selected_vision_connection_receives_real_view_image_parts_and_persists_
     let data_url = image_parts[0]["image_url"]["url"].as_str().unwrap();
     assert!(data_url.starts_with("data:image/png;base64,"));
     let (mime, bytes) =
-        kedai_server::services::image_service::ImageService::decode_data_url("shot.png", data_url)
+        mori_server::services::image_service::ImageService::decode_data_url("shot.png", data_url)
             .unwrap();
     assert_eq!(mime, "image/png");
     let decoded = image::load_from_memory(&bytes).unwrap().to_rgb8();

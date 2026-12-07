@@ -15,7 +15,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use kedai_server::services::settings_service::RuntimeSettings;
+use mori_server::services::settings_service::RuntimeSettings;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -29,7 +29,7 @@ fn runtime_prompt_isolation() {
         // uuid 唯一名(避免多测试二进制并发共用同名目录);守卫随本闭包析构即回收。
         // 目录是否存在不影响语义:`with_dir` 关闭内置默认回退,读不到文件即视为
         // 「无提示词」,与「指向一个空目录」等价(全仓无测试写该文件)。
-        let dir = kedai_test_support::TempDataDir::new("test-runtime-prompt-empty");
+        let dir = mori_test_support::TempDataDir::new("test-runtime-prompt-empty");
         std::env::set_var("KEDAI_RUNTIME_PROMPT_DIR", dir.path());
     });
 }
@@ -42,13 +42,13 @@ fn runtime_prompt_isolation() {
 pub fn test_app() -> &'static Router {
     static APP: OnceLock<Router> = OnceLock::new();
     APP.get_or_init(|| {
-        kedai_server::register_assets(kedai_server::EmbeddedAssets {
-            get_file: kedai_assets::get_file,
-            first_asset_path: kedai_assets::first_asset_path,
-            dist_hash: kedai_assets::dist_hash,
-            build_time: kedai_assets::build_time,
+        mori_server::register_assets(mori_server::EmbeddedAssets {
+            get_file: mori_assets::get_file,
+            first_asset_path: mori_assets::first_asset_path,
+            dist_hash: mori_assets::dist_hash,
+            build_time: mori_assets::build_time,
         });
-        kedai_server::build_test_app().expect("构建测试应用失败")
+        mori_server::build_test_app().expect("构建测试应用失败")
     })
 }
 
@@ -57,7 +57,7 @@ pub fn test_app_mock() -> &'static Router {
     static APP: OnceLock<Router> = OnceLock::new();
     APP.get_or_init(|| {
         std::env::set_var("CONNECTOR", "mock");
-        kedai_server::build_test_app().expect("构建测试应用失败")
+        mori_server::build_test_app().expect("构建测试应用失败")
     })
 }
 
@@ -65,7 +65,7 @@ pub fn test_app_mock() -> &'static Router {
 pub fn test_app_with_prompt_isolation() -> &'static Router {
     static APP: OnceLock<Router> = OnceLock::new();
     runtime_prompt_isolation();
-    APP.get_or_init(|| kedai_server::build_test_app().expect("构建测试应用失败"))
+    APP.get_or_init(|| mori_server::build_test_app().expect("构建测试应用失败"))
 }
 
 /// 需要**低于设置页下限**的预算来触发收尾路径时使用:构建独立 app,并在路由装配前
@@ -75,7 +75,7 @@ pub fn test_app_with_prompt_isolation() -> &'static Router {
 /// (同一测试二进制内只应有它一个 app);泄漏 Router 仅为让调用点保持 `&'static Router`
 /// 与既有夹具同形,泄漏量是每进程一个。
 pub fn test_app_with_settings(configure: impl FnOnce(&mut RuntimeSettings)) -> &'static Router {
-    let app = kedai_server::build_test_app_configured(|state| {
+    let app = mori_server::build_test_app_configured(|state| {
         let mut settings = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         configure(&mut settings);
     })

@@ -123,7 +123,7 @@
     },
     "bin": {
       "generation": "entry",
-      "responsibility": "kedai-server 命令行入口",
+      "responsibility": "mori-server 命令行入口",
       "notes": ""
     }
   },

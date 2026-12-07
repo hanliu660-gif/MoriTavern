@@ -1,5 +1,5 @@
 [package]
-name = "kedai-core"
+name = "mori-core"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "Kedai L1 基石层独立编译单元(utils / models / parsing / migration)"
@@ -26,7 +26,7 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "regis
 tracing-appender = "0.2"
 
 [dev-dependencies]
-kedai-test-support = { path = "../kedai-test-support" }
+mori-test-support = { path = "../mori-test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints.rust]

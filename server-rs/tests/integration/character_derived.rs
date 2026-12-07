@@ -18,11 +18,11 @@
 //      漏了回退,未回填的旧库会显示空开场白。
 //   3. **陈旧防护**:经各条写入路径改 data_raw 后,列表派生字段必须随之更新。
 //      漏同步任一路径,界面就会显示旧开场白/旧正则。
-use kedai_server::models::db::Db;
-use kedai_server::services::character_service::CharacterService;
-use kedai_server::services::user_script_service::UserScriptService;
-use kedai_server::services::world_book_service::WorldBookService;
-use kedai_test_support::TempDataDir;
+use mori_server::models::db::Db;
+use mori_server::services::character_service::CharacterService;
+use mori_server::services::user_script_service::UserScriptService;
+use mori_server::services::world_book_service::WorldBookService;
+use mori_test_support::TempDataDir;
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -95,7 +95,7 @@ fn derived_of(db: &Db, id: &str) -> String {
 }
 
 /// 取列表中指定 id 的记录(不存在即 panic,避免静默通过)
-fn pick(svc: &CharacterService, id: &str) -> kedai_server::models::types::CharacterRecord {
+fn pick(svc: &CharacterService, id: &str) -> mori_server::models::types::CharacterRecord {
     svc.list()
         .into_iter()
         .find(|c| c.id == id)
@@ -497,7 +497,7 @@ fn backfill_fills_empty_derived_column_once() {
     clear_backfill_mark(&db);
     assert_eq!(derived_of(&db, "c-backfill"), "{}");
 
-    kedai_server::migration::ensure_characters_derived_backfill(&db.write()).expect("回填应成功");
+    mori_server::migration::ensure_characters_derived_backfill(&db.write()).expect("回填应成功");
 
     let col: Value = serde_json::from_str(&derived_of(&db, "c-backfill")).expect("列应合法");
     assert_eq!(
@@ -528,7 +528,7 @@ fn backfill_is_idempotent_and_preserves_existing() {
     let raw = serde_json::to_string(&card_with("幂等卡", "原开场白", "原作者")).unwrap();
     insert_raw(&db, "c-idem", &raw, "{}");
     clear_backfill_mark(&db);
-    kedai_server::migration::ensure_characters_derived_backfill(&db.write())
+    mori_server::migration::ensure_characters_derived_backfill(&db.write())
         .expect("首次回填应成功");
 
     // 人为把列改成特定值,再跑一次回填:标记已存在 → 不得覆盖
@@ -538,7 +538,7 @@ fn backfill_is_idempotent_and_preserves_existing() {
             params![r#"{"first_mes":"手工写入"}"#, "c-idem"],
         )
         .unwrap();
-    kedai_server::migration::ensure_characters_derived_backfill(&db.write())
+    mori_server::migration::ensure_characters_derived_backfill(&db.write())
         .expect("二次回填应成功");
 
     let col: Value = serde_json::from_str(&derived_of(&db, "c-idem")).unwrap();
@@ -558,7 +558,7 @@ fn backfill_skips_invalid_rows_without_aborting() {
     let good = serde_json::to_string(&card_with("好卡", "好卡开场白", "好卡作者")).unwrap();
     insert_raw(&db, "c-good", &good, "{}");
 
-    kedai_server::migration::ensure_characters_derived_backfill(&db.write())
+    mori_server::migration::ensure_characters_derived_backfill(&db.write())
         .expect("即使有坏行,回填也不得整体失败");
 
     let col: Value = serde_json::from_str(&derived_of(&db, "c-good")).unwrap();

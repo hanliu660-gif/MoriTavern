@@ -8,7 +8,7 @@
 // 分支——这正是端点对外的可观测契约。热替换本身由 `utils::logging` 的单元测试覆盖。
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use kedai_server::build_secure_test_app;
+use mori_server::build_secure_test_app;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

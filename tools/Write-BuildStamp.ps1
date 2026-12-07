@@ -1,5 +1,5 @@
 ﻿# 构建指纹 sidecar 工具:供 build.ps1 与 tools\build-portable.ps1 dot-source 共用。
-# 两端产物(kedai-server.exe / Kedai.exe)各自的 sidecar 由同一函数写出,
+# 两端产物(mori-server.exe / Kedai.exe)各自的 sidecar 由同一函数写出,
 # 保证 dist_hash 算法一致、可直接比对;启动脚本(start.ps1 / launcher)据此
 # 判断两版是否同步,见 MAINTENANCE.md「发布纪律」。
 
@@ -52,7 +52,7 @@ function Write-KedaiBuildStamp {
 
 # ---------------------------------------------------------------- 悬空 jniLibs 链接清理
 # 背景:tauri android build 会在 gen\android\app\src\main\jniLibs\<abi>\ 下创建指向
-# src-tauri\target\<triple>\release\libkedai_desktop_lib.so 的符号链接(避免复制 30MB
+# src-tauri\target\<triple>\release\libmori_desktop_lib.so 的符号链接(避免复制 30MB
 # 大文件);而构建收尾会删除 src-tauri\target 回收磁盘,链接随之悬空。此后用资源管理器
 # 或 7-Zip 压缩 / 备份整个仓库时,工具跟随不到链接目标,会报「系统找不到指定的路径」
 # 并中断,压缩产物不完整。
@@ -93,8 +93,8 @@ function Clear-KedaiDanglingJniLibs {
 
 # ---------------------------------------------------------------- 构建产物被占用时的「改名让位」
 # 背景:Windows 不允许删除 / 覆盖正在运行的 exe。开发时若用 `cargo run` 或 start.ps1 起了
-# kedai-server,随后在同一份 target 上跑 build.ps1 或 tools\check-all.ps1,cargo 重新链接时报:
-#     error: failed to remove file `...\target\debug\kedai-server.exe`
+# mori-server,随后在同一份 target 上跑 build.ps1 或 tools\check-all.ps1,cargo 重新链接时报:
+#     error: failed to remove file `...\target\debug\mori-server.exe`
 #     Caused by: 拒绝访问。 (os error 5)
 # 该文案看似权限 / 杀软问题,**实为产物被运行中的进程占用**(与 MAINTENANCE 踩坑 22 的
 # 「杀软拦截新建 exe 的执行」是两回事:那里失败在「执行」,这里失败在「删除」),且会让
@@ -134,13 +134,13 @@ function Clear-KedaiLockedBuildArtifact {
     return $true
 }
 
-# 对给定 target 根下的 kedai-server 产物(debug/release)逐个做占用检测 + 让位。
+# 对给定 target 根下的 mori-server 产物(debug/release)逐个做占用检测 + 让位。
 # 供 build.ps1 / check-all.ps1 / build-portable.ps1 在编译前统一调用,幂等。
 function Clear-KedaiLockedServerArtifacts {
     param([Parameter(Mandatory = $true)][string]$TargetDir)
 
     foreach ($profile in @("debug", "release", "dist")) {
-        [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $TargetDir "$profile\kedai-server.exe"))
+        [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $TargetDir "$profile\mori-server.exe"))
     }
 }
 

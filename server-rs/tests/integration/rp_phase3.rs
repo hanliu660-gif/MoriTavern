@@ -7,9 +7,9 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::agents::engine::AgentEngine;
-use kedai_server::services::session_service::SessionService;
-use kedai_server::services::settings_service::RuntimeSettings;
+use mori_server::agents::engine::AgentEngine;
+use mori_server::services::session_service::SessionService;
+use mori_server::services::settings_service::RuntimeSettings;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,7 +31,7 @@ fn app_with_state() -> &'static (axum::Router, TestHandles) {
     INSTANCE.get_or_init(|| {
         let holder: Arc<Mutex<Option<TestHandles>>> = Arc::new(Mutex::new(None));
         let holder_c = holder.clone();
-        let app = kedai_server::build_test_app_configured(move |state| {
+        let app = mori_server::build_test_app_configured(move |state| {
             *holder_c.lock().unwrap() = Some(TestHandles {
                 sessions: state.sessions.clone(),
                 settings: state.settings.clone(),

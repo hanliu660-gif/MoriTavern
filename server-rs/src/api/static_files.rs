@@ -259,7 +259,7 @@ fn valid_static_relative_path(rel: &str) -> bool {
         && !rel.split('/').any(|part| matches!(part, "." | ".."))
 }
 
-/// 内嵌 web/dist(经依赖反转由顶层入口注册 `kedai-assets`,改前端 0 行重编后端)
+/// 内嵌 web/dist(经依赖反转由顶层入口注册 `mori-assets`,改前端 0 行重编后端)
 mod embedded {
     pub fn get(rel: &str) -> Option<Vec<u8>> {
         crate::assets_get_file(rel)
@@ -596,7 +596,7 @@ mod cache_policy_tests {
     /// 避免用硬编码 hash 自说自话(Vite 每次重建都会换名,硬编码必然过期)。
     #[test]
     fn real_embedded_assets_hit_immutable_branch() {
-        let Some(asset) = kedai_assets::first_asset_path() else {
+        let Some(asset) = mori_assets::first_asset_path() else {
             // web/dist 未构建时(dist 被 .gitignore,全新克隆可能为空)跳过:
             // 这不是策略回归,构建流程本身要求先产 dist(见 build.ps1)。
             return;

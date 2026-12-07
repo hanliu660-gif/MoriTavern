@@ -7,7 +7,7 @@
 //! - 强制校验 64 位 SHA-256：校验不通过立即删除临时文件并报错中止；
 //! - 覆盖范围严格受限：
 //!   * Windows：只替换当前运行中的便携版 exe（改名让位为 `*.old.exe` 后放新 exe 并重启），
-//!     不触碰用户数据目录；开发环境（`target/debug` 或独立 `kedai-server.exe`）自动拒绝覆盖；
+//!     不触碰用户数据目录；开发环境（`target/debug` 或独立 `mori-server.exe`）自动拒绝覆盖；
 //!   * Android：仅写入应用私有 `cacheDir/updates/`，经 `FileProvider` 拉起系统原生安装确认弹窗。
 
 use crate::parsing::card_containers::read_zip_entries_filtered;
@@ -151,7 +151,7 @@ pub fn check_self_update_capability(
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_lowercase();
-            if file_name.starts_with("kedai-server") {
+            if file_name.starts_with("mori-server") {
                 return (
                     false,
                     Some("当前为独立后端开发模式，请使用正式便携版 MoriTavern.exe 体验一键覆盖升级".into()),
@@ -742,14 +742,14 @@ mod tests {
     fn windows_capability_blocks_dev_builds_and_allows_portable_dir() {
         let (ok, note) = check_self_update_capability(
             UpdatePlatform::Windows,
-            Some(Path::new(r"C:\repo\target\debug\kedai-server.exe")),
+            Some(Path::new(r"C:\repo\target\debug\mori-server.exe")),
         );
         assert!(!ok);
         assert!(note.is_some());
 
         let (ok2, _) = check_self_update_capability(
             UpdatePlatform::Windows,
-            Some(Path::new(r"C:\repo\target\release\kedai-portable.exe")),
+            Some(Path::new(r"C:\repo\target\release\mori-portable.exe")),
         );
         assert!(!ok2);
 

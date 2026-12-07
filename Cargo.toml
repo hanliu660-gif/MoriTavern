@@ -1,19 +1,19 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/kedai-assets",
-    "crates/kedai-test-support",
-    "crates/kedai-core",
+    "crates/mori-assets",
+    "crates/mori-test-support",
+    "crates/mori-core",
     "crates/mori-secrets",
     "crates/mori-sync",
     "crates/mori-media",
     "crates/mori-connectors",
     "crates/mori-image-gen",
-    "crates/kedai-contracts",
-    "crates/kedai-slash",
-    "crates/kedai-scripts",
-    "crates/kedai-plugins",
-    "crates/kedai-server-bin",
+    "crates/mori-contracts",
+    "crates/mori-slash",
+    "crates/mori-scripts",
+    "crates/mori-plugins",
+    "crates/mori-server-bin",
     "server-rs",
     "src-tauri",
 ]

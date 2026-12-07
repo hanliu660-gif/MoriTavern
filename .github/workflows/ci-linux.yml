@@ -207,7 +207,7 @@ jobs:
       - name: 产物自证(aarch64 + /system/bin/linker64)
         run: |
           set -euo pipefail
-          bin=server-rs/target/aarch64-linux-android/debug/kedai-server
+          bin=server-rs/target/aarch64-linux-android/debug/mori-server
           ls -l "$bin"
           file "$bin"
           file "$bin" | grep -q 'ARM aarch64' || { echo "产物不是 aarch64 目标" >&2; exit 1; }

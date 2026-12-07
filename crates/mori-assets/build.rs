@@ -1,5 +1,5 @@
 // 仅监听 web/dist 变更，计算 KEDAI_DIST_HASH 与 KEDAI_BUILD_TIME。
-// 与 15.9 万行 kedai-server 彻底解耦：改前端只重编本 40 行 crate，改后端不再污染 rustc-env 缓存。
+// 与 15.9 万行 mori-server 彻底解耦：改前端只重编本 40 行 crate，改后端不再污染 rustc-env 缓存。
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};

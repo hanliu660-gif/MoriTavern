@@ -7,7 +7,7 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("kedai-probe4-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = std::sync::Arc::new(
-        kedai_server::models::db::Db::open(&dir.join("kedai.db"), &dir).unwrap(),
+        mori_server::models::db::Db::open(&dir.join("kedai.db"), &dir).unwrap(),
     );
     {
         let conn = db.write();

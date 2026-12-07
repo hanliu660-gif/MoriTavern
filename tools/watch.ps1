@@ -9,7 +9,7 @@
 #   前端  web\src\**、web\public\**、index.html、vite.config.*、tsconfig*.json、package.json
 #
 # 默认行为:
-#   后端变更 -> cargo build(debug 增量;产物 server-rs\target\debug\kedai-server.exe)
+#   后端变更 -> cargo build(debug 增量;产物 server-rs\target\debug\mori-server.exe)
 #   前端变更 -> npm run build -w web(产物 web\dist)
 #   注意:后端二进制默认内嵌编译期的 web/dist。开发时若想让前端改动立即生效,
 #   用 KEDAI_WEB_DIST=web\dist 启动服务(见 README);若要让内嵌产物也刷新,加 -EmbedWeb。
@@ -21,7 +21,7 @@
 #   .\tools\watch.ps1 -WebOnly         # 只监听前端
 #   .\tools\watch.ps1 -Check           # 后端改用 cargo check(更快,不产出 exe)
 #   .\tools\watch.ps1 -Release         # 后端用 release profile(不删 target)
-#   .\tools\watch.ps1 -MainBinOnly     # 后端只编 kedai-server,不链 kedai-agent / kedai-data-merge
+#   .\tools\watch.ps1 -MainBinOnly     # 后端只编 mori-server,不链 mori-agent / mori-data-merge
 #   .\tools\watch.ps1 -EmbedWeb        # 前端构建成功后顺带重编后端,刷新内嵌 dist
 #   .\tools\watch.ps1 -DryRun          # 只打印将要执行的命令(验证监听用)
 #
@@ -106,10 +106,10 @@ function Invoke-RustBuild {
     $profile = if ($Release) { "release" } else { "debug" }
     # -MainBinOnly:只编主 bin。三个 bin 共享同一个 lib,但各自独立链接
     # (2026-10-31 实测:单文件增量 15.6s,其中约 6s 是三条链接);日常改后端只有
-    # kedai-server 会被起起来验证,kedai-agent(文档化的 headless 评测入口)与
-    # kedai-data-merge(迁移工具)极少改动,故提供快通道。默认不启用——
-    # 用 headless 评测时不加此开关,否则 kedai-agent.exe 会落后于源码。
-    $binArg = if ($MainBinOnly) { " --bin kedai-server" } else { "" }
+    # mori-server 会被起起来验证,mori-agent(文档化的 headless 评测入口)与
+    # mori-data-merge(迁移工具)极少改动,故提供快通道。默认不启用——
+    # 用 headless 评测时不加此开关,否则 mori-agent.exe 会落后于源码。
+    $binArg = if ($MainBinOnly) { " --bin mori-server" } else { "" }
     if ($Check) {
         $cargoArgs = "cargo check"
         $display = "cargo check(增量检查,不产出 exe)"
@@ -118,10 +118,10 @@ function Invoke-RustBuild {
         $display = "cargo build --release(增量)"
     } else {
         $cargoArgs = "cargo build$binArg"
-        $display = if ($MainBinOnly) { "cargo build(debug 增量,仅 kedai-server)" } else { "cargo build(debug 增量)" }
+        $display = if ($MainBinOnly) { "cargo build(debug 增量,仅 mori-server)" } else { "cargo build(debug 增量)" }
     }
 
-    # 运行中的 kedai-server.exe 会锁住链接产物;与 build.ps1 同一套改名让位逻辑。
+    # 运行中的 mori-server.exe 会锁住链接产物;与 build.ps1 同一套改名让位逻辑。
     if (-not $Check -and -not $DryRun) {
         Clear-KedaiLockedServerArtifacts -TargetDir (Join-Path $Root "server-rs\target")
     }
@@ -132,7 +132,7 @@ function Invoke-RustBuild {
     $sw.Stop()
     Write-BuildResult -Name "后端编译" -Code $code -Seconds $sw.Elapsed.TotalSeconds
     if ($code -eq 0 -and -not $Check) {
-        Write-Log " out " ("server-rs\target\{0}\kedai-server.exe" -f $profile) DarkGray
+        Write-Log " out " ("server-rs\target\{0}\mori-server.exe" -f $profile) DarkGray
     }
     return $code
 }

@@ -1,4 +1,4 @@
-use kedai_server::migration::merge_data_dirs;
+use mori_server::migration::merge_data_dirs;
 use std::path::PathBuf;
 
 fn main() {
@@ -7,7 +7,7 @@ fn main() {
         .map(PathBuf::from)
         .collect::<Vec<_>>();
     if args.len() != 3 {
-        eprintln!("用法: kedai-data-merge <基线数据目录> <源数据目录> <工作目录>");
+        eprintln!("用法: mori-data-merge <基线数据目录> <源数据目录> <工作目录>");
         std::process::exit(2);
     }
     match merge_data_dirs(&args[0], &args[1], &args[2]) {

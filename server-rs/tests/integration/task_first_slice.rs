@@ -1,6 +1,6 @@
 //! TQUAL-22：推理独占输出预算时，用同一份已核对事实推进下一步，不重新放大预算。
 use axum::{http::StatusCode, routing::post, Json, Router};
-use kedai_test_support::TempDataDir;
+use mori_test_support::TempDataDir;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 

@@ -1,6 +1,6 @@
 ﻿# Kedai 一键构建脚本(默认双端同步)
 # 1) 构建前端 web/dist(Vue 3 + Vite)
-# 2) 编译 Rust 后端(内嵌 web/dist 的单二进制 kedai-server.exe)→ dist\
+# 2) 编译 Rust 后端(内嵌 web/dist 的单二进制 mori-server.exe)→ dist\
 # 3) 默认继续构建便携版 dist\Kedai-portable\Kedai.exe:两版各自把编译那一刻的
 #    web/dist 冻结进二进制,分开构建必然漂移,因此双端同步产出是默认行为而非选项。
 #
@@ -8,14 +8,14 @@
 #   .\build.ps1               # 前端 + Rust release + 便携版(双端同步;发布/交付/日常构建用这条)
 #   .\build.ps1 -Fast         # 快速日常构建(跳过 LTO 全局内联,秒级链接,构建立省近 5 分钟;日常迭代首选)
 #   .\build.ps1 -TestOnly     # 仅测试版(快速迭代);结尾会警告便携版未同步
-#   .\build.ps1 -Dev          # 前端 + Rust debug(供 cargo run 开发调试;保留编译缓存,仅按需清 kedai-server 指纹)
+#   .\build.ps1 -Dev          # 前端 + Rust debug(供 cargo run 开发调试;保留编译缓存,仅按需清 mori-server 指纹)
 #   .\build.ps1 -NoWeb        # 复用现有 web/dist,仅重编 Rust(双端)
 #   .\build.ps1 -Tauri        # 双端同步之外再追加 NSIS 安装包(需 tauri CLI)
 #   .\build.ps1 -WithPortable # 兼容旧用法;双端同步已是默认,此开关为无操作
 #   .\build.ps1 -Clean        # 构建成功后额外清掉 target 回收磁盘(默认保留,下次增量)
 #   .\build.ps1 -Parallel     # 后端与便携版两条 release 链接并行(需 >=8 GB 空闲内存,见 -ParallelMinFreeGB)
 #
-# 前端新鲜度:web/dist 在编译期经 include_dir! 嵌入 kedai-server(见 server-rs/src/api/mod.rs),
+# 前端新鲜度:web/dist 在编译期经 include_dir! 嵌入 mori-server(见 server-rs/src/api/mod.rs),
 # 由 server-rs/build.rs 声明 rerun-if-changed 保证 cargo 感知;脚本另做 mtime 检测兜底。
 # 末尾保留 target 以复用增量(2026-10-26 起):此前每次构建后整删 target,导致
 # 「314 个 crate 全量冷编」,实测一次 12m33s。改默认保留后,未改动的 crate 直接复用,
@@ -55,7 +55,7 @@ param(
     # 发布档:--profile dist(thin LTO),产物落 target\dist\。
     # 发版/归档/交付前使用;日常不需要。
     [switch]$Dist,
-    # 独立 Web 服务端(dist\kedai-server.exe):默认不再编译(Windows 便携版自带内嵌后端),按需开启
+    # 独立 Web 服务端(dist\mori-server.exe):默认不再编译(Windows 便携版自带内嵌后端),按需开启
     [switch]$Server,
     # 构建 Android Release APK(产物落 dist\android\)
     [switch]$Android,
@@ -133,7 +133,7 @@ if ($TestOnly -and $Dev) {
     throw "-TestOnly 与 -Dev 语义重叠:-Dev 本就只构建测试版,请去掉 -TestOnly"
 }
 
-# 2026-12-04 架构重构:默认只打 Windows 便携版(Kedai.exe),不再重复编独立 kedai-server.exe;
+# 2026-12-04 架构重构:默认只打 Windows 便携版(Kedai.exe),不再重复编独立 mori-server.exe;
 # 需要独立 Web 服务端加 -Server/-TestOnly;需要 Android APK 加 -Android;双端同打加 -All。
 $BuildServer = $Dev -or $TestOnly -or $Server
 $BuildAndroid = $Android -or $All
@@ -154,7 +154,7 @@ if ($Parallel -and (-not $BuildPortable -or -not $BuildServer)) {
 #
 # 注意:这里**只解析路径并显式传给 server-rs 的 cargo 命令(--target-dir)**,
 # 不设置 CARGO_TARGET_DIR 环境变量——否则会一并作用于 src-tauri,使便携版产物
-# 落到错误位置(build-portable.ps1 期望 src-tauri\target\release\kedai-portable.exe)。
+# 落到错误位置(build-portable.ps1 期望 src-tauri\target\release\mori-portable.exe)。
 $CargoTargetDir = if ($RustTargetDir) {
     if ([System.IO.Path]::IsPathRooted($RustTargetDir)) { $RustTargetDir }
     else { Join-Path $Root $RustTargetDir }
@@ -176,7 +176,7 @@ foreach ($vcVar in @('VCINSTALLDIR', 'VCToolsInstallDir', 'VSINSTALLDIR', 'Visua
     if (Test-Path "Env:\$vcVar") { Remove-Item "Env:\$vcVar" -ErrorAction SilentlyContinue }
 }
 
-# 产物占用让位:若开发时用 cargo run / start.ps1 起过 kedai-server,运行中的 exe 会让
+# 产物占用让位:若开发时用 cargo run / start.ps1 起过 mori-server,运行中的 exe 会让
 # cargo 重新链接报「failed to remove file ... os error 5」(见 Write-BuildStamp.ps1 说明)。
 # 编译前统一做一次改名让位,无需杀进程;门禁(check-all)与下面的 [2/3] 编译都受益。
 Clear-KedaiLockedServerArtifacts -TargetDir $CargoTargetDir
@@ -236,7 +236,7 @@ $distArg = if ($Dist) { @('-Dist') } else { @() }
 # [WEB-HASH 2026-11-03] 前端源码内容哈希:未变则跳过 vite。
 # 解决的问题:vite 每次构建都会清空并重写 web/dist 全部 88 个文件 ⇒ mtime 全变 ⇒
 # server-rs/build.rs 的 rerun-if-changed=../web/dist 判定「前端变了」⇒ 整个
-# kedai-server(12 万行)在两端各重编一次。实测:源码零改动的双端构建仍要 197.7s,
+# mori-server(12 万行)在两端各重编一次。实测:源码零改动的双端构建仍要 197.7s,
 # 其中约 190s 是这两次纯属无辜的重编。
 # 判据用「内容哈希」而非 mtime:vite 输出是确定性的,输入未变则产物逐字节相同,
 # 跳过是安全的;hash 文件缺失(首次)或 dist 缺失时一律照常构建。
@@ -307,17 +307,17 @@ if (-not $NoWeb) {
     }
 }
 
-# 2) 前端新鲜度检测(兜底):kedai-server 用 include_dir! 在编译期嵌入 web/dist,
+# 2) 前端新鲜度检测(兜底):mori-server 用 include_dir! 在编译期嵌入 web/dist,
 #    build.rs 已声明 rerun-if-changed 让 cargo 自动感知;此处再加 mtime 检测,
 #    防止旧 exe 残留导致增量编译复用旧前端。仅当 exe 已存在且比 dist 旧时,
-#    清掉 kedai-server 的编译指纹强制重编(不会触发 500 个 crate 全量重编)。
+#    清掉 mori-server 的编译指纹强制重编(不会触发 500 个 crate 全量重编)。
 if (-not $NoWeb) {
     $distIndex = "$Root\web\dist\index.html"
-    $exeCheck = "$ProfileDir\kedai-server.exe"
+    $exeCheck = "$ProfileDir\mori-server.exe"
     if ((Test-Path $distIndex) -and (Test-Path $exeCheck)) {
         $distTime = (Get-Item $distIndex).LastWriteTime
         $exeTime = (Get-Item $exeCheck).LastWriteTime
-            # [CLEAN-REMOVED] 2026-10-31:删掉 cargo clean -p kedai-server。
+            # [CLEAN-REMOVED] 2026-10-31:删掉 cargo clean -p mori-server。
             # 原因:① 它会连根删掉 release/incremental 缓存,使 [profile.release].incremental=true 失效;
             #       ② server-rs/build.rs 的 rerun-if-changed=../web/dist 已能精确感知前端变化
             #          (实测:改 web/dist 内容即触发重编),无需靠 clean 强制。
@@ -329,7 +329,7 @@ if (-not $NoWeb) {
 # -Parallel:先把便携版(src-tauri,单独 target)丢到后台,再在前台编 server-rs,
 # 两条 release 链接错峰重叠。失败信息从日志文件读回。
 $parallelProc = $null
-$parallelLog = Join-Path $env:TEMP "kedai-portable-parallel.log"
+$parallelLog = Join-Path $env:TEMP "mori-portable-parallel.log"
 if ($Parallel) {
     $freeGB = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 2)
     if ($freeGB -lt $ParallelMinFreeGB) {
@@ -346,16 +346,16 @@ if ($Parallel) {
     Write-Host "[并行] 便携版日志:$parallelLog" -ForegroundColor DarkGray
 }
 
-$exe = "$ProfileDir\kedai-server.exe"
+$exe = "$ProfileDir\mori-server.exe"
 if ($BuildServer) {
-Write-Host "[2/3] 编译独立服务端 (kedai-server-bin) ..." -ForegroundColor Green
+Write-Host "[2/3] 编译独立服务端 (mori-server-bin) ..." -ForegroundColor Green
 Push-Location $Root
 try {
     $ErrorActionPreference = "Continue"
     if ($Dev) {
-        & $env:ComSpec /d /c "cargo build --target-dir `"$CargoTargetDir`" --bin kedai-server 2>&1"
+        & $env:ComSpec /d /c "cargo build --target-dir `"$CargoTargetDir`" --bin mori-server 2>&1"
     } else {
-        & $env:ComSpec /d /c "cargo build --profile $CargoProfile --target-dir `"$CargoTargetDir`" --bin kedai-server 2>&1"
+        & $env:ComSpec /d /c "cargo build --profile $CargoProfile --target-dir `"$CargoTargetDir`" --bin mori-server 2>&1"
     }
     $code = $LASTEXITCODE
     if ($code -ne 0) {
@@ -371,7 +371,7 @@ if (-not (Test-Path $exe)) {
 }
 Write-Host "[OK] 后端编译完成: $exe" -ForegroundColor Green
 } else {
-    Write-Host "[2/3] 跳过独立 kedai-server.exe(默认只编 Windows 便携版;需要时加 -Server)" -ForegroundColor DarkGray
+    Write-Host "[2/3] 跳过独立 mori-server.exe(默认只编 Windows 便携版;需要时加 -Server)" -ForegroundColor DarkGray
 }
 
 # 附加) Tauri NSIS 安装包(可选;-Tauri 时)
@@ -403,7 +403,7 @@ if ($Tauri) {
 }
 
 # 编译完成,清除编译产物目录(释放磁盘;下次构建全量重编,即约 500 个 crate)。
-# - 生产构建(非 -Dev):先把 kedai-server.exe 复制到 dist\ 保留并写构建指纹 sidecar,
+# - 生产构建(非 -Dev):先把 mori-server.exe 复制到 dist\ 保留并写构建指纹 sidecar,
 #   再删除整个 server-rs\target(含缓存与中间产物,回收数 GB 磁盘)。
 # - -Tauri 且本次不构建便携版:额外删除整个 src-tauri\target(安装包已复制到 dist\);
 #   本次要构建便携版时保留,交由 build-portable.ps1 复用缓存并统一清理。
@@ -633,7 +633,7 @@ Write-Host "==================================" -ForegroundColor Cyan
 if ($Dev) {
     Write-Host "启动方式: $exe"
 } elseif ($BuildServer) {
-    Write-Host "独立服务: $Root\dist\kedai-server.exe"
+    Write-Host "独立服务: $Root\dist\mori-server.exe"
 }
 if ($Tauri) { Write-Host "桌面安装包: $Root\dist\" -ForegroundColor Green }
 if ($BuildAndroid) { Write-Host "Android APK: $Root\dist\android\" -ForegroundColor Green }
@@ -642,7 +642,7 @@ if ($BuildPortable) {
     Write-Host "便携版: $Root\dist\MoriTavern-portable\MoriTavern.exe" -ForegroundColor Green
     $hPort = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\MoriTavern-portable\MoriTavern.exe")
     if ($BuildServer) {
-        $hTest = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\kedai-server.exe")
+        $hTest = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\mori-server.exe")
         if ($hTest -and $hPort -and ($hTest -eq $hPort)) {
             Write-Host "[同步] 独立服务与便携版指纹一致(dist_hash=$($hTest.Substring(0,12))…)" -ForegroundColor Green
         } else {

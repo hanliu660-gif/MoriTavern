@@ -1,6 +1,6 @@
 ﻿# Kedai 统一启动器(PowerShell)
 # 一个脚本管理两个版本:
-#   - 测试版(默认):浏览器开发/调试模式,启动 kedai-server.exe + 自动打开浏览器。
+#   - 测试版(默认):浏览器开发/调试模式,启动 mori-server.exe + 自动打开浏览器。
 #   - 正式版:启动 dist\Kedai-portable\Kedai.exe(便携版桌面应用,数据存 %APPDATA%\com.kedai.app)。
 #
 # 自动编译:启动前检测产品源码(web/src、server-rs/src、src-tauri/src 等)是否比
@@ -63,7 +63,7 @@ function Resolve-KedaiPort {
 $Port = Resolve-KedaiPort
 
 # ===================== 源码过期检测 =====================
-# 分源扫描:web 源码只决定 web/dist 的新鲜度,后端/壳源码只决定 kedai-server / 便携版
+# 分源扫描:web 源码只决定 web/dist 的新鲜度,后端/壳源码只决定 mori-server / 便携版
 # 的新鲜度。旧实现把两者混成一个「最新源码时间」,任何后端改动都会让 web/dist 判过期,
 # 增量编译(debug + web/dist)因此永远触发全量 build.ps1。
 $WebSourcePaths = @(
@@ -122,7 +122,7 @@ function Test-ArtifactStale([string]$ArtifactPath, [datetime]$SourceTime = (Get-
 # 两版构建指纹是否不一致:两端 sidecar 齐全且 dist_hash 不同 → 已漂移,必须双端重建。
 # sidecar 缺失(旧产物、手删)无法判定,返回 $false,交给上方的 mtime 检测兜底。
 function Test-VersionMismatch {
-    $testExe = Join-Path $Root "dist\kedai-server.exe"
+    $testExe = Join-Path $Root "dist\mori-server.exe"
     $portableExe = Join-Path $Root "dist\Kedai-portable\Kedai.exe"
     if (-not (Test-Path $testExe) -or -not (Test-Path $portableExe)) { return $false }
     $hTest = Read-KedaiDistHash -ExePath $testExe
@@ -169,10 +169,10 @@ if ($Portable) {
 # 服务端产物:优先用**最新**的一个,而不是固定顺序。watch.ps1 / build.ps1 -Dev 只产
 # server-rs\target\debug,固定首选 dist\ 会永远拿旧 release 并误触发全量构建。
 $ServerCandidates = @(
-    (Join-Path $Root "dist\kedai-server.exe"),
-    (Join-Path $Root "server-rs\target\release\kedai-server.exe"),
-    (Join-Path $Root "src-tauri\target\release\kedai-server.exe"),
-    (Join-Path $Root "server-rs\target\debug\kedai-server.exe")
+    (Join-Path $Root "dist\mori-server.exe"),
+    (Join-Path $Root "server-rs\target\release\mori-server.exe"),
+    (Join-Path $Root "src-tauri\target\release\mori-server.exe"),
+    (Join-Path $Root "server-rs\target\debug\mori-server.exe")
 )
 function Get-NewestServerExe {
     return $ServerCandidates |
@@ -250,14 +250,14 @@ if ($NeedBuild) {
     $ServerExe = Get-NewestServerExe
     $IsDebugServer = [bool]($ServerExe -and ($ServerExe -like "*\target\debug\*"))
 }
-if (-not $ServerExe) { throw "未能定位 kedai-server.exe,请检查构建产物" }
+if (-not $ServerExe) { throw "未能定位 mori-server.exe,请检查构建产物" }
 
 if (Test-PortOccupied) {
     throw "端口 $Port 已被现有实例占用，请先关闭它后再启动测试版；本脚本未结束任何现有进程。"
 }
 
 $modeLabel = if ($IsDebugServer) { "debug 增量" } else { "release" }
-Write-Host "[启动] 启动 kedai-server.exe($modeLabel)... $ServerExe" -ForegroundColor Green
+Write-Host "[启动] 启动 mori-server.exe($modeLabel)... $ServerExe" -ForegroundColor Green
 $prevWebDist = $env:KEDAI_WEB_DIST
 $env:KEDAI_WEB_DIST = Join-Path $Root "web\dist"
 try {

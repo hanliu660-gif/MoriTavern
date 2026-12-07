@@ -11,7 +11,7 @@
 # 出包前一致性校验(任一不过即中止,防止把过期/不同步产物发出去):
 #   ① 便携目录三件套齐全(Kedai.exe / README.txt / Kedai.exe.build.json);
 #   ② sidecar 版本 == package.json 版本(构建后没再动过版本号);
-#   ③ 便携版与测试版(dist\kedai-server.exe)sidecar 的 dist_hash 一致(build.ps1 同款断言)。
+#   ③ 便携版与测试版(dist\mori-server.exe)sidecar 的 dist_hash 一致(build.ps1 同款断言)。
 param(
     [switch]$Build,
     [string]$SevenZip = ""
@@ -78,7 +78,7 @@ if ($stamp.version -ne $srcVersion) {
 }
 
 $hPortable = Read-KedaiDistHash -ExePath $PortableExe
-$hServer = Read-KedaiDistHash -ExePath (Join-Path $DistDir "kedai-server.exe")
+$hServer = Read-KedaiDistHash -ExePath (Join-Path $DistDir "mori-server.exe")
 if (-not $hPortable -or -not $hServer) {
     throw "sidecar 缺 dist_hash(portable=$hPortable, server=$hServer),无法校验双端同步;请重跑 .\build.ps1"
 }

@@ -5,10 +5,10 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::parsing::assistant::{parse_update_variable, AssistantVars};
-use kedai_server::parsing::character_card::parse_character_card;
-use kedai_server::parsing::scopes::ScopeVars;
-use kedai_server::slash::SlashRegistry;
+use mori_server::parsing::assistant::{parse_update_variable, AssistantVars};
+use mori_server::parsing::character_card::parse_character_card;
+use mori_server::parsing::scopes::ScopeVars;
+use mori_server::slash::SlashRegistry;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

@@ -11,9 +11,9 @@ use serde_json::json;
 use tower::ServiceExt;
 
 use crate::common::{send_json, test_app, test_lock};
-use kedai_server::parsing::regex_script::{apply_prompt_regex_scripts, RegexScript};
-use kedai_server::parsing::st_preset::parse_st_preset_native;
-use kedai_server::services::background_llm::{
+use mori_server::parsing::regex_script::{apply_prompt_regex_scripts, RegexScript};
+use mori_server::parsing::st_preset::parse_st_preset_native;
+use mori_server::services::background_llm::{
     apply_prompt_regex_for_background, build_background_sandwich, detect_upstream_refusal,
     extract_preset_framing_sandwich, sanitize_background_output,
 };

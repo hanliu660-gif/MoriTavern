@@ -73,7 +73,7 @@ jobs:
         shell: pwsh
         env:
           RUSTC_WRAPPER: ''
-        run: cargo build --profile dist --bin kedai-portable
+        run: cargo build --profile dist --bin mori-portable
 
       - name: Package MoriTavern Win64 portable ZIP
         id: pkg
@@ -82,7 +82,7 @@ jobs:
           $v = "${{ steps.meta.outputs.version }}"
           $stage = "dist\stage-win"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target\dist\kedai-portable.exe" "$stage\MoriTavern.exe" -Force
+          Copy-Item "target\dist\mori-portable.exe" "$stage\MoriTavern.exe" -Force
           . .\tools\Write-BuildStamp.ps1
           Write-KedaiBuildStamp -Root (Get-Location).Path -ExePath "$stage\MoriTavern.exe" | Out-Null
           $zipName = "MoriTavern-v$v-win64-portable.zip"

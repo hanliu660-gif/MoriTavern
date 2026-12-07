@@ -1,12 +1,12 @@
 [package]
-name = "kedai-slash"
+name = "mori-slash"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "Kedai STscript / Slash 命令引擎(独立编译单元)"
 license = "MIT"
 
 [dependencies]
-kedai-core = { path = "../kedai-core" }
+mori-core = { path = "../mori-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

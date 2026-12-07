@@ -11,7 +11,7 @@
 use crate::common;
 use axum::http::StatusCode;
 use common::{send_json, test_app};
-use kedai_test_support::TempDataDir;
+use mori_test_support::TempDataDir;
 use serde_json::{json, Value};
 
 async fn send_get(app: &axum::Router, path: &str) -> (StatusCode, Value) {

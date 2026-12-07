@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
-use kedai_server::{build_secure_test_app, build_strict_test_app};
+use mori_server::{build_secure_test_app, build_strict_test_app};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tower::ServiceExt;
 

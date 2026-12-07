@@ -1,14 +1,14 @@
 // Kedai 独立后端入口:Rust + axum + SQLite + SSE(命令行按需模式)
-// 桌面/Android 场景请使用 src-tauri(Tauri 壳复用 kedai_server::run_server)
-use kedai_server::config;
+// 桌面/Android 场景请使用 src-tauri(Tauri 壳复用 mori_server::run_server)
+use mori_server::config;
 
 #[tokio::main]
 async fn main() {
-    kedai_server::register_assets(kedai_server::EmbeddedAssets {
-        get_file: kedai_assets::get_file,
-        first_asset_path: kedai_assets::first_asset_path,
-        dist_hash: kedai_assets::dist_hash,
-        build_time: kedai_assets::build_time,
+    mori_server::register_assets(mori_server::EmbeddedAssets {
+        get_file: mori_assets::get_file,
+        first_asset_path: mori_assets::first_asset_path,
+        dist_hash: mori_assets::dist_hash,
+        build_time: mori_assets::build_time,
     });
 
     let config = config::AppConfig::from_env();
@@ -19,7 +19,7 @@ async fn main() {
         return;
     }
 
-    if let Err(e) = kedai_server::run_server(config).await {
+    if let Err(e) = mori_server::run_server(config).await {
         eprintln!("[错误] {e}");
         std::process::exit(1);
     }

@@ -132,7 +132,7 @@ fn open_url_with_os(url: &str) -> std::io::Result<()> {
 
 #[cfg(target_os = "android")]
 pub fn open_external(url: &str) -> Result<(), String> {
-    kedai_server::services::native_bridge_android::open_external(url)
+    mori_server::services::native_bridge_android::open_external(url)
 }
 
 /// 分享文本为文件。桌面端不使用(导出走保存对话框),仅记录提示。
@@ -143,7 +143,7 @@ pub fn share_file(_name: &str, _content: &str) -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub fn share_file(name: &str, content: &str) -> Result<(), String> {
-    kedai_server::services::native_bridge_android::share_file(name, content)
+    mori_server::services::native_bridge_android::share_file(name, content)
 }
 
 /// 启动长任务保活前台服务(仅 Android 有意义;桌面端 no-op)
@@ -154,7 +154,7 @@ pub fn keepalive_start() -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub fn keepalive_start() -> Result<(), String> {
-    kedai_server::services::native_bridge_android::keepalive_start()
+    mori_server::services::native_bridge_android::keepalive_start()
 }
 
 /// 停止长任务保活前台服务(仅 Android 有意义;桌面端 no-op)
@@ -165,7 +165,7 @@ pub fn keepalive_stop() -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub fn keepalive_stop() -> Result<(), String> {
-    kedai_server::services::native_bridge_android::keepalive_stop()
+    mori_server::services::native_bridge_android::keepalive_stop()
 }
 
 /// 后台生成完成原生通知(仅 Android 发系统通知;桌面端由 lib.rs 触发任务栏温和提示)
@@ -177,7 +177,7 @@ pub fn notify_reply(_title: &str, _body: &str) -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub fn notify_reply(title: &str, body: &str) -> Result<(), String> {
-    kedai_server::services::native_bridge_android::notify_reply(title, body)
+    mori_server::services::native_bridge_android::notify_reply(title, body)
 }
 
 /// 请求 Shizuku 授权(仅 Android 有意义;桌面端明确报错,便于前端提示)。
@@ -188,7 +188,7 @@ pub fn request_shizuku_permission() -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub fn request_shizuku_permission() -> Result<(), String> {
-    kedai_server::services::exec::android::request_shizuku_permission()
+    mori_server::services::exec::android::request_shizuku_permission()
 }
 
 /// 请求「所有文件访问」权限(仅 Android 有意义;桌面端明确报错,便于前端提示)。
@@ -199,7 +199,7 @@ pub fn request_all_files_access() -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub fn request_all_files_access() -> Result<(), String> {
-    kedai_server::services::native_bridge_android::request_all_files_access()
+    mori_server::services::native_bridge_android::request_all_files_access()
 }
 
 /// 显示启动失败对话框(仅 Android;桌面端由调用方直接退出)。
@@ -209,7 +209,7 @@ pub fn request_all_files_access() -> Result<(), String> {
 /// destroyed mutex 的 FORTIFY abort。
 #[cfg(target_os = "android")]
 pub fn show_startup_error(message: &str) -> Result<(), String> {
-    kedai_server::services::native_bridge_android::show_startup_error(message)
+    mori_server::services::native_bridge_android::show_startup_error(message)
 }
 
 /// 原生重启(仅 Android):安排 launcher Intent 后结束进程。
@@ -218,7 +218,7 @@ pub fn show_startup_error(message: &str) -> Result<(), String> {
 /// `std::process::exit`,在 WebView 存活时触发与退出相同的 FORTIFY abort。
 #[cfg(target_os = "android")]
 pub fn restart_app() -> Result<(), String> {
-    kedai_server::services::native_bridge_android::restart_app()
+    mori_server::services::native_bridge_android::restart_app()
 }
 
 #[cfg(all(test, not(target_os = "android")))]

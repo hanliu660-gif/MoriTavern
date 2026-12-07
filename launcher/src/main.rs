@@ -445,14 +445,14 @@ fn find_artifacts(root: &Path) -> Artifacts {
     // Tauri 原始产物名取决于 [[bin]]/package name,作为回退保留。
     let desktop = first_existing(&[
         root.join("dist/Kedai-portable/Kedai.exe"),
-        root.join("src-tauri/target/release/kedai-desktop.exe"),
+        root.join("src-tauri/target/release/mori-desktop.exe"),
         root.join("src-tauri/target/release/kedai.exe"),
     ]);
     let server = first_existing(&[
-        root.join("dist/kedai-server.exe"),
-        root.join("server-rs/target/release/kedai-server.exe"),
-        root.join("src-tauri/target/release/kedai-server.exe"),
-        root.join("server-rs/target/debug/kedai-server.exe"),
+        root.join("dist/mori-server.exe"),
+        root.join("server-rs/target/release/mori-server.exe"),
+        root.join("src-tauri/target/release/mori-server.exe"),
+        root.join("server-rs/target/debug/mori-server.exe"),
     ]);
     let web_dist = root.join("web/dist/index.html").is_file();
 
@@ -510,7 +510,7 @@ fn latest_web_source_mtime(root: &Path) -> SystemTime {
     latest_mtime_of(&paths)
 }
 
-/// 仅后端/壳源码与构建脚本:决定 kedai-server / 便携版 exe 的新鲜度。
+/// 仅后端/壳源码与构建脚本:决定 mori-server / 便携版 exe 的新鲜度。
 /// 与前端分开比较,避免「改后端导致 web/dist 被误判过期」而触发全量构建。
 fn latest_rust_source_mtime(root: &Path) -> SystemTime {
     let paths = [
@@ -547,8 +547,8 @@ fn incremental_build_fresh(root: &Path) -> bool {
 /// 带宽容窗口的版本(测试用 0 容忍做精确断言)。
 fn incremental_build_fresh_within(root: &Path, grace: Duration) -> bool {
     let server_time = [
-        root.join("server-rs/target/debug/kedai-server.exe"),
-        root.join("server-rs/target/release/kedai-server.exe"),
+        root.join("server-rs/target/debug/mori-server.exe"),
+        root.join("server-rs/target/release/mori-server.exe"),
     ]
     .iter()
     .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
@@ -589,7 +589,7 @@ fn artifact_stale(root: &Path, exe: &Path) -> bool {
 /// (旧构建流程默认只刷新测试版,便携版会整体落后)。sidecar 指纹比对补上这个盲区。
 /// 任一 sidecar 缺失视为无法判定(不误报),仍由 mtime 检测兜底。
 fn versions_drifted(root: &Path, desktop: &Path) -> bool {
-    let test_exe = root.join("dist/kedai-server.exe");
+    let test_exe = root.join("dist/mori-server.exe");
     if !test_exe.is_file() || !desktop.is_file() {
         return false;
     }
@@ -1002,7 +1002,7 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(30));
         std::fs::write(
-            root.join("server-rs/target/debug/kedai-server.exe"),
+            root.join("server-rs/target/debug/mori-server.exe"),
             b"debug",
         )
         .unwrap();
@@ -1039,7 +1039,7 @@ mod tests {
         let root = tmpdir("drift");
         let dist = root.join("dist");
         std::fs::create_dir_all(&dist).unwrap();
-        let test_exe = dist.join("kedai-server.exe");
+        let test_exe = dist.join("mori-server.exe");
         let desktop = dist.join("Kedai.exe");
         std::fs::write(&test_exe, b"a").unwrap();
         std::fs::write(&desktop, b"b").unwrap();
@@ -1049,7 +1049,7 @@ mod tests {
 
         let stamp =
             |h: &str| format!(r#"{{"version":"0.2.0","build_time":"t","dist_hash":"{h}"}}"#);
-        std::fs::write(dist.join("kedai-server.exe.build.json"), stamp("aaa")).unwrap();
+        std::fs::write(dist.join("mori-server.exe.build.json"), stamp("aaa")).unwrap();
         std::fs::write(dist.join("Kedai.exe.build.json"), stamp("aaa")).unwrap();
         assert!(!versions_drifted(&root, &desktop), "指纹一致不算漂移");
 

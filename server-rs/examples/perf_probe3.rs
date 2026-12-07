@@ -4,25 +4,25 @@
 use std::time::Instant;
 
 fn main() {
-    let mut ts = kedai_server::services::token_service::TokenService::new();
+    let mut ts = mori_server::services::token_service::TokenService::new();
     let model = "gpt-4o";
 
     // 模拟 12 轮工具循环历史,每轮 assistant(arguments 大) + tool(输出大)
-    let mut msgs: Vec<kedai_server::models::types::LlmMessage> = Vec::new();
-    msgs.push(kedai_server::models::types::LlmMessage::plain(
+    let mut msgs: Vec<mori_server::models::types::LlmMessage> = Vec::new();
+    msgs.push(mori_server::models::types::LlmMessage::plain(
         "system",
         "系统提示",
     ));
-    msgs.push(kedai_server::models::types::LlmMessage::plain(
+    msgs.push(mori_server::models::types::LlmMessage::plain(
         "user",
         "任务目标",
     ));
     for i in 0..12 {
-        msgs.push(kedai_server::models::types::LlmMessage {
+        msgs.push(mori_server::models::types::LlmMessage {
             role: "assistant".into(),
             content: String::new(),
             reasoning_content: None,
-            tool_calls: Some(vec![kedai_server::models::types::ToolCallArgs {
+            tool_calls: Some(vec![mori_server::models::types::ToolCallArgs {
                 id: format!("call-{i}"),
                 name: "write".into(),
                 arguments: format!("{{\"content\":\"{}\"}}", "参".repeat(2000)),
@@ -30,7 +30,7 @@ fn main() {
             tool_call_id: None,
             images: Vec::new(),
         });
-        msgs.push(kedai_server::models::types::LlmMessage {
+        msgs.push(mori_server::models::types::LlmMessage {
             role: "tool".into(),
             content: "结".repeat(2000),
             reasoning_content: None,
@@ -80,7 +80,7 @@ fn main() {
     );
 
     // 对照:清空缓存后同样的循环(等价改造前的行为)
-    let mut ts2 = kedai_server::services::token_service::TokenService::new();
+    let mut ts2 = mori_server::services::token_service::TokenService::new();
     let mut msgs2 = msgs.clone();
     // 还原成未摘要状态
     for i in 0..12 {

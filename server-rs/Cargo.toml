@@ -1,21 +1,21 @@
 [package]
-name = "kedai-server"
+name = "mori-server"
 version = "0.4.11"
 edition = "2021"
 description = "Kedai 后端库:Rust + axum + SQLite + SSE + Agent 引擎"
 license = "MIT"
 
 [dependencies]
-kedai-core = { path = "../crates/kedai-core" }
+mori-core = { path = "../crates/mori-core" }
 mori-secrets = { path = "../crates/mori-secrets" }
 mori-sync = { path = "../crates/mori-sync" }
 mori-media = { path = "../crates/mori-media" }
 mori-connectors = { path = "../crates/mori-connectors" }
 mori-image-gen = { path = "../crates/mori-image-gen" }
-kedai-contracts = { path = "../crates/kedai-contracts" }
-kedai-slash = { path = "../crates/kedai-slash" }
-kedai-scripts = { path = "../crates/kedai-scripts" }
-kedai-plugins = { path = "../crates/kedai-plugins" }
+mori-contracts = { path = "../crates/mori-contracts" }
+mori-slash = { path = "../crates/mori-slash" }
+mori-scripts = { path = "../crates/mori-scripts" }
+mori-plugins = { path = "../crates/mori-plugins" }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "signal", "fs"] }
 serde = { version = "1", features = ["derive"] }
@@ -127,9 +127,9 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 # test-util:暂停时钟(start_paused/time::advance),delta 攒批时间窗单测用(批次 R4)
 tokio = { version = "1", features = ["test-util"] }
-# 独立测试夹具与资源测试依赖(不再给 kedai-server 挂 feature,彻底消除与 src-tauri 的指纹分裂)
-kedai-test-support = { path = "../crates/kedai-test-support" }
-kedai-assets = { path = "../crates/kedai-assets" }
+# 独立测试夹具与资源测试依赖(不再给 mori-server 挂 feature,彻底消除与 src-tauri 的指纹分裂)
+mori-test-support = { path = "../crates/mori-test-support" }
+mori-assets = { path = "../crates/mori-assets" }
 
 [lints.rust]
 linker_messages = "allow"

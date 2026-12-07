@@ -51,27 +51,27 @@ try {
     }
 
     Write-Host "[2/3] 编译 Tauri release 可执行文件 ..." -ForegroundColor Green
-    # 前端新鲜度检测(同 build.ps1):kedai-server 编译期嵌入 web/dist,
-    # 清掉 kedai-server 指纹防止增量编译复用旧前端(不触发全量重编)。
+    # 前端新鲜度检测(同 build.ps1):mori-server 编译期嵌入 web/dist,
+    # 清掉 mori-server 指纹防止增量编译复用旧前端(不触发全量重编)。
     $DistIndex = Join-Path $Root "web\dist\index.html"
-    $DesktopExe = Join-Path $ProfileDir "kedai-portable.exe"
+    $DesktopExe = Join-Path $ProfileDir "mori-portable.exe"
     if ((Test-Path $DistIndex) -and (Test-Path $DesktopExe)) {
         $distTime = (Get-Item $DistIndex).LastWriteTime
         $exeTime = (Get-Item $DesktopExe).LastWriteTime
-        # [CLEAN-REMOVED] 2026-10-31:删掉 cargo clean -p kedai-server(理由见 build.ps1 同段)。
+        # [CLEAN-REMOVED] 2026-10-31:删掉 cargo clean -p mori-server(理由见 build.ps1 同段)。
         # build.rs 的 rerun-if-changed 已能感知 web/dist 变化;clean 会删光 release/incremental 缓存。
         Write-Host "[信息] 前端更新由 build.rs 自动触发重编(不再 cargo clean)" -ForegroundColor DarkGray
     }
-    # 独立二进制名避免已运行的开发版锁住 kedai-desktop.exe。
+    # 独立二进制名避免已运行的开发版锁住 mori-desktop.exe。
     # 与 build.ps1 同款处理:cargo 进度写 stderr,PS 5.1 在 EAP=Stop 下会包成
     # NativeCommandError 中止脚本,且经 powershell -File 调用时退出码可能为 0(失败被吞)。
     # 经 cmd 内联合并流,成败以退出码判断,保证失败如实传播。
     $ErrorActionPreference = "Continue"
-    # 占用让位:运行中的 kedai-portable.exe(直接跑 src-tauri\target 产物时)会锁住链接目标,
+    # 占用让位:运行中的 mori-portable.exe(直接跑 src-tauri\target 产物时)会锁住链接目标,
     # 导致 cargo 报「failed to remove file ... os error 5」;编译前改名让位,无需杀进程。
     [void](Clear-KedaiLockedBuildArtifact -ExePath $DesktopExe)
-    [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $ProfileDir "kedai-desktop.exe"))
-    & $env:ComSpec /d /c "cargo build --profile $ProfileName --bin kedai-portable 2>&1"
+    [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $ProfileDir "mori-desktop.exe"))
+    & $env:ComSpec /d /c "cargo build --profile $ProfileName --bin mori-portable 2>&1"
     $code = $LASTEXITCODE
     $ErrorActionPreference = "Stop"
     if ($code -ne 0) { throw "Tauri 编译失败(exit=$code)" }
@@ -79,7 +79,7 @@ try {
     Pop-Location
 }
 
-$DesktopExe = Join-Path $ProfileDir "kedai-portable.exe"
+$DesktopExe = Join-Path $ProfileDir "mori-portable.exe"
 if (-not (Test-Path $DesktopExe)) {
     throw "未生成桌面可执行文件:$DesktopExe"
 }
@@ -108,7 +108,7 @@ try {
     Write-Host "[提示] 旧 MoriTavern.exe 正在运行,已热替换为新版本(旧文件改名 $(Split-Path $staleExe -Leaf) 让位,重启应用即生效)" -ForegroundColor Yellow
 }
 
-# 构建指纹 sidecar:与 dist\kedai-server.exe.build.json 同算法,
+# 构建指纹 sidecar:与 dist\mori-server.exe.build.json 同算法,
 # start.ps1 / launcher 启动前比对两者 dist_hash 即可判断测试版与便携版是否同步
 $stampPath = Write-KedaiBuildStamp -Root $Root -ExePath (Join-Path $OutputDir "MoriTavern.exe")
 Write-Host "[指纹] 已写出 $(Split-Path $stampPath -Leaf)" -ForegroundColor Green

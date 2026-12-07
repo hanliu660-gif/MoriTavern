@@ -25,7 +25,7 @@ fn main() {
     let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| r"D:\kedai-bench\data".to_string());
     let db_path = std::path::Path::new(&data_dir).join("kedai.db");
 
-    let db = kedai_server::models::db::Db::open(&db_path, std::path::Path::new(&data_dir))
+    let db = mori_server::models::db::Db::open(&db_path, std::path::Path::new(&data_dir))
         .expect("打开数据库失败");
     let conn = db.read().expect("取只读连接失败");
     let raw: String = conn
@@ -47,7 +47,7 @@ fn main() {
 
     // 2) 世界书条目归一化(每请求一次)
     let entries = bench("character_book_entries(54 条归一化)", 200, || {
-        kedai_server::parsing::world_book::character_book_entries(&value)
+        mori_server::parsing::world_book::character_book_entries(&value)
     });
     println!("  → 条目数: {}", entries.len());
     let non_const: Vec<_> = entries
@@ -81,7 +81,7 @@ fn main() {
     bench("entry_matches_texts × 33 条(一轮匹配)", 300, || {
         non_const
             .iter()
-            .filter(|e| kedai_server::parsing::world_book::entry_matches_texts(e, &texts))
+            .filter(|e| mori_server::parsing::world_book::entry_matches_texts(e, &texts))
             .count()
     });
 
@@ -162,7 +162,7 @@ fn main() {
         "render_character_placeholders(6 次链式 replace)",
         500,
         || {
-            kedai_server::services::prompt_kit::render_character_placeholders(
+            mori_server::services::prompt_kit::render_character_placeholders(
                 &prompt,
                 None,
                 &world_text,
@@ -172,7 +172,7 @@ fn main() {
     );
 
     // 8) token 计数(tiktoken)
-    let mut ts = kedai_server::services::token_service::TokenService::new();
+    let mut ts = mori_server::services::token_service::TokenService::new();
     let model = "gpt-4o";
     bench("count_tokens(单段 8.8k token 文本)", 30, || {
         ts.count_tokens(&world_text, model)

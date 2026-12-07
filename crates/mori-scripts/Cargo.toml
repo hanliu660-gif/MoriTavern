@@ -1,13 +1,13 @@
 [package]
-name = "kedai-scripts"
+name = "mori-scripts"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "Kedai rquickjs 脚本沙箱引擎(L3 独立编译单元, 隔离重型 rquickjs 绑定)"
 license = "MIT"
 
 [dependencies]
-kedai-core = { path = "../kedai-core" }
-kedai-slash = { path = "../kedai-slash" }
+mori-core = { path = "../mori-core" }
+mori-slash = { path = "../mori-slash" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 serde_json = "1"
 

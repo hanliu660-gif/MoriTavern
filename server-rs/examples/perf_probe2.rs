@@ -20,7 +20,7 @@ fn bench<T>(label: &str, iters: u32, mut f: impl FnMut() -> T) -> T {
 fn main() {
     let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| r"D:\kedai-bench\data".to_string());
     let db_path = std::path::Path::new(&data_dir).join("kedai.db");
-    let db = kedai_server::models::db::Db::open(&db_path, std::path::Path::new(&data_dir)).unwrap();
+    let db = mori_server::models::db::Db::open(&db_path, std::path::Path::new(&data_dir)).unwrap();
     let conn = db.read().unwrap();
     let raw: String = conn
         .query_row(
@@ -32,7 +32,7 @@ fn main() {
     drop(conn);
     drop(db);
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    let entries = kedai_server::parsing::world_book::character_book_entries(&value);
+    let entries = mori_server::parsing::world_book::character_book_entries(&value);
     let regex_entries: Vec<_> = entries
         .iter()
         .filter(|e| e.use_regex && e.enabled)
@@ -112,15 +112,15 @@ fn main() {
     );
 
     // === C. token 计数放大 ===
-    let mut ts = kedai_server::services::token_service::TokenService::new();
+    let mut ts = mori_server::services::token_service::TokenService::new();
     let model = "gpt-4o";
     let long_text = "雨声很密,她把手插进口袋。".repeat(400); // ~4k 字符
     bench("C1 count_tokens(单段 ~2k token)", 50, || {
         ts.count_tokens(&long_text, model)
     });
 
-    let msgs: Vec<kedai_server::models::types::LlmMessage> = (0..30)
-        .map(|i| kedai_server::models::types::LlmMessage {
+    let msgs: Vec<mori_server::models::types::LlmMessage> = (0..30)
+        .map(|i| mori_server::models::types::LlmMessage {
             role: if i % 2 == 0 {
                 "user".into()
             } else {

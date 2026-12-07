@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
-pub(crate) use kedai_core::{models, utils};
+pub(crate) use mori_core::{models, utils};
 pub(crate) use mori_connectors::connectors;
 pub(crate) mod services {
     pub use mori_media::image_service;

@@ -94,7 +94,7 @@ fn fallback_app_data_dir() -> Result<PathBuf, String> {
     Err("无法解析 Android 应用数据目录(app_data_dir 调用失败)".into())
 }
 
-/// JNI 入口:Android 在 `System.loadLibrary("kedai_desktop_lib")` 时调用本函数,
+/// JNI 入口:Android 在 `System.loadLibrary("mori_desktop_lib")` 时调用本函数,
 /// 把 JavaVM 指针交给原生库。后端 API Key 加密与原生能力桥(外链/分享/保活)
 /// 都依赖它(见 server-rs/src/services/jni_bridge.rs)。
 ///
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn JNI_OnLoad(
     vm: *mut std::ffi::c_void,
     _reserved: *mut std::ffi::c_void,
 ) -> i32 {
-    kedai_server::services::jni_bridge::on_load(vm)
+    mori_server::services::jni_bridge::on_load(vm)
 }
 
 /// 前端请求退出应用的事件名(Android 返回键在无处可退时触发)。
@@ -366,8 +366,8 @@ pub fn run() {
             // 数据位置(2026-11 盘符选择):指针存在且 `<root>/data` 可用时以用户选择的根为准;
             // 缺失/不可用则沿用旧逻辑(`%APPDATA%/data`),由前端教程第二步/强制弹窗接管。
             // 旧版「项目 data → APPDATA」迁移只在未选择根时执行:选择根后数据已由服务端迁移。
-            let chosen_root = kedai_server::data_location::read_pointer()
-                .filter(|pointer| kedai_server::data_location::pointer_usable(&pointer.root))
+            let chosen_root = mori_server::data_location::read_pointer()
+                .filter(|pointer| mori_server::data_location::pointer_usable(&pointer.root))
                 .map(|pointer| pointer.root);
             // Android 分支会写入 selected_root(默认公共根);桌面只读。
             #[cfg(target_os = "android")]
@@ -379,11 +379,11 @@ pub fn run() {
             // 已有私有数据 → 交给前端强制弹窗确认迁移(不会静默丢弃旧目录)。
             #[cfg(target_os = "android")]
             if selected_root.is_none() {
-                if let Some(default_root) = kedai_server::data_location::suggested_root() {
-                    let writable = kedai_server::data_location::probe_writable(&default_root);
-                    let private_has_data = kedai_server::config::dir_has_user_data(&data_dir);
+                if let Some(default_root) = mori_server::data_location::suggested_root() {
+                    let writable = mori_server::data_location::probe_writable(&default_root);
+                    let private_has_data = mori_server::config::dir_has_user_data(&data_dir);
                     if writable && !private_has_data {
-                        match kedai_server::data_location::ensure_root_layout(&default_root) {
+                        match mori_server::data_location::ensure_root_layout(&default_root) {
                             Err(error) => {
                                 eprintln!("[警告] 创建 Android 默认数据根失败: {error}");
                                 std::env::set_var(
@@ -395,8 +395,8 @@ pub fn run() {
                                 // 公共目录「能写文件」不等于 SQLite 能用:scoped storage 下
                                 // 隐藏探针可能成功、真实 kedai.db 却建不出来。用真实库路径
                                 // 探针验证,失败则回退私有目录并按 pending 引导用户。
-                                if let Err(error) = kedai_server::services::data_location_service::probe_sqlite_support(
-                                    &default_root.join(kedai_server::data_location::DATA_DIR_NAME),
+                                if let Err(error) = mori_server::services::data_location_service::probe_sqlite_support(
+                                    &default_root.join(mori_server::data_location::DATA_DIR_NAME),
                                 ) {
                                     eprintln!(
                                         "[警告] Android 默认数据根不能承载 SQLite: {error};回退应用私有目录"
@@ -455,7 +455,7 @@ pub fn run() {
                 }
             }
 
-            let config = kedai_server::config::AppConfig::from_env();
+            let config = mori_server::config::AppConfig::from_env();
             // 关闭确认的二次关闭兜底标记 + 桌面首帧无白屏展示闸门
             #[cfg(desktop)]
             {
@@ -558,7 +558,7 @@ pub fn run() {
 
 /// 端口当前是否可绑定(用于确认旧实例已真正释放端口/端口是否被占用)。
 /// 直接试绑一次:成功即空闲;失败说明仍被占用。
-async fn port_bindable(config: &kedai_server::config::AppConfig) -> bool {
+async fn port_bindable(config: &mori_server::config::AppConfig) -> bool {
     match tokio::net::TcpListener::bind((config.host.as_str(), config.port)).await {
         Ok(listener) => {
             drop(listener);
@@ -569,7 +569,7 @@ async fn port_bindable(config: &kedai_server::config::AppConfig) -> bool {
 }
 
 async fn start_and_wait_ready(
-    config: kedai_server::config::AppConfig,
+    config: mori_server::config::AppConfig,
     app: tauri::AppHandle,
     log_dir: PathBuf,
 ) -> Result<(), String> {
@@ -625,14 +625,14 @@ async fn start_and_wait_ready(
 
     let (server_error_tx, mut server_error_rx) = tokio::sync::oneshot::channel();
     let server_config = config.clone();
-    kedai_server::register_assets(kedai_server::EmbeddedAssets {
-        get_file: kedai_assets::get_file,
-        first_asset_path: kedai_assets::first_asset_path,
-        dist_hash: kedai_assets::dist_hash,
-        build_time: kedai_assets::build_time,
+    mori_server::register_assets(mori_server::EmbeddedAssets {
+        get_file: mori_assets::get_file,
+        first_asset_path: mori_assets::first_asset_path,
+        dist_hash: mori_assets::dist_hash,
+        build_time: mori_assets::build_time,
     });
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = kedai_server::run_server(server_config).await {
+        if let Err(error) = mori_server::run_server(server_config).await {
             let _ = server_error_tx.send(error);
         }
     });
@@ -702,7 +702,7 @@ fn clear_start_error(log_dir: &Path) {
     let _ = std::fs::remove_file(log_dir.join("tauri-start-error.log"));
 }
 
-fn service_url(config: &kedai_server::config::AppConfig) -> String {
+fn service_url(config: &mori_server::config::AppConfig) -> String {
     let host = match config.host.as_str() {
         "0.0.0.0" => "127.0.0.1",
         "::" => "[::1]",
@@ -713,7 +713,7 @@ fn service_url(config: &kedai_server::config::AppConfig) -> String {
 
 async fn health_ok_with_client(
     cached_client: Option<&reqwest::Client>,
-    config: &kedai_server::config::AppConfig,
+    config: &mori_server::config::AppConfig,
 ) -> bool {
     let url = format!("{}api/health", service_url(config));
     let owned_client;
@@ -741,14 +741,14 @@ async fn health_ok_with_client(
 }
 
 #[cfg(target_os = "android")]
-async fn health_ok(config: &kedai_server::config::AppConfig) -> bool {
+async fn health_ok(config: &mori_server::config::AppConfig) -> bool {
     health_ok_with_client(None, config).await
 }
 
 /// 将健康请求指向的地址解析成一个 TCP 端点，进程核验与 HTTP 必须看同一地址。
 #[cfg(windows)]
 fn service_endpoint(
-    config: &kedai_server::config::AppConfig,
+    config: &mori_server::config::AppConfig,
 ) -> Result<std::net::SocketAddr, String> {
     use std::net::ToSocketAddrs;
     let host = match config.host.as_str() {
@@ -766,7 +766,7 @@ fn service_endpoint(
 /// 打开并持有候选进程，再核对健康响应的数据目录及监听归属；只有全部一致才返回可接管句柄。
 #[cfg(windows)]
 async fn verified_other_instance(
-    config: &kedai_server::config::AppConfig,
+    config: &mori_server::config::AppConfig,
 ) -> Result<process_owner::VerifiedProcess, String> {
     let endpoint = service_endpoint(config)?;
     let owners = process_owner::listening_pids(endpoint)
@@ -863,7 +863,7 @@ fn migrate_data_if_needed(source: &Path, target: &Path) -> Result<usize, String>
     let copied = copy_tree(source, target).map_err(|e| format!("复制数据失败: {e}"))?;
     let source_db = source.join("kedai.db");
     if source_db.is_file() {
-        kedai_server::migration::snapshot_database(&source_db, &target.join("kedai.db"))?;
+        mori_server::migration::snapshot_database(&source_db, &target.join("kedai.db"))?;
     }
     rewrite_avatar_paths(target, source)?;
 
@@ -982,7 +982,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("kedai-desktop-{tag}-{stamp}"));
+        let path = std::env::temp_dir().join(format!("mori-desktop-{tag}-{stamp}"));
         std::fs::create_dir_all(&path).unwrap();
         path
     }
@@ -1045,7 +1045,7 @@ mod tests {
 
     #[test]
     fn service_url_uses_loopback_for_unspecified_bind_host() {
-        let mut config = kedai_server::config::AppConfig::from_env();
+        let mut config = mori_server::config::AppConfig::from_env();
         config.host = "0.0.0.0".into();
         config.port = 4321;
         assert_eq!(service_url(&config), "http://127.0.0.1:4321/");

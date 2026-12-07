@@ -25,7 +25,7 @@ fn make_st_png_card(name: &str, desc: &str) -> Vec<u8> {
             "alternate_greetings": ["欢迎回来，{{user}}。"]
         }
     });
-    kedai_server::parsing::card_containers::embed_card_in_png(None, &card).unwrap()
+    mori_server::parsing::card_containers::embed_card_in_png(None, &card).unwrap()
 }
 
 fn seed_st_root(root: &Path) {
@@ -330,7 +330,7 @@ async fn get_bytes(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
 #[tokio::test]
 async fn st_migrate_local_zip_and_7_category_native_exports() {
     // 独立隔离 app + 临时数据目录，不污染其它并行集成测试共享的全局 test_app()
-    let app = kedai_server::build_test_app().expect("构建隔离测试应用失败");
+    let app = mori_server::build_test_app().expect("构建隔离测试应用失败");
     let tmp = std::env::temp_dir().join(format!(
         "kedai-st-migrate-test-{}",
         uuid::Uuid::new_v4().simple()
@@ -526,13 +526,13 @@ async fn st_migrate_chunked_streaming_zip_and_local_zip_path() {
     ));
     let isolated_data = tmp.join("mori-data");
     fs::create_dir_all(&isolated_data).unwrap();
-    kedai_server::enable_test_mode();
-    let mut cfg = kedai_server::config::AppConfig::from_env();
+    mori_server::enable_test_mode();
+    let mut cfg = mori_server::config::AppConfig::from_env();
     cfg.connector = "mock".into();
     cfg.data_dir = isolated_data.clone();
     cfg.auth_required = false;
-    let state = kedai_server::api::app_state::AppState::new(cfg).expect("构建隔离 AppState 失败");
-    let app = kedai_server::api::build_router(state);
+    let state = mori_server::api::app_state::AppState::new(cfg).expect("构建隔离 AppState 失败");
+    let app = mori_server::api::build_router(state);
     seed_st_root(&tmp);
     let zip_bytes = zip_dir_to_bytes(&tmp.join("data").join("default-user"));
     let local_zip = tmp.join("sillydroid-2gb-sim.zip");

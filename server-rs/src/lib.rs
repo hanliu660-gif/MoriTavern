@@ -6,27 +6,27 @@ pub mod agents;
 pub mod api;
 pub mod config;
 pub use mori_connectors::connectors;
-pub use kedai_contracts as contracts;
+pub use mori_contracts as contracts;
 pub mod data_location;
 pub mod mcp;
-pub use kedai_core::{migration, models, parsing};
-pub use kedai_plugins as plugins;
-pub use kedai_scripts as scripts;
+pub use mori_core::{migration, models, parsing};
+pub use mori_plugins as plugins;
+pub use mori_scripts as scripts;
 pub mod services;
-pub use kedai_slash as slash;
+pub use mori_slash as slash;
 pub mod tools;
 pub mod utils {
-    pub use kedai_core::utils::*;
+    pub use mori_core::utils::*;
     #[cfg(test)]
-    pub use kedai_test_support as test_support;
+    pub use mori_test_support as test_support;
 }
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, OnceLock};
 
-/// 由顶层可执行入口(src-tauri / kedai-server-bin)通过依赖反转注入的前端静态资源提供者。
-/// 让 15.9 万行的 `kedai-server` 库彻底不依赖 `kedai-assets`：改前端只重编 40 行 `kedai-assets` + 链接，
-/// `kedai-server` 0 行重编。
+/// 由顶层可执行入口(src-tauri / mori-server-bin)通过依赖反转注入的前端静态资源提供者。
+/// 让 15.9 万行的 `mori-server` 库彻底不依赖 `mori-assets`：改前端只重编 40 行 `mori-assets` + 链接，
+/// `mori-server` 0 行重编。
 #[derive(Clone, Copy)]
 pub struct EmbeddedAssets {
     pub get_file: fn(&str) -> Option<Vec<u8>>,
@@ -157,7 +157,7 @@ fn secure_test_app(token: &str, strict_client_header: bool) -> Result<axum::Rout
 }
 
 /// 启动 HTTP 服务并运行,直至进程退出或收到 Ctrl+C(优雅关闭)。
-/// 供命令行入口 `kedai-server.exe` 与 Tauri 桌面壳复用:
+/// 供命令行入口 `mori-server.exe` 与 Tauri 桌面壳复用:
 /// - 命令行入口:直接 await 本函数,退出码由调用方决定;
 /// - Tauri 壳:`tauri::async_runtime::spawn` 本函数,进程退出即服务停止
 ///   (Windows GUI 进程收不到 Ctrl+C,serve 将持续运行,无副作用)。

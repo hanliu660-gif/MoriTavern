@@ -6,7 +6,7 @@ description = "MoriTavern 多厂商 LLM 连接器(OpenAI / Anthropic / Gemini / 
 license = "MIT"
 
 [dependencies]
-kedai-core = { path = "../kedai-core" }
+mori-core = { path = "../mori-core" }
 async-stream = "0.3"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

@@ -15,8 +15,8 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::api::app_state::AppState;
-use kedai_server::services::task_change_service as tcs;
+use mori_server::api::app_state::AppState;
+use mori_server::services::task_change_service as tcs;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use tower::ServiceExt;
@@ -31,11 +31,11 @@ fn test_state() -> (&'static Arc<AppState>, &'static axum::Router) {
         std::env::set_var("CONNECTOR", "mock");
         std::env::set_var("DATA_DIR", &dir);
         std::env::set_var("LOG_LEVEL", "error");
-        let mut config = kedai_server::config::AppConfig::from_env();
+        let mut config = mori_server::config::AppConfig::from_env();
         config.auth_required = false;
         AppState::new(config).expect("构造 AppState 失败")
     });
-    let router = ROUTER.get_or_init(|| kedai_server::api::build_router(state.clone()));
+    let router = ROUTER.get_or_init(|| mori_server::api::build_router(state.clone()));
     (state, router)
 }
 
@@ -389,12 +389,12 @@ fn service_diff_helpers_behave() {
 // bash 的 command 交给平台 shell 真跑。判据都落在「清单里有没有那一行」上——
 // 扫描是旁路观测,任何一条断言失败都意味着用户看到的「改了什么」是错账。
 
-use kedai_server::models::types::ToolContext;
-use kedai_server::tools::permissions::{PermissionDecision, ToolRisk};
+use mori_server::models::types::ToolContext;
+use mori_server::tools::permissions::{PermissionDecision, ToolRisk};
 
 /// 任务上下文(与任务引擎同形:虚拟 session + 工作区作用域)
 fn task_ctx(task_id: &str, ws: &std::path::Path) -> ToolContext {
-    let scope = kedai_server::tools::workspace_guard::scope_for_task(Some(&ws.to_string_lossy()))
+    let scope = mori_server::tools::workspace_guard::scope_for_task(Some(&ws.to_string_lossy()))
         .expect("作用域构造不应失败")
         .expect("绑定工作区必有作用域");
     ToolContext {
@@ -712,7 +712,7 @@ async fn oversized_change_is_marked_instead_of_rowed() {
 
 /// 夹具:写一份「改动前 → 改动后」并记账(与 rollback_restores_content_and_records_itself 同款)
 fn stage_modify(
-    db: &Arc<kedai_server::models::db::Db>,
+    db: &Arc<mori_server::models::db::Db>,
     id: &str,
     abs: &std::path::Path,
     rel: &str,

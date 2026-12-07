@@ -7,7 +7,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kedai_server::models::types::ToolContext;
+use mori_server::models::types::ToolContext;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, OnceLock};
 use tower::ServiceExt;
@@ -16,8 +16,8 @@ use crate::common;
 use common::{send_json, test_lock};
 
 struct Handles {
-    tools: Arc<kedai_server::tools::registry::ToolRegistry>,
-    sessions: Arc<kedai_server::services::session_service::SessionService>,
+    tools: Arc<mori_server::tools::registry::ToolRegistry>,
+    sessions: Arc<mori_server::services::session_service::SessionService>,
 }
 
 fn app_with_handles() -> &'static (axum::Router, Handles) {
@@ -25,7 +25,7 @@ fn app_with_handles() -> &'static (axum::Router, Handles) {
     INSTANCE.get_or_init(|| {
         let holder: Arc<Mutex<Option<Handles>>> = Arc::new(Mutex::new(None));
         let hc = holder.clone();
-        let app = kedai_server::build_test_app_configured(move |state| {
+        let app = mori_server::build_test_app_configured(move |state| {
             *hc.lock().unwrap() = Some(Handles {
                 tools: state.tool_registry.clone(),
                 sessions: state.sessions.clone(),

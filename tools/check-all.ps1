@@ -52,7 +52,7 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $results = @()
 
-# 占用让位助手(见 Write-BuildStamp.ps1):开发时 cargo run / start.ps1 起的 kedai-server
+# 占用让位助手(见 Write-BuildStamp.ps1):开发时 cargo run / start.ps1 起的 mori-server
 # 会锁住 target 下的产物,cargo 重新链接时报「failed to remove file ... os error 5」,
 # 门禁会误报成权限/杀软问题并中止。编译前统一改名让位,无需杀进程。
 . (Join-Path $root "tools\Write-BuildStamp.ps1")
@@ -219,7 +219,7 @@ if (-not $SkipRust -and -not $AuditOnly -and -not $StaticOnly) {
         # 这里显式把变量导出给本轮 cargo 调用,并让 grep/路径类检查一致。
         $cargoTargetArgs = if ($env:CARGO_TARGET_DIR) { @('--target-dir', $env:CARGO_TARGET_DIR) } else { @() }
         if ($env:CARGO_TARGET_DIR) { Write-Host "[信息] 后端产物目录外置: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray }
-        # 编译前让位:运行中的 kedai-server 会锁住产物,导致 cargo 链接失败(os error 5)
+        # 编译前让位:运行中的 mori-server 会锁住产物,导致 cargo 链接失败(os error 5)
         $serverTargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
         Clear-KedaiLockedServerArtifacts -TargetDir $serverTargetDir
         $rustReady = $true
@@ -235,7 +235,7 @@ if ($rustReady) {
             if ($LASTEXITCODE -eq 0) { cargo fmt --check --manifest-path "$root\launcher\Cargo.toml" }
         }
         Invoke-Stage 'cargo clippy'             {
-            cargo clippy --workspace --exclude kedai-desktop --all-targets @cargoTargetArgs -- -D warnings
+            cargo clippy --workspace --exclude mori-desktop --all-targets @cargoTargetArgs -- -D warnings
             if ($LASTEXITCODE -eq 0) { cargo clippy --manifest-path "$root\launcher\Cargo.toml" --all-targets -- -D warnings }
         }
     } finally { Pop-Location }
@@ -377,9 +377,9 @@ if ($rustReady) {
         Invoke-Stage 'cargo test --workspace'   {
             try {
                 if ($hasNextest) {
-                    & cargo nextest run --workspace --exclude kedai-desktop --no-fail-fast @cargoTargetArgs
+                    & cargo nextest run --workspace --exclude mori-desktop --no-fail-fast @cargoTargetArgs
                 } else {
-                    cargo test --workspace --exclude kedai-desktop -j 8 @cargoTargetArgs
+                    cargo test --workspace --exclude mori-desktop -j 8 @cargoTargetArgs
                 }
             } finally {
                 $testExit = $LASTEXITCODE

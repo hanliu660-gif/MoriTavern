@@ -15,7 +15,7 @@
 use crate::common;
 use axum::http::StatusCode;
 use common::{send_json, test_app, wait_terminal};
-use kedai_test_support::TempDataDir;
+use mori_test_support::TempDataDir;
 use serde_json::{json, Value};
 
 /// 创建任务并返回 id

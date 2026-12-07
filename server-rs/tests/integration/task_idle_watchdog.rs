@@ -12,7 +12,7 @@
 use crate::common;
 use axum::http::StatusCode;
 use common::test_lock;
-use kedai_server::api::app_state::AppState;
+use mori_server::api::app_state::AppState;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast::error::TryRecvError;
@@ -33,11 +33,11 @@ fn test_state() -> (&'static Arc<AppState>, &'static axum::Router) {
         std::env::set_var("DATA_DIR", &dir);
         std::env::set_var("KEDAI_TASK_SCRATCH_DIR", &scratch);
         std::env::set_var("LOG_LEVEL", "error");
-        let mut config = kedai_server::config::AppConfig::from_env();
+        let mut config = mori_server::config::AppConfig::from_env();
         config.auth_required = false;
         AppState::new(config).expect("构造 AppState 失败")
     });
-    let router = ROUTER.get_or_init(|| kedai_server::api::build_router(state.clone()));
+    let router = ROUTER.get_or_init(|| mori_server::api::build_router(state.clone()));
     (state, router)
 }
 
@@ -80,7 +80,7 @@ fn row_of(id: &str) -> (String, String, String) {
 
 /// 收集广播里已到达的事件(非阻塞:拿到空即停——看守的写入是同步完成的,
 /// 事件在 `scan_idle_tasks` 返回前就已发出)
-fn drain(rx: &mut Receiver<kedai_server::models::types::SseEvent>) -> Vec<Value> {
+fn drain(rx: &mut Receiver<mori_server::models::types::SseEvent>) -> Vec<Value> {
     let mut out = Vec::new();
     loop {
         match rx.try_recv() {
@@ -174,7 +174,7 @@ async fn fresh_heartbeat_prevents_reaping_stale_db_row() {
 async fn recent_activity_and_terminal_tasks_are_not_reaped() {
     let _guard = test_lock().await;
     let (state, _router) = test_state();
-    let now = kedai_server::models::db::now_iso();
+    let now = mori_server::models::db::now_iso();
     let fresh = "idle-fresh-row";
     insert_task(fresh, "running", &now);
     let done = "idle-done-row";

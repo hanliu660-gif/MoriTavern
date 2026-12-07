@@ -1,17 +1,17 @@
 [package]
-name = "kedai-server-bin"
+name = "mori-server-bin"
 version = "0.4.5+st.1"
 edition = "2021"
-description = "Kedai 独立 HTTP 服务入口(按需构建; 依赖反转注入 kedai-assets, 改前端零重编后端)"
+description = "Kedai 独立 HTTP 服务入口(按需构建; 依赖反转注入 mori-assets, 改前端零重编后端)"
 license = "MIT"
 
 [[bin]]
-name = "kedai-server"
+name = "mori-server"
 path = "src/main.rs"
 
 [dependencies]
-kedai-server = { path = "../../server-rs" }
-kedai-assets = { path = "../kedai-assets" }
+mori-server = { path = "../../server-rs" }
+mori-assets = { path = "../mori-assets" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 serde_json = "1"
 tracing = "0.1"

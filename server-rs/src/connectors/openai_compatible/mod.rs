@@ -88,7 +88,7 @@ fn make_client() -> Client {
         .pool_idle_timeout(Duration::from_secs(90))
         // reqwest 默认不发 User-Agent;部分上游 CDN/WAF 会对空 UA 拦 412
         // (2026-10-03 实测某公益站如此,表现为模型列表/生成全部不可用)
-        .user_agent(concat!("kedai-server/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("mori-server/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_else(|_| Client::new())
 }

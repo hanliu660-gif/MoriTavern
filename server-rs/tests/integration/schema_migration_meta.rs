@@ -20,8 +20,8 @@
 //   5. 某个 ensure_* 失败 → 整链回滚:版本不抬、CREATE_TABLES 新建表与已跑补列都撤销;
 //   6. 合并产物/工作库的 user_version 对齐;
 //   7. 静态护栏:migration/ddl.rs 的 *_DDL 文本必须与 CREATE_TABLES normalize 后一致。
-use kedai_server::models::db::{Db, SCHEMA_VERSION};
-use kedai_test_support::TempDataDir;
+use mori_server::models::db::{Db, SCHEMA_VERSION};
+use mori_test_support::TempDataDir;
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -395,7 +395,7 @@ fn merge_aligns_schema_version_on_output() {
     // 守卫绑定到测试函数作用域:work 子目录在同一用例内跨多次 open/merge 复用
     let work_root = temp_dir("merge-legacy-work");
     let work = work_root.join("work");
-    kedai_server::migration::merge_data_dirs(&baseline, &source, &work)
+    mori_server::migration::merge_data_dirs(&baseline, &source, &work)
         .expect("两个同版本老库应能合并");
     assert_eq!(
         user_version(&work.join("kedai.db")),
@@ -410,7 +410,7 @@ fn merge_aligns_schema_version_on_output() {
     Db::open(&fresh_b.join("kedai.db"), &fresh_b).expect("全新库 B 应能建立");
     let work2_root = temp_dir("merge-fresh-work");
     let work2 = work2_root.join("work");
-    kedai_server::migration::merge_data_dirs(&fresh_a, &fresh_b, &work2)
+    mori_server::migration::merge_data_dirs(&fresh_a, &fresh_b, &work2)
         .expect("两个全新库应能合并");
     assert_eq!(
         user_version(&work2.join("kedai.db")),
@@ -447,7 +447,7 @@ fn merge_prealigns_new_table_on_both_sides() {
 
     let work_root = temp_dir("merge-prealign-work");
     let work = work_root.join("work");
-    kedai_server::migration::merge_data_dirs(&baseline, &source, &work)
+    mori_server::migration::merge_data_dirs(&baseline, &source, &work)
         .expect("N-1 基线 + 当前源快照应能合并(新表须在两侧预补)");
     assert!(
         table_exists(&work.join("kedai.db"), "task_scan_marks"),

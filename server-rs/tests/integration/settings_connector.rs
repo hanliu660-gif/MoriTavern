@@ -3,7 +3,7 @@
 use crate::common;
 use axum::http::StatusCode;
 use common::{send_json, test_app, test_lock};
-use kedai_server::services::settings_service::{
+use mori_server::services::settings_service::{
     default_literary_reflect_prompt, default_reflect_prompt,
 };
 use serde_json::{json, Value};
