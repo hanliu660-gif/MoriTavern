@@ -3,12 +3,18 @@
 // 2026-09 入口整合:侧边栏底部原 4 个工具按钮(脚本管理/宏调试/记忆库/仓库索引)全部收进
 // 「界面与工具」功能域,与既有 quickActions 去重;左栏由「9 分区 + 14 快速操作」共 23 项
 // 压平列表改为「5 功能域 → 二级项」两层结构,降低视觉密度。
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, type Component } from 'vue';
+import { ref, computed, onMounted, type Component } from 'vue';
 import { useAppStore } from '../store';
 import { health, type HealthInfo } from '../api/health';
 // 内嵌子面板映射独立自 settings/inlinePanels.ts，消除 modals.ts <-> SettingsHub.vue 运行时环
 import { INLINE_MODAL_COMPONENTS, INLINE_PANEL_FLAG, type UiModalFlag } from './settings/inlinePanels';
-import type { SettingsSectionKey } from '../onboarding';
+import {
+  ACTION_DESCRIPTIONS,
+  DEV_TOOL_HINTS,
+  formatBuildInfoText,
+  type Domain,
+} from './settings/settingsHubMeta';
+import { useSettingsHubNav } from './settings/useSettingsHubNav';
 import SettingsModal from './SettingsModal.vue';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { useSlidingIndicator } from '../composables/useSlidingIndicator';
@@ -25,38 +31,13 @@ onMounted(async () => {
   }
 });
 
-const buildInfoText = computed(() => {
-  const b = buildInfo.value;
-  if (!b?.version) return '';
-  const ver = b.web_patch_version ? `v${b.web_patch_version} (热补丁)` : `v${b.version}`;
-  const time = b.build_time
-    ? new Date(Number(b.build_time) * 1000).toLocaleString('zh-CN', { hour12: false })
-    : '未知时间';
-  return `${ver} · 构建 ${time} · 指纹 ${b.build_id ? b.build_id.slice(0, 8) : '--------'}`;
-});
+const buildInfoText = computed(() => formatBuildInfoText(buildInfo.value));
 
 const close = (): void => {
   store.settingsOpen = false;
 };
 const dialogEl = ref<HTMLElement | null>(null);
 useDialogFocus(dialogEl, close);
-
-/** 设置分区键(与 SettingsModal 的 activeSection 一一对应)。
- *  字面量联合的单一来源在 `web/src/onboarding.ts`(L1):该键同时被 stores(L2) 的
- *  openSettingsAt 使用,定义若留在本组件(L3)会让 L2 反向依赖 L3(check-arch 规则 J)。 */
-type SectionKey = SettingsSectionKey;
-
-/** 二级项:section 切右侧内容区;action 打开独立面板/执行操作后关闭 */
-type HubItem =
-  | { type: 'section'; key: SectionKey; label: string }
-  | { type: 'action'; key: string; label: string; run: () => void };
-
-interface Domain {
-  key: string;
-  label: string;
-  dot: string;
-  items: HubItem[];
-}
 
 const activeInlineKey = ref<string | null>(null);
 const activeInlineComponent = computed<Component | null>(() => {
@@ -158,325 +139,35 @@ const domains: Domain[] = [
   },
 ];
 
-/** 角色扮演专属分区:任务模式下隐藏。'flow'(执行流程)不在此列——任务模式的 custom 依赖
- *  流程库(后端 TaskFlowAccess::current_flow 读不到已启用流程即报错),必须两种模式下都可见
- *  (IFW-3 入口错位修复,见 docs/遗留.md §九 已封堵项索引)。
- *  'preset'(预设导入)随 IMPHUB 步骤 C 删除:能力并入「综合导入」①;「对话与提示词」
- *  域的 action(综合导入/导出)两模式可见,故任务模式下本域不再整域隐藏。 */
-const ROLEPLAY_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['prompt', 'userPersona', 'imageGen', 'tts']);
+const {
+  showDevTools,
+  activeDomain,
+  activeSection,
+  visibleDomains,
+  activeDomainLabel,
+  switchingMode,
+  targetModeLabel,
+  currentNormalItems,
+  currentDevItems,
+  activeDomainHasSection,
+  currentActionItems,
+  switchSettingsMode,
+  selectDomain,
+  onItemClick,
+  activeLabel,
+  hubDomainsRef,
+  hubSubRef,
+  contentEl,
+  showScrollTop,
+  onContentScroll,
+  scrollContentToTop,
+} = useSettingsHubNav(domains, activeInlineKey);
 
-/** 任务模式专属分区:角色扮演模式下隐藏（整个「Agent 与任务」域归入任务模式，酒馆只保留 5 个清爽核心域）。 */
-const TASK_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>([
-  'agent',
-  'flow',
-  'mcp',
-  'exec',
-  'coding',
-  'literary',
-  'vision',
-]);
-
-/** 角色扮演专属 action:任务模式下隐藏（含世界书与聊天记忆库，使「酒馆与创作」在任务模式下整域净空隐藏） */
-const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
-  'worldbooks',
-  'memory',
-  'records',
-  'contracts',
-  'prompts',
-  'scripts',
-  'quickReplies',
-  'imageGallery',
-  'groupChat',
-  'phoneSim',
-  'macros',
-  'events',
-  'optimize',
-  'clear',
-]);
-
-const ACTION_DESCRIPTIONS: Partial<Record<string, string>> = {
-  importBundle: '批量导入或导出技能、执行流程、世界书与配置包（任务模式自动过滤角色专属段）。',
-  assets: '统一管理技能、自定义流程、插件与预设正则等资产。',
-};
-
-/** 旧版与底层开发者调试工具：默认折叠在「高级与关于 → 开发者调试工具」下，避免干扰普通玩家 */
-const DEV_TOOL_KEYS: ReadonlySet<string> = new Set([
-  'optimize',
-  'prompts',
-  'contracts',
-  'macros',
-  'events',
-]);
-
-const DEV_TOOL_HINTS: Readonly<Record<string, string>> = {
-  optimize: '底层上下文与性能调优参数',
-  prompts: '兼容旧版 6 层静态提示词（新用户请用「提示词注入」）',
-  contracts: '约束 AI 输出格式的底层规则（写卡/插件作者用）',
-  macros: '测试 {{user}} / {{char}} 等模板变量替换结果',
-  events: '实时查看前后端事件总线触发日志（排查故障用）',
-};
-
-const showDevTools = ref(false);
-
-/** 按顶层模式过滤二级 section 与 action 项;过滤后为空的功能域整域隐藏 */
-const visibleDomains = computed<Domain[]>(() =>
-  domains
-    .map((d) => ({
-      ...d,
-      items: d.items.filter((it) => {
-        if (store.appMode === 'task') {
-          if (it.type === 'section') return !ROLEPLAY_ONLY.has(it.key);
-          return !ROLEPLAY_ONLY_ACTIONS.has(it.key);
-        }
-        if (it.type === 'section') return !TASK_ONLY.has(it.key);
-        return true;
-      }),
-    }))
-    .filter((d) => d.items.length > 0),
-);
-
-const activeDomain = ref<string>('conn');
-const activeSection = ref<SectionKey>('connections');
 const modeSwitchRef = ref<HTMLElement | null>(null);
 const { thumbStyle: modeThumbStyle, hasThumb: modeHasThumb } = useSlidingIndicator(
   modeSwitchRef,
   () => store.appMode,
   { selector: '.sv-btn-on' },
-);
-const activeDomainLabel = computed(() => visibleDomains.value.find((d) => d.key === activeDomain.value)?.label ?? '设置分区');
-const switchingMode = computed(
-  () => store.settingsMode !== null && store.settingsMode !== store.appMode,
-);
-const targetModeLabel = computed(() => (store.appMode === 'task' ? '任务模式' : '角色扮演模式'));
-
-/**
- * 已并入其他分区的**旧分区键** → 现分区键。
- *
- * `model`(旧「模型与生成」)重定向到 `api`(现名「生成与预算」，仅承载生成参数与安全预算；
- * 所有 API 连接与默认模型统一收归 `connections`「连接配置」管理，消除重复表单)。
- */
-const RETIRED_SECTION_ALIAS: Partial<Record<string, SectionKey>> = { model: 'api' };
-
-/** 把(可能已退役的)分区键解析成现分区键;未知键原样返回,交由可达性判定处理 */
-function resolveSectionKey(key: string): string {
-  return RETIRED_SECTION_ALIAS[key] ?? key;
-}
-
-/** 当前功能域的二级项(左栏下半部分渲染) */
-const currentItems = computed<HubItem[]>(
-  () => visibleDomains.value.find((d) => d.key === activeDomain.value)?.items ?? [],
-);
-
-/** 当前功能域的常规二级项（不含默认折叠的底层开发者工具） */
-const currentNormalItems = computed<HubItem[]>(() =>
-  currentItems.value.filter((it) => !DEV_TOOL_KEYS.has(it.key)),
-);
-
-/** 当前功能域的底层开发者调试工具（默认折叠，供写卡/排障使用） */
-const currentDevItems = computed<HubItem[]>(() =>
-  currentItems.value.filter((it) => DEV_TOOL_KEYS.has(it.key)),
-);
-
-/** 当前功能域是否存在内嵌 section(纯 action 域不显示上一个域的 SettingsModal，防止图文错位) */
-const activeDomainHasSection = computed(() =>
-  currentItems.value.some((it) => it.type === 'section'),
-);
-
-/** 纯 action 域的动作列表(供右侧动作引导卡展示) */
-const currentActionItems = computed(() =>
-  currentItems.value.filter((it): it is Extract<HubItem, { type: 'action' }> => it.type === 'action'),
-);
-
-/** 弹窗内切模式预览与配置(仅改当前工作模式，不改写 defaultAppMode 启动偏好) */
-function switchSettingsMode(mode: 'roleplay' | 'task'): void {
-  store.setAppMode(mode);
-}
-
-/** 一级切换:优先落到该域第一个 section 项;若该域在当前模式下仅有工具项则直接内嵌第一项 */
-function selectDomain(key: string): void {
-  activeDomain.value = key;
-  const items = visibleDomains.value.find((d) => d.key === key)?.items ?? [];
-  const firstSection = items.find((it) => it.type === 'section');
-  if (firstSection && firstSection.type === 'section') {
-    activeSection.value = firstSection.key;
-    activeInlineKey.value = null;
-    return;
-  }
-  const firstAction = items.find((it) => it.type === 'action');
-  activeInlineKey.value = firstAction ? firstAction.key : null;
-}
-
-/** 二级项点击:全部在右侧内容区原地平滑切换（不再关闭设置窗或二次弹出独立弹窗） */
-function onItemClick(item: HubItem): void {
-  if (item.type === 'section') {
-    activeSection.value = item.key;
-    activeInlineKey.value = null;
-  } else {
-    item.run();
-  }
-}
-
-function onInlinePanelEvent(ev: Event): void {
-  const key = (ev as CustomEvent<string>).detail;
-  if (!key || !INLINE_PANEL_FLAG[key]) return;
-  const domain = visibleDomains.value.find((d) =>
-    d.items.some((it) => it.type === 'action' && it.key === key),
-  );
-  if (domain) activeDomain.value = domain.key;
-  if (DEV_TOOL_KEYS.has(key)) showDevTools.value = true;
-  activeInlineKey.value = key;
-}
-
-onMounted(() => {
-  window.addEventListener('kedai:settings-inline', onInlinePanelEvent);
-});
-onUnmounted(() => {
-  window.removeEventListener('kedai:settings-inline', onInlinePanelEvent);
-});
-
-// 切换模式后若当前功能域或激活项被隐藏,立即回退到当前域/首个可见域的首项(避免残留空主菜单或空内容区)
-watch(
-  () => store.appMode,
-  () => {
-    const visible = visibleDomains.value;
-    if (!visible.length) return;
-    const curDomain = visible.find((d) => d.key === activeDomain.value);
-    if (!curDomain) {
-      selectDomain(visible[0].key);
-      return;
-    }
-    if (activeInlineKey.value) {
-      const stillInline = curDomain.items.some(
-        (it) => it.type === 'action' && it.key === activeInlineKey.value,
-      );
-      if (stillInline) return;
-      activeInlineKey.value = null;
-    }
-    const stillVisibleInCurDomain = curDomain.items.some(
-      (it) => it.type === 'section' && it.key === activeSection.value,
-    );
-    if (!stillVisibleInCurDomain) {
-      selectDomain(curDomain.key);
-    }
-  },
-);
-
-/**
- * 「带我去设置」定位请求(新手教程,2026-09-27;action 型目标见 TUTSYNC OB-9,2026-10-10):
- * 把请求里的落点落到本组件的两级导航状态上。
- *
- * **必须 `immediate: true` 且应用后消费掉请求**:设置弹窗是 `v-if` + 懒加载,首次点
- * 「带我去设置」时请求先于本组件挂载(点击 → 置开关 + 置请求 → chunk 加载完才 mount),
- * 不带 immediate 的 watch 在挂载时不会触发,表现为「设置打开了但没定位」。
- * 消费(清空)则避免用户日后手动打开综合设置又被上一次的请求带着跳分区。
- *
- * 两类落点:
- *   - `section`:反查所属功能域后切内容区;目标分区在当前模式下不可见(如任务模式下的
- *     「提示词注入」是角色扮演专属)时**保持原分区、不报错**——教程只是指路,定位失败不该
- *     把设置弹窗弄成异常态。
- *   - `panel`:执行同名 action 项(`item.run()` = 打开独立面板 + 关掉 Hub),复用 `openPanel`
- *     的既有语义,不另开一条通往 store 开关的路;找不到时同样什么都不做。
- */
-// 从子面板关闭返回综合设置时还原原停留的功能域与分区(先于 settingsNav 执行,确保显式深链接优先)
-watch(
-  () => store.settingsRestore,
-  (target) => {
-    if (!target) return;
-    store.consumeSettingsRestore();
-    const domain = visibleDomains.value.find((d) => d.key === target.domain);
-    if (!domain) return;
-    activeDomain.value = domain.key;
-    const resolved = resolveSectionKey(target.section);
-    const matched = domain.items.find((it) => it.type === 'section' && it.key === resolved);
-    if (matched && matched.type === 'section') {
-      activeSection.value = matched.key;
-      return;
-    }
-    const firstSection = domain.items.find((it) => it.type === 'section');
-    if (firstSection && firstSection.type === 'section') {
-      activeSection.value = firstSection.key;
-    }
-  },
-  { immediate: true },
-);
-
-watch(
-  () => store.settingsNav,
-  (req) => {
-    if (!req) return;
-    const request = req.request;
-    store.clearSettingsNav();
-    if (request.kind === 'panel') {
-      const domain = visibleDomains.value.find((d) =>
-        d.items.some((it) => it.type === 'action' && it.key === request.panel),
-      );
-      if (domain) {
-        activeDomain.value = domain.key;
-        if (DEV_TOOL_KEYS.has(request.panel)) showDevTools.value = true;
-        activeInlineKey.value = request.panel;
-      }
-      return;
-    }
-    const domain = visibleDomains.value.find((d) =>
-      d.items.some((it) => it.type === 'section' && it.key === resolveSectionKey(request.section)),
-    );
-    if (!domain) return;
-    activeDomain.value = domain.key;
-    activeSection.value = resolveSectionKey(request.section) as SectionKey;
-    activeInlineKey.value = null;
-  },
-  { immediate: true },
-);
-
-/** 右侧标题:功能域 · 分区/工具名(让用户清楚知道自己在哪一层) */
-const activeLabel = computed(() => {
-  const domain = visibleDomains.value.find((d) => d.key === activeDomain.value);
-  if (!domain) return '';
-  if (activeInlineKey.value) {
-    const act = currentItems.value.find(
-      (it) => it.type === 'action' && it.key === activeInlineKey.value,
-    );
-    return act ? `${domain.label} · ${act.label}` : domain.label;
-  }
-  const item = currentItems.value.find(
-    (it) => it.type === 'section' && it.key === activeSection.value,
-  );
-  return item ? `${domain.label} · ${item.label}` : domain.label;
-});
-
-const hubDomainsRef = ref<HTMLElement | null>(null);
-const hubSubRef = ref<HTMLElement | null>(null);
-
-function scrollActiveNavIntoView(): void {
-  void nextTick(() => {
-    const domEl = hubDomainsRef.value?.querySelector<HTMLElement>('.sv-hub-nav-item.active');
-    if (domEl && typeof domEl.scrollIntoView === 'function') {
-      domEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
-    }
-    const subEl = hubSubRef.value?.querySelector<HTMLElement>('.hub-sub-item.active');
-    if (subEl && typeof subEl.scrollIntoView === 'function') {
-      subEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
-    }
-  });
-}
-
-/** 右侧长内容区一键回到顶部（放在弹窗右上角，不遮挡内容且所有设置分区通用） */
-const contentEl = ref<HTMLElement | null>(null);
-const showScrollTop = ref(false);
-function onContentScroll(): void {
-  showScrollTop.value = (contentEl.value?.scrollTop ?? 0) > 120;
-}
-function scrollContentToTop(): void {
-  contentEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
-}
-watch(
-  [activeDomain, activeSection, activeInlineKey],
-  () => {
-    if (contentEl.value) contentEl.value.scrollTop = 0;
-    showScrollTop.value = false;
-    scrollActiveNavIntoView();
-  },
-  { immediate: true },
 );
 </script>
 

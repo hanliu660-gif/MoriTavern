@@ -27,6 +27,12 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 import ChatMessageItem from './ChatMessageItem.vue';
+import {
+  displayText,
+  messageImages,
+  swipePosition,
+  swipeTotal,
+} from '../composables/useMessageItemRender';
 import { useAppStore } from '../store';
 import type { UiMessage } from '../sseReducer';
 import type { RegexScript } from '../api';
@@ -379,5 +385,15 @@ describe('ChatMessageItem · 酒馆式 HTML 子集渲染(RPFLOW 提交 3)', () =
     await flushPromises();
     expect(useFeedbackState().toasts.value.some((t) => t.variant === 'error' && t.message.includes('删除消息失败'))).toBe(true);
     resetFeedbackState();
+  });
+
+  it('useMessageItemRender 纯辅助函数正确提取展示文本、图片与 swipe 计数', () => {
+    expect(displayText({ content: 'raw', content_display: 'shown' })).toBe('shown');
+    expect(displayText({ content: 'raw' })).toBe('raw');
+    expect(messageImages(msg({ extra: { image_refs: [{ id: 'a.png', name: 'A' }, { id: 123 }] } }))).toEqual([
+      { id: 'a.png', name: 'A' },
+    ]);
+    expect(swipePosition({ extra: { swipe_id: 2 } })).toBe(3);
+    expect(swipeTotal({ extra: { swipes: ['a', 'b'] } })).toBe(2);
   });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import SyncSection from './SyncSection.vue';
+import { formatBytes, stripHttpScheme, useSyncController } from './sync/useSyncController';
 
 vi.mock('../../api/sync', () => ({
   DEFAULT_SYNC_SCOPE: {
@@ -103,5 +104,13 @@ describe('SyncSection', () => {
 
     await tabs[2].trigger('click');
     expect(wrapper.text()).toContain('标准 / 加密 WebDAV 同步');
+  });
+
+  it('useSyncController 辅助函数正确去除协议前缀并格式化字节大小', () => {
+    expect(stripHttpScheme('http://192.168.1.5:51234')).toBe('192.168.1.5:51234');
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(2048)).toBe('2.0 KB');
+    expect(formatBytes(3 * 1024 * 1024)).toBe('3.0 MB');
+    expect(typeof useSyncController).toBe('function');
   });
 });

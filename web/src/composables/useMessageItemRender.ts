@@ -1,0 +1,189 @@
+// ChatMessageItem 纯消息元信息解析与 HTML/渲染面板/EJS 槽位渲染辅助（自 ChatMessageItem.vue 拆分）。
+import type { RegexScript } from '../api';
+import {
+  buildInlineCardHtml,
+  inlineCardNonce,
+  isScriptedPageDocument,
+  registerInlineCard,
+  stripDocumentFence,
+} from '../inlineCardRegistry';
+import { renderMarkdown, renderMarkdownWithHtml, stripHtmlComments } from '../markdown';
+import {
+  buildRemoteResourceHtml,
+  extractBodyLoadUrl,
+  renderScopedScripts,
+  sanitizeMessageHtml,
+  stableFrameNonce,
+  stripHiddenPlaceholders,
+} from '../render';
+import { isRenderCodeBlock } from '../renderPanel';
+import type { UiMessage } from '../sseReducer';
+import { formatFencedYamlCards } from '../utils/htmlCompat';
+import type { RenderTemplateEntry } from '../utils/renderTemplates';
+
+/** 消息显示文本:优先服务端宏展开后的 content_display,缺省回退原文 */
+export function displayText(m: { content: string; content_display?: string }): string {
+  return m.content_display ?? m.content;
+}
+
+/** 用户消息附带的图像引用(extra.image_refs = [{id,name,mime}]) */
+export function messageImages(m: UiMessage): Array<{ id: string; name: string }> {
+  const refs = m.extra?.image_refs;
+  if (!Array.isArray(refs)) return [];
+  const out: Array<{ id: string; name: string }> = [];
+  for (const r of refs) {
+    if (typeof r === 'object' && r !== null) {
+      const obj = r as Record<string, unknown>;
+      if (typeof obj.id === 'string' && obj.id) {
+        out.push({ id: obj.id, name: typeof obj.name === 'string' ? obj.name : '' });
+      }
+    }
+  }
+  return out;
+}
+
+/** 消息状态栏文本(两步生成落库 extra.status_bar;无则 null) */
+export function statusBar(m: { extra?: Record<string, unknown> }): string | null {
+  const bar = m.extra?.status_bar;
+  return typeof bar === 'string' && bar.trim() ? bar : null;
+}
+
+/** 该消息是否被 max_tokens 截断 */
+export function truncated(m: { extra?: Record<string, unknown> }): boolean {
+  return m.extra?.truncated === true;
+}
+
+/** 该消息是否为中断保留的部分产出 */
+export function interrupted(m: { extra?: Record<string, unknown> }): boolean {
+  return m.extra?.interrupted === true;
+}
+
+/** 当前 swipe 版本序号(1-based;无多版本返回 0) */
+export function swipePosition(m: { extra?: Record<string, unknown> }): number {
+  const idx = m.extra?.swipe_id;
+  return typeof idx === 'number' && Number.isInteger(idx) ? idx + 1 : 0;
+}
+
+/** swipe 版本总数(无多版本返回 0) */
+export function swipeTotal(m: { extra?: Record<string, unknown> }): number {
+  const arr = m.extra?.swipes;
+  return Array.isArray(arr) ? arr.length : 0;
+}
+
+/** iframe srcdoc 注入用:HTML 属性转义 */
+export function escapeAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** 消息渲染面板占位 HTML(TH-render 等价物) */
+export function buildRenderPanelHtml(code: string, seed: string): string {
+  const id = `sv-rp-${seed}`;
+  const escCode = escapeAttr(code);
+  const nonce = stableFrameNonce(`panel${seed}`);
+  return (
+    `<div class="sv-render-panel" id="${escapeAttr(id)}" data-kd-render-panel="1" data-kd-render-nonce="${escapeAttr(nonce)}" data-kd-render-code="${escCode}">` +
+    `<div class="sv-render-panel-head">` +
+    `<span class="sv-render-panel-title">渲染面板</span>` +
+    `<button type="button" class="sv-render-panel-toggle" title="折叠回代码块">收起 ▾</button>` +
+    `</div>` +
+    `<iframe class="sv-render-panel-frame" data-kd-render-frame="1" sandbox="allow-scripts" ` +
+    `referrerpolicy="no-referrer" src="/render-frame.html#${escapeAttr(nonce)}" title="渲染面板"></iframe>` +
+    `<div class="sv-render-panel-note">面板 HTML 由消息正文代码块渲染,已隔离加载(无网络、无宿主访问)。</div>` +
+    `</div>`
+  );
+}
+
+/** 纯文本展示(system 消息) */
+export function messagePlain(content: string): string {
+  return content || ' ';
+}
+
+export interface AssistantRenderInput {
+  m: UiMessage;
+  text: string;
+  scopeId: string;
+  depth: number;
+  scripts: RegexScript[];
+  renderHtml: boolean;
+  scriptAuthorized?: boolean;
+  deferHeavyHtml?: boolean;
+  charName: string;
+  userName: string;
+}
+
+/** 助手消息实际 HTML 渲染（缓存未命中时执行） */
+export function renderAssistantMessageHtml(input: AssistantRenderInput): string {
+  const { m, text, scopeId, depth, scripts, renderHtml, scriptAuthorized, deferHeavyHtml, charName, userName } = input;
+  if (!deferHeavyHtml) {
+    const resourceUrl = extractBodyLoadUrl(text);
+    if (resourceUrl) return buildRemoteResourceHtml(resourceUrl, scopeId);
+    if (renderHtml && scriptAuthorized && isScriptedPageDocument(text)) {
+      const shellSeed = `msg-direct-${scopeId}`;
+      registerInlineCard(inlineCardNonce(shellSeed), stripDocumentFence(text));
+      return buildInlineCardHtml(shellSeed);
+    }
+    if (isRenderCodeBlock(text)) return buildRenderPanelHtml(text, scopeId);
+  }
+  const placement = m.role === 'user' ? 1 : 2;
+  const clean = formatFencedYamlCards(
+    stripHtmlComments(stripHiddenPlaceholders(text, scripts, depth, placement)),
+  );
+  if (renderHtml && !deferHeavyHtml) {
+    if (scripts.length > 0) {
+      const scoped = renderScopedScripts(
+        text,
+        scripts,
+        `msg-${m.id}`,
+        depth,
+        { charName, userName, placement },
+        Boolean(scriptAuthorized),
+      );
+      if (scoped) return scoped.html;
+    }
+    const subset = sanitizeMessageHtml(renderMarkdownWithHtml(clean));
+    if (subset.trim()) return subset;
+  }
+  const md = renderMarkdown(clean);
+  if (!md.trim() && text.trim()) {
+    return '<p class="sv-note">（此消息仅包含状态栏占位符或系统注释，开启 HTML 渲染可查看完整界面）</p>';
+  }
+  return md;
+}
+
+export interface RenderSlotInput {
+  m: UiMessage;
+  entries: RenderTemplateEntry[] | undefined;
+  slot: 'before' | 'after';
+  renderHtml: boolean;
+  scriptAuthorized?: boolean;
+  deferHeavyHtml?: boolean;
+  depth?: number;
+  mvuRev?: number;
+}
+
+/** [RENDER:BEFORE]/[RENDER:AFTER] 展示层 EJS 模板槽位渲染 */
+export function buildRenderSlotHtml(input: RenderSlotInput): string {
+  const { m, entries, slot, renderHtml, scriptAuthorized, deferHeavyHtml, mvuRev } = input;
+  if (!entries || entries.length === 0) return '';
+  if (m.role !== 'assistant' || m.streaming) return '';
+  if (!renderHtml || !scriptAuthorized || deferHeavyHtml) return '';
+  const depth = input.depth ?? 0;
+  const isLast = depth === 0;
+  const floorMvu = !isLast
+    ? ((m.extra?.mvu as { stat_data?: Record<string, unknown>; display_data?: Record<string, unknown> } | undefined) ?? null)
+    : null;
+  const revSuffix = isLast ? `-r${mvuRev ?? 0}` : '';
+  return entries
+    .map((tpl) => {
+      const seed = `rt-${slot}-${m.id}-${String(tpl.id)}${revSuffix}`;
+      const nonce = inlineCardNonce(seed);
+      registerInlineCard(nonce, tpl.content, {
+        isEjsTemplate: true,
+        messageMvu: floorMvu,
+        messageContent: m.content,
+        isLast,
+      });
+      return buildInlineCardHtml(seed, tpl.title);
+    })
+    .join('');
+}

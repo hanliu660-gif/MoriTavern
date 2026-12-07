@@ -41,6 +41,8 @@ vi.mock('../asyncModal', () => ({
 
 import { useAppStore } from '../store';
 import SettingsHub from './SettingsHub.vue';
+import { formatBuildInfoText, resolveSectionKey } from './settings/settingsHubMeta';
+import { useSettingsHubNav } from './settings/useSettingsHubNav';
 import { INLINE_MODAL_COMPONENTS, INLINE_PANEL_FLAG } from './settings/inlinePanels';
 import { STEP_COPY } from '../utils/tutorialCopy';
 import type { SettingsNavRequest, TutorialPanelKey, TutorialStepId } from '../onboarding';
@@ -607,5 +609,12 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
     await nextTick();
     expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · 连接配置');
     wrapper.unmount();
+  });
+
+  it('settingsHubMeta 与 useSettingsHubNav 子模块独立边界正确', () => {
+    expect(resolveSectionKey('model')).toBe('api');
+    expect(resolveSectionKey('sync')).toBe('sync');
+    expect(formatBuildInfoText(null)).toBe('');
+    expect(typeof useSettingsHubNav).toBe('function');
   });
 });

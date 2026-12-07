@@ -8,26 +8,8 @@ import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } fro
 import { useAppStore } from '../store';
 import type { UiMessage } from '../sseReducer';
 import type { RegexScript } from '../api';
-import {
-  renderScopedScripts,
-  sanitizeMessageHtml,
-  stripHiddenPlaceholders,
-  hasStatusPlaceholderScript,
-  buildMessageRenderText,
-  extractBodyLoadUrl,
-  buildRemoteResourceHtml,
-  stableFrameNonce,
-} from '../render';
-import { renderMarkdown, renderMarkdownWithHtml, renderUserMarkdown, stripHtmlComments } from '../markdown';
-import { isRenderCodeBlock } from '../renderPanel';
-import {
-  buildInlineCardHtml,
-  inlineCardNonce,
-  isScriptedPageDocument,
-  registerInlineCard,
-  stripDocumentFence,
-} from '../inlineCardRegistry';
-import { formatFencedYamlCards } from '../utils/htmlCompat';
+import { hasStatusPlaceholderScript, buildMessageRenderText } from '../render';
+import { renderUserMarkdown } from '../markdown';
 import { messageHtmlCache, buildMessageRenderKey } from '../renderCache';
 import { useUserPersona } from '../composables/useUserPersona';
 import { useImageGenStore } from '../stores/imageGen';
@@ -35,7 +17,21 @@ import { stripInlineImageTagsForDisplay } from '../utils/imageTags';
 import type { GeneratedImageSlot } from '../api/imageGen';
 import { extractRouteHealth } from '../api/routeGuard';
 import { resolveMessageSpeaker } from '../utils/groupSpeaker';
-import type { CharacterRenderTemplates, RenderTemplateEntry } from '../utils/renderTemplates';
+import type { CharacterRenderTemplates } from '../utils/renderTemplates';
+import { askConfirm, showToast } from '../composables/useFeedback';
+import { useTtsPlayer } from '../composables/useTtsPlayer';
+import {
+  buildRenderSlotHtml,
+  displayText,
+  interrupted,
+  messageImages,
+  messagePlain,
+  renderAssistantMessageHtml,
+  statusBar,
+  swipePosition,
+  swipeTotal,
+  truncated,
+} from '../composables/useMessageItemRender';
 const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
 const MessageIllustCard = defineAsyncComponent(() => import('./image-gen/MessageIllustCard.vue'));
 const RouteHealthPill = defineAsyncComponent(() => import('./RouteHealthPill.vue'));
@@ -135,96 +131,8 @@ async function copyMessage(text: string): Promise<void> {
 /** 角色卡是否含渲染 HTML 状态栏的脚本(命中 <StatusPlaceHolderImpl/> 占位符) */
 const hasStatusScript = computed(() => hasStatusPlaceholderScript(props.scripts));
 
-/** 消息显示文本:优先服务端宏展开后的 content_display({{char}}/{{getvar}} 等已展开),
- *  缺省回退原文。编辑消息时仍用 content(原文),避免污染存储。 */
-function displayText(m: { content: string; content_display?: string }): string {
-  return m.content_display ?? m.content;
-}
-
-/** 用户消息附带的图像引用(视觉能力包 D2;extra.image_refs = [{id,name,mime}])。
- *  只认 id 为字符串的条目(形状不符静默跳过,兼容旧消息与手改数据)。 */
-function messageImages(m: UiMessage): Array<{ id: string; name: string }> {
-  const refs = m.extra?.image_refs;
-  if (!Array.isArray(refs)) return [];
-  const out: Array<{ id: string; name: string }> = [];
-  for (const r of refs) {
-    if (typeof r === 'object' && r !== null) {
-      const obj = r as Record<string, unknown>;
-      if (typeof obj.id === 'string' && obj.id) {
-        out.push({ id: obj.id, name: typeof obj.name === 'string' ? obj.name : '' });
-      }
-    }
-  }
-  return out;
-}
-
 /** 当前消息的图像(仅用户消息携带;独立于 html 渲染缓存) */
 const userImages = computed(() => (props.m.role === 'user' ? messageImages(props.m) : []));
-
-/** 消息状态栏文本(两步生成落库 extra.status_bar;无则 null) */
-function statusBar(m: { extra?: Record<string, unknown> }): string | null {
-  const bar = m.extra?.status_bar;
-  return typeof bar === 'string' && bar.trim() ? bar : null;
-}
-
-/** 该消息是否被 max_tokens 截断(extra.truncated;后端按 finish_reason=length 写入,
- *  finish 事件到达时前端也会即时写入,两者同键,刷新前后表现一致) */
-function truncated(m: { extra?: Record<string, unknown> }): boolean {
-  return m.extra?.truncated === true;
-}
-
-/** 该消息是否为「中断保留的部分产出」(extra.interrupted;HB-3 后端写入)。
- *  与 truncated 同构:事件是暂态的,标记落库后刷新仍可见,前端据此渲染「已中断」 */
-function interrupted(m: { extra?: Record<string, unknown> }): boolean {
-  return m.extra?.interrupted === true;
-}
-
-/** 当前 swipe 版本序号(1-based;无多版本返回 0,供角标与切换按钮) */
-function swipePosition(m: { extra?: Record<string, unknown> }): number {
-  const idx = m.extra?.swipe_id;
-  return typeof idx === 'number' && Number.isInteger(idx) ? idx + 1 : 0;
-}
-
-/** swipe 版本总数(无多版本返回 0,隐藏切换 UI) */
-function swipeTotal(m: { extra?: Record<string, unknown> }): number {
-  const arr = m.extra?.swipes;
-  return Array.isArray(arr) ? arr.length : 0;
-}
-
-/** iframe srcdoc 注入用:HTML 属性转义(资源页原文仅作 srcdoc 字符串,不拼接进本页面) */
-function escapeAttr(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-/**
- * 消息渲染面板占位 HTML(TH-render 等价物,阶段五 5b):消息正文含整页 HTML
- * 代码块(含 <html 与 <head/<body 标记)时,包面板壳(标题栏 + 折叠按钮 +
- * iframe 宿主文档 + 说明),面板 HTML 由 ChatWindow 的 hydrateRenderPanels 经 postMessage 投递。
- * code 存入 data-kd-render-code 属性(HTML 转义),宿主用 textContent 取回原文。
- * seed 用于生成稳定容器 id(同一消息重渲染复用,避免 iframe 重复创建)。
- */
-function buildRenderPanelHtml(code: string, seed: string): string {
-  const id = `sv-rp-${seed}`;
-  const escCode = code
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-  // 稳定 nonce(放 URL fragment,不随 HTTP 请求发送):同一消息重渲染产出相同 HTML,
-  // v-html 不变则 iframe 不被重建(随机 nonce 会导致每次重算都重建面板)
-  const nonce = stableFrameNonce(`panel${seed}`);
-  return (
-    `<div class="sv-render-panel" id="${escapeAttr(id)}" data-kd-render-panel="1" data-kd-render-nonce="${escapeAttr(nonce)}" data-kd-render-code="${escCode}">` +
-    `<div class="sv-render-panel-head">` +
-    `<span class="sv-render-panel-title">渲染面板</span>` +
-    `<button type="button" class="sv-render-panel-toggle" title="折叠回代码块">收起 ▾</button>` +
-    `</div>` +
-    `<iframe class="sv-render-panel-frame" data-kd-render-frame="1" sandbox="allow-scripts" ` +
-    `referrerpolicy="no-referrer" src="/render-frame.html#${escapeAttr(nonce)}" title="渲染面板"></iframe>` +
-    `<div class="sv-render-panel-note">面板 HTML 由消息正文代码块渲染,已隔离加载(无网络、无宿主访问)。</div>` +
-    `</div>`
-  );
-}
 
 /**
  * 流式渲染节流(批次 G.1):
@@ -398,84 +306,47 @@ const html = computed<string>(() => {
   return result;
 });
 
-/**
- * 实际渲染(缓存未命中时执行)。分支优先级见上方说明;
- * 提取为独立函数是为了让缓存命中路径**完全不触碰** sanitize/脚本解析。
- */
 function renderMessageHtml(text: string, scopeId: string, depth: number): string {
-  if (!props.deferHeavyHtml) {
-    const resourceUrl = extractBodyLoadUrl(text);
-    if (resourceUrl) return buildRemoteResourceHtml(resourceUrl, scopeId);
-    if (props.renderHtml && props.scriptAuthorized && isScriptedPageDocument(text)) {
-      const shellSeed = `msg-direct-${scopeId}`;
-      registerInlineCard(inlineCardNonce(shellSeed), stripDocumentFence(text));
-      return buildInlineCardHtml(shellSeed);
-    }
-    if (isRenderCodeBlock(text)) return buildRenderPanelHtml(text, scopeId);
-  }
-  const placement = props.m.role === 'user' ? 1 : 2;
-  const clean = formatFencedYamlCards(
-    stripHtmlComments(stripHiddenPlaceholders(text, props.scripts, depth, placement)),
-  );
-  if (props.renderHtml && !props.deferHeavyHtml) {
-    if (props.scripts.length > 0) {
-      // 脚本替换串新引入的 {{user}}/{{char}} 宏随渲染展开(对齐 ST substituteParams;
-      // userName 缺省「用户」,与后端 content_display 展开一致)
-      const scoped = renderScopedScripts(text, props.scripts, `msg-${props.m.id}`, depth, {
-        charName: store.currentCharacterName,
-        userName: userName.value,
-        placement,
-      }, Boolean(props.scriptAuthorized));
-      if (scoped) return scoped.html;
-    }
-    // HTML 子集路径(酒馆式,RPFLOW 提交 3):脚本未命中的消息正文按 HTML 白名单渲染
-    // (renderMarkdownWithHtml 保留原始标签 → sanitizeMessageHtml 剥样式/事件/未知标签);
-    // 产出为空(如正文仅 style 块/注释,被白名单剥空)时回退 markdown,避免气泡空白
-    const subset = sanitizeMessageHtml(renderMarkdownWithHtml(clean));
-    if (subset.trim()) return subset;
-  }
-  const md = renderMarkdown(clean);
-  if (!md.trim() && text.trim()) {
-    return '<p class="sv-note">（此消息仅包含状态栏占位符或系统注释，开启 HTML 渲染可查看完整界面）</p>';
-  }
-  return md;
-}
-
-/** [RENDER:BEFORE]/[RENDER:AFTER] 展示层 EJS 模板槽位渲染：
- *  在真实 V8 隔离文档中按当前楼层/实时 stat_data 执行，不进 LLM 提示词。 */
-function buildRenderSlotHtml(entries: RenderTemplateEntry[] | undefined, slot: 'before' | 'after'): string {
-  if (!entries || entries.length === 0) return '';
-  if (props.m.role !== 'assistant' || props.m.streaming) return '';
-  if (!props.renderHtml || !props.scriptAuthorized || props.deferHeavyHtml) return '';
-  const depth = props.depth ?? 0;
-  const isLast = depth === 0;
-  const floorMvu = !isLast
-    ? ((props.m.extra?.mvu as { stat_data?: Record<string, unknown>; display_data?: Record<string, unknown> } | undefined) ?? null)
-    : null;
-  const revSuffix = isLast ? `-r${props.mvuRev ?? 0}` : '';
-  return entries
-    .map((tpl) => {
-      const seed = `rt-${slot}-${props.m.id}-${String(tpl.id)}${revSuffix}`;
-      const nonce = inlineCardNonce(seed);
-      registerInlineCard(nonce, tpl.content, {
-        isEjsTemplate: true,
-        messageMvu: floorMvu,
-        messageContent: props.m.content,
-        isLast,
-      });
-      return buildInlineCardHtml(seed, tpl.title);
-    })
-    .join('');
+  return renderAssistantMessageHtml({
+    m: props.m,
+    text,
+    scopeId,
+    depth,
+    scripts: props.scripts,
+    renderHtml: props.renderHtml,
+    scriptAuthorized: props.scriptAuthorized,
+    deferHeavyHtml: props.deferHeavyHtml,
+    charName: store.currentCharacterName,
+    userName: userName.value,
+  });
 }
 
 const renderBeforeHtml = computed<string>(() => {
   void props.mvuRev;
-  return buildRenderSlotHtml(props.renderTemplates?.before, 'before');
+  return buildRenderSlotHtml({
+    m: props.m,
+    entries: props.renderTemplates?.before,
+    slot: 'before',
+    renderHtml: props.renderHtml,
+    scriptAuthorized: props.scriptAuthorized,
+    deferHeavyHtml: props.deferHeavyHtml,
+    depth: props.depth,
+    mvuRev: props.mvuRev,
+  });
 });
 
 const renderAfterHtml = computed<string>(() => {
   void props.mvuRev;
-  return buildRenderSlotHtml(props.renderTemplates?.after, 'after');
+  return buildRenderSlotHtml({
+    m: props.m,
+    entries: props.renderTemplates?.after,
+    slot: 'after',
+    renderHtml: props.renderHtml,
+    scriptAuthorized: props.scriptAuthorized,
+    deferHeavyHtml: props.deferHeavyHtml,
+    depth: props.depth,
+    mvuRev: props.mvuRev,
+  });
 });
 
 /** 状态栏是否以纯文本气泡展示:HTML 渲染开启且角色卡有状态栏脚本时,
@@ -485,11 +356,6 @@ const statusBarVisible = computed<boolean>(() => {
   if (props.renderHtml && !props.deferHeavyHtml && hasStatusScript.value) return false;
   return true;
 });
-
-/** 纯文本展示(system 消息) */
-function messagePlain(content: string): string {
-  return content || ' ';
-}
 
 /**
  * 用户消息的 markdown HTML(UIVIS-2/UI-A3)。
@@ -563,8 +429,6 @@ async function onSwipe(target: number): Promise<void> {
   emit('mutated');
 }
 
-import { askConfirm, showToast } from '../composables/useFeedback';
-import { useTtsPlayer } from '../composables/useTtsPlayer';
 const { ttsEnabled, playingMessageId: ttsPlayingId, loadingMessageId: ttsLoadingId, toggleSpeakMessage } = useTtsPlayer();
 const onSpeakMessage = (): void => { void toggleSpeakMessage(props.m.id, props.m.content, speaker.value.name || store.currentCharacterName || undefined); };
 
