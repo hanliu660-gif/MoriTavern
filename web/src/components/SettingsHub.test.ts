@@ -120,21 +120,28 @@ describe('SettingsHub 组件(阶段 A 补测)', () => {
     expect(dataLabels.some((l) => l.includes('记忆库与压缩'))).toBe(false);
   });
 
-  it('「授权与命令执行」是独立二级项且两种模式下都可见(2026-09-17:授权入口曾被埋在 Agent 设置内)', async () => {
+  it('「Agent 与任务」整域归属任务模式：角色扮演模式隐藏，任务模式下「授权与命令执行」等全项可见', async () => {
     const { store, wrapper } = mountHub();
-    for (const mode of ['roleplay', 'task'] as const) {
-      store.appMode = mode;
-      await nextTick();
+    // 角色扮演模式：整域隐藏，只保留 5 个酒馆核心域
+    store.appMode = 'roleplay';
+    await nextTick();
+    expect(wrapper.findAll('.sv-hub-nav-item').map((b) => b.text())).not.toContainEqual(
+      expect.stringContaining('Agent 与任务'),
+    );
 
-      const agentDomain = wrapper
-        .findAll('.sv-hub-nav-item')
-        .find((b) => b.text().includes('Agent 与任务'));
-      expect(agentDomain, `${mode} 模式应有「Agent 与任务」域`).toBeTruthy();
-      await agentDomain?.trigger('click');
+    // 任务模式：「Agent 与任务」出现且「授权与命令执行」「执行流程」「编码能力包」全可见
+    store.appMode = 'task';
+    await nextTick();
+    const agentDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('Agent 与任务'));
+    expect(agentDomain, 'task 模式应有「Agent 与任务」域').toBeTruthy();
+    await agentDomain?.trigger('click');
 
-      const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-      expect(labels, `${mode} 模式应能看到授权入口`).toContain('授权与命令执行');
-    }
+    const labels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(labels).toContain('授权与命令执行');
+    expect(labels).toContain('执行流程');
+    expect(labels).toContain('编码能力包');
   });
 });
 
@@ -148,6 +155,8 @@ describe('SettingsHub 分区定位(新手教程「带我去设置」)', () => {
 
   it('openSettingsAt 落到目标分区并同时切到其所属功能域', async () => {
     const { store, wrapper } = mountHub();
+    store.appMode = 'task';
+    await nextTick();
     store.openSettingsAt('exec');
     await nextTick();
 
@@ -161,6 +170,7 @@ describe('SettingsHub 分区定位(新手教程「带我去设置」)', () => {
   it('请求先于挂载(首次「带我去设置」的真实路径):挂载后即定位到目标分区,并消费掉请求', async () => {
     setActivePinia(createPinia());
     const store = useAppStore();
+    store.appMode = 'task';
     // 教程点击时设置弹窗尚未挂载(chunk 懒加载):请求先落到 store,mount 才发生
     store.openSettingsAt('exec');
     const wrapper = mount(SettingsHub);
@@ -173,6 +183,7 @@ describe('SettingsHub 分区定位(新手教程「带我去设置」)', () => {
   it('请求被消费后,用户自己再打开综合设置不会被上一次请求带着跳分区', async () => {
     setActivePinia(createPinia());
     const store = useAppStore();
+    store.appMode = 'task';
     store.openSettingsAt('exec');
     const first = mount(SettingsHub);
     await nextTick();
@@ -188,6 +199,8 @@ describe('SettingsHub 分区定位(新手教程「带我去设置」)', () => {
 
   it('连续两次请求同一分区都生效(nonce 递增,不因值相同被跳过)', async () => {
     const { store, wrapper } = mountHub();
+    store.appMode = 'task';
+    await nextTick();
     store.openSettingsAt('exec');
     await nextTick();
     expect(wrapper.find('.sv-hub-content-title').text()).toBe('Agent 与任务 · 授权与命令执行');
@@ -284,6 +297,10 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
       const store = useAppStore();
       const nav = STEP_COPY[id].nav as SettingsNavRequest;
       const label = STEP_COPY[id].navLabel ?? '';
+      // 任务专属教程步骤（Agent 与任务域）在任务模式下验证落点
+      if (nav.kind === 'section' && ['agent', 'flow', 'mcp', 'exec', 'coding', 'literary', 'vision'].includes(nav.section)) {
+        store.appMode = 'task';
+      }
       if (nav.kind === 'section') store.openSettingsAt(nav.section);
       else store.openSettingsPanel(nav.panel);
       const wrapper = mount(SettingsHub);
@@ -327,16 +344,12 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · 生成与预算');
   });
 
-  it('P1-2:角色模式隐藏纯任务项(编码能力包)，任务模式隐藏角色专属项且不展示开发者仓库索引', async () => {
+  it('P1-2:角色模式整域隐藏「Agent 与任务」(只留 5 域)，任务模式整域隐藏「酒馆与创作」且展示完整 Agent 项', async () => {
     const { store, wrapper } = mountHub();
-    // 角色扮演模式下「Agent 与任务」不显示纯任务用的编码能力包
-    const agentDomainRp = wrapper
-      .findAll('.sv-hub-nav-item')
-      .find((b) => b.text().includes('Agent 与任务'));
-    await agentDomainRp?.trigger('click');
-    const agentLabelsRp = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    expect(agentLabelsRp.some((l) => l.includes('编码能力包'))).toBe(false);
-    expect(agentLabelsRp.some((l) => l.includes('MCP 服务'))).toBe(true);
+    // 角色扮演模式：整域隐藏「Agent 与任务」，仅保留 5 个酒馆域
+    const rpDomains = wrapper.findAll('.sv-hub-nav-item').map((b) => b.text());
+    expect(rpDomains).toHaveLength(5);
+    expect(rpDomains.some((t) => t.includes('Agent 与任务'))).toBe(false);
 
     // 扩展与插件上提到「外观与体验」，角色/任务双模式一眼可见
     const appearanceDomain = wrapper
@@ -346,13 +359,19 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     const appearanceLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
     expect(appearanceLabels.some((l) => l.includes('扩展与插件'))).toBe(true);
 
-    // 切回 Agent 与任务再验任务模式
-    await agentDomainRp?.trigger('click');
-
+    // 切到任务模式：「Agent 与任务」整域出现（含编码能力包、MCP 服务、执行流程），「酒馆与创作」整域消失
     store.appMode = 'task';
     await nextTick();
+    const taskDomains = wrapper.findAll('.sv-hub-nav-item').map((b) => b.text());
+    expect(taskDomains).toHaveLength(5);
+    const agentDomainTask = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('Agent 与任务'));
+    expect(agentDomainTask, '任务模式应展示「Agent 与任务」域').toBeTruthy();
+    await agentDomainTask?.trigger('click');
     const agentLabelsTask = wrapper.findAll('.hub-sub-item').map((it) => it.text());
     expect(agentLabelsTask.some((l) => l.includes('编码能力包'))).toBe(true);
+    expect(agentLabelsTask.some((l) => l.includes('MCP 服务'))).toBe(true);
 
     const dialogDomain = wrapper
       .findAll('.sv-hub-nav-item')
@@ -494,6 +513,7 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
     store.openPanelFromSettings('assetsOpen', 'dialog', 'prompt', true);
     await nextTick();
     store.assetsOpen = false;
+    store.appMode = 'task';
     store.openSettingsAt('flow');
     await nextTick();
     expect(store.settingsOpen).toBe(true);
@@ -545,26 +565,40 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
     wrapper.unmount();
   });
 
-  it('手机端自定义快捷菜单默认包含「扩展与插件」，支持增减、持久化与恢复默认', async () => {
-    const { wrapper } = mountHub();
+  it('手机端方案 A：顶栏内嵌紧凑模式切换，单行域 Tab + 二级胶囊，不再渲染冗余目录抽屉与自定义快捷栏', async () => {
+    const { store, wrapper } = mountHub();
+    store.setAppMode = vi.fn((m) => { store.appMode = m; });
+    store.defaultAppMode = 'roleplay';
+    store.appMode = 'roleplay';
+    await nextTick();
 
-    const defaultChips = wrapper.findAll('.sv-hub-mq-chip').map((b) => b.text());
-    expect(defaultChips).toContain('扩展与插件');
-    expect(defaultChips).toContain('连接配置');
-    expect(defaultChips).toContain('版本与更新');
+    // 不再有「全部目录」胶囊墙与「自定义快捷栏」
+    expect(wrapper.find('.sv-hub-mobile-catalog').exists()).toBe(false);
+    expect(wrapper.find('.sv-hub-mobile-quickbar').exists()).toBe(false);
+    expect(wrapper.find('.sv-hub-domains').exists()).toBe(true);
 
-    // 点「⚙ 自定义」打开抽屉并直接进入编辑模式
-    await wrapper.get('.sv-hub-mq-edit').trigger('click');
-    expect(wrapper.find('.sv-hub-mc-editor').exists()).toBe(true);
+    // 顶栏手机模式切换可一键切至任务模式且不改写 defaultAppMode
+    const mobileTaskBtn = wrapper
+      .findAll('.sv-hub-mobile-mode-btn')
+      .find((b) => b.text().includes('任务'));
+    expect(mobileTaskBtn).toBeTruthy();
+    await mobileTaskBtn?.trigger('click');
+    expect(store.setAppMode).toHaveBeenCalledWith('task');
+    expect(store.defaultAppMode).toBe('roleplay');
 
-    // 在编辑模式下点击「多端同步」将其加入自定义快捷栏
-    const syncChip = wrapper.findAll('.sv-hub-mc-chip').find((b) => b.text().includes('多端同步'));
-    expect(syncChip).toBeTruthy();
-    await syncChip?.trigger('click');
+    // 切回角色扮演时，停留在「Agent 与任务」自动回退至「连接与模型 · 连接配置」不留空屏
+    const agentDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('Agent 与任务'));
+    await agentDomain?.trigger('click');
+    expect(wrapper.find('.sv-hub-content-title').text()).toContain('Agent 与任务');
 
-    const updatedChips = wrapper.findAll('.sv-hub-mq-chip').map((b) => b.text());
-    expect(updatedChips).toContain('多端同步');
-    expect(memStorage.get('kedai.settings-quick-menu.v1')).toContain('section:sync');
+    const mobileRpBtn = wrapper
+      .findAll('.sv-hub-mobile-mode-btn')
+      .find((b) => b.text().includes('角色扮演'));
+    await mobileRpBtn?.trigger('click');
+    await nextTick();
+    expect(wrapper.find('.sv-hub-content-title').text()).toBe('连接与模型 · 连接配置');
     wrapper.unmount();
   });
 });

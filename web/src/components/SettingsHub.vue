@@ -189,8 +189,16 @@ const domains: Domain[] = [
  *  域的 action(综合导入/导出)两模式可见,故任务模式下本域不再整域隐藏。 */
 const ROLEPLAY_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['prompt', 'userPersona', 'imageGen', 'tts']);
 
-/** 任务模式专属分区:角色扮演模式下隐藏（如编码能力包仅作用于任务模式执行者，不影响聊天）。 */
-const TASK_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>(['coding']);
+/** 任务模式专属分区:角色扮演模式下隐藏（整个「Agent 与任务」域归入任务模式，酒馆只保留 5 个清爽核心域）。 */
+const TASK_ONLY: ReadonlySet<SectionKey> = new Set<SectionKey>([
+  'agent',
+  'flow',
+  'mcp',
+  'exec',
+  'coding',
+  'literary',
+  'vision',
+]);
 
 /** 角色扮演专属 action:任务模式下隐藏（含世界书与聊天记忆库，使「酒馆与创作」在任务模式下整域净空隐藏） */
 const ROLEPLAY_ONLY_ACTIONS: ReadonlySet<string> = new Set([
@@ -292,14 +300,6 @@ const currentNormalItems = computed<HubItem[]>(() =>
 const currentDevItems = computed<HubItem[]>(() =>
   currentItems.value.filter((it) => DEV_TOOL_KEYS.has(it.key)),
 );
-
-function normalItemsOf(d: Domain): HubItem[] {
-  return d.items.filter((it) => !DEV_TOOL_KEYS.has(it.key));
-}
-
-function devItemsOf(d: Domain): HubItem[] {
-  return d.items.filter((it) => DEV_TOOL_KEYS.has(it.key));
-}
 
 /** 当前功能域是否存在内嵌 section(纯 action 域不显示上一个域的 SettingsModal，防止图文错位) */
 const activeDomainHasSection = computed(() =>
@@ -468,171 +468,20 @@ const activeLabel = computed(() => {
   return item ? `${domain.label} · ${item.label}` : domain.label;
 });
 
-/** 手机端「全部目录」抽屉开关 & 自定义快捷菜单（跨分类高频直达，持久化到 localStorage） */
-const mobileCatalogOpen = ref(false);
-const editingQuickMenu = ref(false);
+const hubDomainsRef = ref<HTMLElement | null>(null);
 const hubSubRef = ref<HTMLElement | null>(null);
-const mobileQuickBarRef = ref<HTMLElement | null>(null);
 
-const QUICK_MENU_STORAGE_KEY = 'kedai.settings-quick-menu.v1';
-const DEFAULT_QUICK_MENU_IDS: readonly string[] = [
-  'section:connections',
-  'section:prompt',
-  'action:worldbooks',
-  'action:assets',
-  'section:ui',
-  'action:importBundle',
-  'section:updates',
-];
-
-function quickItemId(item: HubItem): string {
-  return `${item.type}:${item.key}`;
-}
-
-function loadQuickMenuIds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(QUICK_MENU_STORAGE_KEY);
-    if (!raw) return [...DEFAULT_QUICK_MENU_IDS];
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
-      return parsed;
-    }
-  } catch {
-    // 存储不可用或损坏时回退默认常用项
-  }
-  return [...DEFAULT_QUICK_MENU_IDS];
-}
-
-const quickMenuIds = ref<string[]>(loadQuickMenuIds());
-
-function persistQuickMenuIds(): void {
-  try {
-    window.localStorage.setItem(QUICK_MENU_STORAGE_KEY, JSON.stringify(quickMenuIds.value));
-  } catch {
-    // 隐私模式忽略
-  }
-}
-
-interface QuickMenuEntry {
-  id: string;
-  domainKey: string;
-  item: HubItem;
-}
-
-/** 当前模式下全部可达项索引，用于按 ID 解析自定义快捷菜单 */
-const visibleEntryMap = computed<Map<string, QuickMenuEntry>>(() => {
-  const map = new Map<string, QuickMenuEntry>();
-  for (const d of visibleDomains.value) {
-    for (const item of d.items) {
-      const id = quickItemId(item);
-      map.set(id, { id, domainKey: d.key, item });
-    }
-  }
-  return map;
-});
-
-/** 手机端顶部自定义快捷栏：按用户自定义顺序展示已固定项 */
-const quickMenuEntries = computed<QuickMenuEntry[]>(() => {
-  const map = visibleEntryMap.value;
-  const list: QuickMenuEntry[] = [];
-  for (const id of quickMenuIds.value) {
-    const entry = map.get(id);
-    if (entry) list.push(entry);
-  }
-  return list;
-});
-
-/** 当前激活项若未固定到快捷栏，临时在快捷栏最左侧高亮展示以便确认当前位置 */
-const activeEntryIfUnpinned = computed<QuickMenuEntry | null>(() => {
-  const curId = activeInlineKey.value ? `action:${activeInlineKey.value}` : `section:${activeSection.value}`;
-  if (quickMenuIds.value.includes(curId)) return null;
-  return visibleEntryMap.value.get(curId) ?? null;
-});
-
-function isPinnedInQuickMenu(item: HubItem): boolean {
-  return quickMenuIds.value.includes(quickItemId(item));
-}
-
-function toggleQuickMenuItem(item: HubItem): void {
-  const id = quickItemId(item);
-  const idx = quickMenuIds.value.indexOf(id);
-  if (idx >= 0) {
-    quickMenuIds.value = quickMenuIds.value.filter((k) => k !== id);
-  } else {
-    quickMenuIds.value = [...quickMenuIds.value, id];
-  }
-  persistQuickMenuIds();
-}
-
-function moveQuickMenuItem(id: string, delta: -1 | 1): void {
-  const list = [...quickMenuIds.value];
-  const idx = list.indexOf(id);
-  if (idx < 0) return;
-  const target = idx + delta;
-  if (target < 0 || target >= list.length) return;
-  [list[idx], list[target]] = [list[target], list[idx]];
-  quickMenuIds.value = list;
-  persistQuickMenuIds();
-}
-
-function resetQuickMenuDefault(): void {
-  quickMenuIds.value = [...DEFAULT_QUICK_MENU_IDS];
-  persistQuickMenuIds();
-}
-
-function openQuickMenuEditor(): void {
-  mobileCatalogOpen.value = true;
-  editingQuickMenu.value = true;
-}
-
-function isItemActive(domainKey: string, it: HubItem): boolean {
-  return (
-    activeDomain.value === domainKey &&
-    ((it.type === 'section' && !activeInlineKey.value && activeSection.value === it.key) ||
-      (it.type === 'action' && activeInlineKey.value === it.key))
-  );
-}
-
-/** 当前激活子项的短标题（手机顶栏居中展示，避免 390px 屏幕被「域 · 项」截断） */
-const activeShortTitle = computed(() => {
-  if (activeInlineKey.value) {
-    const act = currentItems.value.find(
-      (it) => it.type === 'action' && it.key === activeInlineKey.value,
-    );
-    if (act) return act.label;
-  }
-  const item = currentItems.value.find(
-    (it) => it.type === 'section' && it.key === activeSection.value,
-  );
-  return item?.label ?? activeDomainLabel.value;
-});
-
-function scrollActiveSubIntoView(): void {
+function scrollActiveNavIntoView(): void {
   void nextTick(() => {
-    const el =
-      mobileQuickBarRef.value?.querySelector<HTMLElement>('.sv-hub-mq-chip.active') ??
-      hubSubRef.value?.querySelector<HTMLElement>('.hub-sub-item.active');
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
+    const domEl = hubDomainsRef.value?.querySelector<HTMLElement>('.sv-hub-nav-item.active');
+    if (domEl && typeof domEl.scrollIntoView === 'function') {
+      domEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
+    }
+    const subEl = hubSubRef.value?.querySelector<HTMLElement>('.hub-sub-item.active');
+    if (subEl && typeof subEl.scrollIntoView === 'function') {
+      subEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
     }
   });
-}
-
-function selectFromMobileCatalog(domainKey: string, item: HubItem): void {
-  if (editingQuickMenu.value) {
-    toggleQuickMenuItem(item);
-    return;
-  }
-  activeDomain.value = domainKey;
-  onItemClick(item);
-  mobileCatalogOpen.value = false;
-}
-
-function selectFromQuickBar(entry: QuickMenuEntry): void {
-  activeDomain.value = entry.domainKey;
-  onItemClick(entry.item);
-  mobileCatalogOpen.value = false;
-  editingQuickMenu.value = false;
 }
 
 /** 右侧长内容区一键回到顶部（放在弹窗右上角，不遮挡内容且所有设置分区通用） */
@@ -649,7 +498,7 @@ watch(
   () => {
     if (contentEl.value) contentEl.value.scrollTop = 0;
     showScrollTop.value = false;
-    scrollActiveSubIntoView();
+    scrollActiveNavIntoView();
   },
   { immediate: true },
 );
@@ -659,19 +508,26 @@ watch(
   <div class="sv-modal-mask" @click.self="close">
     <div ref="dialogEl" class="sv-modal sv-hub-modal" role="dialog" aria-modal="true" aria-labelledby="sv-settings-title" tabindex="-1">
       <div class="sv-modal-head sv-hub-head">
-        <button
-          type="button"
-          class="sv-btn ghost sv-btn-sm sv-hub-mobile-dir-btn"
-          :aria-expanded="mobileCatalogOpen"
-          @click="mobileCatalogOpen = !mobileCatalogOpen"
-        >
-          <span>☰ 全部目录</span>
-          <span class="sv-hub-dir-count">{{ visibleDomains.length }}</span>
-        </button>
         <h2 id="sv-settings-title" class="flex items-center gap-2 sv-hub-desktop-title">
           <span class="sv-supreme pink" /> 综合设置
         </h2>
-        <span class="sv-hub-mobile-title" :title="activeLabel">{{ activeShortTitle }}</span>
+        <span class="sv-hub-mobile-brand">设置</span>
+        <div class="sv-hub-mobile-mode" role="group" aria-label="切换配置模式">
+          <button
+            type="button"
+            class="sv-hub-mobile-mode-btn"
+            :class="{ active: store.appMode === 'roleplay' }"
+            :aria-pressed="store.appMode === 'roleplay'"
+            @click="switchSettingsMode('roleplay')"
+          >角色扮演</button>
+          <button
+            type="button"
+            class="sv-hub-mobile-mode-btn"
+            :class="{ active: store.appMode === 'task' }"
+            :aria-pressed="store.appMode === 'task'"
+            @click="switchSettingsMode('task')"
+          >任务</button>
+        </div>
         <div class="sv-hub-head-actions">
           <button
             v-show="showScrollTop"
@@ -685,149 +541,7 @@ watch(
         </div>
       </div>
 
-      <!-- 手机端「全部目录 / 自定义快捷菜单」折叠抽屉（桌面端隐藏） -->
-      <div v-if="mobileCatalogOpen" class="sv-hub-mobile-catalog" role="dialog" aria-label="全部设置目录与自定义快捷菜单">
-        <div class="sv-hub-mc-sticky">
-          <div class="sv-hub-mc-mode">
-            <div class="sv-hub-mc-seg" role="group" aria-label="切换配置模式">
-              <button
-                type="button"
-                class="sv-btn ghost sv-btn-sm"
-                :class="{ 'sv-btn-on': store.appMode === 'roleplay' }"
-                @click="switchSettingsMode('roleplay')"
-              >角色扮演</button>
-              <button
-                type="button"
-                class="sv-btn ghost sv-btn-sm"
-                :class="{ 'sv-btn-on': store.appMode === 'task' }"
-                @click="switchSettingsMode('task')"
-              >任务</button>
-            </div>
-            <button
-              type="button"
-              class="sv-btn ghost sv-btn-sm"
-              :class="{ 'sv-btn-on': editingQuickMenu }"
-              @click="editingQuickMenu = !editingQuickMenu"
-            >{{ editingQuickMenu ? '✓ 完成' : '★ 自定义快捷栏' }}</button>
-            <button
-              type="button"
-              class="sv-btn ghost sv-btn-sm"
-              @click="mobileCatalogOpen = false; editingQuickMenu = false"
-            >收起</button>
-          </div>
-        </div>
-
-        <!-- 自定义快捷菜单编辑区 -->
-        <div v-if="editingQuickMenu" class="sv-hub-mc-editor">
-          <div class="sv-hub-mc-editor-head">
-            <span>★ 我的快捷栏（{{ quickMenuEntries.length }} 项 · 点下方目录增减）</span>
-            <button type="button" class="sv-btn ghost sv-btn-sm" @click="resetQuickMenuDefault">恢复默认</button>
-          </div>
-          <div v-if="quickMenuEntries.length === 0" class="sv-hub-mc-editor-empty">
-            还没有固定快捷项，点下方任意设置即可添加到顶部快捷栏。
-          </div>
-          <div v-else class="sv-hub-mc-pinned-list">
-            <div v-for="(entry, idx) in quickMenuEntries" :key="entry.id" class="sv-hub-mc-pinned-pill">
-              <span class="sv-hub-mc-pinned-name">{{ entry.item.label }}</span>
-              <button
-                type="button"
-                class="sv-hub-mc-mini-btn"
-                aria-label="左移"
-                :disabled="idx === 0"
-                @click="moveQuickMenuItem(entry.id, -1)"
-              >‹</button>
-              <button
-                type="button"
-                class="sv-hub-mc-mini-btn"
-                aria-label="右移"
-                :disabled="idx === quickMenuEntries.length - 1"
-                @click="moveQuickMenuItem(entry.id, 1)"
-              >›</button>
-              <button
-                type="button"
-                class="sv-hub-mc-mini-btn"
-                aria-label="移出快捷栏"
-                @click="toggleQuickMenuItem(entry.item)"
-              >×</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="sv-hub-mc-groups">
-          <div v-for="d in visibleDomains" :key="d.key" class="sv-hub-mc-group">
-            <div class="sv-hub-mc-head">
-              <span class="sv-supreme" :class="d.dot" style="width: 8px; height: 8px; flex: none" />
-              <span>{{ d.label }}</span>
-            </div>
-            <div class="sv-hub-mc-items">
-              <button
-                v-for="it in normalItemsOf(d)"
-                :key="`${d.key}-${it.type}-${it.key}`"
-                type="button"
-                class="sv-hub-mc-chip"
-                :class="{
-                  active: !editingQuickMenu && isItemActive(d.key, it),
-                  pinned: editingQuickMenu && isPinnedInQuickMenu(it),
-                }"
-                @click="selectFromMobileCatalog(d.key, it)"
-              >
-                <span v-if="editingQuickMenu" class="sv-hub-mc-pin-mark">{{ isPinnedInQuickMenu(it) ? '★' : '+' }}</span>
-                <span>{{ it.label }}</span>
-              </button>
-              <button
-                v-if="devItemsOf(d).length > 0"
-                type="button"
-                class="sv-hub-mc-chip sv-hub-mc-dev-toggle"
-                :aria-expanded="showDevTools"
-                @click="showDevTools = !showDevTools"
-              >{{ showDevTools ? '▾' : '▸' }} 开发者调试 ({{ devItemsOf(d).length }})</button>
-              <template v-if="showDevTools">
-                <button
-                  v-for="it in devItemsOf(d)"
-                  :key="`${d.key}-dev-${it.type}-${it.key}`"
-                  type="button"
-                  class="sv-hub-mc-chip sv-hub-mc-dev-chip"
-                  :title="DEV_TOOL_HINTS[it.key] || it.label"
-                  :class="{
-                    active: !editingQuickMenu && isItemActive(d.key, it),
-                    pinned: editingQuickMenu && isPinnedInQuickMenu(it),
-                  }"
-                  @click="selectFromMobileCatalog(d.key, it)"
-                >
-                  <span v-if="editingQuickMenu" class="sv-hub-mc-pin-mark">{{ isPinnedInQuickMenu(it) ? '★' : '+' }}</span>
-                  <span>{{ it.label }}</span>
-                </button>
-              </template>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 手机端自定义快捷菜单条（横滑直达常用项，末尾可一键自定义增减排序；桌面端隐藏） -->
-      <div ref="mobileQuickBarRef" class="sv-hub-mobile-quickbar" role="navigation" aria-label="常用设置快捷菜单">
-        <button
-          v-if="activeEntryIfUnpinned"
-          type="button"
-          class="sv-hub-mq-chip active"
-          @click="selectFromQuickBar(activeEntryIfUnpinned)"
-        >{{ activeEntryIfUnpinned.item.label }}</button>
-        <button
-          v-for="entry in quickMenuEntries"
-          :key="entry.id"
-          type="button"
-          class="sv-hub-mq-chip"
-          :class="{ active: isItemActive(entry.domainKey, entry.item) }"
-          @click="selectFromQuickBar(entry)"
-        >{{ entry.item.label }}</button>
-        <button
-          type="button"
-          class="sv-hub-mq-chip sv-hub-mq-edit"
-          title="自定义顶部快捷菜单"
-          @click="openQuickMenuEditor"
-        >⚙ 自定义</button>
-      </div>
-
-      <!-- 模式上下文条(P1-2):放在头部之后，既保证首个可聚焦元素仍是关闭键，又让当前编辑模式一目了然 -->
+      <!-- 模式上下文条(桌面端展示，手机端已合入顶栏单行以释放正文视野) -->
       <div class="sv-hub-context-bar" role="region" aria-label="设置编辑模式">
         <span class="sv-hub-context-label">当前配置模式</span>
         <div ref="modeSwitchRef" class="sv-hub-mode-switch" :class="{ 'has-thumb': modeHasThumb }" role="group" aria-label="切换配置模式">
@@ -851,19 +565,21 @@ watch(
       </div>
 
       <div class="sv-hub-body">
-        <!-- 左侧导航:一级功能域 + 二级分区/工具(2026-09 两层结构) -->
+        <!-- 左侧导航:一级功能域 + 二级分区/工具(桌面端左栏竖排；手机端方案 A 单行大类 Tab + 单行二级胶囊) -->
         <div class="sv-hub-nav">
-          <button
-            v-for="(d, idx) in visibleDomains"
-            :key="d.key"
-            class="sv-hub-nav-item"
-            :class="{ active: activeDomain === d.key }"
-            @click="selectDomain(d.key)"
-          >
-            <span class="sv-hub-nav-idx">{{ String(idx + 1).padStart(2, '0') }}</span>
-            <span class="sv-supreme" :class="d.dot" style="width: 10px; height: 10px; flex: none" />
-            <span class="sv-hub-nav-label">{{ d.label }}</span>
-          </button>
+          <nav ref="hubDomainsRef" class="sv-hub-domains" aria-label="设置功能域">
+            <button
+              v-for="(d, idx) in visibleDomains"
+              :key="d.key"
+              class="sv-hub-nav-item"
+              :class="{ active: activeDomain === d.key }"
+              @click="selectDomain(d.key)"
+            >
+              <span class="sv-hub-nav-idx">{{ String(idx + 1).padStart(2, '0') }}</span>
+              <span class="sv-supreme" :class="d.dot" style="width: 10px; height: 10px; flex: none" />
+              <span class="sv-hub-nav-label">{{ d.label }}</span>
+            </button>
+          </nav>
 
           <!-- 二级:当前功能域下的分区与工具(缩进区分层级) -->
           <div ref="hubSubRef" class="hub-sub">
@@ -1286,244 +1002,179 @@ watch(
   line-height: var(--lh-body);
   color: var(--sv-ink-dim);
 }
-.sv-hub-mobile-dir-btn,
-.sv-hub-mobile-title,
-.sv-hub-mobile-catalog,
-.sv-hub-mobile-quickbar {
-  display: none;
+.sv-hub-domains {
+  display: flex;
+  flex-direction: column;
+  flex: none;
 }
-.sv-hub-dir-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--sv-pink-light);
-  color: var(--sv-pink-deep);
-  font-size: 10px;
-  font-weight: 800;
+.sv-hub-mobile-brand,
+.sv-hub-mobile-mode {
+  display: none;
 }
 @media (max-width: 767px) {
   .sv-hub-head {
     gap: var(--space-2);
-    padding: var(--space-2) var(--space-2-5);
+    padding: var(--space-2) var(--space-3);
   }
   .sv-hub-desktop-title,
   .sv-hub-context-bar,
   .sv-hub-context-hint,
   .sv-hub-top-label,
   .sv-hub-content-title,
-  .sv-hub-nav > .sv-hub-nav-item,
   .hub-build-stamp {
     display: none !important;
   }
-  .sv-hub-mobile-dir-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+  .sv-hub-mobile-brand {
+    display: inline-block;
     flex: none;
-    white-space: nowrap;
-    padding: 5px 10px;
-    border-radius: 999px;
-  }
-  .sv-hub-mobile-title {
-    display: block;
-    flex: 1;
-    min-width: 0;
-    text-align: center;
     font-size: var(--text-sm);
     font-weight: 800;
     color: var(--sv-ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .sv-hub-mobile-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius);
+    border: var(--bw-thin) solid var(--sv-line);
+    background: var(--sv-surface);
+    margin: 0 auto;
+  }
+  .sv-hub-mobile-mode-btn {
+    border: 0;
+    border-radius: calc(var(--radius) - 2px);
+    padding: 4px 10px;
+    background: transparent;
+    color: var(--sv-ink-dim);
+    font-size: var(--text-xs);
+    font-weight: 600;
     white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+  }
+  .sv-hub-mobile-mode-btn.active {
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+    font-weight: 700;
   }
   .sv-hub-top-btn {
     padding: 5px 9px;
     min-width: 32px;
   }
-  /* 手机端隐藏旧 .sv-hub-nav，改由上方自定义快捷菜单条承载高频直达 */
-  .sv-hub-nav {
-    display: none !important;
-  }
-  .sv-hub-mobile-quickbar {
+  /* 手机端方案 A：单行横向一级域文字 Tab + 单行横向二级胶囊，头高砍半、层级一目了然 */
+  .sv-hub-body .sv-hub-nav {
     display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    width: 100%;
+    padding: 0;
+    gap: 0;
+    border-right: none;
+    border-bottom: none;
+    background: transparent;
+    overflow: visible;
+  }
+  .sv-hub-body .sv-hub-nav .sv-hub-domains {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 2px;
+    width: 100%;
+    padding: 0 var(--space-2-5);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    background: var(--sv-surface-elevated);
+    border-bottom: var(--bw-thin) solid var(--sv-line);
+  }
+  .sv-hub-body .sv-hub-nav .sv-hub-domains::-webkit-scrollbar {
+    display: none;
+  }
+  .sv-hub-body .sv-hub-nav .sv-hub-domains .sv-hub-nav-item {
+    flex: none;
+    width: auto;
+    margin: 0;
+    padding: 9px 10px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--sv-ink-dim);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: none;
+  }
+  .sv-hub-body .sv-hub-nav .sv-hub-domains .sv-hub-nav-item.active {
+    color: var(--sv-pink-deep);
+    border-bottom-color: var(--sv-pink-deep);
+    font-weight: 800;
+    background: transparent;
+    box-shadow: none;
+  }
+  .sv-hub-body .sv-hub-nav .hub-sub {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    flex-basis: auto;
     align-items: center;
     gap: 6px;
-    padding: var(--space-1-5) var(--space-2-5);
+    margin: 0;
+    padding: 7px var(--space-2-5);
+    border-left: none;
     border-bottom: var(--bw-thin) solid var(--sv-line);
     background: var(--sv-surface);
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+  }
+  .sv-hub-body .sv-hub-nav .hub-sub-item {
     flex: none;
-  }
-  .sv-hub-mobile-quickbar::-webkit-scrollbar {
-    display: none;
-  }
-  .sv-hub-mq-chip {
-    flex: none;
-    white-space: nowrap;
-    border-radius: 999px;
-    padding: 5px 12px;
-    font-size: var(--text-xs);
-    border: var(--bw-thin) solid var(--sv-line-strong);
-    background: var(--sv-surface-elevated);
-    color: var(--sv-ink);
-    cursor: pointer;
-  }
-  .sv-hub-mq-chip.active {
-    background: var(--sv-pink-deep);
-    color: var(--sv-accent-fg);
-    border-color: var(--sv-pink-deep);
-    font-weight: 700;
-  }
-  .sv-hub-mq-edit {
-    color: var(--sv-ink-soft);
-    background: transparent;
-    border-style: dashed;
-  }
-  .sv-hub-content {
-    padding: var(--space-3);
-  }
-  .sv-hub-mobile-catalog {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2-5);
-    padding: 0 var(--space-3) var(--space-3);
-    border-bottom: var(--bw-thin) solid var(--sv-line-strong);
-    background: var(--sv-surface);
-    max-height: 62vh;
-    overflow-y: auto;
-    flex: none;
-  }
-  .sv-hub-mc-sticky {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--sv-surface);
-    padding: var(--space-2-5) 0 var(--space-2);
-    border-bottom: var(--bw-thin) solid var(--sv-line);
-  }
-  .sv-hub-mc-mode {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .sv-hub-mc-seg {
-    display: inline-flex;
-    gap: 4px;
-    margin-right: auto;
-  }
-  .sv-hub-mc-seg .sv-btn-on,
-  .sv-hub-mc-mode > .sv-btn-on {
-    background: var(--sv-pink-deep);
-    color: var(--sv-accent-fg);
-    border-color: var(--sv-pink-deep);
-  }
-  .sv-hub-mc-editor {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: var(--space-2) var(--space-2-5);
-    border-radius: var(--radius);
-    border: var(--bw-thin) solid var(--sv-line-strong);
-    background: var(--sv-surface-elevated);
-  }
-  .sv-hub-mc-editor-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: var(--text-xs);
-    font-weight: 700;
-    color: var(--sv-ink);
-  }
-  .sv-hub-mc-editor-empty {
-    font-size: var(--text-xs);
-    color: var(--sv-ink-faint);
-  }
-  .sv-hub-mc-pinned-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .sv-hub-mc-pinned-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 6px 3px 10px;
-    border-radius: 999px;
-    background: var(--sv-pink-light);
-    border: var(--bw-thin) solid var(--sv-pink-medium);
-    font-size: var(--text-xs);
-    color: var(--sv-ink);
-  }
-  .sv-hub-mc-pinned-name {
-    font-weight: 700;
-  }
-  .sv-hub-mc-mini-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: 0;
-    border-radius: 999px;
-    background: var(--sv-surface-elevated);
-    color: var(--sv-ink);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .sv-hub-mc-mini-btn:disabled {
-    opacity: 0.35;
-  }
-  .sv-hub-mc-groups {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2-5);
-    padding-top: 2px;
-  }
-  .sv-hub-mc-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--text-xs);
-    font-weight: 800;
-    color: var(--sv-ink-soft);
-    margin-bottom: 6px;
-  }
-  .sv-hub-mc-items {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .sv-hub-mc-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    width: auto;
     padding: 5px 11px;
     border-radius: 999px;
     border: var(--bw-thin) solid var(--sv-line-strong);
     background: var(--sv-surface-elevated);
-    color: var(--sv-ink);
+    color: var(--sv-ink-dim);
     font-size: var(--text-xs);
-    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: none;
   }
-  .sv-hub-mc-chip.active,
-  .sv-hub-mc-chip.pinned {
+  .sv-hub-body .sv-hub-nav .hub-sub-item.active {
     background: var(--sv-pink-deep);
     color: var(--sv-accent-fg);
     border-color: var(--sv-pink-deep);
+    box-shadow: none;
     font-weight: 700;
   }
-  .sv-hub-mc-pin-mark {
-    font-size: 11px;
-    line-height: 1;
+  .sv-hub-body .sv-hub-nav .hub-sub-mark {
+    display: none;
+  }
+  .sv-hub-body .sv-hub-nav .hub-dev-toggle {
+    flex: none;
+    width: auto;
+    margin-top: 0;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: var(--bw-thin) dashed var(--sv-line-strong);
+    background: transparent;
+    font-size: var(--text-xs);
+    color: var(--sv-ink-soft);
+  }
+  .sv-hub-body .sv-hub-nav .hub-dev-toggle::before {
+    display: none;
+  }
+  .sv-hub-body .sv-hub-nav .hub-dev-item {
+    align-items: center;
+    padding: 5px 11px;
+  }
+  .sv-hub-body .sv-hub-nav .hub-dev-hint {
+    display: none;
+  }
+  .sv-hub-content {
+    padding: var(--space-3);
   }
 }
 </style>
