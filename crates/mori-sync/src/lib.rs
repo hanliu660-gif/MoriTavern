@@ -8,7 +8,7 @@ pub(crate) mod utils {
     pub use kedai_test_support as test_support;
 }
 pub(crate) mod services {
-    pub use kedai_secrets::secret_store;
+    pub use mori_secrets::secret_store;
 }
 
 #[path = "../../../server-rs/src/services/sync_service/mod.rs"]

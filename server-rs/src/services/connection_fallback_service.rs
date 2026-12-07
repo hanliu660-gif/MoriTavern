@@ -8,7 +8,6 @@ use crate::utils::fs_atomic::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{OnceLock, RwLock};
 
 pub const CONNECTION_FALLBACKS_FILE: &str = "connection_fallbacks.json";
 
@@ -18,25 +17,7 @@ pub struct ConnectionFallbacksFile {
     pub fallbacks: HashMap<String, Vec<String>>,
 }
 
-static BASE_URL_FALLBACK_CACHE: OnceLock<RwLock<HashMap<String, Vec<String>>>> = OnceLock::new();
-
-fn cache() -> &'static RwLock<HashMap<String, Vec<String>>> {
-    BASE_URL_FALLBACK_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-pub fn normalize_base_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        Some(trimmed.to_string())
-    } else if !trimmed.contains("://") && trimmed.contains('.') {
-        Some(format!("https://{trimmed}"))
-    } else {
-        None
-    }
-}
+pub use mori_connectors::{fallbacks_for_base_url, normalize_base_url};
 
 pub fn sanitize_map(raw: HashMap<String, Vec<String>>) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
@@ -99,21 +80,7 @@ pub fn refresh_runtime_index(data_dir: &Path, connections: &[ConnectionProfile])
             }
         }
     }
-    if let Ok(mut guard) = cache().write() {
-        *guard = by_primary;
-    }
-}
-
-/// 查询某主 Base URL 对应的备用镜像地址列表（不含自身，已规范化）。
-pub fn fallbacks_for_base_url(primary_base_url: &str) -> Vec<String> {
-    let Some(norm) = normalize_base_url(primary_base_url) else {
-        return Vec::new();
-    };
-    cache()
-        .read()
-        .ok()
-        .and_then(|g| g.get(&norm).cloned())
-        .unwrap_or_default()
+    mori_connectors::set_fallback_index(by_primary);
 }
 
 #[cfg(test)]

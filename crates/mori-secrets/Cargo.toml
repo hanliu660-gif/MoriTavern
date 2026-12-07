@@ -1,8 +1,8 @@
 [package]
-name = "kedai-secrets"
+name = "mori-secrets"
 version = "0.4.5+st.1"
 edition = "2021"
-description = "Kedai 平台凭据加密存储与 Android JNI 桥(DPAPI / AndroidKeyStore 独立编译单元)"
+description = "MoriTavern 平台凭据加密存储与 Android JNI 桥(DPAPI / AndroidKeyStore 独立编译单元)"
 license = "MIT"
 
 [dependencies]

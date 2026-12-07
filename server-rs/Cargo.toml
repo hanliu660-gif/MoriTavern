@@ -7,9 +7,11 @@ license = "MIT"
 
 [dependencies]
 kedai-core = { path = "../crates/kedai-core" }
-kedai-secrets = { path = "../crates/kedai-secrets" }
-kedai-sync = { path = "../crates/kedai-sync" }
-kedai-media = { path = "../crates/kedai-media" }
+mori-secrets = { path = "../crates/mori-secrets" }
+mori-sync = { path = "../crates/mori-sync" }
+mori-media = { path = "../crates/mori-media" }
+mori-connectors = { path = "../crates/mori-connectors" }
+mori-image-gen = { path = "../crates/mori-image-gen" }
 kedai-contracts = { path = "../crates/kedai-contracts" }
 kedai-slash = { path = "../crates/kedai-slash" }
 kedai-scripts = { path = "../crates/kedai-scripts" }

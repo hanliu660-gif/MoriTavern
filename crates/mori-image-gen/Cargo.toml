@@ -1,0 +1,36 @@
+[package]
+name = "mori-image-gen"
+version = "0.4.5+st.1"
+edition = "2021"
+description = "MoriTavern 生图引擎协议层(NovelAI V4.5 / ComfyUI / SD WebUI / OpenAI / Gemini / 导演提词独立编译单元)"
+license = "MIT"
+
+[dependencies]
+kedai-core = { path = "../kedai-core" }
+mori-connectors = { path = "../mori-connectors" }
+mori-media = { path = "../mori-media" }
+mori-secrets = { path = "../mori-secrets" }
+base64 = "0.22"
+chrono = "0.4"
+flate2 = "1"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+regex = "1.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+
+[dev-dependencies]
+axum = "0.8"
+
+[lints.rust]
+linker_messages = "allow"

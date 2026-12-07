@@ -14,7 +14,7 @@ use crate::models::types::LlmMessage;
 ///
 /// 用无括号形式是因为它常嵌进计划 JSON 的 goal 字符串,而 `reply_if` 等钩子按
 /// 「首个 `]]`」截断内容——带括号的标记会被当成结束符,把整份计划截断。
-pub(crate) const SLOW_STREAM_SENTINEL: &str = "__KEDAI_SLOW_STREAM__";
+pub const SLOW_STREAM_SENTINEL: &str = "__KEDAI_SLOW_STREAM__";
 
 /// 本轮该用的字符间延时(mock 生成循环的唯一入口)。
 ///

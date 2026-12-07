@@ -2101,26 +2101,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kedai-media"
-version = "0.4.5+st.1"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "image",
- "kedai-core",
- "kedai-secrets",
- "kedai-test-support",
- "regex",
- "reqwest 0.12.28",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "kedai-plugins"
 version = "0.4.5+st.1"
 dependencies = [
@@ -2144,15 +2124,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kedai-secrets"
-version = "0.4.5+st.1"
-dependencies = [
- "base64 0.22.1",
- "jni",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "kedai-server"
 version = "0.4.11"
 dependencies = [
@@ -2171,14 +2142,16 @@ dependencies = [
  "kedai-assets",
  "kedai-contracts",
  "kedai-core",
- "kedai-media",
  "kedai-plugins",
  "kedai-scripts",
- "kedai-secrets",
  "kedai-slash",
- "kedai-sync",
  "kedai-test-support",
  "libc",
+ "mori-connectors",
+ "mori-image-gen",
+ "mori-media",
+ "mori-secrets",
+ "mori-sync",
  "r2d2",
  "r2d2_sqlite",
  "regex",
@@ -2220,29 +2193,6 @@ dependencies = [
  "kedai-core",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "kedai-sync"
-version = "0.4.5+st.1"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "flate2",
- "kedai-core",
- "kedai-secrets",
- "kedai-test-support",
- "libc",
- "reqwest 0.12.28",
- "ring",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tracing",
- "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2473,6 +2423,97 @@ checksum = "30d65c71f1ce40ab09135ce117d742b9f8a19ff91a41a8b57ed50bc2de59c427"
 dependencies = [
  "libc",
  "wasi",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mori-connectors"
+version = "0.4.5+st.1"
+dependencies = [
+ "async-stream",
+ "futures",
+ "kedai-core",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "mori-image-gen"
+version = "0.4.5+st.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "futures",
+ "image",
+ "kedai-core",
+ "mori-connectors",
+ "mori-media",
+ "mori-secrets",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "mori-media"
+version = "0.4.5+st.1"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "image",
+ "kedai-core",
+ "kedai-test-support",
+ "mori-secrets",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "mori-secrets"
+version = "0.4.5+st.1"
+dependencies = [
+ "base64 0.22.1",
+ "jni",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mori-sync"
+version = "0.4.5+st.1"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "kedai-core",
+ "kedai-test-support",
+ "libc",
+ "mori-secrets",
+ "reqwest 0.12.28",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

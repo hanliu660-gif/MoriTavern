@@ -5,7 +5,7 @@
 pub mod agents;
 pub mod api;
 pub mod config;
-pub mod connectors;
+pub use mori_connectors::connectors;
 pub use kedai_contracts as contracts;
 pub mod data_location;
 pub mod mcp;
@@ -66,6 +66,7 @@ static INTEGRATION_TEST_MODE: AtomicBool = AtomicBool::new(false);
 #[doc(hidden)]
 pub fn enable_test_mode() {
     INTEGRATION_TEST_MODE.store(true, Ordering::Relaxed);
+    mori_connectors::enable_test_mode();
 }
 
 pub(crate) fn is_test_mode() -> bool {

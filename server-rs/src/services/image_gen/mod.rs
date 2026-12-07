@@ -6,14 +6,10 @@
 //   - 编排副 API 析图 / 标签解析 / SFW-NSFW 路由 / 画风与 @角色 DNA 拼装 / 五大引擎出图 / 落盘挂载消息 extra
 //   - 全会话画廊检索 + 纸质书页式图文 HTML 导出
 //   - 角色外貌 DNA 一键提炼 + AI 自然语言改图重写 + ComfyUI PNG/JSON 节点智能绑定 + Inpaint
-pub mod config;
+pub use mori_image_gen::{
+    config, nai_advanced, prompt_director, providers, route_policy, tags, zip_extract,
+};
 pub mod gallery;
-pub mod nai_advanced;
-pub mod prompt_director;
-pub mod providers;
-pub mod route_policy;
-pub mod tags;
-pub mod zip_extract;
 
 #[cfg(test)]
 mod tests;
