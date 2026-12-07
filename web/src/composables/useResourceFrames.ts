@@ -256,15 +256,15 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         }
       })();
       const charData = ch
-        ? {
+        ? sanitizePlaneObject({
             name: ch.chara_name || ch.name,
             creator: ch.creator ?? null,
             character_version: ch.character_version ?? null,
             creator_notes: ch.creator_notes ?? null,
             ...(includeGreetingsInCharData
-              ? { first_mes: ch.first_mes ?? '', alternate_greetings: ch.alternate_greetings ?? [] }
+              ? { first_mes: String(ch.first_mes ?? ''), alternate_greetings: (ch.alternate_greetings ?? []).map((g) => String(g)) }
               : {}),
-          }
+          })
         : null;
       // 世界书随 boot 下发:作者页 getCharWorldbookNames 是同步接口,走不了 postMessage
       // RPC,只能预发数据由 shim 读内存(吸血鬼卡的开局消息/设定与雨宫家人物登场开关均在世界书里)。
@@ -311,9 +311,12 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         const wbName = (typeof rawBook?.name === 'string' && rawBook.name.trim())
           ? rawBook.name.trim()
           : (ch?.chara_name || ch?.name || 'character-book');
-        const candidate = { name: wbName, entries: mergedEntries };
         try {
-          if (JSON.stringify(candidate).length <= 512 * 1024) worldbook = candidate;
+          // 必须先序列化剥离 Vue 响应式 Proxy(data_raw 来自 Pinia ref),否则 postMessage 抛 DataCloneError
+          const serialized = JSON.stringify({ name: wbName, entries: mergedEntries });
+          if (serialized.length <= 512 * 1024) {
+            worldbook = JSON.parse(serialized) as { name: string; entries: unknown[] };
+          }
         } catch {
           /* 循环引用等异常:不下发 */
         }
@@ -651,8 +654,16 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     const win = entry.frame.contentWindow;
     if (!win || !m.callId) return;
     const reply = (ok: boolean, value?: unknown, error?: string): void => {
+      let plainValue = value;
+      if (plainValue !== undefined) {
+        try {
+          plainValue = JSON.parse(JSON.stringify(plainValue)) as unknown;
+        } catch {
+          /* 保持原值 */
+        }
+      }
       win.postMessage(
-        { channel: 'kedai-resource-frame-v1', nonce: entry.nonce, type: 'tavern-result', callId: m.callId, ok, value, error },
+        { channel: 'kedai-resource-frame-v1', nonce: entry.nonce, type: 'tavern-result', callId: m.callId, ok, value: plainValue, error },
         '*',
       );
     };

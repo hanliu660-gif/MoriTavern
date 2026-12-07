@@ -3,7 +3,7 @@
 // TavernHelper RPC 桥的收敛/错误可见性。此前本 composable 零测试(报告 §6.2
 // 「运行期子系统」清单),而它是「宿主代拉第三方页面并执行其 JS」的唯一入口。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, reactive, ref } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { useResourceFrames, type UseResourceFramesOptions } from './useResourceFrames';
 import { buildRemoteResourceHtml, clearScriptErrorNotices, isCardOwnedByFrame } from '../render';
@@ -401,6 +401,45 @@ describe('整页卡的 createChatMessages / triggerSlash 两步', () => {
     const replies = spy.mock.calls.map(([m]) => m as { type?: string; callId?: string; value?: Array<{ message?: string }> }).filter((m) => m.type === 'tavern-result');
     expect(replies.find((r) => r.callId === 'g0')?.value?.[0]?.message).toBe('开场目录');
     expect(replies.find((r) => r.callId === 'gLast')?.value?.[0]?.message).toBe('玩家发言');
+  });
+
+  it('Pinia Vue reactive 角色卡(alternate_greetings + data_raw.character_book)经 postMessage structuredClone 不抛 DataCloneError', async () => {
+    allowResourceDomain(URL_A);
+    installFetchMock();
+    const reactiveChar = reactive({
+      id: 'char-reactive',
+      name: '雨宫家',
+      chara_name: '雨宫家',
+      first_mes: '开场目录',
+      alternate_greetings: ['路线01', '路线02'],
+      data_raw: {
+        character_book: {
+          name: '雨宫世界书',
+          entries: [{ uid: 1, comment: '母亲·雨宫雾羽', enabled: true, keys: ['雾羽'], content: '设定' }],
+        },
+      },
+    }) as unknown as CharacterRecord;
+    const currentCharacter = ref<CharacterRecord | null>(reactiveChar);
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedProxy'), { currentCharacter });
+    await harness.api.hydrate();
+    const cw = harness.frames()[0].contentWindow as Window;
+    const clonedPayloads: unknown[] = [];
+    vi.spyOn(cw, 'postMessage').mockImplementation((msg: unknown) => {
+      // 模拟真实 WebView2/Chromium 结构化克隆，若残留任何 Vue Proxy 会立刻抛 DataCloneError
+      clonedPayloads.push(structuredClone(msg));
+    });
+    harness.api.handleMessage(
+      messageFrom(cw, { channel: 'kedai-resource-frame-v1', nonce: nonceOf(), type: 'ready' }),
+    );
+    await flush();
+    await flush();
+    const boot = clonedPayloads.find((p) => (p as { type?: string })?.type === 'boot') as {
+      charData?: { alternate_greetings?: string[] };
+      worldbook?: { name?: string; entries?: unknown[] };
+    } | undefined;
+    expect(boot).toBeDefined();
+    expect(boot?.charData?.alternate_greetings).toEqual(['路线01', '路线02']);
+    expect(boot?.worldbook?.name).toBe('雨宫世界书');
   });
 });
 
