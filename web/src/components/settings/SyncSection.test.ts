@@ -5,18 +5,49 @@ import { createPinia, setActivePinia } from 'pinia';
 import SyncSection from './SyncSection.vue';
 
 vi.mock('../../api/sync', () => ({
+  DEFAULT_SYNC_SCOPE: {
+    characters_worldbooks: true,
+    chats_and_usage: true,
+    memory: true,
+    configs: true,
+    avatars: true,
+    gallery_images: false,
+  },
   getSyncConfig: vi.fn().mockResolvedValue({
     config: {
       webdav_url: 'https://dav.example.com/kedai',
       webdav_username: 'alice',
       has_password: true,
+      webdav_e2ee_enabled: false,
+      has_webdav_e2ee_passphrase: false,
       sync_media: true,
       device_name: 'PC',
+      cloud_url: '',
+      cloud_username: '',
+      cloud_logged_in: false,
+      cloud_last_rev: 0,
+      auto_sync_enabled: false,
+      scope: {
+        characters_worldbooks: true,
+        chats_and_usage: true,
+        memory: true,
+        configs: true,
+        avatars: true,
+        gallery_images: false,
+      },
       last_sync_at: null,
       last_sync_summary: '',
     },
     lan: { active: false, lan_url: '', lan_urls: [], pair_code: '', expires_at: '' },
   }),
+  getCloudInfo: vi.fn(),
+  getCloudMeta: vi.fn(),
+  loginCloudAccount: vi.fn(),
+  logoutCloudAccount: vi.fn(),
+  recoverCloudAccount: vi.fn(),
+  registerCloudAccount: vi.fn(),
+  runCloudSync: vi.fn(),
+  clearCloudMedia: vi.fn(),
   discoverLanSyncPeers: vi.fn().mockResolvedValue([
     {
       host_id: 'h-pc-1',
@@ -51,6 +82,9 @@ describe('SyncSection', () => {
   it('支持自动发现附近局域网设备并一键选用，且主机展示免 http:// 地址', async () => {
     setActivePinia(createPinia());
     const wrapper = mount(SyncSection, { props: { show: true } });
+    // 默认首屏为「自建云账号」，切到第 2 个页签「局域网直连」触发自动发现
+    const tabs = wrapper.findAll('.kd-sync-tab');
+    await tabs[1].trigger('click');
     await vi.waitFor(() => expect(wrapper.text()).toContain('千夏的电脑'));
 
     const peerBtn = wrapper.find('.kd-peer-item');
@@ -58,16 +92,16 @@ describe('SyncSection', () => {
     const hostInput = wrapper.find('input[placeholder*="免填 http://"]');
     expect((hostInput.element as HTMLInputElement).value).toBe('192.168.1.8:57081');
 
-    const startBtn = wrapper.find('button.sv-btn.primary');
-    await vi.waitFor(() => expect(startBtn.attributes('disabled')).toBeUndefined());
+    const startBtn = wrapper.findAll('button').find((b) => b.text().includes('开启局域网同步主机'));
+    expect(startBtn).toBeDefined();
+    await vi.waitFor(() => expect(startBtn?.attributes('disabled')).toBeUndefined());
 
-    await startBtn.trigger('click');
+    await startBtn?.trigger('click');
     await vi.waitFor(() => expect(wrapper.text()).toContain('192.168.1.5:51234'));
     expect(wrapper.text()).toContain('654321');
     expect(wrapper.text()).toContain('多网卡切换');
 
-    const tabs = wrapper.findAll('.kd-sync-tab');
-    await tabs[1].trigger('click');
-    expect(wrapper.text()).toContain('标准 WebDAV 同步');
+    await tabs[2].trigger('click');
+    expect(wrapper.text()).toContain('标准 / 加密 WebDAV 同步');
   });
 });

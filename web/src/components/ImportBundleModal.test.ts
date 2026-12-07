@@ -39,9 +39,17 @@ vi.mock('../api', async (importOriginal) => {
   };
 });
 vi.mock('../exportFile', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../composables/useFeedback', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../composables/useFeedback')>();
+  return {
+    ...orig,
+    askConfirm: vi.fn().mockResolvedValue(true),
+  };
+});
 
 import * as api from '../api';
 import { downloadBlob } from '../exportFile';
+import { askConfirm } from '../composables/useFeedback';
 import { useAppStore } from '../store';
 import ImportBundleModal from './ImportBundleModal.vue';
 
@@ -79,17 +87,20 @@ async function mountModal() {
 
 /** 给组件内隐藏 input 投递文件并等待解析完成(change 事件的 target 需自定义,故直接派发) */
 async function feed(wrapper: ReturnType<typeof mount>, payload: unknown, name?: string): Promise<void> {
+  const importTab = wrapper.findAll('button').find((b) => b.text().trim() === '文件导入');
+  if (importTab) await importTab.trigger('click');
   const input = wrapper.find('input[type="file"]');
   const evt = pickFile(payload, name);
   (input.element as HTMLInputElement).dispatchEvent(evt);
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await flushPromises();
+  await new Promise((r) => setTimeout(r, 0));
+  await flushPromises();
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
+  vi.mocked(askConfirm).mockResolvedValue(true);
   mocked.importPresetFile.mockResolvedValue({
     ok: true,
     preset: { id: 'p-1', name: 'ST测试预设', updated_at: 1, document: { name: 'ST测试预设', prompts: [{}, {}], prompt_order: [], sampling: {} } },
@@ -178,12 +189,12 @@ describe('ImportBundleModal(综合导入)', () => {
   });
 
   it('取消替换确认 → 一段都不执行', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.mocked(askConfirm).mockResolvedValueOnce(false);
     const { wrapper } = await mountModal();
     await feed(wrapper, bundleOf({ regex_scripts: [{ script_name: 'A', find_regex: 'x' }] }));
     const btn = wrapper.findAll('button').find((b) => b.text().includes('开始导入'));
     await btn?.trigger('click');
-    await Promise.resolve();
+    await flushPromises();
     expect(mocked.saveRegexScripts).not.toHaveBeenCalled();
   });
 
@@ -224,14 +235,13 @@ describe('ImportBundleModal(综合导出)', () => {
     });
     const { wrapper } = await mountModal();
     // 切到导出页签
-    const exportTab = wrapper.findAll('button').find((b) => b.text().includes('导出（Kedai + ST）'));
+    const exportTab = wrapper.findAll('button').find((b) => b.text().includes('备份导出'));
     await exportTab?.trigger('click');
     // 取消勾选 ①,只留 flows
     await wrapper.find('#impb-exp-preset_entries').setValue(false);
-    const btn = wrapper.findAll('button').find((b) => b.text().includes('导出 Kedai 综合导出件'));
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('导出森屿酒馆综合导出件'));
     await btn?.trigger('click');
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushPromises();
 
     expect(mocked.exportBundle).toHaveBeenCalledWith('roleplay');
     expect(downloadBlob).toHaveBeenCalledTimes(1);
@@ -246,7 +256,7 @@ describe('ImportBundleModal(综合导出)', () => {
     const { store, wrapper } = await mountModal();
     store.appMode = 'task';
     await Promise.resolve();
-    const exportTab = wrapper.findAll('button').find((b) => b.text().includes('导出（Kedai + ST）'));
+    const exportTab = wrapper.findAll('button').find((b) => b.text().includes('备份导出'));
     await exportTab?.trigger('click');
     expect(wrapper.find('#impb-exp-preset_entries').exists()).toBe(false);
     expect(wrapper.find('#impb-exp-regex_scripts').exists()).toBe(false);

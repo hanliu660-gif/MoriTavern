@@ -142,11 +142,11 @@ describe('UIVIS-3 排版治理', () => {
   });
 
   it('UI-C3:引导页步骤标签与正文之间有显式间距', () => {
-    // 修前 .ob-lead { margin: 0 },间距完全来自父 gap(10px),与标题/正文行之间同档
+    // 重构后的 OnboardingModal 通过 .ob-body / .ob-hero 的 flex gap 令牌提供显式间距，.ob-lead 置 margin: 0 避免双重外边距
     const ob = readText('OnboardingModal.vue');
-    const leadRule = ob.match(/\.ob-lead \{[\s\S]*?\n\}/)?.[0] ?? '';
-    expect(leadRule).toContain('margin: var(--space-2) 0 0;');
-    expect(leadRule).not.toMatch(/margin: 0;/);
+    expect(ob).toMatch(/\.ob-body \{[^}]*gap: var\(--space-2-5\);/);
+    expect(ob).toMatch(/\.ob-hero \{[^}]*gap: var\(--space-1\);/);
+    expect(ob).toMatch(/\.ob-lead \{[^}]*font-size: var\(--text-sm\);[^}]*line-height: 1\.6;/);
   });
 });
 

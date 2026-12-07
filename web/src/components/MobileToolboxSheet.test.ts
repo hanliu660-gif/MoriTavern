@@ -15,19 +15,24 @@ describe('MobileToolboxSheet', () => {
 
     const w = mount(MobileToolboxSheet, { props: { open: true } });
     const btns = w.findAll('.sv-tb-item');
-    expect(btns).toHaveLength(10);
+    expect(btns).toHaveLength(13);
+    const byLabel = (label: string) => {
+      const btn = btns.find((b) => b.text().includes(label));
+      if (!btn) throw new Error(`未找到快捷工具箱入口: ${label}`);
+      return btn;
+    };
 
-    await btns[0].trigger('click');
+    await byLabel('世界书').trigger('click');
     expect(store.worldBooksOpen).toBe(true);
     expect(w.emitted('close')).toHaveLength(1);
 
-    await btns[1].trigger('click');
+    await byLabel('作者注').trigger('click');
     expect(onAuthorNote).toHaveBeenCalledTimes(1);
 
-    await btns[8].trigger('click');
+    await byLabel('多角色群聊').trigger('click');
     expect(store.groupChatOpen).toBe(true);
 
-    await btns[9].trigger('click');
+    await byLabel('剧情小手机').trigger('click');
     expect(store.phoneSimOpen).toBe(true);
     window.removeEventListener('kedai:open-author-note', onAuthorNote);
   });

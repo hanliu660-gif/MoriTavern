@@ -818,11 +818,13 @@ describe('C1/C2 社区卡渲染与白名单兼容', () => {
       '<script type="application/json">{"k":1}</script>' +
       '<script type="text/javascript">import { z } from "zod"; export const run = () => 1;</script>';
     const scripts = extractScripts(html);
+    const expected =
+      'const {z}=(globalThis.__kdImportShim?globalThis.__kdImportShim("zod"):{}); const run = () => 1;';
     expect(scripts).toHaveLength(1);
-    expect(scripts[0]).toBe('const run = () => 1;');
+    expect(scripts[0]).toBe(expected);
 
     const scoped = buildScopedScriptHtml(html, 'inert1');
-    expect(scoped.scripts).toEqual(['const run = () => 1;']);
+    expect(scoped.scripts).toEqual([expected]);
     expect(scoped.html).not.toContain('<script');
     expect(scoped.html).toContain('class="polar-raw-data"');
     expect(scoped.html).toContain('data-kd-raw-script="1"');

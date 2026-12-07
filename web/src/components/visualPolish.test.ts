@@ -28,11 +28,9 @@ describe('UIREFINE 视觉层级与入口', () => {
     const wrapper = mount(ChatInput);
     await flushPromises();
     const actions = wrapper.get('.sv-composer-actions');
-    // 一体化输入卡将快速回复、附件、桌面音频与发送键收进同一操作组
-    expect(actions.findAll('button')).toHaveLength(4);
-    expect(actions.get('[aria-label="选择文件"]').text()).toBe('附件');
-    await actions.get('[aria-label="快速回复"]').trigger('click');
-    expect(wrapper.get('.sv-slash-empty').text()).toContain('暂无启用');
+    // 桌面端一体化输入卡将思考强度、快捷栏（承载快速回复/附件）与发送键收进同一操作组
+    expect(actions.findAll('button')).toHaveLength(3);
+    expect(actions.get('[aria-label="自定义快捷栏"]').text()).toContain('快捷栏');
     expect(wrapper.findAll('.sv-mode button')).toHaveLength(4);
     // 默认 FAST 档隐藏文件工具权限三档，切到 AGENT 后才显示并标「工具权限」
     expect(wrapper.find('.sv-auth-mode').exists()).toBe(false);
@@ -84,9 +82,20 @@ describe('UIREFINE 视觉层级与入口', () => {
   });
 
   it('设置子导航明确所属域，切换一级时同步更新分组名', async () => {
+    const store = useAppStore();
     const wrapper = mount(SettingsHub);
     expect(wrapper.get('.hub-sub-label').text()).toBe('连接与模型');
+    // 角色扮演模式展示 5 个核心域（Agent 与任务归入任务模式），第 4 项为「数据与记忆」
     await wrapper.findAll('.sv-hub-nav-item')[3].trigger('click');
+    expect(wrapper.get('.hub-sub-label').text()).toBe('数据与记忆');
+    expect(wrapper.get('.hub-sub-item.active').text()).toContain('数据管理');
+
+    // 切至任务模式后，「Agent 与任务」域可见且默认激活「Agent 设置」
+    store.appMode = 'task';
+    await flushPromises();
+    const agentNav = wrapper.findAll('.sv-hub-nav-item').find((b) => b.text().includes('Agent 与任务'));
+    expect(agentNav).toBeDefined();
+    await agentNav?.trigger('click');
     expect(wrapper.get('.hub-sub-label').text()).toBe('Agent 与任务');
     expect(wrapper.get('.hub-sub-item.active').text()).toContain('Agent 设置');
   });

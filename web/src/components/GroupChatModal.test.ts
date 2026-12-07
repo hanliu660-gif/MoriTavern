@@ -26,6 +26,8 @@ describe('GroupChatModal', () => {
     ];
     store.currentCharacterId = 'c1';
     store.currentSessionId = 's1';
+    vi.spyOn(store, 'selectCharacter').mockResolvedValue(undefined);
+    vi.spyOn(store, 'switchSession').mockResolvedValue(undefined);
     vi.mocked(api.listGroupChats).mockResolvedValue([]);
     vi.mocked(api.getSessionGroupChat).mockResolvedValue({ group: null, members: [] });
     vi.mocked(api.createGroupChat).mockResolvedValue({

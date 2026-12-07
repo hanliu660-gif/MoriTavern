@@ -190,13 +190,14 @@ describe('前端细节：综合设置键盘操作', () => {
     const wrapper = mount(SettingsHub, { attachTo: document.body }); await flushPromises();
     const dialog = wrapper.get('[role="dialog"]');
     expect(dialog.attributes('aria-modal')).toBe('true');
-    const close = wrapper.get<HTMLButtonElement>('button[aria-label="关闭综合设置"]');
-    expect(document.activeElement).toBe(close.element);
+    expect(wrapper.find('button[aria-label="关闭综合设置"]').exists()).toBe(true);
+    const first = dialog.get<HTMLButtonElement>('button');
+    expect(document.activeElement).toBe(first.element);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(wrapper.get('[data-last]').element);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(close.element);
-    trigger.focus(); expect(document.activeElement).toBe(close.element);
+    expect(document.activeElement).toBe(first.element);
+    trigger.focus(); expect(document.activeElement).toBe(first.element);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(store.settingsOpen).toBe(false);
     wrapper.unmount(); expect(document.activeElement).toBe(trigger);

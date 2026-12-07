@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { request } from './client';
 import {
+  DEFAULT_SYNC_SCOPE,
   getSyncConfig,
   runLanSync,
   runWebdavSync,
@@ -32,9 +33,10 @@ describe('api/sync', () => {
       last_sync_summary: '',
     };
     const lan = { active: false, lan_url: '', pair_code: '', expires_at: '' };
+    const normalizedConfig = { ...config, scope: { ...DEFAULT_SYNC_SCOPE } };
     mockRequest.mockResolvedValueOnce({ ok: true, config, lan });
 
-    await expect(getSyncConfig()).resolves.toEqual({ config, lan });
+    await expect(getSyncConfig()).resolves.toEqual({ config: normalizedConfig, lan });
     expect(mockRequest).toHaveBeenCalledWith('/sync/config');
 
     mockRequest.mockResolvedValueOnce({ ok: true, config });
@@ -45,7 +47,7 @@ describe('api/sync', () => {
       sync_media: true,
       device_name: 'PC',
     };
-    await expect(saveSyncConfig(payload)).resolves.toEqual(config);
+    await expect(saveSyncConfig(payload)).resolves.toEqual(normalizedConfig);
     expect(mockRequest).toHaveBeenLastCalledWith('/sync/config', {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -76,7 +78,7 @@ describe('api/sync', () => {
     await expect(runWebdavSync('both')).resolves.toEqual(report);
     expect(mockRequest).toHaveBeenLastCalledWith('/sync/webdav/run', {
       method: 'POST',
-      body: JSON.stringify({ direction: 'both' }),
+      body: JSON.stringify({ direction: 'both', mode: 'merge' }),
     });
   });
 

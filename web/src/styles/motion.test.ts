@@ -53,7 +53,8 @@ describe('UIP-9 动效词汇源码契约', () => {
     );
     expect(taskCss).toMatch(/\.sv-task-step \{ animation: sv-list-in /);
     expect(taskCss).toMatch(/\.sv-timeline-item \{ animation: sv-list-in /);
-    expect(settingsHubSource).toContain('animation: sv-list-in var(--dur-normal) var(--ease-out) backwards;');
+    // SettingsHub 改由滑动指示条承接导航切换，不再重复定义旧 hub-sub-in
+    expect(settingsHubSource).toContain('useSlidingIndicator');
     expect(memoryPanelSource).toContain('animation: sv-list-in var(--dur-normal) var(--ease-out) backwards;');
   });
 
@@ -116,10 +117,8 @@ describe('UIP-9 动效词汇源码契约', () => {
     expect(skeletonBlockSource).not.toMatch(/gradient/i);
   });
 
-  it('UIP-14:splash 逐字延迟令牌化(JS 只传序号)+ 分区标题挂 sv-fade', () => {
-    expect(settingsHubSource).toMatch(
-      /<Transition name="sv-fade" mode="out-in">[\s\S]*?sv-hub-content-title/,
-    );
+  it('UIP-14:splash 逐字延迟令牌化(JS 只传序号)+ 分区标题稳定渲染', () => {
+    expect(settingsHubSource).toContain('sv-hub-content-title');
     // 启动逐字:全仓最后一处 JS 裸时长收编——JS 侧只传 --i,延迟由 scoped CSS 令牌 calc 求值
     expect(splashScreenSource).toContain("'--i': i");
     expect(splashScreenSource).not.toContain('animationDelay');

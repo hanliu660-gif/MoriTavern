@@ -209,10 +209,10 @@ describe('SettingsModal(壳 · 单模式)', () => {
     const html = stripComments(await render(SettingsModal, { activeSection: 'api' }));
     expect(html).not.toContain('API 设置');
     expect(html).toContain('生成参数');
-    expect(html).toContain('随机性(Temperature)');
+    expect(html).toContain('随机性（Temperature）');
     // 旧的 `model` 分区键不再单独挂载生成参数——由 SettingsHub 重定向到 api
     const viaRetiredKey = stripComments(await render(SettingsModal, { activeSection: 'model' }));
-    expect(viaRetiredKey).not.toContain('随机性(Temperature)');
+    expect(viaRetiredKey).not.toContain('随机性（Temperature）');
   });
 
   it('装配:能力包分区按 activeSection 挂载(编码 / 文学;LIT-1)', async () => {
@@ -317,7 +317,7 @@ describe('任务模式隐藏清单(TM-SET-3)', () => {
 
   it('生成参数:任务模式隐藏最大上下文窗口/压缩/记忆;保留子代理与任务参数档位块', async () => {
     const taskHtml = await renderTask(GenParamsSection);
-    expect(taskHtml).not.toContain('最大上下文窗口(Token)');
+    expect(taskHtml).not.toContain('最大上下文窗口（Token）');
     expect(taskHtml).not.toContain('压缩模式');
     expect(taskHtml).not.toContain('记忆蒸馏');
     expect(taskHtml).not.toContain('记忆容量上限');
@@ -330,7 +330,7 @@ describe('任务模式隐藏清单(TM-SET-3)', () => {
 
     // 角色扮演视图照常
     const rpHtml = stripComments(await render(GenParamsSection));
-    expect(rpHtml).toContain('最大上下文窗口(Token)');
+    expect(rpHtml).toContain('最大上下文窗口（Token）');
     expect(rpHtml).toContain('压缩模式');
     expect(rpHtml).toContain('记忆蒸馏');
     expect(rpHtml).toContain('剧情推演同步角色词条');
