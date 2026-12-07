@@ -62,6 +62,14 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(binary);
 }
 
+function formatInstallError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/missing field `(?:id|kind)`/i.test(raw)) {
+    return '该仓库/压缩包不是森屿扩展格式（通常是 SillyTavern 原生网页插件，缺少森屿 manifest 的 id/kind 字段），因界面架构不同无法直接安装。森屿工坊目前仅支持 MoriTavern 声明式皮肤（theme）与沙箱挂件（widget）扩展。';
+  }
+  return raw;
+}
+
 async function onPickFile(ev: Event): Promise<void> {
   const input = ev.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -75,7 +83,7 @@ async function onPickFile(ev: Event): Promise<void> {
     showToast(`已安装「${res.extension.name}」`, 'success');
     await refresh();
   } catch (e: unknown) {
-    flash('err', `安装失败：${e instanceof Error ? e.message : String(e)}`);
+    flash('err', `安装失败：${formatInstallError(e)}`);
   } finally {
     busy.value = false;
   }
@@ -114,7 +122,7 @@ async function onInstallUrl(trustOrigin = false): Promise<void> {
       await refresh();
     }
   } catch (e: unknown) {
-    flash('err', `链接安装失败：${e instanceof Error ? e.message : String(e)}`);
+    flash('err', `链接安装失败：${formatInstallError(e)}`);
   } finally {
     busy.value = false;
   }
@@ -232,7 +240,7 @@ onMounted(() => {
       <div>
         <strong>森屿开放生态工坊</strong>
         <p class="sv-note" style="margin: 2px 0 0">
-          支持导入 <code>.zip</code> / <code>.json</code> 或直接粘贴 GitHub / Gitee 仓库链接（免装 Git，Windows 与安卓通用）。
+          支持导入森屿皮肤（<code>theme</code>）与沙箱挂件（<code>widget</code>）扩展的 <code>.zip</code> / <code>.json</code> 或仓库链接（暂不支持直接安装 SillyTavern 原生改 DOM 插件）。
         </p>
       </div>
       <button

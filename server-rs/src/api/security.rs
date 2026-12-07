@@ -344,8 +344,11 @@ fn resource_frame_headers(mut response: Response<Body>) -> Response<Body> {
             // img/font/media/connect 放行 blob::作者页(吸血鬼卡等)把解密后的资源包
             // (立绘/文本/音频)经 URL.createObjectURL 生成本地 blob: URL 加载,
             // CSP 不含 blob: 会全部拦截,表现为开场消息/立绘/数值丢失。
-            // blob: 只能由该文档自身的 opaque origin 创建,不放宽跨源边界。
-            "default-src 'self'; script-src 'self' 'unsafe-inline' https:; connect-src https: http: blob:; \
+            // script-src 放行 'unsafe-eval' 与 blob::与 render_frame_headers 对齐,
+            // 供 Vue 3 运行时模板编译(Vue.createApp({ template }) / DOM 模板挂载)、
+            // Alpine.js / EJS / Tailwind Play CDN 与 blob module 脚本正常执行;
+            // iframe 无 allow-same-origin,运行在独立 opaque origin,不接触宿主任何凭证与 DOM。
+            "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob:; connect-src https: http: blob:; \
              img-src https: http: data: blob:; style-src 'self' 'unsafe-inline' https: http:; \
              font-src 'self' https: http: data: blob:; media-src https: http: blob:; \
              object-src 'none'; frame-src https: http:; child-src https: http:; \

@@ -21,8 +21,8 @@ export interface InlineCardPayload {
   html: string;
 }
 
-/** 保留条目上限(按最近使用淘汰;32 条足够覆盖单个会话内可见的界面卡) */
-const MAX_ENTRIES = 32;
+/** 保留条目上限(按最近使用淘汰;96 条避免长会话/多卡切换后命中渲染缓存却丢失载荷) */
+const MAX_ENTRIES = 96;
 
 const payloads = new Map<string, InlineCardPayload>();
 

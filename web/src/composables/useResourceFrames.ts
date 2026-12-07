@@ -408,11 +408,24 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     }
     if (m.type === 'kd-error') {
       // 框架内作者脚本的运行时异常:跨源读不到 iframe 的控制台,只能由框架侧上报。
-      // 只打印不落库(不含正文/变量,只有栈与消息),供「界面空白」时定位。
+      // 只打印不落库(不含正文/变量,只有栈与消息),同时在卡片底部给出轻量可读提示，
+      // 避免手机端无控制台时只看到纯白框无法定位原因。
       const detail = m as { kind?: unknown; message?: unknown };
       const what = typeof detail.kind === 'string' ? detail.kind : 'error';
       const text = typeof detail.message === 'string' ? detail.message : '';
-      if (text) console.warn(`[资源页脚本] ${what}: ${text}`);
+      if (text) {
+        console.warn(`[资源页脚本] ${what}: ${text}`);
+        const card = entry.frame.closest<HTMLElement>('[data-kd-resource="1"]');
+        const note = card?.querySelector<HTMLElement>('.sv-resource-card-note');
+        if (card && note && !card.dataset.kdScriptErrShown) {
+          card.dataset.kdScriptErrShown = '1';
+          const firstLine = text.split(/\r?\n/)[0]?.slice(0, 140) || text.slice(0, 140);
+          const isCspEval = /unsafe-eval|Refused to evaluate|Content Security Policy/i.test(text);
+          note.textContent = isCspEval
+            ? `角色卡脚本被沙箱安全策略拦截（${firstLine}）。该卡依赖前端模板编译，请升级至最新整包（v0.4.12+）或暂时关闭 HTML 渲染查看纯文本。`
+            : `角色卡脚本报错（${firstLine}）；若界面空白可关闭 HTML 渲染查看纯文本。`;
+        }
+      }
       return;
     }
     if (m.type === 'collapse') {
@@ -699,14 +712,21 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       };
       resourceFrames.set(win, entry);
       // 预拉取作者页面 HTML(与模板加载并行;失败不缓存,boot 分支会退避重试)。
-      // 整页脚本卡不需要网络,正文在渲染期已登记。
-      if (!inlineNonce) void fetchResourceHtml(url).catch(() => undefined);
-      // ready 可能先于常驻监听注册(模板加载很快):超时兜底直接投递,
-      // 宿主文档 booted 闩锁只接受第一条 boot,重复投递无害。
-      // 12s 覆盖代理下载大资源页(如吸血鬼卡 1.25MB)+ 宿主文档重建时间。
-      setTimeout(() => {
-        if (!entry.booted && frame.isConnected) void bootResourceFrame(entry);
-      }, 12000);
+      // 整页脚本卡不需要网络,正文在渲染期已登记:
+      // 若 ready 消息早于 hydrate 到达而被丢弃,内联卡不能傻等 12s(表现为持久白屏),
+      // 改为 120ms / 700ms / 2500ms 阶梯兜底投递(宿主文档 booted 闩锁保证幂等无害)。
+      if (!inlineNonce) {
+        void fetchResourceHtml(url).catch(() => undefined);
+        setTimeout(() => {
+          if (!entry.booted && frame.isConnected) void bootResourceFrame(entry);
+        }, 12000);
+      } else {
+        for (const delay of [120, 700, 2500]) {
+          setTimeout(() => {
+            if (!entry.booted && frame.isConnected) void bootResourceFrame(entry);
+          }, delay);
+        }
+      }
     }
   }
 

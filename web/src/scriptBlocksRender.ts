@@ -10,7 +10,19 @@
 // role 判定:renderScopedScripts 返回 null 表示「未命中任何脚本」,这是**有效结果**
 // (缓存它可省掉每次重跑全量正则去确认无命中),故用 get 的返回值区分而非真假值。
 import { renderScopedScripts } from './render';
+import { inlineCardPayload } from './inlineCardRegistry';
 import { buildScriptBlocksKey, scriptBlocksCache } from './renderCache';
+
+/** 校验缓存中的整页卡 iframe 壳是否仍在 inlineCardRegistry 中保有载荷，防止被 LRU 淘汰后永远白屏 */
+function inlineCardPayloadsIntact(html: string): boolean {
+  if (!html.includes('data-kd-inline-nonce="')) return true;
+  const re = /data-kd-inline-nonce="([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    if (!inlineCardPayload(m[1])) return false;
+  }
+  return true;
+}
 
 /**
  * 缓存键与宏上下文需要的动态输入。declared 为取值函数而非快照:
@@ -47,7 +59,7 @@ export function createScriptBlocksRender(
     const userName = deps.userName();
     const key = buildScriptBlocksKey(scopeId, deps.scriptHash(), depth, text, userName, framePages);
     const hit = scriptBlocksCache.get(key);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined && (!hit || inlineCardPayloadsIntact(hit.html))) return hit;
     const macros = {
       charName: deps.charName(),
       userName,

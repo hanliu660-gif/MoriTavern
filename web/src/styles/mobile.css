@@ -198,8 +198,9 @@
   .sv-msg.assistant > .min-w-0 { width: 100%; }
   .sv-msg.assistant .sv-msg-name { padding-left: 28px; min-height: 22px; display: flex; align-items: center; margin-bottom: var(--space-1-5); }
   .sv-msg.assistant .sv-msg-bubble { max-width: 100%; }
-  /* 手机端回顶/最新收敛为半透明轻圆钮，不挡正文阅读 */
-  .sv-stage .sv-scroll-bottom { right: var(--space-2-5); width: 34px; height: 34px; min-height: 34px; padding: 0; justify-content: center; border-radius: 999px; border-color: var(--sv-line-strong); background: color-mix(in srgb, var(--sv-white) 74%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: 0.85; box-shadow: var(--shadow-sm); }
+  /* 手机端回顶/最新收敛为半透明轻圆钮并靠右下成对竖排，避免右上角压住「角色卡界面」的宽屏按钮 */
+  .sv-stage .sv-scroll-bottom { right: var(--space-2-5); bottom: var(--space-3); width: 34px; height: 34px; min-height: 34px; padding: 0; justify-content: center; border-radius: 999px; border-color: var(--sv-line-strong); background: color-mix(in srgb, var(--sv-white) 74%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: 0.85; box-shadow: var(--shadow-sm); }
+  .sv-stage .sv-scroll-top { top: auto; bottom: 54px; }
   .sv-stage .sv-scroll-label { display: none; }
 
   .sv-inputbar { padding: var(--space-2) var(--space-3) var(--space-2-5); }

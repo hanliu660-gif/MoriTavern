@@ -371,6 +371,23 @@ fn install_from_files(
     let manifest_bytes = files
         .get("manifest.json")
         .ok_or_else(|| "扩展包根目录缺少 manifest.json".to_string())?;
+    if let Ok(raw_val) = serde_json::from_slice::<serde_json::Value>(manifest_bytes) {
+        if let Some(obj) = raw_val.as_object() {
+            let missing_mori_keys = !obj.contains_key("id") || !obj.contains_key("kind");
+            let looks_like_st_ext = obj.contains_key("display_name")
+                || obj.contains_key("loading_order")
+                || (obj.contains_key("js") && missing_mori_keys);
+            if missing_mori_keys && looks_like_st_ext {
+                let st_name = obj
+                    .get("display_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("该扩展");
+                return Err(format!(
+                    "「{st_name}」是 SillyTavern（ST）原生网页插件（manifest 含 display_name/js，无森屿 id/kind），因宿主界面架构不同无法直接安装。森屿工坊仅支持 MoriTavern 主题皮肤（theme）与沙箱挂件（widget）扩展。"
+                ));
+            }
+        }
+    }
     let manifest: ExtensionManifest = serde_json::from_slice(manifest_bytes)
         .map_err(|e| format!("manifest.json 解析失败: {e}"))?;
     if !is_valid_extension_id(&manifest.id) {
@@ -819,6 +836,23 @@ mod tests {
 
         uninstall(&tmp, &w.id).unwrap();
         assert_eq!(snapshot(&tmp).extensions.len(), 1);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_sillytavern_native_extension_manifest_with_clear_guidance() {
+        let tmp = std::env::temp_dir().join(format!("mori_ext_st_{}", uuid::Uuid::new_v4()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let mut files = HashMap::new();
+        files.insert(
+            "manifest.json".to_string(),
+            br#"{"display_name":"BetterTavern UI","loading_order":1,"js":"index.js","version":"0.5.4"}"#
+                .to_vec(),
+        );
+        let err = install_from_files(&tmp, files, "url", None, None).unwrap_err();
+        assert!(err.contains("SillyTavern"), "unexpected error: {err}");
+        assert!(err.contains("BetterTavern UI"), "unexpected error: {err}");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -3,6 +3,7 @@
 // 键漏了渲染输入 → 显示旧文本;null 当未命中 → 每次渲染都重跑全量正则。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createScriptBlocksRender } from './scriptBlocksRender';
+import { registerInlineCard, resetInlineCards } from './inlineCardRegistry';
 import { scriptBlocksCache } from './renderCache';
 import type { ScopedRenderResult } from './render';
 
@@ -67,5 +68,25 @@ describe('createScriptBlocksRender', () => {
 
     run('另一条正文', [], 'msg-1', 2);
     expect(render, '文本变化必须换键').toHaveBeenCalledTimes(5);
+  });
+
+  it('整页卡载荷被 inlineCardRegistry 淘汰后，缓存自动穿透重算以防永久白屏', () => {
+    resetInlineCards();
+    const render = vi.fn(() => {
+      registerInlineCard('kd_evict_1', '<html><body><script>1</script></body></html>');
+      return { html: '<div data-kd-inline-nonce="kd_evict_1"></div>', blocks: [] };
+    });
+    const run = createScriptBlocksRender(
+      { scriptHash: () => 'h1', charName: () => '雨宫', userName: () => '用户' },
+      render,
+    );
+    run('开场', [], 'm1', 0, true);
+    run('开场', [], 'm1', 0, true);
+    expect(render).toHaveBeenCalledTimes(1);
+
+    // 模拟长会话/切卡导致 inlineCardRegistry 淘汰该 nonce
+    resetInlineCards();
+    run('开场', [], 'm1', 0, true);
+    expect(render, '载荷丢失时必须重新渲染并重新登记').toHaveBeenCalledTimes(2);
   });
 });
