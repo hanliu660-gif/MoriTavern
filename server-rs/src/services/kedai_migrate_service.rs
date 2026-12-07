@@ -205,14 +205,25 @@ impl Drop for StagedKedaiSource {
     }
 }
 
-fn make_temp_stage_dir(prefix: &str) -> Result<PathBuf, String> {
+fn make_temp_stage_dir(prefix: &str, fallback_parent: Option<&Path>) -> Result<PathBuf, String> {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("mori-kedai-{prefix}-{}-{ts}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|e| format!("创建临时暂存目录失败: {e}"))?;
-    Ok(dir)
+    let leaf = format!("mori-kedai-{prefix}-{}-{ts}", std::process::id());
+    let primary = std::env::temp_dir().join(&leaf);
+    match fs::create_dir_all(&primary) {
+        Ok(()) => Ok(primary),
+        Err(first_err) => {
+            if let Some(parent) = fallback_parent {
+                let fallback = parent.join(".tmp-kedai-migrate").join(&leaf);
+                fs::create_dir_all(&fallback)
+                    .map_err(|e| format!("创建临时暂存目录失败: {e}（主路径亦失败: {first_err}）"))?;
+                return Ok(fallback);
+            }
+            Err(format!("创建临时暂存目录失败: {first_err}"))
+        }
+    }
 }
 
 fn same_canonical_dir(a: &Path, b: &Path) -> bool {
@@ -259,13 +270,16 @@ pub fn detect_local_kedai_installs(current_data_dir: &Path) -> Vec<DetectedKedai
 
     #[cfg(target_os = "android")]
     {
-        let pub_data = PathBuf::from("/storage/emulated/0/Download/Kedai-Data/data");
-        if pub_data.join("kedai.db").is_file() {
-            candidates.push(("原生 Kedai 公共目录（Download/Kedai-Data）".into(), pub_data));
-        }
-        let pub_direct = PathBuf::from("/storage/emulated/0/Download/Kedai-Data");
-        if pub_direct.join("kedai.db").is_file() {
-            candidates.push(("原生 Kedai 公共目录（Download/Kedai-Data）".into(), pub_direct));
+        for (label, rel) in [
+            ("原生 Kedai 公共目录（Download/Kedai-Data）", "/storage/emulated/0/Download/Kedai-Data/data"),
+            ("原生 Kedai 公共目录（Download/Kedai-Data）", "/storage/emulated/0/Download/Kedai-Data"),
+            ("原生 Kedai 文档目录（Documents/Kedai-Data）", "/storage/emulated/0/Documents/Kedai-Data/data"),
+            ("原生 Kedai 根目录（Kedai-Data）", "/storage/emulated/0/Kedai-Data/data"),
+        ] {
+            let p = PathBuf::from(rel);
+            if p.join("kedai.db").is_file() {
+                candidates.push((label.into(), p));
+            }
         }
     }
 
@@ -344,7 +358,7 @@ pub fn open_local_kedai_source(
     }
 
     let src_db = data_dir.join("kedai.db");
-    let stage = make_temp_stage_dir("local")?;
+    let stage = make_temp_stage_dir("local", Some(current_data_dir))?;
     let staged_db = stage.join("kedai.db");
     fs::copy(&src_db, &staged_db).map_err(|e| format!("读取源 kedai.db 失败: {e}"))?;
     // 同步拷贝同级 WAL / SHM，保证捕获未 checkpoint 的最新累计数据与消息
@@ -378,7 +392,7 @@ pub fn open_uploaded_kedai_source(
 
     // 分支 1：直接上传 SQLite kedai.db 文件（魔数 "SQLite format 3\0"）
     if bytes.starts_with(b"SQLite format 3\0") {
-        let stage = make_temp_stage_dir("db")?;
+        let stage = make_temp_stage_dir("db", None)?;
         let db_path = stage.join("kedai.db");
         fs::write(&db_path, bytes).map_err(|e| format!("写入暂存数据库失败: {e}"))?;
         verify_sqlite_file(&db_path)?;
@@ -419,7 +433,7 @@ pub fn open_uploaded_kedai_source(
     })
     .map_err(|e| format!("解析 ZIP 压缩包失败: {e}"))?;
 
-    let stage = make_temp_stage_dir("zip")?;
+    let stage = make_temp_stage_dir("zip", None)?;
     let mut found_db_rel: Option<PathBuf> = None;
     for (raw_name, content) in entries {
         let norm = raw_name.replace('\\', "/");

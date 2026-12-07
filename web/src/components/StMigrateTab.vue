@@ -3,8 +3,9 @@
 // 只读扫描源目录，绝不读取 secrets.json，跳过 backups/ 与 thumbnails/。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useAppStore } from '../store';
-import { isAndroid } from '../platform';
+import { isAndroid, requestAllFilesAccess } from '../platform';
 import * as api from '../api';
+import { getDataLocation } from '../api/dataLocation';
 import type {
   DetectedStInstall,
   MigrateCategoryReceipt,
@@ -20,8 +21,9 @@ const props = defineProps<{
 
 const store = useAppStore();
 
-const sourceMode = ref<'local' | 'zip'>(isAndroid || props.initialZip ? 'zip' : 'local');
+const sourceMode = ref<'local' | 'zip'>(props.initialZip ? 'zip' : 'local');
 const detecting = ref(false);
+const androidNeedsStoragePerm = ref(false);
 const installs = ref<DetectedStInstall[]>([]);
 const manualPath = ref('');
 const selectedUser = ref('');
@@ -75,10 +77,30 @@ const selectedCount = computed(() => {
   return total;
 });
 
+async function refreshAndroidStoragePerm(): Promise<void> {
+  if (!isAndroid) return;
+  try {
+    const dl = await getDataLocation();
+    androidNeedsStoragePerm.value = Boolean(dl.needs_permission);
+  } catch {
+    /* 忽略 */
+  }
+}
+
+async function grantAndroidStorageAndDetect(): Promise<void> {
+  await requestAllFilesAccess();
+  // 留给系统设置返回后点重新探测的清晰反馈
+  feedback.value = {
+    kind: 'ok',
+    text: '请在系统页面开启「允许管理所有文件」，返回后点击「重新探测」即可自动扫描 TT / ST / SD 目录。',
+  };
+}
+
 async function runDetect(): Promise<void> {
   detecting.value = true;
   feedback.value = null;
   try {
+    await refreshAndroidStoragePerm();
     installs.value = await api.detectLocalStInstalls();
     if (installs.value.length > 0 && !manualPath.value) {
       manualPath.value = installs.value[0].root_path;
@@ -246,9 +268,7 @@ onMounted(() => {
     void handleZipFile(props.initialZip);
     return;
   }
-  if (!isAndroid) {
-    void runDetect();
-  }
+  void runDetect();
 });
 
 onBeforeUnmount(() => {
@@ -300,6 +320,19 @@ watch(
         </button>
       </div>
 
+      <div v-if="isAndroid && androidNeedsStoragePerm" class="stm-perm-bar">
+        <span class="sv-note stm-zero-margin">
+          尚未开启「所有文件访问」权限，无法直接扫描手机中的 TT / SillyDroid / ST 目录或 Download 大备份包。
+        </span>
+        <button
+          type="button"
+          class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
+          @click="grantAndroidStorageAndDetect"
+        >
+          授权所有文件访问
+        </button>
+      </div>
+
       <div v-if="installs.length > 0" class="stm-detected-list">
         <button
           v-for="inst in installs"
@@ -310,11 +343,17 @@ watch(
           @click="pickInstall(inst)"
         >
           <span class="stm-detected-path">{{ inst.root_path.replace(/^\\\\\?\\/, '') }}</span>
-          <span class="stm-detected-meta">用户：{{ inst.users.join('、') }}</span>
+          <span class="stm-detected-meta">
+            {{ inst.layout === 'backup-zip' ? '本地备份 ZIP · 零拷贝直读' : `用户：${inst.users.join('、')}` }}
+          </span>
         </button>
       </div>
       <p v-else class="sv-note stm-zero-margin">
-        未自动探测到常见目录；可手动粘贴酒馆数据根目录、用户目录或本机 .zip 备份包完整路径（免拷贝零内存直读；手机端请切到右侧「备份 ZIP」）。
+        {{
+          isAndroid
+            ? '未在手机共享存储（/sdcard/Download、Documents 等）发现 TT / SillyDroid / ST 目录或备份包；请先授予所有文件访问权限并将数据放在公共目录，或手动粘贴完整路径 / 切到右侧「备份 ZIP」导入。'
+            : '未自动探测到常见目录；可手动粘贴酒馆数据根目录、用户目录或本机 .zip 备份包完整路径（免拷贝零内存直读）。'
+        }}
       </p>
 
       <div class="stm-path-row">
@@ -483,6 +522,7 @@ watch(
 .stm-card { border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-3); background: var(--sv-surface-elevated); display: flex; flex-direction: column; gap: var(--space-2-5); }
 .stm-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-sm); color: var(--sv-ink); }
 .stm-detected-list { display: flex; flex-direction: column; gap: var(--space-1-5); }
+.stm-perm-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) dashed var(--sv-pink-deep); border-radius: var(--radius); background: var(--sv-pink-light); }
 .stm-detected-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius); background: var(--sv-surface); color: var(--sv-ink); cursor: pointer; text-align: left; }
 .stm-detected-item.active { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .stm-detected-path { font-size: var(--text-xs); font-weight: 600; word-break: break-all; }

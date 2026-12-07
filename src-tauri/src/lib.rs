@@ -355,13 +355,23 @@ pub fn run() {
             let log_dir = app_data.join("logs");
 
             std::fs::create_dir_all(&log_dir)?;
-            // Android 没有 %APPDATA%:指针路径默认解析为 None,选择结果无法持久化。
-            // 壳把指针放到应用私有目录(服务端 `data_location::pointer_path` 优先读该环境变量)。
+            // Android 没有 %APPDATA% 且系统默认 temp_dir(/data/local/tmp) 无写权限：
+            // 1) 把数据位置指针放到应用私有目录；
+            // 2) 把 TMPDIR 指向应用私有缓存目录，确保全进程 std::env::temp_dir() 恒可写。
             #[cfg(target_os = "android")]
-            std::env::set_var(
-                "KEDAI_DATA_LOCATION_POINTER",
-                app_data.join("data-location.json"),
-            );
+            {
+                std::env::set_var(
+                    "KEDAI_DATA_LOCATION_POINTER",
+                    app_data.join("data-location.json"),
+                );
+                let tmp_root = app
+                    .path()
+                    .app_cache_dir()
+                    .unwrap_or_else(|_| app_data.join("tmp"))
+                    .join("tmp");
+                let _ = std::fs::create_dir_all(&tmp_root);
+                std::env::set_var("TMPDIR", &tmp_root);
+            }
 
             // 数据位置(2026-11 盘符选择):指针存在且 `<root>/data` 可用时以用户选择的根为准;
             // 缺失/不可用则沿用旧逻辑(`%APPDATA%/data`),由前端教程第二步/强制弹窗接管。

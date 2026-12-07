@@ -351,58 +351,88 @@ where
         .unwrap_or_default()
 }
 
-/// 自动探测本机常见的 SillyTavern 与 TauriTavern（TT）安装目录（100% 只读）
-pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    // TauriTavern (TT) 跨平台标准应用数据目录（identifier: com.tauritavern.client）
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let a = PathBuf::from(appdata);
-        candidates.push(a.join("com.tauritavern.client"));
-        candidates.push(a.join("TauriTavern"));
+fn is_tavern_dir_name(lower: &str) -> bool {
+    if lower == "moritavern" || lower.starts_with("moritavern-") || lower == "kedai-data" {
+        return false;
     }
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let l = PathBuf::from(local_appdata);
-        candidates.push(l.join("com.tauritavern.client"));
-        candidates.push(l.join("TauriTavern"));
+    lower.contains("sillytavern")
+        || lower.contains("tauritavern")
+        || lower.contains("sillydroid")
+        || lower.contains("tavern")
+        || lower.contains("酒馆")
+        || lower == "st"
+        || lower == "tt"
+        || lower == "sd"
+        || lower == "default-user"
+}
+
+fn is_tavern_zip_name(lower: &str) -> bool {
+    if !lower.ends_with(".zip") {
+        return false;
     }
-    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        let h = PathBuf::from(home);
-        candidates.push(h.join("SillytavernLauncher").join("SillyTavern"));
-        candidates.push(h.join("SillyTavern"));
-        candidates.push(h.join("TauriTavern"));
-        candidates.push(h.join("Library").join("Application Support").join("com.tauritavern.client"));
-        candidates.push(h.join(".local").join("share").join("com.tauritavern.client"));
-        for sub in ["Desktop", "Documents", "Downloads"] {
-            let dir = h.join(sub);
-            if let Ok(rd) = fs::read_dir(&dir) {
-                for ent in rd.flatten() {
-                    let p = ent.path();
-                    if p.is_dir() {
-                        let name = ent.file_name().to_string_lossy().to_lowercase();
-                        if name.contains("sillytavern") || name.contains("tauritavern") || name.contains("酒馆") {
-                            candidates.push(p);
+    if lower.contains("webpatch") || lower.contains("moritavern-win") {
+        return false;
+    }
+    lower.contains("sillydroid")
+        || lower.contains("sillytavern")
+        || lower.contains("tauritavern")
+        || lower.contains("default-user")
+        || lower.contains("tavern")
+        || lower.contains("酒馆")
+        || lower.contains("backup")
+        || lower.starts_with("st-")
+        || lower.starts_with("sd-")
+        || lower.starts_with("tt-")
+}
+
+/// 轻量只读扫描一个公共目录：收集命中的酒馆文件夹（含单层套壳解压目录）与本地酒馆备份 ZIP。
+fn scan_public_folder_for_candidates(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    budget: &mut usize,
+    allow_zip: bool,
+) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let p = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        if p.is_dir() {
+            if is_tavern_dir_name(&lower) {
+                out.push(p.clone());
+                // 兼容用户解压时多套了一层目录（例如 Download/ST备份/SillyTavern/data/default-user）
+                if !looks_like_st_user_dir(&p) && !p.join("data").is_dir() {
+                    if let Ok(sub_rd) = fs::read_dir(&p) {
+                        for sub in sub_rd.flatten().take(12) {
+                            let sp = sub.path();
+                            if sp.is_dir() {
+                                out.push(sp);
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-    #[cfg(target_os = "windows")]
-    for drive in ['C', 'D', 'E', 'F'] {
-        let root = PathBuf::from(format!("{drive}:\\"));
-        if let Ok(rd) = fs::read_dir(&root) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.is_dir() {
-                    let name = ent.file_name().to_string_lossy().to_lowercase();
-                    if name.contains("sillytavern") || name.contains("tauritavern") || name == "st" || name == "tt" {
-                        candidates.push(p);
-                    }
+        } else if allow_zip && p.is_file() && is_tavern_zip_name(&lower) {
+            if let Ok(meta) = p.metadata() {
+                if meta.len() >= 512 {
+                    out.push(p);
                 }
             }
         }
     }
+}
 
+/// 给定共享存储根目录列表（Android `/storage/emulated/0` 或测试临时根），收集并验证 TT / SD / ST 目录与本地备份 ZIP。
+pub(crate) fn detect_st_installs_from_candidates(candidates: Vec<PathBuf>) -> Vec<DetectedStInstall> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for cand in candidates {
@@ -412,32 +442,166 @@ pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
         if !seen.insert(canon.clone()) {
             continue;
         }
-        if let Ok(StSource::LocalDir {
-            root_label,
-            user_dir,
-            users,
-            active_user,
-        }) = open_local_st_source(&canon.to_string_lossy(), None)
-        {
-            let layout = if active_user == "public" {
-                "legacy-public".into()
-            } else {
-                "data-user".into()
-            };
-            let data_root = user_dir
-                .parent()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|| root_label.clone());
-            out.push(DetectedStInstall {
-                root_path: root_label,
-                data_root,
+        match open_local_st_source(&canon.to_string_lossy(), None) {
+            Ok(StSource::LocalDir {
+                root_label,
+                user_dir,
                 users,
-                default_user: active_user,
-                layout,
-            });
+                active_user,
+            }) => {
+                let layout = if active_user == "public" {
+                    "legacy-public".into()
+                } else {
+                    "data-user".into()
+                };
+                let data_root = user_dir
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| root_label.clone());
+                out.push(DetectedStInstall {
+                    root_path: root_label,
+                    data_root,
+                    users,
+                    default_user: active_user,
+                    layout,
+                });
+            }
+            Ok(StSource::ZipFileOnDisk {
+                zip_path, prefix, ..
+            }) => {
+                let user = prefix
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("default-user")
+                    .to_string();
+                let root_path = zip_path.to_string_lossy().to_string();
+                let data_root = zip_path
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| root_path.clone());
+                out.push(DetectedStInstall {
+                    root_path,
+                    data_root,
+                    users: vec![user.clone()],
+                    default_user: user,
+                    layout: "backup-zip".into(),
+                });
+            }
+            _ => {}
         }
     }
     out
+}
+
+/// Android 共享存储（`/storage/emulated/0`）TT / SD / ST 目录与备份 ZIP 自动探测核心逻辑（跨平台可单测）。
+pub(crate) fn detect_st_installs_in_mobile_roots(storage_roots: &[PathBuf]) -> Vec<DetectedStInstall> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let fixed_rel_dirs = [
+        // TauriTavern (TT)
+        "TauriTavern",
+        "Download/TauriTavern",
+        "Documents/TauriTavern",
+        "TT",
+        "Download/TT",
+        "Documents/TT",
+        "com.tauritavern.client",
+        "Download/com.tauritavern.client",
+        // SillyDroid (SD)
+        "SillyDroid",
+        "Download/SillyDroid",
+        "Documents/SillyDroid",
+        "SD",
+        "Download/SD",
+        "Documents/SD",
+        "SillyDroidBackup",
+        "Download/SillyDroidBackup",
+        // SillyTavern (ST / Termux 共享导出目录)
+        "SillyTavern",
+        "Download/SillyTavern",
+        "Documents/SillyTavern",
+        "ST",
+        "Download/ST",
+        "Documents/ST",
+        "SillyTavern-Data",
+        "Download/SillyTavern-Data",
+    ];
+    let mut budget = 400usize;
+    for root in storage_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        for rel in fixed_rel_dirs {
+            candidates.push(root.join(rel));
+        }
+        // 扫描共享存储根、Download、Documents 的一级子目录与酒馆备份 ZIP（2GB 大包只读尾部 64KB，毫秒级验证）
+        scan_public_folder_for_candidates(root, &mut candidates, &mut budget, true);
+        scan_public_folder_for_candidates(&root.join("Download"), &mut candidates, &mut budget, true);
+        scan_public_folder_for_candidates(&root.join("Documents"), &mut candidates, &mut budget, true);
+    }
+    detect_st_installs_from_candidates(candidates)
+}
+
+/// 自动探测本机常见的 SillyTavern、TauriTavern（TT）与 SillyDroid（SD）安装目录及备份 ZIP（100% 只读）
+pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
+    #[cfg(target_os = "android")]
+    {
+        let mut roots = vec![PathBuf::from("/storage/emulated/0")];
+        if let Ok(ext) = std::env::var("EXTERNAL_STORAGE") {
+            let p = PathBuf::from(ext.trim());
+            if !ext.trim().is_empty() && !roots.contains(&p) {
+                roots.push(p);
+            }
+        }
+        return detect_st_installs_in_mobile_roots(&roots);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        // TauriTavern (TT) 跨平台标准应用数据目录（identifier: com.tauritavern.client）
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let a = PathBuf::from(appdata);
+            candidates.push(a.join("com.tauritavern.client"));
+            candidates.push(a.join("TauriTavern"));
+        }
+        if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+            let l = PathBuf::from(local_appdata);
+            candidates.push(l.join("com.tauritavern.client"));
+            candidates.push(l.join("TauriTavern"));
+        }
+        let mut budget = 400usize;
+        if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+            let h = PathBuf::from(home);
+            candidates.push(h.join("SillytavernLauncher").join("SillyTavern"));
+            candidates.push(h.join("SillyTavern"));
+            candidates.push(h.join("TauriTavern"));
+            candidates.push(h.join("SillyDroid"));
+            candidates.push(h.join("Library").join("Application Support").join("com.tauritavern.client"));
+            candidates.push(h.join(".local").join("share").join("com.tauritavern.client"));
+            for sub in ["Desktop", "Documents", "Downloads"] {
+                scan_public_folder_for_candidates(&h.join(sub), &mut candidates, &mut budget, true);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        for drive in ['C', 'D', 'E', 'F'] {
+            let root = PathBuf::from(format!("{drive}:\\"));
+            if let Ok(rd) = fs::read_dir(&root) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.is_dir() {
+                        let name = ent.file_name().to_string_lossy().to_lowercase();
+                        if is_tavern_dir_name(&name) {
+                            candidates.push(p);
+                        }
+                    }
+                }
+            }
+        }
+
+        detect_st_installs_from_candidates(candidates)
+    }
 }
 
 impl StSource {
@@ -796,4 +960,110 @@ pub(crate) fn stem_of(file_name: &str) -> String {
         .unwrap_or(file_name)
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod detect_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn write_minimal_st_zip(path: &Path) {
+        let mut f = fs::File::create(path).unwrap();
+        let name = b"data/default-user/settings.json";
+        let body = b"{}";
+        // Local file header (stored, method 0)
+        let mut lfh = Vec::new();
+        lfh.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        lfh.extend_from_slice(&20u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u32.to_le_bytes());
+        lfh.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        lfh.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        lfh.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(name);
+        lfh.extend_from_slice(body);
+        let cd_off = lfh.len() as u32;
+        let mut cd = Vec::new();
+        cd.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(name);
+        let mut eocd = Vec::new();
+        eocd.extend_from_slice(&0x06054b50u32.to_le_bytes());
+        eocd.extend_from_slice(&0u16.to_le_bytes());
+        eocd.extend_from_slice(&0u16.to_le_bytes());
+        eocd.extend_from_slice(&1u16.to_le_bytes());
+        eocd.extend_from_slice(&1u16.to_le_bytes());
+        eocd.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+        eocd.extend_from_slice(&cd_off.to_le_bytes());
+        eocd.extend_from_slice(&0u16.to_le_bytes());
+        // Pad to >512 bytes with ZIP comment
+        let pad = 600u16;
+        let len = eocd.len();
+        eocd[len - 2..len].copy_from_slice(&pad.to_le_bytes());
+        eocd.extend(std::iter::repeat_n(b' ', pad as usize));
+        f.write_all(&lfh).unwrap();
+        f.write_all(&cd).unwrap();
+        f.write_all(&eocd).unwrap();
+    }
+
+    #[test]
+    fn detects_mobile_tt_sd_st_dirs_nested_extract_and_backup_zip() {
+        let dir = crate::utils::test_support::TempDataDir::new("st-mobile-detect");
+        let root = dir.path();
+
+        // 1. TT dir under Download/TauriTavern
+        let tt = root.join("Download").join("TauriTavern").join("data").join("default-user");
+        fs::create_dir_all(tt.join("characters")).unwrap();
+        // 2. SD dir under SillyDroid
+        let sd = root.join("SillyDroid").join("data").join("default-user");
+        fs::create_dir_all(sd.join("worlds")).unwrap();
+        // 3. ST dir under Documents/SillyTavern
+        let st = root.join("Documents").join("SillyTavern").join("data").join("default-user");
+        fs::create_dir_all(st.join("chats")).unwrap();
+        // 4. Nested extracted dir Download/酒馆导出/SillyTavern/data/alice
+        let nested = root
+            .join("Download")
+            .join("酒馆导出")
+            .join("SillyTavern")
+            .join("data")
+            .join("alice");
+        fs::create_dir_all(nested.join("characters")).unwrap();
+        // 5. Local SillyDroid backup ZIP under Download/
+        let zip_path = root.join("Download").join("SillyDroid-2026-backup.zip");
+        write_minimal_st_zip(&zip_path);
+        // 6. Unrelated non-tavern ZIP & MoriTavern own dir must be ignored
+        fs::write(root.join("Download").join("random-photos.zip"), vec![0u8; 1024]).unwrap();
+        fs::create_dir_all(root.join("Download").join("MoriTavern-Data").join("data")).unwrap();
+
+        let found = detect_st_installs_in_mobile_roots(&[root.to_path_buf()]);
+        let paths: Vec<String> = found.iter().map(|x| x.root_path.replace('\\', "/")).collect();
+        assert!(paths.iter().any(|p| p.ends_with("/Download/TauriTavern")), "missing TT: {paths:?}");
+        assert!(paths.iter().any(|p| p.ends_with("/SillyDroid")), "missing SD: {paths:?}");
+        assert!(paths.iter().any(|p| p.ends_with("/Documents/SillyTavern")), "missing ST: {paths:?}");
+        assert!(paths.iter().any(|p| p.ends_with("/酒馆导出/SillyTavern")), "missing nested ST: {paths:?}");
+        assert!(
+            found.iter().any(|x| x.layout == "backup-zip" && x.root_path.ends_with("SillyDroid-2026-backup.zip")),
+            "missing backup-zip: {found:?}"
+        );
+        assert!(!paths.iter().any(|p| p.contains("MoriTavern-Data")), "should ignore MoriTavern-Data");
+    }
 }
