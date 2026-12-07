@@ -36,6 +36,13 @@ vi.mock('../api/extensions', () => ({
   }),
 }));
 
+vi.mock('../api/quickReplies', () => ({
+  createQuickReply: vi.fn().mockImplementation(async (input: Record<string, unknown>) => ({
+    id: 99,
+    ...input,
+  })),
+}));
+
 vi.mock('../api', async (original) => ({
   ...await original<typeof import('../api')>(),
   listQuickReplies: vi.fn().mockResolvedValue([]),
@@ -160,6 +167,14 @@ describe('自定义快捷栏（Quick Bar）注册表、SDK 与界面', () => {
     expect(wrapper.text()).toContain('衣柜挂件');
     await wrapper.get('.sv-qbm-cat-item').trigger('click');
     expect(qb.config.value.items.some((x) => x.widgetId === 'wardrobe-widget')).toBe(true);
+
+    // 切到「快捷回复」直接新建快速回复并同步加入快捷栏
+    await wrapper.findAll('.sv-qbm-tabs button')[2].trigger('click');
+    await wrapper.get('[aria-label="快速回复名称"]').setValue('继续推进');
+    await wrapper.get('[aria-label="快速回复内容"]').setValue('请接着刚才的情节往下写');
+    await wrapper.get('.sv-qbm-qr-create .sv-qbm-form-foot button').trigger('click');
+    await flushPromises();
+    expect(qb.config.value.items.some((x) => x.id === 'qr:99' && x.label === '继续推进')).toBe(true);
 
     // 切到「自定义指令」并新增一条 /img 按钮
     await wrapper.findAll('.sv-qbm-tabs button')[3].trigger('click');

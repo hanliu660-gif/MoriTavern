@@ -6,6 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { listExtensions, type InstalledExtensionRecord } from '../api/extensions';
+import { createQuickReply } from '../api/quickReplies';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { showToast } from '../composables/useFeedback';
 import {
@@ -34,6 +35,12 @@ const addTab = ref<AddTab>('builtin');
 const loadingWidgets = ref(false);
 const widgets = ref<InstalledExtensionRecord[]>([]);
 
+// 新建快速回复表单（直接写入快速回复库并同步钉入快捷栏，不用再绕去设置页）
+const qrLabel = ref('');
+const qrContent = ref('');
+const qrAutoSend = ref(false);
+const creatingQr = ref(false);
+
 // 新建自定义指令表单
 const customLabel = ref('');
 const customIcon = ref('⚡');
@@ -45,6 +52,9 @@ const addedBuiltinSet = computed(() =>
 );
 const addedWidgetSet = computed(() =>
   new Set(qb.config.value.items.filter((x) => x.kind === 'widget').map((x) => x.widgetId)),
+);
+const addedQrIdSet = computed(() =>
+  new Set(qb.config.value.items.filter((x) => x.id.startsWith('qr:')).map((x) => x.id)),
 );
 const enabledQuickReplies = computed(() => quickReplies.value.filter((r) => r.enabled && r.content.trim()));
 
@@ -125,9 +135,14 @@ function toggleAddWidget(ext: InstalledExtensionRecord): void {
   showToast(`已添加挂件「${ext.name}」`, 'success');
 }
 
-function addFromQuickReply(qr: { id: string | number; name: string; label?: string; content: string }): void {
+function toggleAddQuickReply(qr: { id: string | number; name: string; label?: string; content: string }): void {
   const title = (qr.label || qr.name || '快捷语').trim();
   const id = `qr:${String(qr.id)}`;
+  if (addedQrIdSet.value.has(id)) {
+    qb.removeItem(id);
+    showToast(`已移出快捷语「${title}」`, 'info');
+    return;
+  }
   const ok = qb.addItem({
     id,
     kind: 'prompt',
@@ -137,11 +152,50 @@ function addFromQuickReply(qr: { id: string | number; name: string; label?: stri
     autoSend: false,
     visible: true,
   });
-  if (!ok) {
-    showToast(`「${title}」已在快捷栏中`, 'info');
+  if (ok) showToast(`已添加快捷语「${title}」`, 'success');
+}
+
+async function onCreateQuickReply(): Promise<void> {
+  const title = qrLabel.value.trim();
+  const content = qrContent.value.trim();
+  if (!title || !content) {
+    showToast('请填写快速回复名称和内容', 'error');
     return;
   }
-  showToast(`已添加快捷语「${title}」`, 'success');
+  creatingQr.value = true;
+  try {
+    const created = await createQuickReply({
+      name: title,
+      label: title,
+      content,
+      enabled: true,
+      position: 0,
+      sort_order: quickReplies.value.length,
+    });
+    await store.loadQuickReplies().catch(() => {});
+    qb.addItem({
+      id: `qr:${String(created.id)}`,
+      kind: 'prompt',
+      label: title,
+      icon: '💬',
+      payload: content,
+      autoSend: qrAutoSend.value,
+      visible: true,
+    });
+    qrLabel.value = '';
+    qrContent.value = '';
+    qrAutoSend.value = false;
+    showToast(`已新建快速回复「${title}」并加入快捷栏`, 'success');
+  } catch (e) {
+    showToast(`新建快速回复失败：${(e as Error).message}`, 'error');
+  } finally {
+    creatingQr.value = false;
+  }
+}
+
+function openQuickRepliesFullManager(): void {
+  close();
+  window.dispatchEvent(new CustomEvent('kedai:open-modal', { detail: 'quickRepliesOpen' }));
 }
 
 function onCreateCustom(): void {
@@ -301,21 +355,58 @@ function openExtensionWorkshop(): void {
             </div>
           </div>
 
-          <div v-else-if="addTab === 'qr'" class="sv-qbm-sub">
-            <div v-if="enabledQuickReplies.length === 0" class="sv-qbm-empty-sm">
-              暂无启用的快速回复，你可以直接切到「自定义指令」创建，或在提示词设置里维护快速回复列表。
-            </div>
-            <div v-else class="sv-qbm-qr-pick">
+          <div v-else-if="addTab === 'qr'" class="sv-qbm-sub sv-qbm-qr-tab">
+            <div v-if="enabledQuickReplies.length > 0" class="sv-qbm-qr-pick">
               <button
                 v-for="qr in enabledQuickReplies"
                 :key="qr.id"
                 type="button"
                 class="sv-qbm-qr-btn"
-                @click="addFromQuickReply(qr)"
+                :class="{ added: addedQrIdSet.has(`qr:${String(qr.id)}`) }"
+                @click="toggleAddQuickReply(qr)"
               >
-                <b>💬 {{ qr.label || qr.name }}</b>
-                <span>{{ qr.content }}</span>
+                <span class="sv-qbm-cat-head">
+                  <b>💬 {{ qr.label || qr.name }}</b>
+                  <span class="sv-qbm-cat-state">{{ addedQrIdSet.has(`qr:${String(qr.id)}`) ? '✓ 已添加' : '＋' }}</span>
+                </span>
+                <span class="sv-qbm-qr-preview">{{ qr.content }}</span>
               </button>
+            </div>
+            <div class="sv-qbm-custom-form sv-qbm-qr-create">
+              <div class="sv-qbm-qr-create-head">
+                <span>直接新建快速回复（同步写入全局快速回复库，世界书 <code>getqr</code> 也可读取）</span>
+                <button type="button" class="sv-btn ghost sv-btn-sm shrink-0" @click="openQuickRepliesFullManager">
+                  导入 / 完整管理…
+                </button>
+              </div>
+              <input
+                v-model="qrLabel"
+                type="text"
+                class="sv-input"
+                placeholder="快速回复名称（如：继续推进 / 切换视角 / 补全细节）"
+                aria-label="快速回复名称"
+              />
+              <textarea
+                v-model="qrContent"
+                rows="2"
+                class="sv-input"
+                placeholder="回复内容（支持 /slash 命令与 {{user}} / {{char}} 宏）…"
+                aria-label="快速回复内容"
+              />
+              <div class="sv-qbm-form-foot">
+                <label class="sv-qbm-check">
+                  <input v-model="qrAutoSend" type="checkbox" />
+                  <span>点击后直接发送（不勾选则填入输入框）</span>
+                </label>
+                <button
+                  type="button"
+                  class="sv-btn primary sv-btn-sm"
+                  :disabled="creatingQr"
+                  @click="onCreateQuickReply"
+                >
+                  {{ creatingQr ? '保存中…' : '新建并加入快捷栏' }}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -582,18 +673,23 @@ function openExtensionWorkshop(): void {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sv-qbm-qr-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .sv-qbm-qr-pick {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 190px;
+  max-height: 160px;
   overflow-y: auto;
 }
 .sv-qbm-qr-btn {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  align-items: stretch;
+  gap: 3px;
   padding: 8px 10px;
   border: 1px solid var(--sv-line);
   border-radius: 10px;
@@ -602,14 +698,34 @@ function openExtensionWorkshop(): void {
   text-align: left;
   cursor: pointer;
 }
+.sv-qbm-qr-btn.added {
+  border-color: var(--sv-pink-medium);
+  background: var(--sv-pink-light);
+}
 .sv-qbm-qr-btn b { font-size: var(--text-xs); }
-.sv-qbm-qr-btn span {
+.sv-qbm-qr-preview {
   font-size: 11px;
   color: var(--sv-ink-faint);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sv-qbm-qr-create {
+  padding-top: 8px;
+  border-top: 1px dashed var(--sv-line);
+}
+.sv-qbm-qr-tab > .sv-qbm-qr-create:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.sv-qbm-qr-create-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--sv-ink-faint);
 }
 .sv-qbm-custom-form {
   display: flex;

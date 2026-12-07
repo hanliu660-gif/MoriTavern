@@ -24,6 +24,7 @@ export type BuiltinQuickBarActionId =
   | 'authorNote'
   | 'imageGallery'
   | 'imageGen'
+  | 'attachFile'
   | 'scripts'
   | 'promptInspector'
   | 'quickReplies'
@@ -89,6 +90,7 @@ export const BUILTIN_QUICK_BAR_CATALOG: readonly BuiltinQuickBarMeta[] = [
   { id: 'authorNote', label: '作者注', icon: '✍️', description: '当前会话深度注入', requiresSession: true },
   { id: 'imageGallery', label: '艺术画廊', icon: '🖼️', description: '查看配图与书页导出' },
   { id: 'imageGen', label: '生图工作台', icon: '🎨', description: '引擎 / 画风 / 角色 DNA' },
+  { id: 'attachFile', label: '上传附件', icon: '📎', description: '选择图片或文本文件随消息发送' },
   { id: 'scripts', label: '脚本与正则', icon: '⚙️', description: '酒馆正则与 MVU 变量' },
   { id: 'promptInspector', label: '请求透视镜', icon: '🔍', description: '查看真实发往模型的消息树', requiresSession: true },
   { id: 'quickReplies', label: '快速回复管理', icon: '💬', description: '编辑常用快捷语清单' },

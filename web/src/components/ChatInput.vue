@@ -186,9 +186,11 @@ function pickFileFromMobileDrawer(): void {
   closeMobileDrawer();
   fileInput.value?.click();
 }
+function onPickAttachmentEvent(): void {
+  fileInput.value?.click();
+}
 function onDocPointerDown(e: PointerEvent): void {
   const target = e.target as Node | null;
-  if (quickMenuOpen.value && target && !quickWrapRef.value?.contains(target)) quickMenuOpen.value = false;
   if ((mobileDrawerOpen.value || quickBarExpanded.value) && target && !composerRootRef.value?.contains(target)) {
     const el = target instanceof Element ? target : null;
     if (el?.closest('.sv-mp-sheet, .sv-mp-backdrop, .sv-gs-sheet, .sv-gs-backdrop, .sv-gs-popover')) return;
@@ -198,21 +200,18 @@ function onDocPointerDown(e: PointerEvent): void {
 }
 function onDocKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') {
-    quickMenuOpen.value = false;
     closeMobileDrawer();
     quickBarExpanded.value = false;
   }
 }
 function onAndroidBack(e: Event): void {
-  if (!mobileDrawerOpen.value && !quickMenuOpen.value && !quickBarExpanded.value) return;
+  if (!mobileDrawerOpen.value && !quickBarExpanded.value) return;
   e.preventDefault();
-  quickMenuOpen.value = false;
   closeMobileDrawer();
   quickBarExpanded.value = false;
 }
 function onCloseLocalModals(e: Event): void {
-  if (!mobileDrawerOpen.value && !quickMenuOpen.value && !quickBarExpanded.value) return;
-  quickMenuOpen.value = false;
+  if (!mobileDrawerOpen.value && !quickBarExpanded.value) return;
   closeMobileDrawer();
   quickBarExpanded.value = false;
   e.preventDefault();
@@ -422,10 +421,8 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
-// ===== 快速回复(阶段四 4b):快捷填入或直接发送常用消息 =====
+// ===== 快速回复(阶段四 4b):移动端抽屉直达，桌面端统一收拢至「快捷栏」 =====
 const QUICK_AUTO_SEND_KEY = 'kedai.quick-reply-auto-send.v1';
-const quickMenuOpen = ref(false);
-const quickWrapRef = ref<HTMLElement | null>(null);
 const quickAutoSend = ref(false);
 function syncQuickAutoSend(): void {
   try {
@@ -442,22 +439,13 @@ function toggleQuickAutoSend(): void {
     /* 忽略 */
   }
 }
-/** 快捷列表:直接响应 store.quickReplies（在设置页增改后立刻生效，无需重启） */
+/** 快捷列表:直接响应 store.quickReplies（在设置页或快捷栏增改后立刻生效，无需重启） */
 const enabledQuickReplies = computed(() => quickReplies.value.filter((r) => r.enabled && r.content.trim()));
-
-function toggleQuickMenu(): void {
-  syncQuickAutoSend();
-  quickMenuOpen.value = !quickMenuOpen.value;
-  if (quickMenuOpen.value && quickReplies.value.length === 0) {
-    void store.loadQuickReplies().catch(() => {});
-  }
-}
 
 /** 点击条目:按开关选择「直接发送」或「填入输入框」 */
 function fillQuickReply(r: api.QuickReplyRecord): void {
   const content = r.content.trim();
   if (!content) return;
-  quickMenuOpen.value = false;
   closeMobileDrawer();
   if (quickAutoSend.value && !generating.value && !draft.value.sending) {
     text.value = text.value.trim() ? `${text.value}\n\n${content}` : content;
@@ -469,7 +457,6 @@ function fillQuickReply(r: api.QuickReplyRecord): void {
 }
 
 function openQuickRepliesManager(): void {
-  quickMenuOpen.value = false;
   closeMobileDrawer();
   store.openSettingsAt('prompt');
   void nextTick(() => {
@@ -539,6 +526,7 @@ onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('kedai:back', onAndroidBack);
     window.addEventListener('kedai:close-local-modals', onCloseLocalModals);
+    window.addEventListener('kedai:pick-chat-attachment', onPickAttachmentEvent);
   }
 });
 
@@ -554,6 +542,7 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('kedai:back', onAndroidBack);
     window.removeEventListener('kedai:close-local-modals', onCloseLocalModals);
+    window.removeEventListener('kedai:pick-chat-attachment', onPickAttachmentEvent);
   }
 });
 
@@ -888,7 +877,7 @@ async function onModelSelect(value: string): Promise<void> {
         @select="onModelSelect"
       />
 
-      <!-- 思考强度 + 快捷回复 + 附件 + 发送/停止键（统一归组避免 AGENT 换行出现大空洞；移除常驻音频键，音频收进顶栏 ⋯ 菜单） -->
+      <!-- 思考强度 + 快捷栏 + 发送/停止键（桌面端已将「快速回复」与「附件」收拢进快捷栏；Ctrl+V 贴图与拖拽文件仍随时可用） -->
       <div class="sv-composer-actions">
         <button
           type="button"
@@ -900,54 +889,6 @@ async function onModelSelect(value: string): Promise<void> {
           @click="store.cycleReasoningEffort()"
         >
           {{ `思考：${REASONING_LABELS[reasoningEffort]}` }}
-        </button>
-
-        <div ref="quickWrapRef" class="sv-rel">
-          <button class="sv-btn-attach" aria-label="快速回复" :title="quickAutoSend ? '快速回复:点击条目直接发送' : '快速回复:点击条目填入输入框'" @click="toggleQuickMenu">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-            <span class="sv-btn-label">回复</span>
-          </button>
-          <!-- 快速回复下拉(向上弹出) -->
-          <Transition name="sv-pop">
-          <div
-            v-if="quickMenuOpen"
-            class="sv-slash-menu sv-popover sv-popover-right"
-            @mousedown.stop.prevent
-          >
-            <div class="flex items-center justify-between gap-2 px-2 py-1.5" style="border-bottom: 1px solid var(--sv-line); font-size: 11px">
-              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer; color: var(--sv-ink-dim)">
-                <input type="checkbox" :checked="quickAutoSend" @change="toggleQuickAutoSend" />
-                <span>点击直发</span>
-              </label>
-              <button type="button" class="sv-btn ghost sv-btn-sm" style="padding: 1px 6px; font-size: 11px" @mousedown.prevent="openQuickRepliesManager">
-                管理…
-              </button>
-            </div>
-            <button
-              v-for="r in enabledQuickReplies"
-              :key="r.id"
-              class="sv-slash-item"
-              :title="quickAutoSend ? '点击直接发送' : '点击填入输入框'"
-              @mousedown.prevent="fillQuickReply(r)"
-            >
-              <b>{{ r.label || r.name }}</b>
-              <span class="sv-slash-desc">{{ r.content }}</span>
-            </button>
-            <div v-if="enabledQuickReplies.length === 0" class="sv-slash-empty">
-              <span>暂无启用的快速回复，点右上角「管理…」可一键添加常用词</span>
-            </div>
-          </div>
-          </Transition>
-        </div>
-
-        <!-- 选择文件按钮 -->
-        <button class="sv-btn-attach" aria-label="选择文件" title="选择文件发送给模型" @click="fileInput?.click()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-          </svg>
-          <span class="sv-btn-label">附件</span>
         </button>
 
         <!-- 桌面端自定义快捷栏入口（常驻显眼胶囊：未开时点击一键启用并展开，折叠态点击展合，常驻态点击直达按钮管理） -->

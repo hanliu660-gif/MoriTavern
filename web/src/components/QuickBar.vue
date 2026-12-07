@@ -79,6 +79,9 @@ function runBuiltin(action: BuiltinQuickBarActionId): void {
     case 'imageGen':
       store.openSettingsAt('imageGen');
       return;
+    case 'attachFile':
+      window.dispatchEvent(new Event('kedai:pick-chat-attachment'));
+      return;
     case 'scripts':
       dispatchModal('scriptsOpen');
       return;
