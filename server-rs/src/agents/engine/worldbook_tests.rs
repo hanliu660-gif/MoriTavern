@@ -681,3 +681,45 @@ fn stabilize_at_depth_hoists_static_constant_an_and_d4_but_clamps_dynamic_and_tr
         assert_eq!(d.depth, 0, "动态或触发型 @D>=2 应压到 depth=0: {:?}", d.source_id);
     }
 }
+
+#[test]
+fn effective_recursion_depth_respects_character_book_flag_and_delay_entries() {
+    let normal = entry("普通条目", vec!["关键词"], "正文", false, true);
+    let mut delayed = entry("延迟递归条目", vec!["二跳"], "正文", false, true);
+    delayed.st.delay_until_recursion = true;
+    let mut delayed_disabled = entry("禁用延迟递归", vec!["二跳"], "正文", false, false);
+    delayed_disabled.st.delay_until_recursion = true;
+
+    // 默认未声明 recursive_scanning 且无启用的 delay_until_recursion → 0（防索引条目引爆整本世界书）
+    assert_eq!(effective_recursion_depth(None, &[normal.clone()]), 0);
+    assert_eq!(effective_recursion_depth(None, &[normal.clone(), delayed_disabled]), 0);
+    // 显式关闭即使存在 delay_until_recursion 也必须为 0
+    assert_eq!(effective_recursion_depth(Some(false), &[normal.clone(), delayed.clone()]), 0);
+    // 显式开启或条目显式声明 delay_until_recursion → 3
+    assert_eq!(effective_recursion_depth(Some(true), &[normal.clone()]), 3);
+    assert_eq!(effective_recursion_depth(None, &[normal, delayed]), 3);
+}
+
+#[test]
+fn inject_st_mvu_protocol_adds_update_variable_at_d0_only_when_missing() {
+    let vars = AssistantVars::from_value(serde_json::json!({"hp": 100}));
+    let empty_vars = AssistantVars::new();
+
+    // 1) 空变量树不注入
+    let mut b0 = StWorldBuckets::default();
+    assert!(!inject_st_mvu_protocol_if_missing(&mut b0, &empty_vars, None));
+    assert!(b0.at_depth.is_empty());
+
+    // 2) 非空变量树且世界书尚未包含 <UpdateVariable> → 自动补挂 @D0 协议
+    let mut b1 = StWorldBuckets::default();
+    b1.before_char.push("纯设定正文，无变量格式说明".into());
+    assert!(inject_st_mvu_protocol_if_missing(&mut b1, &vars, None));
+    assert_eq!(b1.at_depth.len(), 1);
+    assert_eq!(b1.at_depth[0].depth, 0);
+    assert!(b1.at_depth[0].content.contains("<UpdateVariable>"));
+    assert!(b1.at_depth[0].content.contains("\"hp\":100"));
+
+    // 3) 已有 <UpdateVariable> 协议时幂等跳过，不重复注入
+    assert!(!inject_st_mvu_protocol_if_missing(&mut b1, &vars, None));
+    assert_eq!(b1.at_depth.len(), 1);
+}

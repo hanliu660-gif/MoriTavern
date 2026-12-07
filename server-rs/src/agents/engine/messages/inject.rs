@@ -133,6 +133,11 @@ pub(in crate::agents::engine) enum InjectInsertion {
 
 impl InjectInsertion {}
 
+/// 判断条目 comment 是否为 @INJECT 精确消息插入语法（对外只暴露布尔，不放宽 InjectInsertion 可见性）
+pub(crate) fn is_inject_insertion_comment(comment: &str) -> bool {
+    parse_inject_insertion(comment).is_some()
+}
+
 /// 解析 comment 中的 @INJECT 语法;无 @INJECT 或参数非法返回 None。
 pub(in crate::agents::engine) fn parse_inject_insertion(comment: &str) -> Option<InjectInsertion> {
     let idx = comment.to_ascii_lowercase().find("@inject")?;

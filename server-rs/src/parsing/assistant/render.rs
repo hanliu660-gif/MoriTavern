@@ -28,6 +28,27 @@ pub fn render_assistant_content(text: &str, vars: &mut AssistantVars) -> String 
 /// 注:ejs 内建的 injectPrompt(key, prompt, order?, sticky?, uid?) 为 ST-Prompt-Template
 /// 兼容实现——登记到渲染上下文的注入清单(render 后由 engine 按 order 排序并入提示词流);
 /// getPromptsInjected/hasPromptsInjected 读取该清单。
+/// 渲染世界书条目并返回诊断信息：`(最终文本, ejs_errors, 是否触发了错误回退原文)`。
+pub fn render_assistant_content_diag(
+    text: &str,
+    ctx: &mut RenderCtx<'_>,
+) -> (String, Vec<String>, bool) {
+    let (mut out, errors) = ejs::render_template_with_ctx(text, ctx, &[]);
+    let fell_back = !errors.is_empty() && out.is_empty() && !text.trim().is_empty();
+    if fell_back {
+        out = text.to_string();
+    }
+    let out = expand_format_message_variable(&out, &*ctx.vars);
+    let out = strip_status_current_variable(&out);
+    let final_out = if out.contains("<StatusPlaceHolderImpl/>") {
+        let formatted = ctx.vars.format(None);
+        out.replace("<StatusPlaceHolderImpl/>", &formatted)
+    } else {
+        out
+    };
+    (final_out, errors, fell_back)
+}
+
 pub fn render_assistant_content_with(text: &str, ctx: &mut RenderCtx<'_>) -> String {
     let (mut out, errors) = ejs::render_template_with_ctx(text, ctx, &[]);
     for e in &errors {

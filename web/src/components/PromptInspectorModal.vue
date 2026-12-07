@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
+import { authorizedFetch, BASE } from '../api/client';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { showToast } from '../composables/useFeedback';
 import {
@@ -39,6 +40,7 @@ const sourceMode = ref<'st_preset' | 'layers'>('layers');
 const presetName = ref('');
 const blocks = ref<InspectorBlock[]>([]);
 const warnings = ref<string[]>([]);
+const compatDiag = ref<Record<string, unknown> | null>(null);
 const expandedIdx = ref<Record<number, boolean>>({});
 const roleFilter = ref<string>('all');
 const searchQuery = ref('');
@@ -89,14 +91,63 @@ function expandAll(openAll: boolean): void {
   expandedIdx.value = next;
 }
 
+async function loadCompatDiag(): Promise<void> {
+  try {
+    const qs = new URLSearchParams();
+    if (currentCharacterId.value) qs.set('character_id', currentCharacterId.value);
+    if (currentSessionId.value) qs.set('session_id', currentSessionId.value);
+    qs.set('top', '30');
+    const res = await authorizedFetch(`${BASE}/diagnostics/compat?${qs.toString()}`, undefined, false);
+    if (res.ok) {
+      compatDiag.value = (await res.json()) as Record<string, unknown>;
+    }
+  } catch {
+    compatDiag.value = null;
+  }
+}
+
+async function copyCompatDiag(): Promise<void> {
+  if (!compatDiag.value) await loadCompatDiag();
+  let localCallLog: unknown[] = [];
+  try {
+    localCallLog = JSON.parse(localStorage.getItem('kedai.tavern-call-log') ?? '[]') as unknown[];
+  } catch {
+    localCallLog = [];
+  }
+  const payload = {
+    compat_diag: compatDiag.value,
+    local_tavern_call_log: localCallLog.slice(-15),
+  };
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+    showToast('已复制精简兼容诊断包（零密钥，可直接发给排查）', 'success');
+  } catch {
+    showToast('复制失败，请检查剪贴板权限', 'error');
+  }
+}
+
+const compatWb = computed(() => (compatDiag.value?.worldbook as Record<string, unknown> | undefined) ?? null);
+const compatTopEntries = computed(() =>
+  ((compatWb.value?.top_active_entries as Array<Record<string, unknown>> | undefined) ?? []).slice(0, 20),
+);
+const compatEjsErrors = computed(() =>
+  (compatWb.value?.ejs_error_entries as Array<Record<string, unknown>> | undefined) ?? [],
+);
+const compatMvu = computed(() => (compatDiag.value?.mvu as Record<string, unknown> | undefined) ?? null);
+const compatTelemetry = computed(() =>
+  ((compatDiag.value?.frame_telemetry as Array<Record<string, unknown>> | undefined) ?? []).slice(0, 12),
+);
+
 async function loadInspector(): Promise<void> {
   if (loading.value) return;
   loading.value = true;
   counting.value = false;
   errorMsg.value = '';
   warnings.value = [];
+  compatDiag.value = null;
   presetName.value = '';
   blocks.value = [];
+  void loadCompatDiag();
   try {
     let loadedSt = false;
     if (appMode.value !== 'task') {
@@ -206,6 +257,13 @@ watch(
           </p>
         </div>
         <div class="pi-head-actions">
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm"
+            @click="copyCompatDiag"
+          >
+            复制精简诊断包
+          </button>
           <button
             type="button"
             class="sv-btn ghost sv-btn-sm"
@@ -339,6 +397,54 @@ watch(
               <span class="pi-meta">（{{ wb.role }} · {{ typeof wb.tokens === 'number' ? `${wb.tokens} tok` : `${wb.content.length} 字` }}）</span>
             </li>
           </ul>
+        </div>
+
+        <div v-if="compatDiag" class="pi-diag-sec">
+          <div class="pi-toolbar">
+            <h4 style="margin: 0">深度兼容诊断（世界书 / EJS / MVU / 沙箱）</h4>
+            <button type="button" class="sv-btn primary sv-btn-sm" @click="copyCompatDiag">复制精简诊断包 (~3KB)</button>
+          </div>
+          <div class="pi-summary-bar" style="margin-top: 6px">
+            <span class="pi-chip">
+              有效递归深度：<strong>{{ compatWb?.effective_recursion_depth ?? 0 }}</strong>
+            </span>
+            <span class="pi-chip">
+              当前世界书总字：<strong>{{ Number((compatWb?.effective_buckets as Record<string, unknown> | undefined)?.total_chars ?? 0).toLocaleString() }}</strong>
+            </span>
+            <span class="pi-chip">
+              旧递归=3总字：<strong>{{ Number((compatWb?.legacy_rec3_buckets as Record<string, unknown> | undefined)?.total_chars ?? 0).toLocaleString() }}</strong>
+            </span>
+            <span class="pi-chip">
+              MVU协议自动补齐：<strong>{{ compatMvu?.auto_injected_st_protocol ? '已补挂 @D0' : (compatMvu?.worldbook_mentions_update_variable ? '卡自带' : '无变量树') }}</strong>
+            </span>
+          </div>
+          <div v-if="compatEjsErrors.length > 0" style="margin-top: 8px">
+            <p class="pi-muted"><strong>EJS 报错条目（{{ compatEjsErrors.length }}）：</strong></p>
+            <ul class="pi-warn-list">
+              <li v-for="(err, idx) in compatEjsErrors" :key="idx">
+                <strong>{{ err.comment || `#${err.id}` }}</strong>（原文 {{ err.raw_chars }} 字{{ err.fell_back_to_raw ? '，已回退原文' : '' }}）：{{ (err.errors as string[])?.[0] }}
+              </li>
+            </ul>
+          </div>
+          <div v-if="compatTopEntries.length > 0" style="margin-top: 8px">
+            <p class="pi-muted"><strong>最占上下文的世界书激活条目（Top {{ compatTopEntries.length }}）：</strong></p>
+            <ul class="pi-wb-list">
+              <li v-for="e in compatTopEntries" :key="`${e.source}-${e.id}-${e.comment}`">
+                <strong>{{ e.comment || `#${e.id}` }}</strong>
+                <span class="pi-meta">
+                  （{{ e.activation }} · {{ e.source === 'standalone' ? '独立书' : '角色书' }} · pos={{ e.position }} · {{ Number(e.rendered_chars ?? 0).toLocaleString() }} 字{{ e.has_ejs ? ' · EJS' : '' }}）
+                </span>
+              </li>
+            </ul>
+          </div>
+          <div v-if="compatTelemetry.length > 0" style="margin-top: 8px">
+            <p class="pi-muted"><strong>近期沙箱界面异常 / RPC 遥测（{{ compatTelemetry.length }}）：</strong></p>
+            <ul class="pi-warn-list">
+              <li v-for="(ev, idx) in compatTelemetry" :key="idx">
+                [{{ ev.kind }}] {{ ev.method ? `${ev.method}: ` : '' }}{{ ev.message }}
+              </li>
+            </ul>
+          </div>
         </div>
 
         <div v-if="warnings.length > 0" class="pi-diag-sec">

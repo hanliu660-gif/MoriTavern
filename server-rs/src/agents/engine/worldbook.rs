@@ -47,6 +47,99 @@ pub(crate) struct StWorldBuckets {
     pub outlets: HashMap<String, String>,
 }
 
+impl StWorldBuckets {
+    /// 大小写不敏感检查八档世界书桶内是否已出现某子串（用于判定是否已自带 `<UpdateVariable>` 协议或状态树）。
+    pub(crate) fn contains_case_insensitive(&self, needle_lower: &str) -> bool {
+        let hit = |s: &str| s.to_lowercase().contains(needle_lower);
+        self.before_char.iter().any(|s| hit(s))
+            || self.after_char.iter().any(|s| hit(s))
+            || self.an_top.iter().any(|s| hit(s))
+            || self.an_bottom.iter().any(|s| hit(s))
+            || self.em_top.iter().any(|s| hit(s))
+            || self.em_bottom.iter().any(|s| hit(s))
+            || self.at_depth.iter().any(|d| hit(&d.content))
+            || self.outlets.values().any(|s| hit(s))
+    }
+}
+
+/// 根据角色卡 `character_book.recursive_scanning` 声明与条目 `delay_until_recursion` 决定有效递归深度：
+/// - 显式 true → 3；显式 false → 0；
+/// - 未声明（ST 默认关闭递归）时仅当存在启用中的 `delay_until_recursion` 条目才开启 3 层递归，否则 0，
+///   防止大型世界书的常驻路由索引把全城几十万字条目全部递归引爆进单轮上下文。
+pub(crate) fn effective_recursion_depth(
+    cb_recursive: Option<bool>,
+    entries: &[crate::parsing::world_book::WorldEntry],
+) -> usize {
+    match cb_recursive {
+        Some(true) => 3,
+        Some(false) => 0,
+        None => {
+            if entries
+                .iter()
+                .any(|e| e.enabled && e.st.delay_until_recursion)
+            {
+                3
+            } else {
+                0
+            }
+        }
+    }
+}
+
+/// ST 预设模式下 MVU 状态更新输出标签协议（当角色卡世界书已通过 `{{format_message_variable}}` / 规则条目
+/// 注入了当前状态与字段契约，但未自带 `<UpdateVariable><JSONPatch>` 标签封装指令时，仅补挂此精简协议到 `@D0`）。
+pub(crate) const MVU_PROTOCOL_ONLY_PROMPT: &str = "[状态更新协议]\n\
+当本轮剧情使状态变量发生事实时，必须在回复末尾输出 `<UpdateVariable>` 块（内嵌 `<JSONPatch>` 标准 RFC 6902 JSON 数组，支持 add / replace / remove，严格遵守前文变量契约与路径规范）；无变化则不要输出。格式示例：\n\
+<UpdateVariable>\n\
+<JSONPatch>\n\
+[{\"op\":\"replace\",\"path\":\"/示例路径\",\"value\":\"新值\"}]\n\
+</JSONPatch>\n\
+</UpdateVariable>";
+
+/// ST 预设模式下补齐 MVU `<UpdateVariable>` 输出协议（`st_assemble` 仅消费 `st_buckets`，不读 `world.constant/triggered`）：
+/// - 若 `vars` 为空或世界书已含 `<UpdateVariable` 标签指令，不做任何重复注入；
+/// - 若世界书已渲染过状态树，仅挂精简标签协议 `MVU_PROTOCOL_ONLY_PROMPT`；否则挂完整状态块 `full_state_block`。
+pub(crate) fn inject_st_mvu_protocol_if_missing(
+    buckets: &mut StWorldBuckets,
+    vars: &AssistantVars,
+    full_state_block: Option<&str>,
+) -> bool {
+    if vars.is_empty() || buckets.contains_case_insensitive("<updatevariable") {
+        return false;
+    }
+    let has_state_already = buckets.contains_case_insensitive("stat_data")
+        || buckets.contains_case_insensitive("当前状态")
+        || vars.tree().as_object().is_some_and(|obj| {
+            let mut checked = 0usize;
+            for k in obj.keys().take(3) {
+                checked += 1;
+                if !buckets.contains_case_insensitive(&k.to_lowercase()) {
+                    return false;
+                }
+            }
+            checked > 0
+        });
+    let content = if has_state_already {
+        MVU_PROTOCOL_ONLY_PROMPT.to_string()
+    } else {
+        full_state_block
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| state_block_text(vars))
+    };
+    buckets.at_depth.push(
+        super::messages::st_assemble::DepthInjectItem {
+            source_id: "mori-mvu-protocol".to_string(),
+            source_name: "MVU 状态更新协议".to_string(),
+            role: "system".to_string(),
+            content,
+            depth: 0,
+            order: 9999,
+            kind: "absolute",
+        },
+    );
+    true
+}
+
 /// 世界书扫描高级选项(递归深度、粘性/冷却状态表、激发条目字符预算、组评分开关、组装期 placement=5 正则)
 pub(crate) struct WorldScanOptions<'a> {
     pub max_recursion_depth: usize,

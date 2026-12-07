@@ -33,6 +33,7 @@ pub(super) use inject::{
     insert_recall_slot_at, insert_summary_slot_at, parse_inject_insertion, InjectAt,
     InjectInsertion,
 };
+pub(crate) use inject::is_inject_insertion_comment;
 pub(super) use steps::{
     draft_heal_budget, retreat_to_generating_step, step_params_for, with_step_prompt,
 };

@@ -331,6 +331,25 @@ pub fn character_book_entries(data_raw: &Value) -> Vec<WorldEntry> {
     Vec::new()
 }
 
+/// 读取角色卡内嵌世界书的递归扫描声明（character_book.recursive_scanning / recursiveScanning）。
+/// ST V2/V3 规范默认关闭递归（false/None），避免全城索引类常驻条目递归引爆整本世界书。
+pub fn character_book_recursive_scanning(data_raw: &Value) -> Option<bool> {
+    let candidates = [
+        data_raw.get("character_book"),
+        data_raw.get("data").and_then(|d| d.get("character_book")),
+    ];
+    for cb in candidates.into_iter().flatten() {
+        if let Some(b) = cb
+            .get("recursive_scanning")
+            .or_else(|| cb.get("recursiveScanning"))
+            .and_then(|v| v.as_bool())
+        {
+            return Some(b);
+        }
+    }
+    None
+}
+
 /// 单条规范化;无 content 且无 keys 且无 regex 的条目视为无效,返回 None
 fn normalize_entry(v: &Value) -> Option<WorldEntry> {
     let content = v

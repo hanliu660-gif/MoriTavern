@@ -18,6 +18,7 @@ pub mod aux_api;
 pub mod characters;
 pub mod chat;
 pub mod chat_raw;
+pub mod compat_diag;
 pub mod computer_use;
 pub mod contract_history;
 pub mod contracts;

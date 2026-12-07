@@ -136,6 +136,24 @@ function logTavernCall(entry: Record<string, unknown>): void {
   }
 }
 
+/** 轻量运行态遥测上报给本机诊断环（仅限异常与 RPC 失败，绝不上报正文或凭据） */
+function reportFrameTelemetry(payload: { kind: string; message: string; method?: string; ok?: boolean }): void {
+  if (typeof window === 'undefined' || !window.location?.protocol?.startsWith('http')) return;
+  try {
+    void authorizedFetch(
+      `${BASE}/diagnostics/frame-telemetry`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      false,
+    ).catch(() => undefined);
+  } catch {
+    /* 诊断上报失败静默忽略 */
+  }
+}
+
 /**
  * 把可能带 Vue 代理/循环引用的对象转成可结构化克隆的纯数据。
  * postMessage 的 structuredClone 遇到 Proxy 会抛 DataCloneError,必须先序列化。
@@ -520,6 +538,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       const text = typeof detail.message === 'string' ? detail.message : '';
       if (text) {
         console.warn(`[资源页脚本] ${what}: ${text}`);
+        reportFrameTelemetry({ kind: `frame-${what}`, message: text.slice(0, 360), ok: false });
         const card = entry.frame.closest<HTMLElement>('[data-kd-resource="1"]');
         const note = card?.querySelector<HTMLElement>('.sv-resource-card-note');
         if (card && note && !card.dataset.kdScriptErrShown) {
@@ -654,6 +673,9 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     const win = entry.frame.contentWindow;
     if (!win || !m.callId) return;
     const reply = (ok: boolean, value?: unknown, error?: string): void => {
+      if (!ok && error) {
+        reportFrameTelemetry({ kind: 'tavern-call-error', method: m.method ?? 'unknown', message: error.slice(0, 300), ok: false });
+      }
       let plainValue = value;
       if (plainValue !== undefined) {
         try {

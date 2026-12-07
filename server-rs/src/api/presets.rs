@@ -600,6 +600,10 @@ pub async fn preview_assembled_messages(
     });
     // 收集角色内嵌 + 绑定/全局世界书,注入全部 ST 八档位置桶与 {{outlet::name}}
     let mut wb_entries = Vec::new();
+    let cb_recursive = character
+        .as_ref()
+        .and_then(|c| c.data_raw.as_ref())
+        .and_then(crate::parsing::world_book::character_book_recursive_scanning);
     if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
         wb_entries.extend(crate::parsing::world_book::character_book_entries(raw));
     }
@@ -607,19 +611,42 @@ pub async fn preview_assembled_messages(
         wb_entries.extend(state.world_books.collect_entries_for_character(cid));
     }
     let mut avars = crate::parsing::assistant::collect_init_vars(&wb_entries);
+    if let Some(sid) = q.session_id.as_deref() {
+        let saved = state.sessions.load_assistant_vars(sid);
+        if !saved.is_empty() {
+            avars = saved;
+        }
+    }
     let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut avars);
+    let (_gen_entries, normal_entries) =
+        crate::parsing::assistant::collect_generate_entries_with(&wb_entries, &mut rctx);
+    let filtered_wb: Vec<_> = normal_entries
+        .into_iter()
+        .filter(|e| !crate::agents::engine::messages::is_inject_insertion_comment(&e.comment))
+        .collect();
     let cg = crate::services::cache_guard::load(&state.config.data_dir);
-    let world_buckets = crate::agents::engine::worldbook::collect_world_text_grouped_with_opts(
-        &wb_entries,
+    let max_ctx = state.settings_snapshot().max_context_tokens;
+    let max_triggered_chars = Some((((max_ctx.max(4096) / 4).max(4096)) as usize) * 3);
+    let max_recursion_depth =
+        crate::agents::engine::worldbook::effective_recursion_depth(cb_recursive, &filtered_wb);
+    let mut world_buckets = crate::agents::engine::worldbook::collect_world_text_grouped_with_opts(
+        &filtered_wb,
         &msg_records,
         &mut rctx,
         crate::agents::engine::worldbook::WorldScanOptions {
+            max_recursion_depth,
+            max_triggered_chars,
             route_triggered_wb_to_tail: cg.enabled && cg.route_triggered_wb_to_tail,
             stabilize_at_depth: cg.enabled && cg.stabilize_at_depth,
             ..Default::default()
         },
     )
     .st_buckets;
+    crate::agents::engine::worldbook::inject_st_mvu_protocol_if_missing(
+        &mut world_buckets,
+        &avars,
+        None,
+    );
     let banned = state
         .prompt_inject
         .lock()
@@ -644,7 +671,7 @@ pub async fn preview_assembled_messages(
         mes_example: &mes_example,
         history: &history,
         vars: &mut vars,
-        assistant_vars: None,
+        assistant_vars: Some(&mut avars),
         scopes: None,
     };
     let input = StAssembleInput {

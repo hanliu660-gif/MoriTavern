@@ -191,6 +191,9 @@ impl AgentEngine {
                 entries.extend(crate::parsing::world_book::character_book_entries(raw));
             }
         }
+        let cb_recursive = eff_char
+            .and_then(|c| c.data_raw.as_ref())
+            .and_then(crate::parsing::world_book::character_book_recursive_scanning);
         let extra_wb_members = group_overlay.map(|g| g.extra_worldbook_members).unwrap_or_default();
         let world_entries_for_char = {
             let world_books = self.world_books.clone();
@@ -374,6 +377,8 @@ impl AgentEngine {
         };
         // 世界书分组(C7+Phase3):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却 + placement=5 正则 + 预算裁剪
         let cache_guard = crate::services::cache_guard::load(&self.compaction_data_dir());
+        let max_recursion_depth =
+            crate::agents::engine::worldbook::effective_recursion_depth(cb_recursive, &world_entries);
         let max_triggered_chars = Some((((snip_max_context.max(4096) / 4).max(4096)) as usize) * 3);
         let mut world = {
             let mut timing_map = self.world_timing.lock().unwrap_or_else(|e| e.into_inner());
@@ -383,7 +388,7 @@ impl AgentEngine {
                 &history,
                 &mut render_ctx,
                 WorldScanOptions {
-                    max_recursion_depth: 3,
+                    max_recursion_depth,
                     timing: Some(session_timing),
                     max_triggered_chars,
                     global_group_scoring: false,
@@ -512,6 +517,12 @@ impl AgentEngine {
             contract.as_ref(),
             history.len() as u64,
         ) {
+            // ST 预设模式（st_assemble）仅消费 st_buckets：补挂 MVU 输出协议，避免开了 ST 预设后丢 <UpdateVariable> 格式
+            crate::agents::engine::worldbook::inject_st_mvu_protocol_if_missing(
+                &mut world.st_buckets,
+                rctx.assistant_vars,
+                Some(&block.text),
+            );
             if mvu_vars_position == "user_tail" {
                 world.triggered.push(block);
             } else {
@@ -932,6 +943,7 @@ impl AgentEngine {
         let mut all_insertions = ctx.inject_insertions.clone();
         if !is_st_preset_mode {
             let need_depth_macro = !ctx.world_at_depth.is_empty()
+                || !ctx.card_post_history.trim().is_empty()
                 || ctx.author_note.as_ref().is_some_and(|an| {
                     an.enabled && !an.content.trim().is_empty() && an.interval > 0
                 });
@@ -964,6 +976,18 @@ impl AgentEngine {
                         },
                         untrusted_boundary("world_book", &expanded),
                     ));
+                }
+                if !ctx.card_post_history.trim().is_empty() {
+                    let expanded_phi = expand_macros(&ctx.card_post_history, &mut depth_mctx);
+                    if !expanded_phi.trim().is_empty() {
+                        all_insertions.push((
+                            InjectInsertion::Depth {
+                                depth: 0,
+                                role: "system".to_string(),
+                            },
+                            expanded_phi,
+                        ));
+                    }
                 }
                 if let Some(an) = ctx.author_note.as_ref() {
                     let turn = ctx

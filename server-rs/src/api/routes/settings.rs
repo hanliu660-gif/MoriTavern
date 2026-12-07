@@ -1,6 +1,6 @@
 // 设置 / 跨会话记忆 / Token / 诊断路由(自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
-use crate::api::{diagnostics, memory, repo_index, settings, tokens};
+use crate::api::{compat_diag, diagnostics, memory, repo_index, settings, tokens};
 use axum::routing::{get, post, put};
 use axum::Router;
 use std::sync::Arc;
@@ -69,6 +69,12 @@ pub(crate) fn settings_routes() -> Router<Arc<AppState>> {
         .route(
             "/api/diagnostics/log-level",
             get(diagnostics::get_log_level).put(diagnostics::put_log_level),
+        )
+        // 角色卡/世界书/MVU/沙箱兼容诊断接口（只读脱敏，走同一套本机 Bearer 鉴权）
+        .route("/api/diagnostics/compat", get(compat_diag::compat))
+        .route(
+            "/api/diagnostics/frame-telemetry",
+            post(compat_diag::push_frame_telemetry),
         )
         // 仓库索引(开发期工具):读取 .kedai-index/index.json 供前端面板浏览
         .route("/api/repo-index", get(repo_index::get_repo_index))

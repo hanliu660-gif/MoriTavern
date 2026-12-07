@@ -55,6 +55,7 @@ export function isWorldbookBlock(block: InspectorBlock): boolean {
     || k.includes('wb')
     || s.includes('世界书')
     || s.includes('worldbook')
+    || s.includes('world info')
     || s.includes('lorebook')
   );
 }
