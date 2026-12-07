@@ -645,6 +645,36 @@ export const useChatStore = defineStore('app.chat', () => {
     return res.session;
   }
 
+  /** 删除指定会话：刷新会话列表；若删掉的是当前会话，则自动切到剩余首条或为当前角色新建空会话 */
+  async function deleteSession(sessionId: string): Promise<boolean> {
+    if (!sessionId || generating.value || timelineMutationLock) return false;
+    timelineMutationLock = true;
+    try {
+      const wasCurrent = currentSessionId.value === sessionId;
+      const cid = currentCharacterIdValue();
+      await api.deleteSession(sessionId);
+      sessions.value = sessions.value.filter((s) => s.id !== sessionId);
+      if (cid) {
+        await loadSessions(cid);
+      }
+      if (wasCurrent) {
+        if (sessions.value.length > 0) {
+          await switchSession(sessions.value[0].id);
+        } else if (cid) {
+          timelineMutationLock = false;
+          await newSession();
+          return true;
+        } else {
+          currentSessionId.value = null;
+          messages.value = [];
+        }
+      }
+      return true;
+    } finally {
+      timelineMutationLock = false;
+    }
+  }
+
   /**
    * 切换消息 swipe 版本(阶段六 6f):调后端切换 content 列并写入 extra.swipe_id,
    * 前端同步该消息显示内容,清除陈旧宏展开文本并重放变量树。
@@ -971,6 +1001,7 @@ export const useChatStore = defineStore('app.chat', () => {
     continueMessage,
     forkFromMessage,
     renameSession,
+    deleteSession,
     swipeMessage,
     onSseEvent,
     stop,

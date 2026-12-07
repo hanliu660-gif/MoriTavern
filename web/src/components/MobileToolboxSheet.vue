@@ -27,6 +27,11 @@ function openPromptInject(): void {
   emit('before-open');
   store.openSettingsAt('prompt');
 }
+
+function openAgentPanel(): void {
+  emit('close');
+  window.dispatchEvent(new Event('kedai:nav-agent'));
+}
 </script>
 
 <template>
@@ -96,6 +101,10 @@ function openPromptInject(): void {
             <b>综合导入 / 导出</b>
             <span>ST/TT 搬家与备份</span>
           </button>
+          <button type="button" class="sv-tb-item is-wide" @click="openAgentPanel">
+            <b>Agent 追踪面板</b>
+            <span>推理链与工具调用</span>
+          </button>
         </div>
       </div>
     </div>
@@ -106,18 +115,20 @@ function openPromptInject(): void {
 .sv-tb-mask {
   position: fixed;
   inset: 0;
-  z-index: 52;
+  z-index: 58;
   background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: flex-end;
-  padding-bottom: calc(var(--mobile-nav-h, 56px) + var(--safe-bottom, 0px));
+  padding-bottom: 0;
 }
 .sv-tb-sheet {
   width: 100%;
+  max-height: 82dvh;
+  overflow-y: auto;
   background: var(--sv-surface-elevated);
   border-top: 1px solid var(--sv-line-strong);
-  border-radius: var(--radius) var(--radius) 0 0;
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-radius: 16px 16px 0 0;
+  padding: var(--space-3) var(--space-4) calc(var(--space-4) + var(--safe-bottom, 0px));
   box-shadow: var(--shadow-modal);
 }
 .sv-tb-head {
@@ -125,6 +136,13 @@ function openPromptInject(): void {
   align-items: center;
   justify-content: space-between;
   margin-bottom: var(--space-3);
+}
+.sv-tb-head .sv-icon-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
 }
 .sv-tb-title {
   font-family: var(--font-display);
@@ -149,6 +167,12 @@ function openPromptInject(): void {
   color: var(--sv-ink);
   text-align: left;
   cursor: pointer;
+}
+.sv-tb-item.is-wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
 }
 .sv-tb-item:hover:not(:disabled) {
   border-color: var(--sv-pink-deep);

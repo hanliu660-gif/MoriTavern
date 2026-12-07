@@ -13,6 +13,7 @@ import { bindCharacterPreset, listPresets, type PresetLibraryMeta } from '../api
 import { mergedRegexScripts } from '../utils/regexMerge';
 const AuthorNoteModal = defineAsyncComponent(() => import('./AuthorNoteModal.vue'));
 const PromptInspectorModal = defineAsyncComponent(() => import('./PromptInspectorModal.vue'));
+const SessionListSheet = defineAsyncComponent(() => import('./SessionListSheet.vue'));
 
 const emit = defineEmits<{
   /** 打开开场选择器(new=新建会话时选择;switch=当前会话内重置开场) */
@@ -106,6 +107,19 @@ const renderHintDismissed = ref<Set<string>>(new Set());
 const jsHintDismissed = ref<Set<string>>(new Set());
 const authorNoteOpen = ref(false);
 const promptInspectorOpen = ref(false);
+const sessionSheetOpen = ref(false);
+
+function dispatchNav(eventName: 'kedai:nav-sidebar' | 'kedai:nav-toolbox' | 'kedai:nav-settings'): void {
+  moreOpen.value = false;
+  sessionSheetOpen.value = false;
+  window.dispatchEvent(new Event(eventName));
+}
+
+function openSessionSheet(): void {
+  if (!currentCharacterId.value) return;
+  moreOpen.value = false;
+  sessionSheetOpen.value = true;
+}
 /** 两条提示共用的判定输入(真值表见 renderHints.ts 与其测试) */
 const hintState = computed(() => {
   const id = currentCharacterId.value;
@@ -332,6 +346,11 @@ function formatSessionUpdatedAt(raw: string): string {
 }
 
 function onAndroidBack(e: Event): void {
+  if (sessionSheetOpen.value) {
+    e.preventDefault();
+    sessionSheetOpen.value = false;
+    return;
+  }
   if (promptInspectorOpen.value) {
     e.preventDefault();
     promptInspectorOpen.value = false;
@@ -349,6 +368,10 @@ function onAndroidBack(e: Event): void {
 
 function onCloseLocalModals(e: Event): void {
   let closed = false;
+  if (sessionSheetOpen.value) {
+    sessionSheetOpen.value = false;
+    closed = true;
+  }
   if (promptInspectorOpen.value) {
     promptInspectorOpen.value = false;
     closed = true;
@@ -398,9 +421,47 @@ onBeforeUnmount(() => {
 <template>
   <!-- 顶栏 -->
   <header ref="topbarEl" class="sv-topbar">
+    <!-- 手机端左上角入口（桌面端隐藏）：角色库 + 酒馆工具箱 -->
+    <span class="sv-mobile-topbar-left">
+      <button
+        type="button"
+        class="sv-mobile-top-btn"
+        aria-label="打开角色库"
+        title="角色库"
+        @click="dispatchNav('kedai:nav-sidebar')"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="sv-mobile-top-btn"
+        aria-label="打开酒馆工具箱"
+        title="酒馆工具箱"
+        @click="dispatchNav('kedai:nav-toolbox')"
+      >
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+      </button>
+    </span>
+
     <span class="sv-topbar-identity">
       <span class="sv-supreme blue sm" />
-      <span class="sv-topbar-title truncate min-w-0" :title="currentCharacterName">{{ currentCharacterName }}</span>
+      <button
+        type="button"
+        class="sv-topbar-title-btn"
+        :disabled="!currentCharacterId"
+        :title="currentCharacterId ? `${currentCharacterName}（点击查看与管理会话列表）` : currentCharacterName"
+        @click="openSessionSheet"
+      >
+        <span class="sv-topbar-title truncate min-w-0">{{ currentCharacterName }}</span>
+        <span v-if="currentCharacterId" class="sv-topbar-title-caret" aria-hidden="true">▾</span>
+      </button>
       <span
         v-if="activeMaskBadge"
         class="sv-topbar-mask-pill"
@@ -414,8 +475,8 @@ onBeforeUnmount(() => {
     </span>
 
     <span class="sv-topbar-right">
-      <!-- 会话操作:会话切换 + 新建会话 + 开场切换 -->
-      <div class="sv-topbar-group">
+      <!-- 会话操作(桌面端常驻；手机端由点击顶栏居中角色名呼出自定义 SessionListSheet 接管) -->
+      <div class="sv-topbar-group sv-topbar-session-desktop">
         <template v-if="sessions.length > 1">
           <label class="sv-topbar-sub" for="session-select">会话</label>
           <select
@@ -776,6 +837,19 @@ onBeforeUnmount(() => {
         </div>
         </Transition>
       </div>
+      <!-- 手机端右上角设置入口（桌面端隐藏） -->
+      <button
+        type="button"
+        class="sv-mobile-top-btn sv-mobile-settings-btn"
+        aria-label="打开综合设置"
+        title="综合设置"
+        @click="dispatchNav('kedai:nav-settings')"
+      >
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" />
+        </svg>
+      </button>
     </span>
   </header>
 
@@ -803,6 +877,11 @@ onBeforeUnmount(() => {
     v-if="promptInspectorOpen"
     :open="promptInspectorOpen"
     @close="promptInspectorOpen = false"
+  />
+  <SessionListSheet
+    :open="sessionSheetOpen"
+    @close="sessionSheetOpen = false"
+    @open-greeting-picker="(mode) => emit('open-greeting-picker', mode)"
   />
 </template>
 
@@ -1058,19 +1137,94 @@ onBeforeUnmount(() => {
   .sv-topbar-sub { display: none; }
   .sv-session-select { max-width: 38vw; }
 }
+/* 手机端顶栏新增入口默认在桌面隐藏 */
+.sv-mobile-topbar-left,
+.sv-mobile-settings-btn {
+  display: none;
+}
+.sv-topbar-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.sv-topbar-title-btn:disabled {
+  cursor: default;
+}
+.sv-topbar-title-caret {
+  display: none;
+  font-size: 11px;
+  color: var(--sv-ink-faint);
+  flex: none;
+}
+
 @media (max-width: 767px) {
-  /* 手机顶栏:无缝顶到状态栏上沿（padding-top 吸收 --safe-top），去圆角与粉投影，对标微信/QQ 沉浸顶栏 */
+  /* 手机顶栏三段式：[☰ 角色][⊞ 工具箱]  角色名▾（居中，点开自定义会话抽屉）  [⋯][⚙ 设置] */
   .sv-topbar {
-    padding: calc(var(--space-2) + var(--safe-top)) var(--space-3-5) var(--space-2);
-    gap: var(--space-2);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    padding: calc(var(--space-1-5) + var(--safe-top)) var(--space-2-5) var(--space-1-5);
+    gap: var(--space-1-5);
     border-bottom: 1px solid var(--sv-line);
     border-radius: 0;
     box-shadow: none;
   }
-  .sv-topbar-title { max-width: 42vw; font-size: var(--text-md); font-weight: 800; letter-spacing: 0; }
-  /* 蓝方块与左侧红方块叠在一起像两个坏掉的徽标;手机只留红方块作品牌记号 */
-  .sv-topbar-identity .sv-supreme.blue { display: none; }
-  .sv-topbar-right { gap: var(--space-1); }
+  .sv-mobile-topbar-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .sv-mobile-settings-btn {
+    display: inline-flex;
+  }
+  .sv-mobile-top-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--sv-ink);
+    cursor: pointer;
+  }
+  .sv-mobile-top-btn:active {
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+  }
+  .sv-topbar-identity {
+    justify-content: center;
+    min-width: 0;
+  }
+  .sv-topbar-title-btn {
+    justify-content: center;
+    padding: 4px 8px;
+    border-radius: 999px;
+  }
+  .sv-topbar-title-btn:active {
+    background: var(--sv-pink-light);
+  }
+  .sv-topbar-title-caret {
+    display: inline;
+  }
+  .sv-topbar-title { max-width: 44vw; font-size: var(--text-md); font-weight: 800; letter-spacing: 0; }
+  /* 手机端居中顶栏去蓝方块与冗余小徽标，视觉最清爽 */
+  .sv-topbar-identity .sv-supreme.blue,
+  .sv-topbar-mask-pill,
+  .sv-topbar-session-desktop { display: none; }
+  .sv-topbar-right {
+    gap: 2px;
+    justify-content: flex-end;
+  }
   .sv-topbar-group { gap: var(--space-1); }
   .sv-session-select {
     max-width: 36vw;

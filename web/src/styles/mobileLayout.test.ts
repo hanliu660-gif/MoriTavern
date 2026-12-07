@@ -95,12 +95,13 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(chatMessageSource).toMatch(
       /@media \(max-width: 767px\) \{[\s\S]*?\.sv-msg\.assistant \.sv-msg-html \{[^}]*?border-width: var\(--bw-thin\);/,
     );
+    // 手机单行极简输入条：[ ＋ ][ 输入框 ][ 发送/停止 ]，低频参数收进 `+` 折叠抽屉
     expect(chatInputSource).toMatch(
-      /@media \(max-width: 767px\) \{[\s\S]*?\.sv-inputbox \{ display: block; position: relative; \}/,
+      /@media \(max-width: 767px\) \{[\s\S]*?\.sv-inputbox\.sv-mobile-slim-row \{[\s\S]*?display: flex;/,
     );
-    // Phase 1 沉浸排布：发送键改回工具行自然内联流（彻底根除压住附件图标的 Bug），并折叠模式胶囊
     expect(chatInputSource).toMatch(/\.sv-btn-send \{[^}]*?position: static;/);
-    expect(chatInputSource).toContain('sv-mode-pill');
+    expect(chatInputSource).toContain('sv-mobile-composer-drawer');
+    expect(chatInputSource).toContain('sv-mobile-plus-btn');
     expect(chatInputSource).toMatch(/\.sv-inputbox textarea \{[^}]*?display: block;/);
     // Android 真全面屏：顶栏吸收 --safe-top，根容器不再顶出死色条
     expect(mobileCss).toMatch(/\.sv-frame-col \{[^}]*?padding-top: 0;/);
@@ -133,19 +134,21 @@ describe('ANDUI 批移动端源码级布局契约', () => {
       /\.sv-start-actions \{ display: grid; grid-template-columns: 1fr 1fr;/,
     );
     expect(chatWindowSource).toMatch(/\.sv-start-hint \{ display: none; \}/);
-    // 工具条:模式/授权/模型去框,只有选中态保留墨块/粉块。
+  });
+
+  it('移动端顶栏三段整合、自定义会话抽屉与单行输入条契约', () => {
+    // 手机低频模式/思考强度收进 `+` 抽屉芯片组，选中态清晰高亮
     expect(chatInputSource).toMatch(
-      /\.sv-mode button \{[^}]*?background: transparent;[^}]*?color: var\(--sv-ink-faint\);/,
+      /\.sv-mcd-chip \{[^}]*?background: transparent;[^}]*?color: var\(--sv-ink-soft\);/,
     );
     expect(modelPickerSource).toMatch(
       /\.sv-model-select \{[^}]*?border: 0;[^}]*?background-color: transparent;/,
     );
-    // 顶栏:蓝方块收起、会话下拉与图标按钮去框。
+    // 顶栏:蓝方块、小徽标与原生会话下拉在手机端隐藏（由居中角色名呼出自定义 SessionListSheet 接管）
     expect(chatTopbarSource).toMatch(
-      /\.sv-topbar-identity \.sv-supreme\.blue \{ display: none; \}/,
+      /\.sv-topbar-identity \.sv-supreme\.blue,[\s\S]*?\.sv-topbar-session-desktop \{ display: none; \}/,
     );
-    expect(chatTopbarSource).toMatch(
-      /\.sv-session-select \{[^}]*?border: 0;[^}]*?background-color: transparent;/,
-    );
+    expect(chatTopbarSource).toContain('<SessionListSheet');
+    expect(mobileCss).toContain('--mobile-nav-h: 0px;');
   });
 });

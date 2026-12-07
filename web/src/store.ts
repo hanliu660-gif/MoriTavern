@@ -83,6 +83,7 @@ export const useAppStore = defineStore('app', () => {
     continueMessage: chat.continueMessage,
     forkFromMessage: chat.forkFromMessage,
     renameSession: chat.renameSession,
+    deleteSession: chat.deleteSession,
     swipeMessage: chat.swipeMessage,
     clearCurrentChat: chat.clearCurrentChat,
     exportCurrentChat: chat.exportCurrentChat,

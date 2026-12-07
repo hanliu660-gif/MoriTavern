@@ -93,6 +93,9 @@ function ensureFlowLib(): void {
   if (currentTask.value?.flow_snapshot) return;
   if (!agentFlowLibrary.value) void store.loadAgentFlow();
 }
+function dispatchTaskNav(eventName: 'kedai:nav-sidebar' | 'kedai:nav-agent' | 'kedai:nav-settings'): void {
+  window.dispatchEvent(new Event(eventName));
+}
 onMounted(ensureFlowLib);
 watch([taskMode, currentTaskId], ensureFlowLib);
 </script>
@@ -100,9 +103,20 @@ watch([taskMode, currentTaskId], ensureFlowLib);
 <template>
   <section class="flex min-h-0 flex-1 flex-col">
     <header class="sv-topbar">
-      <span class="flex items-center gap-2">
+      <span class="flex items-center gap-2 min-w-0">
+        <button
+          type="button"
+          class="sv-task-mobile-btn"
+          aria-label="打开任务列表"
+          title="任务列表"
+          @click="dispatchTaskNav('kedai:nav-sidebar')"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
         <span class="sv-supreme md" aria-hidden="true" />
-        <span class="sv-topbar-title">任务工作台</span>
+        <span class="sv-topbar-title truncate">任务工作台</span>
         <span v-if="topbarModelLabel" class="sv-topbar-sub" :title="topbarModelTitle">{{ topbarModelLabel }}</span>
       </span>
 
@@ -113,8 +127,7 @@ watch([taskMode, currentTaskId], ensureFlowLib);
           role="status"
           title="任务事件流已断开，正在自动重连（期间每 5 秒轮询同步状态与待确认授权）"
         >重连中</span>
-        <!-- Agent 面板开关(面板合并后原「调用情况」独立拨杆收编:与聊天顶栏同一入口,两模式共用)
-             sv-topbar-agent:移动端隐藏,该入口已由底部导航「AGENT」承载 -->
+        <!-- Agent 面板开关(桌面端显示；移动端由右侧图标钮承载) -->
         <div class="sv-topbar-group sv-topbar-agent">
           <button
             type="button"
@@ -129,6 +142,30 @@ watch([taskMode, currentTaskId], ensureFlowLib);
             <span class="toggle-label">AGENT</span>
           </button>
         </div>
+        <button
+          type="button"
+          class="sv-task-mobile-btn"
+          aria-label="打开 Agent 面板"
+          title="Agent 追踪面板"
+          @click="dispatchTaskNav('kedai:nav-agent')"
+        >
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="5" y="5" width="14" height="14" rx="2" />
+            <path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="sv-task-mobile-btn"
+          aria-label="打开综合设置"
+          title="综合设置"
+          @click="dispatchTaskNav('kedai:nav-settings')"
+        >
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" />
+          </svg>
+        </button>
       </span>
     </header>
 
@@ -314,5 +351,25 @@ watch([taskMode, currentTaskId], ensureFlowLib);
 @media (max-width: 767px) {
   .sv-task-detail { padding: var(--space-3); }
   .sv-task-pending { flex-direction: column; align-items: flex-start; }
+}
+.sv-task-mobile-btn { display: none; }
+@media (max-width: 767px) {
+  .sv-task-mobile-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--sv-ink);
+    cursor: pointer;
+    flex: none;
+  }
+  .sv-task-mobile-btn:active {
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+  }
 }
 </style>

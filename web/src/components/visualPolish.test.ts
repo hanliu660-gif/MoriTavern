@@ -62,13 +62,23 @@ describe('UIREFINE 视觉层级与入口', () => {
     expect(read('./ChatTopbar.vue')).not.toContain('v-if="model"');
   });
 
-  it('移动端底栏提供角色库/任务面板与酒馆快捷工具箱入口', () => {
-    const source = read('../App.vue');
-    const nav = source.slice(source.indexOf('<nav class="sv-mobile-nav"'), source.indexOf('</nav>'));
-    expect(nav).toContain('v-if="store.appMode === \'roleplay\'">角色库</span>');
-    expect(nav).toContain('<span v-else>任务面板</span>');
-    expect(nav).toContain('<span>工具箱</span>');
-    expect(nav).not.toContain(':class="{ active: true }"');
+  it('移动端取消底部四大金刚，入口整合进顶栏并由居中角色名呼出会话面板', () => {
+    const appSrc = read('../App.vue');
+    expect(appSrc).not.toContain('<nav class="sv-mobile-nav"');
+    expect(appSrc).toContain("window.addEventListener('kedai:nav-sidebar'");
+    expect(appSrc).toContain("window.addEventListener('kedai:nav-toolbox'");
+    expect(appSrc).toContain("window.addEventListener('kedai:nav-settings'");
+
+    const topbarSrc = read('./ChatTopbar.vue');
+    expect(topbarSrc).toContain('sv-mobile-topbar-left');
+    expect(topbarSrc).toContain('aria-label="打开角色库"');
+    expect(topbarSrc).toContain('aria-label="打开酒馆工具箱"');
+    expect(topbarSrc).toContain('sv-mobile-settings-btn');
+    expect(topbarSrc).toContain('<SessionListSheet');
+
+    const taskSrc = read('./TaskBoard.vue');
+    expect(taskSrc).toContain("dispatchTaskNav('kedai:nav-sidebar')");
+    expect(taskSrc).toContain("dispatchTaskNav('kedai:nav-settings')");
   });
 
   it('设置子导航明确所属域，切换一级时同步更新分组名', async () => {

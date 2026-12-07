@@ -3,7 +3,7 @@
 // 弹窗懒加载(前端性能优化):模态弹窗组件统一在 web/src/modals.ts 注册表声明,
 // 首屏 bundle 不再包含其实现,首次打开对应弹窗时才加载 chunk;
 // <Transition name="sv-modal"> 包裹与开合过渡语义不变(由注册表 v-for 派生)。
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from './store';
 import { getDataDirs } from './api/diagnostics';
 import { lazyModal } from './asyncModal';
@@ -112,16 +112,6 @@ function closeTransientModals(opts: { keepSettings?: boolean } = {}): boolean {
   return closedAny;
 }
 
-/** 是否有更高层全屏弹窗盖在综合设置之上（用于决定底栏「设置」高亮态） */
-const hasModalAboveSettings = computed(() => {
-  if (imgStore.inpaintTarget || imgStore.lightbox) return true;
-  for (const key of MODAL_FLAGS) {
-    if (key === 'settingsOpen' || key === 'onboardingOpen' || key === 'exitConfirmOpen') continue;
-    if (storeFlags[key]) return true;
-  }
-  return false;
-});
-
 /** 底部导航抽屉互斥开合:开一个时收起另一个以及遮挡的全屏模态,避免两层抽屉/全屏页叠加。
  *  Agent 抽屉走 toggleAgentPanel(收起时记抑制,生成不会再自动弹);左栏为程序性退让。 */
 function toggleDrawer(which: 'sidebar' | 'agent'): void {
@@ -134,6 +124,25 @@ function toggleDrawer(which: 'sidebar' | 'agent'): void {
     store.sidebarOpen = false;
     store.toggleAgentPanel();
   }
+}
+
+/** 顶栏手机按钮事件回调（替代已移除的底部四大金刚导航栏） */
+function onNavSidebar(): void {
+  toolboxOpen.value = false;
+  toggleDrawer('sidebar');
+}
+function onNavToolbox(): void {
+  store.sidebarOpen = false;
+  store.hideAgentPanel();
+  toolboxOpen.value = !toolboxOpen.value;
+}
+function onNavAgent(): void {
+  toolboxOpen.value = false;
+  toggleDrawer('agent');
+}
+function onNavSettings(): void {
+  toolboxOpen.value = false;
+  openSettingsFromNav();
 }
 
 /** 从底部导航点击「设置」:
@@ -407,6 +416,10 @@ onMounted(() => {
   } catch { /* 非 Android 静默跳过 */ }
   window.addEventListener('hashchange', onHashChange);
   window.addEventListener('kedai:toggle-audio', toggleAudio);
+  window.addEventListener('kedai:nav-sidebar', onNavSidebar);
+  window.addEventListener('kedai:nav-toolbox', onNavToolbox);
+  window.addEventListener('kedai:nav-agent', onNavAgent);
+  window.addEventListener('kedai:nav-settings', onNavSettings);
   void registerBackButton();
   void registerCloseRequestListener();
 });
@@ -414,6 +427,10 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('hashchange', onHashChange);
   window.removeEventListener('kedai:toggle-audio', toggleAudio);
+  window.removeEventListener('kedai:nav-sidebar', onNavSidebar);
+  window.removeEventListener('kedai:nav-toolbox', onNavToolbox);
+  window.removeEventListener('kedai:nav-agent', onNavAgent);
+  window.removeEventListener('kedai:nav-settings', onNavSettings);
   unregisterCloseRequestListener();
 });
 
@@ -550,56 +567,7 @@ watch(
       </Transition>
     </div>
 
-    <!-- 移动端底部导航(桌面端 CSS 隐藏):角色库 / 酒馆工具箱 / Agent / 设置（移除低频常驻音频键，音频收进顶栏 ⋯ 菜单） -->
-    <nav class="sv-mobile-nav" aria-label="主导航">
-      <button
-        class="sv-mobile-nav-item"
-        :class="{ active: store.sidebarOpen }"
-        @click="toolboxOpen = false; toggleDrawer('sidebar')"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-        <span v-if="store.appMode === 'roleplay'">角色库</span>
-        <span v-else>任务面板</span>
-      </button>
-      <button
-        class="sv-mobile-nav-item"
-        :class="{ active: toolboxOpen }"
-        aria-label="打开酒馆快捷工具箱"
-        title="快捷直达世界书、作者注、预设与脚本"
-        @click="store.sidebarOpen = false; store.hideAgentPanel(); toolboxOpen = !toolboxOpen"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="3" width="7" height="7" rx="1.5" />
-          <rect x="14" y="3" width="7" height="7" rx="1.5" />
-          <rect x="3" y="14" width="7" height="7" rx="1.5" />
-          <rect x="14" y="14" width="7" height="7" rx="1.5" />
-        </svg>
-        <span>工具箱</span>
-      </button>
-      <button
-        class="sv-mobile-nav-item"
-        :class="{ active: store.agentPanelOpen }"
-        @click="toolboxOpen = false; toggleDrawer('agent')"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="5" y="5" width="14" height="14" rx="2" />
-          <path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
-        </svg>
-        <span>AGENT</span>
-      </button>
-      <button
-        class="sv-mobile-nav-item"
-        :class="{ active: store.settingsOpen && !hasModalAboveSettings }"
-        @click="toolboxOpen = false; openSettingsFromNav()"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" />
-        </svg>
-        <span>设置</span>
-      </button>
-    </nav>
-
+    <!-- 移动端已将导航整合至顶栏（释放底部阅读与输入空间，不再常驻底部四大金刚导航栏） -->
     <MobileToolboxSheet
       :open="toolboxOpen"
       @close="toolboxOpen = false"

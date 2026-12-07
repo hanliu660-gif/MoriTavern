@@ -20,6 +20,12 @@ const GroupChatBar = defineAsyncComponent(() => import('./GroupChatBar.vue'));
 const store = useAppStore();
 const { generating, stopping, currentCharacterId, currentSessionId, agentMode, authorizationMode, model, models, reasoningEffort, quickReplies } = storeToRefs(store);
 
+const REASONING_OPTIONS = [
+  { key: 'auto' as const, label: '默认' },
+  { key: 'low' as const, label: '低' },
+  { key: 'medium' as const, label: '中' },
+  { key: 'high' as const, label: '高' },
+];
 const REASONING_LABELS: Record<'auto' | 'low' | 'medium' | 'high', string> = {
   auto: '默认',
   low: '低',
@@ -53,18 +59,23 @@ function syncNarrow(): void {
   narrowViewport.value = narrowMq?.matches ?? false;
 }
 
-/** 输入框自动增高:随内容撑开,上限 160px,超出后内部滚动;清空后回落 rows=2 初始高 */
+/** 输入框自动增高:随内容撑开,上限 160px,超出后内部滚动;清空后回落 rows 初始高 */
 function autoGrow(): void {
   const el = textareaRef.value;
   if (!el) return;
   el.style.height = 'auto';
-  el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  const nextH = Math.min(el.scrollHeight, 160);
+  el.style.height = `${nextH}px`;
+  el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
 }
 // watch 覆盖全部 text 变更入口(手动输入、发送清空、快速回复填入、slash 补全)
 watch(text, () => void nextTick(autoGrow));
 // 窄屏初始 rows 由 2 收到 1(桌面键盘语义在手机上只是两行空高);断点切换后
-// 重新量一次高度,避免横竖屏切换留下上一次的内联 height。
-watch(narrowViewport, () => void nextTick(autoGrow));
+// 重新量一次高度,避免横竖屏切换留下上一次的内联 height;切回桌面时顺手收起手机抽屉。
+watch(narrowViewport, (isNarrow) => {
+  if (!isNarrow) closeMobileDrawer();
+  void nextTick(autoGrow);
+});
 
 /** 四档模式按钮(自定义模式需先在设置中启用执行流程) */
 const MODES: Array<{ key: AgentMode; label: string; shortDesc: string; title: string }> = [
@@ -79,8 +90,10 @@ const MODES: Array<{ key: AgentMode; label: string; shortDesc: string; title: st
   },
   { key: 'custom', label: 'CUSTOM', shortDesc: '按自定义流程执行', title: '自定义流程:按设置中的步骤序列执行(含步骤提示词/参数/工具)' },
 ];
-const modeMenuOpen = ref(false);
-const modeWrapRef = ref<HTMLElement | null>(null);
+const composerRootRef = ref<HTMLElement | null>(null);
+const mobileDrawerOpen = ref(false);
+const mobileQrOpen = ref(false);
+const hasMobileComposerTweaks = computed(() => agentMode.value !== 'fast' || reasoningEffort.value !== 'auto');
 const modeSegRef = ref<HTMLElement | null>(null);
 const authSegRef = ref<HTMLElement | null>(null);
 const { hasThumb: modeHasThumb, thumbStyle: modeThumbStyle } = useSlidingIndicator(
@@ -91,21 +104,57 @@ const { hasThumb: authHasThumb, thumbStyle: authThumbStyle } = useSlidingIndicat
   authSegRef,
   () => `${authorizationMode.value}:${agentMode.value}`,
 );
-const currentModeMeta = computed(() => MODES.find((m) => m.key === agentMode.value) ?? MODES[0]);
-function selectMobileMode(key: AgentMode): void {
-  store.setAgentMode(key);
-  modeMenuOpen.value = false;
+function closeMobileDrawer(): void {
+  mobileDrawerOpen.value = false;
+  mobileQrOpen.value = false;
+}
+function toggleMobileDrawer(): void {
+  if (mobileDrawerOpen.value) {
+    closeMobileDrawer();
+    return;
+  }
+  mobileDrawerOpen.value = true;
+  if (quickReplies.value.length === 0) {
+    void store.loadQuickReplies().catch(() => {});
+  }
+}
+function toggleMobileQr(): void {
+  syncQuickAutoSend();
+  mobileQrOpen.value = !mobileQrOpen.value;
+  if (mobileQrOpen.value && quickReplies.value.length === 0) {
+    void store.loadQuickReplies().catch(() => {});
+  }
+}
+function pickFileFromMobileDrawer(): void {
+  closeMobileDrawer();
+  fileInput.value?.click();
 }
 function onDocPointerDown(e: PointerEvent): void {
   const target = e.target as Node | null;
-  if (modeMenuOpen.value && target && !modeWrapRef.value?.contains(target)) modeMenuOpen.value = false;
   if (quickMenuOpen.value && target && !quickWrapRef.value?.contains(target)) quickMenuOpen.value = false;
+  if (mobileDrawerOpen.value && target && !composerRootRef.value?.contains(target)) {
+    const el = target instanceof Element ? target : null;
+    if (el?.closest('.sv-mp-sheet, .sv-mp-backdrop')) return;
+    closeMobileDrawer();
+  }
 }
 function onDocKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') {
-    modeMenuOpen.value = false;
     quickMenuOpen.value = false;
+    closeMobileDrawer();
   }
+}
+function onAndroidBack(e: Event): void {
+  if (!mobileDrawerOpen.value && !quickMenuOpen.value) return;
+  e.preventDefault();
+  quickMenuOpen.value = false;
+  closeMobileDrawer();
+}
+function onCloseLocalModals(e: Event): void {
+  if (!mobileDrawerOpen.value && !quickMenuOpen.value) return;
+  quickMenuOpen.value = false;
+  closeMobileDrawer();
+  e.preventDefault();
 }
 
 /** 附件 */
@@ -348,6 +397,7 @@ function fillQuickReply(r: api.QuickReplyRecord): void {
   const content = r.content.trim();
   if (!content) return;
   quickMenuOpen.value = false;
+  closeMobileDrawer();
   if (quickAutoSend.value && !generating.value && !draft.value.sending) {
     text.value = text.value.trim() ? `${text.value}\n\n${content}` : content;
     void send();
@@ -359,6 +409,7 @@ function fillQuickReply(r: api.QuickReplyRecord): void {
 
 function openQuickRepliesManager(): void {
   quickMenuOpen.value = false;
+  closeMobileDrawer();
   store.openSettingsAt('prompt');
   void nextTick(() => {
     window.dispatchEvent(new CustomEvent('kedai:settings-inline', { detail: 'quickReplies' }));
@@ -424,6 +475,10 @@ onMounted(() => {
     document.addEventListener('pointerdown', onDocPointerDown);
     document.addEventListener('keydown', onDocKeydown);
   }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('kedai:back', onAndroidBack);
+    window.addEventListener('kedai:close-local-modals', onCloseLocalModals);
+  }
 });
 
 onUnmounted(() => {
@@ -434,6 +489,10 @@ onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('pointerdown', onDocPointerDown);
     document.removeEventListener('keydown', onDocKeydown);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('kedai:back', onAndroidBack);
+    window.removeEventListener('kedai:close-local-modals', onCloseLocalModals);
   }
 });
 
@@ -453,7 +512,7 @@ async function onModelSelect(value: string): Promise<void> {
 </script>
 
 <template>
-  <footer class="sv-inputbar">
+  <footer ref="composerRootRef" class="sv-inputbar">
     <!-- Phase 4.1 群聊点将条（仅当前会话为群聊时渲染，单人会话零占位） -->
     <GroupChatBar v-if="currentSessionId" />
 
@@ -466,15 +525,164 @@ async function onModelSelect(value: string): Promise<void> {
       </div>
     </div>
 
-    <!-- 一体化输入卡：输入区 + 底部工具与发送键合一，省去双层叠罗汉高度 -->
-    <div class="sv-composer-card">
+    <!-- Android 不传 accept，防止 Tauri WebView 只取 image/* 把 txt/md/json 灰掉 -->
+    <input
+      ref="fileInput"
+      type="file"
+      multiple
+      :accept="isAndroid ? undefined : 'image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.pdf,.doc,.docx'"
+      class="hidden"
+      @change="onFilePicked"
+    />
+
+    <!-- 手机端 `+` 折叠功能面板：把低频的模型/模式/思考强度/快捷回复/附件统一收拢，日常聊卡零打扰 -->
+    <Transition name="sv-pop">
+      <div v-if="narrowViewport && mobileDrawerOpen" class="sv-mobile-composer-drawer" role="region" aria-label="更多输入选项">
+        <div class="sv-mcd-actions">
+          <button type="button" class="sv-mcd-action-btn" @click="pickFileFromMobileDrawer">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+            </svg>
+            <span>图片 / 文件</span>
+          </button>
+          <button
+            type="button"
+            class="sv-mcd-action-btn"
+            :class="{ active: mobileQrOpen }"
+            :aria-expanded="mobileQrOpen"
+            @click="toggleMobileQr"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span>快捷回复</span>
+            <span v-if="enabledQuickReplies.length" class="sv-mcd-badge sv-tnum">{{ enabledQuickReplies.length }}</span>
+          </button>
+        </div>
+
+        <div v-if="mobileQrOpen" class="sv-mcd-qr-panel">
+          <div class="sv-mcd-qr-head">
+            <label class="sv-mcd-qr-auto">
+              <input type="checkbox" :checked="quickAutoSend" @change="toggleQuickAutoSend" />
+              <span>点击直发</span>
+            </label>
+            <button type="button" class="sv-btn ghost sv-btn-sm sv-mcd-qr-manage" @click="openQuickRepliesManager">
+              管理…
+            </button>
+          </div>
+          <div v-if="enabledQuickReplies.length" class="sv-mcd-qr-list">
+            <button
+              v-for="r in enabledQuickReplies"
+              :key="r.id"
+              type="button"
+              class="sv-mcd-qr-item"
+              @click="fillQuickReply(r)"
+            >
+              <b>{{ r.label || r.name }}</b>
+              <span>{{ r.content }}</span>
+            </button>
+          </div>
+          <div v-else class="sv-mcd-qr-empty">
+            暂无启用的快捷回复，点右上角「管理…」可一键添加常用词
+          </div>
+        </div>
+
+        <div class="sv-mcd-row sv-mcd-model">
+          <span class="sv-mcd-label">模型</span>
+          <ModelPicker
+            :model-value="model"
+            :models="models"
+            :disabled="switchingModel"
+            :narrow="true"
+            :form-field="true"
+            @select="onModelSelect"
+          />
+        </div>
+
+        <div class="sv-mcd-row">
+          <span class="sv-mcd-label">模式</span>
+          <div class="sv-mcd-seg sv-mcd-seg-4" role="radiogroup" aria-label="生成模式">
+            <button
+              v-for="m in MODES"
+              :key="m.key"
+              type="button"
+              class="sv-mcd-chip"
+              :class="{ active: agentMode === m.key }"
+              role="radio"
+              :aria-checked="agentMode === m.key"
+              :title="m.title"
+              @click="store.setAgentMode(m.key)"
+            >
+              {{ m.label }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="agentMode === 'agent' || agentMode === 'custom'" class="sv-mcd-row">
+          <span class="sv-mcd-label">工具权限</span>
+          <div class="sv-mcd-seg sv-mcd-seg-3" role="radiogroup" aria-label="工具权限">
+            <button
+              v-for="a in AUTH_MODES"
+              :key="a.key"
+              type="button"
+              class="sv-mcd-chip"
+              :class="{ active: authorizationMode === a.key }"
+              role="radio"
+              :aria-checked="authorizationMode === a.key"
+              :title="a.title"
+              @click="store.setAuthorizationMode(a.key)"
+            >
+              {{ a.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="sv-mcd-row">
+          <span class="sv-mcd-label">思考强度</span>
+          <div class="sv-mcd-seg sv-mcd-seg-4" role="radiogroup" aria-label="思考强度">
+            <button
+              v-for="opt in REASONING_OPTIONS"
+              :key="opt.key"
+              type="button"
+              class="sv-mcd-chip"
+              :class="{ active: reasoningEffort === opt.key, warn: antiTruncHint && reasoningEffort === opt.key }"
+              role="radio"
+              :aria-checked="reasoningEffort === opt.key"
+              @click="store.setReasoningEffort(opt.key)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <!-- 一体化输入卡：桌面端保持双层输入+工具栏；手机端收成单行 [ ＋ ][ 输入框 ][ 发送/停止 ] -->
+    <div class="sv-composer-card" :class="{ 'is-mobile-slim': narrowViewport }">
     <!-- 输入框 -->
-    <div class="sv-inputbox" @dragover.prevent @drop.prevent="onDropFiles">
+    <div class="sv-inputbox" :class="{ 'sv-mobile-slim-row': narrowViewport }" @dragover.prevent @drop.prevent="onDropFiles">
+      <button
+        v-if="narrowViewport"
+        type="button"
+        class="sv-mobile-plus-btn"
+        :class="{ open: mobileDrawerOpen }"
+        :aria-expanded="mobileDrawerOpen"
+        aria-label="展开更多输入选项"
+        title="模型、模式、思考强度、快捷回复与附件"
+        @click="toggleMobileDrawer"
+      >
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span v-if="hasMobileComposerTweaks && !mobileDrawerOpen" class="sv-mobile-plus-dot" aria-hidden="true" />
+      </button>
+
       <textarea
         ref="textareaRef"
         v-model="text"
         :rows="narrowViewport ? 1 : 2"
         :placeholder="composerPlaceholder"
+        @focus="narrowViewport && closeMobileDrawer()"
         @input="updateSlashMenu"
         @blur="closeSlashMenu"
         @compositionstart="composing = true"
@@ -482,6 +690,39 @@ async function onModelSelect(value: string): Promise<void> {
         @paste="onPaste"
         @keydown="onKeydown"
       />
+
+      <!-- 手机端行内发送/停止键 -->
+      <template v-if="narrowViewport">
+        <button
+          v-if="generating"
+          type="button"
+          class="sv-btn-send sv-btn-send-inline stop"
+          :disabled="stopping"
+          :title="stopping ? '正在停止…' : '停止生成'"
+          :aria-label="stopping ? '正在停止' : '停止生成'"
+          @click="store.stop()"
+        >
+          <svg v-if="stopping" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="12" r="5" opacity="0.45" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" />
+          </svg>
+        </button>
+        <button
+          v-else
+          type="button"
+          class="sv-btn-send sv-btn-send-inline"
+          :disabled="sending || (!text.trim() && !attachments.length) || !currentCharacterId"
+          :title="sending ? '正在发送…' : '发送'"
+          :aria-label="sending ? '正在发送' : '发送'"
+          @click="send()"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <polygon points="5,3 19,12 5,21 5,3" />
+          </svg>
+        </button>
+      </template>
 
       <!-- slash 命令联想下拉(向上弹出) -->
       <Transition name="sv-pop">
@@ -504,40 +745,9 @@ async function onModelSelect(value: string): Promise<void> {
       </Transition>
     </div>
 
-    <!-- 最底部工具栏（含内嵌发送/停止键与桌面音频入口） -->
-    <div class="sv-input-toolbar">
-      <!-- 模式选择：手机折叠为 1 枚紧凑模式胶囊向上弹出选单，桌面维持四段切换 -->
-      <div v-if="narrowViewport" ref="modeWrapRef" class="sv-rel sv-mode-compact-wrap">
-        <button
-          type="button"
-          class="sv-mode-pill"
-          :aria-expanded="modeMenuOpen"
-          aria-haspopup="menu"
-          :title="currentModeMeta.title"
-          @click="modeMenuOpen = !modeMenuOpen"
-        >
-          <span>{{ currentModeMeta.label }}</span>
-          <span class="sv-mode-pill-caret" aria-hidden="true">▾</span>
-        </button>
-        <Transition name="sv-pop">
-          <div v-if="modeMenuOpen" class="sv-slash-menu sv-popover sv-mode-popover" role="menu">
-            <button
-              v-for="m in MODES"
-              :key="m.key"
-              type="button"
-              class="sv-slash-item"
-              :class="{ active: agentMode === m.key }"
-              role="menuitemradio"
-              :aria-checked="agentMode === m.key"
-              @click="selectMobileMode(m.key)"
-            >
-              <b>{{ m.label }}</b>
-              <span class="sv-slash-desc">{{ m.shortDesc }}</span>
-            </button>
-          </div>
-        </Transition>
-      </div>
-      <div v-else ref="modeSegRef" class="sv-mode" :class="{ 'has-thumb': modeHasThumb }">
+    <!-- 桌面端底部工具栏（手机端已收纳进 `+` 折叠抽屉） -->
+    <div v-if="!narrowViewport" class="sv-input-toolbar">
+      <div ref="modeSegRef" class="sv-mode" :class="{ 'has-thumb': modeHasThumb }">
         <span class="sv-seg-thumb" :style="modeThumbStyle" aria-hidden="true" />
         <button
           v-for="(m, i) in MODES"
@@ -587,7 +797,7 @@ async function onModelSelect(value: string): Promise<void> {
             : `思考强度：${REASONING_LABELS[reasoningEffort]}（点击循环切换默认/低/中/高；≤60K 推荐中/高，80K+ 或长剧情推荐低）`"
           @click="store.cycleReasoningEffort()"
         >
-          {{ narrowViewport ? `思·${REASONING_LABELS[reasoningEffort]}` : `思考：${REASONING_LABELS[reasoningEffort]}` }}
+          {{ `思考：${REASONING_LABELS[reasoningEffort]}` }}
         </button>
 
         <div ref="quickWrapRef" class="sv-rel">
@@ -637,16 +847,6 @@ async function onModelSelect(value: string): Promise<void> {
           </svg>
           <span class="sv-btn-label">附件</span>
         </button>
-
-        <!-- Android 不传 accept，防止 Tauri WebView 只取 image/* 把 txt/md/json 灰掉 -->
-        <input
-          ref="fileInput"
-          type="file"
-          multiple
-          :accept="isAndroid ? undefined : 'image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.pdf,.doc,.docx'"
-          class="hidden"
-          @change="onFilePicked"
-        />
 
         <!-- 停止 / 发送(SENDFIX-2:「停止中」为等服务端收尾的过渡态,期间不可发送) -->
         <button
@@ -762,27 +962,45 @@ async function onModelSelect(value: string): Promise<void> {
 
 /* 模型选择样式已随自定义 ModelPicker.vue 独立封装（彻底移除原生 <select>） */
 
-/* 窄屏(<768px)一体化紧凑输入卡：
-   1) 单层干净圆角卡（去掉内部 textarea 重复边框），释放正文阅读高度；
-   2) 发送键在工具行最右自然内联流排布（彻底根除旧 position:absolute 压住附件图标的 Bug）；
-   3) 4 档模式折叠为 1 枚 sv-mode-pill 胶囊向上弹出选单，工具栏稳守单行。 */
+/* 窄屏(<768px)单行极简输入条 + `+` 折叠抽屉：
+   1) 常态仅保留 [ ＋ ] [ 输入框 ] [ 发送/停止 ] 单行圆润胶囊，彻底释放酒馆正文阅读视野；
+   2) 低频的模型/模式/工具权限/思考强度/快捷回复/附件统一收拢进可随时展开的 `+` 卡片抽屉。 */
 @media (max-width: 767px) {
   .sv-inputbar {
-    padding: var(--space-1-5) var(--space-3) var(--space-2);
+    position: relative;
+    padding: 6px var(--space-2-5) 8px;
     border: 0;
     border-top: 1px solid var(--sv-line);
     background: var(--sv-surface);
   }
-  .sv-inputbox { display: block; position: relative; }
+  .sv-composer-card.is-mobile-slim {
+    border-radius: 22px;
+    box-shadow: none;
+  }
+  .sv-inputbox.sv-mobile-slim-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    position: relative;
+    padding: 4px 5px 4px 5px;
+  }
   .sv-inputbox textarea {
     display: block;
+    flex: 1;
+    min-width: 0;
     width: 100%;
-    min-height: 40px;
-    padding: var(--space-2-5) var(--space-3) var(--space-1-5);
+    box-sizing: border-box;
+    min-height: 36px;
+    padding: 6px 4px;
     border: 0;
     background: transparent;
     font-size: 16px;
-    line-height: 1.45;
+    line-height: 24px;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .sv-inputbox textarea::-webkit-scrollbar {
+    display: none;
   }
   .sv-inputbox textarea:focus,
   .sv-inputbox textarea:focus-visible {
@@ -790,44 +1008,49 @@ async function onModelSelect(value: string): Promise<void> {
     box-shadow: none;
     outline: none;
   }
-  .sv-composer-card .sv-input-toolbar {
-    padding: var(--space-1-5) var(--space-2) var(--space-1-5);
-    margin-top: 0;
-    gap: var(--space-1-5);
-    border-top: 1px solid var(--sv-line);
-    background: transparent;
-  }
-  .sv-mode-compact-wrap { flex: none; }
-  .sv-mode-pill {
+  .sv-mobile-plus-btn {
+    position: relative;
+    flex: none;
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
-    height: 36px;
-    padding: 0 var(--space-2-5);
-    border: 1px solid var(--sv-line-strong);
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    margin-bottom: 1px;
+    border: 0;
     border-radius: 999px;
     background: var(--sv-surface);
-    color: var(--sv-ink);
-    font-size: var(--text-xs);
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    color: var(--sv-ink-soft);
     cursor: pointer;
-    white-space: nowrap;
+    transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
   }
-  .sv-mode-pill:active { background: var(--sv-pink-light); }
-  .sv-mode-pill-caret { font-size: 10px; opacity: 0.7; }
-  .sv-mode-popover {
-    left: 0;
-    right: auto;
-    min-width: 176px;
+  .sv-mobile-plus-btn svg {
+    transition: transform var(--dur-fast) var(--ease-standard);
+  }
+  .sv-mobile-plus-btn.open {
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+  }
+  .sv-mobile-plus-btn.open svg {
+    transform: rotate(45deg);
+  }
+  .sv-mobile-plus-dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--sv-pink-deep);
   }
   .sv-btn-send {
     position: static;
     flex: none;
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
-    min-height: 36px;
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    margin-bottom: 1px;
     padding: 0;
     border: 1px solid var(--sv-pink-deep);
     border-radius: 999px;
@@ -840,24 +1063,170 @@ async function onModelSelect(value: string): Promise<void> {
     border-color: var(--sv-line-strong);
     color: var(--sv-ink-faint);
   }
-  .sv-mode { border: 0; box-shadow: none; }
-  .sv-mode button { min-height: 32px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--sv-ink-faint); font-size: var(--text-xs); letter-spacing: 0.04em; }
-  .sv-mode button.active { background: var(--sv-ink); color: var(--sv-white); }
-  .sv-auth-toggle { border: 0; box-shadow: none; }
-  .sv-auth-toggle button { min-height: 32px; padding: 0 var(--space-2-5); background: transparent; color: var(--sv-ink-faint); }
-  .sv-auth-toggle button.active { background: var(--sv-pink-dark); color: var(--sv-white); }
-  .sv-auth-toggle.has-thumb button.active { background: transparent; }
-  .sv-input-toolbar .sv-btn-attach {
-    min-width: 36px;
-    min-height: 36px;
-    height: 36px;
+
+  /* `+` 折叠抽屉面板 */
+  .sv-mobile-composer-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 8px;
+    padding: 12px;
+    border: 1px solid var(--sv-line-strong);
+    border-radius: 16px;
+    background: var(--sv-white);
+    box-shadow: var(--shadow-lg);
+  }
+  .sv-mcd-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sv-mcd-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 0 10px;
+    border: 1px solid var(--sv-line-strong);
+    border-radius: 12px;
+    background: var(--sv-surface);
+    color: var(--sv-ink);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sv-mcd-action-btn.active {
+    border-color: var(--sv-pink-deep);
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+  }
+  .sv-mcd-badge {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+    font-size: 10px;
+    line-height: 16px;
+  }
+  .sv-mcd-qr-panel {
+    border: 1px solid var(--sv-line);
+    border-radius: 12px;
+    background: var(--sv-surface);
+    overflow: hidden;
+  }
+  .sv-mcd-qr-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--sv-line);
+    font-size: 11px;
+  }
+  .sv-mcd-qr-auto {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--sv-ink-dim);
+    cursor: pointer;
+  }
+  .sv-mcd-qr-manage {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  .sv-mcd-qr-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 148px;
+    overflow-y: auto;
+  }
+  .sv-mcd-qr-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 10px;
     border: 0;
+    border-bottom: 1px solid var(--sv-line);
+    background: transparent;
+    color: var(--sv-ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .sv-mcd-qr-item:last-child { border-bottom: 0; }
+  .sv-mcd-qr-item:active { background: var(--sv-pink-light); }
+  .sv-mcd-qr-item b { font-size: var(--text-xs); font-weight: 700; }
+  .sv-mcd-qr-item span {
+    font-size: 11px;
+    color: var(--sv-ink-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .sv-mcd-qr-empty {
+    padding: 12px 10px;
+    font-size: 11px;
+    color: var(--sv-ink-faint);
+    text-align: center;
+  }
+  .sv-mcd-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sv-mcd-label {
+    flex: none;
+    width: 52px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--sv-ink-faint);
+  }
+  .sv-mcd-model :deep(.sv-mp-wrap) {
+    flex: 1;
+    min-width: 0;
+  }
+  .sv-mcd-model :deep(.sv-mp-trigger) {
+    width: 100%;
+    height: 34px;
+    min-height: 34px;
+    border: 1px solid var(--sv-line-strong);
+    border-radius: 10px;
+    background: var(--sv-surface);
+    padding: 0 10px;
+    font-size: var(--text-xs);
+  }
+  .sv-mcd-seg {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid var(--sv-line);
+    border-radius: 10px;
+    background: var(--sv-surface);
+  }
+  .sv-mcd-seg-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sv-mcd-seg-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sv-mcd-chip {
+    min-height: 28px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 7px;
     background: transparent;
     color: var(--sv-ink-soft);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
   }
-  .sv-input-toolbar .sv-think-pill {
-    height: 36px;
-    padding: 0 var(--space-2);
+  .sv-mcd-chip.active {
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg);
+  }
+  .sv-mcd-chip.warn {
+    outline: 1px dashed var(--sv-pink-deep);
   }
 }
 .sv-think-pill {

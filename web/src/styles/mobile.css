@@ -52,7 +52,8 @@
 
 /* ---------- 手机(<768px):抽屉 + 底部导航 + 真全面屏沉浸 ---------- */
 @media (max-width: 767px) {
-  :root { --mobile-nav-h: 56px; --safe-top: var(--kd-safe-top, env(safe-area-inset-top, 0px)); --safe-bottom: var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px)); }
+  /* 底部四大金刚已整合进顶栏，--mobile-nav-h 归零以将整块底部空间交还正文与输入栏 */
+  :root { --mobile-nav-h: 0px; --safe-top: var(--kd-safe-top, env(safe-area-inset-top, 0px)); --safe-bottom: var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px)); }
   /* 手机全宽真全面屏：容器与通栏直角贴边，消除全局 [class*="sv-"] 的圆角切边 */
   .sv-frame-col, .sv-body, .sv-main, .sv-stage, .sv-canvas, .sv-topbar, .sv-inputbar, .sv-mobile-nav, .sv-drawer-backdrop, .sv-sidebar, .sv-agent-panel { border-radius: 0; }
   .sv-body { padding: 0; gap: 0; } .sv-main { border: 0; box-shadow: none; }
