@@ -15,7 +15,18 @@ use crate::services::image_gen::config::{ImageGenProfile, NaiReferenceItem};
 use crate::utils::image_sniff::sniff_image_mime;
 
 fn trim_base(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_string()
+    let mut t = url.trim().trim_end_matches('/').to_string();
+    for suffix in ["/images/generations", "/images/edits", "/chat/completions"] {
+        if let Some(stripped) = t
+            .len()
+            .checked_sub(suffix.len())
+            .filter(|_| t.to_ascii_lowercase().ends_with(suffix))
+            .map(|n| t[..n].trim_end_matches('/').to_string())
+        {
+            t = stripped;
+        }
+    }
+    t
 }
 
 struct PrimaryError {

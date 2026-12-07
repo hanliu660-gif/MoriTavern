@@ -1,8 +1,10 @@
-// NovelAI 生图适配器（完整支持 V3 / V4 / V4.5 / V5）：
+// NovelAI 生图适配器（完整对齐官方 Web UI / SillyTavern / ComfyUI_NAIDGenerator 参数规范，支持 V3 / V4 / V4.5 / V5）：
+//   - 智能归一化 Base URL：支持填根域名（如 https://gnai.rbq.my）或完整路径（.../ai/generate-image），绝不重复拼接
 //   - POST {base}/ai/generate-image 返回 ZIP → 经 zip_extract (flate2) 原生解包
-//   - V4 / V4.5 / V5 构造 v4_prompt / v4_negative_prompt 结构
-//   - Vibe Transfer（.naiv4vibe 多条强度控制）与 V5 Precise Reference（97 桶中心裁切）
-//   - V4.5 Vibe/Reference 互斥守卫
+//   - V4 / V4.5 / V5 显式传递 deliberate_euler_ancestral_bug: false + prefer_brownian: true + autoSmea: false +
+//     uncond_scale: 1.0 + v4_prompt / v4_negative_prompt，彻底避免 k_euler_ancestral 回退旧版 V3 噪声分布导致粉紫网格烧图
+//   - 自定义/公益站节点 probe() 探测用户配置地址（绝不把第三方 Key 发往官方 api.novelai.net）
+//   - 生效 profile.timeout_secs（30..=900s）并自动剥离多余的 Bearer 前缀
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -13,41 +15,61 @@ use crate::services::image_gen::nai_advanced::{
 };
 use crate::services::image_gen::zip_extract::extract_first_image_from_zip_or_raw;
 
-fn trim_base(url: &str) -> String {
-    let t = url.trim().trim_end_matches('/');
+fn normalize_nai_base(url: &str) -> String {
+    let mut t = url.trim().trim_end_matches('/').to_string();
+    for suffix in ["/ai/generate-image", "/user/subscription"] {
+        if let Some(stripped) = t
+            .len()
+            .checked_sub(suffix.len())
+            .filter(|_| t.to_ascii_lowercase().ends_with(suffix))
+            .map(|n| t[..n].trim_end_matches('/').to_string())
+        {
+            t = stripped;
+        }
+    }
     if t.is_empty() {
         "https://image.novelai.net".to_string()
     } else {
-        t.to_string()
+        t
     }
 }
 
-pub async fn generate(
+fn is_official_novelai_base(base: &str) -> bool {
+    let lower = base.to_ascii_lowercase();
+    lower.is_empty()
+        || lower.starts_with("https://image.novelai.net")
+        || lower.starts_with("https://api.novelai.net")
+}
+
+fn clean_bearer_token(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.len() >= 7 && t[..7].eq_ignore_ascii_case("bearer ") {
+        t[7..].trim()
+    } else {
+        t
+    }
+}
+
+fn build_nai_payload(
     profile: &ImageGenProfile,
     req: &GenerateRequest,
-    mut cancel: watch::Receiver<bool>,
-) -> Result<GenerateOutput, String> {
-    let key = profile.api_key.trim();
-    if key.is_empty() {
-        return Err("NovelAI 需要填写 Persistent API Token".to_string());
-    }
-    validate_nai_vibe_ref_exclusivity(
-        &profile.nai_version,
-        req.active_vibes.len(),
-        req.active_references.len(),
-    )?;
-
-    let base = trim_base(&profile.base_url);
-    let url = format!("{base}/ai/generate-image");
+    width: u32,
+    height: u32,
+) -> Result<(String, Value), String> {
     let ver = profile.nai_version.trim().to_ascii_lowercase();
+    let is_v3 = ver == "v3";
     let model = resolve_nai_model(&profile.model, &ver);
 
-    let width = ((req.width / 64).max(1) * 64).clamp(64, 2048);
-    let height = ((req.height / 64).max(1) * 64).clamp(64, 2048);
-    let sampler = if profile.sampler.trim().is_empty() {
+    let raw_sampler = if profile.sampler.trim().is_empty() {
         "k_euler_ancestral"
     } else {
         profile.sampler.trim()
+    };
+    // 与 ComfyUI_NAIDGenerator 一致：V3/V4/V4.5/V5 上 ddim 自动映射为 ddim_v3
+    let sampler = if raw_sampler.eq_ignore_ascii_case("ddim") {
+        "ddim_v3"
+    } else {
+        raw_sampler
     };
     let noise_schedule = if profile.scheduler.trim().is_empty() {
         "karras"
@@ -63,19 +85,37 @@ pub async fn generate(
         "sampler": sampler,
         "steps": profile.steps,
         "seed": req.seed,
+        "extra_noise_seed": req.seed,
         "n_samples": 1,
         "ucPreset": profile.nai_uc_preset,
         "qualityToggle": profile.nai_quality_toggle,
-        "sm": profile.nai_smea,
-        "sm_dyn": profile.nai_smea_dyn,
+        "sm": if is_v3 { profile.nai_smea } else { false },
+        "sm_dyn": if is_v3 { profile.nai_smea_dyn } else { false },
+        "dynamic_thresholding": false,
+        "controlnet_strength": 1.0,
+        "legacy": false,
+        "legacy_v3_extend": false,
+        "add_original_image": true,
+        "uncond_scale": 1.0,
         "cfg_rescale": profile.nai_cfg_rescale,
         "noise_schedule": noise_schedule,
+        "deliberate_euler_ancestral_bug": false,
+        "prefer_brownian": true,
+        "skip_cfg_above_sigma": Value::Null,
+        "use_coords": false,
+        "characterPrompts": [],
+        "reference_image_multiple": [],
+        "reference_strength_multiple": [],
+        "reference_information_extracted_multiple": [],
         "negative_prompt": req.negative_prompt,
     });
 
-    // V4 / V4.5 / V5 专用 v4_prompt 结构（支持多角色分块：用 `|` 分隔角色段时自动映射 char_captions）
-    if ver != "v3" {
+    // V4 / V4.5 / V5 官方完整结构（对齐官方 Web / SillyTavern / ComfyUI_NAIDGenerator）
+    if !is_v3 {
         let (base_caption, char_captions) = split_nai_v4_characters(&req.prompt);
+        params["autoSmea"] = json!(false);
+        params["legacy_uc"] = json!(false);
+        params["normalize_reference_strength_multiple"] = json!(true);
         params["v4_prompt"] = json!({
             "caption": {
                 "base_caption": base_caption,
@@ -90,6 +130,8 @@ pub async fn generate(
                 "char_captions": [],
             },
             "legacy_uc": false,
+            "use_coords": false,
+            "use_order": false,
         });
     }
 
@@ -107,12 +149,13 @@ pub async fn generate(
         params["reference_information_extracted_multiple"] = json!(infos);
     }
 
-    // V4.5 / V5 Precise Reference（97 桶中心智能裁切）
+    // V4.5 / V5 Precise Reference（97 桶中心智能裁切，对齐 ComfyUI_NAIDGenerator 字段）
     if !req.active_references.is_empty() {
         let mut ref_images: Vec<String> = Vec::new();
         let mut ref_descriptions: Vec<Value> = Vec::new();
         let mut ref_strengths: Vec<f32> = Vec::new();
         let mut ref_secondary: Vec<f32> = Vec::new();
+        let mut ref_info: Vec<f32> = Vec::new();
         for (item, raw_bytes) in &req.active_references {
             let (b64, _tw, _th) = center_crop_to_nai_bucket(raw_bytes)?;
             ref_images.push(b64);
@@ -121,15 +164,21 @@ pub async fn generate(
                     "base_caption": normalize_nai_ref_caption(item),
                     "char_captions": []
                 },
-                "legacy_uc": false
+                "legacy_uc": false,
+                "use_coords": false,
+                "use_order": false
             }));
-            ref_strengths.push(item.strength.clamp(-5.0, 5.0));
-            ref_secondary.push(1.0);
+            // NAI V4.5/V5: strength_values 通常为 1.0，secondary_strength_values = 1.0 - fidelity
+            let fidelity = item.strength.clamp(0.0, 1.0);
+            ref_strengths.push(1.0);
+            ref_secondary.push((1.0 - fidelity).clamp(0.0, 1.0));
+            ref_info.push(1.0);
         }
         params["director_reference_images"] = json!(ref_images);
         params["director_reference_descriptions"] = json!(ref_descriptions);
         params["director_reference_strength_values"] = json!(ref_strengths);
         params["director_reference_secondary_strength_values"] = json!(ref_secondary);
+        params["director_reference_information_extracted"] = json!(ref_info);
     }
 
     if let Some(extra_obj) = profile.extra.as_object() {
@@ -146,8 +195,32 @@ pub async fn generate(
         "action": "generate",
         "parameters": params,
     });
+    Ok((model, body))
+}
 
-    let client = build_http_client(180)?;
+pub async fn generate(
+    profile: &ImageGenProfile,
+    req: &GenerateRequest,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<GenerateOutput, String> {
+    let key = clean_bearer_token(&profile.api_key);
+    if key.is_empty() {
+        return Err("NovelAI 需要填写 Persistent API Token".to_string());
+    }
+    validate_nai_vibe_ref_exclusivity(
+        &profile.nai_version,
+        req.active_vibes.len(),
+        req.active_references.len(),
+    )?;
+
+    let base = normalize_nai_base(&profile.base_url);
+    let url = format!("{base}/ai/generate-image");
+    let width = ((req.width / 64).max(1) * 64).clamp(64, 2048);
+    let height = ((req.height / 64).max(1) * 64).clamp(64, 2048);
+    let (model, body) = build_nai_payload(profile, req, width, height)?;
+
+    let timeout = profile.timeout_secs.clamp(30, 900);
+    let client = build_http_client(timeout)?;
     let request = client
         .post(&url)
         .bearer_auth(key)
@@ -186,33 +259,73 @@ pub async fn generate(
 }
 
 pub async fn probe(profile: &ImageGenProfile) -> Result<Value, String> {
-    let key = profile.api_key.trim();
+    let key = clean_bearer_token(&profile.api_key);
     if key.is_empty() {
         return Err("请先填写 NovelAI Persistent API Token".to_string());
     }
+    let base = normalize_nai_base(&profile.base_url);
+    let official = is_official_novelai_base(&base);
+    let probe_url = if official {
+        "https://api.novelai.net/user/subscription".to_string()
+    } else {
+        format!("{base}/user/subscription")
+    };
+
     let client = build_http_client(15)?;
     let resp = client
-        .get("https://api.novelai.net/user/subscription")
+        .get(&probe_url)
         .bearer_auth(key)
         .send()
         .await
-        .map_err(|e| format!("探测 NovelAI 账号失败: {e}"))?;
+        .map_err(|e| format!("探测 NovelAI 节点失败({probe_url}): {e}"))?;
     let status = resp.status();
-    let ok = status.is_success();
-    let sub: Value = resp.json().await.unwrap_or(Value::Null);
-    let anlas = sub
-        .pointer("/trainingStepsLeft/fixedTrainingStepsLeft")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0)
-        + sub
-            .pointer("/trainingStepsLeft/purchasedTrainingSteps")
+    let code = status.as_u16();
+    let text = resp.text().await.unwrap_or_default();
+
+    if status.is_success() {
+        let sub: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let anlas = sub
+            .pointer("/trainingStepsLeft/fixedTrainingStepsLeft")
             .and_then(|v| v.as_u64())
-            .unwrap_or(0);
+            .unwrap_or(0)
+            + sub
+                .pointer("/trainingStepsLeft/purchasedTrainingSteps")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+        let message = if official || anlas > 0 {
+            format!("NovelAI 鉴权成功（可用 Anlas: {anlas}）")
+        } else {
+            "自定义 NAI 节点连通与鉴权成功".to_string()
+        };
+        return Ok(json!({
+            "ok": true,
+            "http_status": code,
+            "anlas": anlas,
+            "message": message,
+        }));
+    }
+
+    // 第三方/公益站 NAI 反代通常只开放 /ai/generate-image，未实现 /user/subscription（返回 404/405/501）
+    if !official && matches!(code, 404 | 405 | 501) {
+        return Ok(json!({
+            "ok": true,
+            "http_status": code,
+            "anlas": 0,
+            "message": "自定义 NAI 节点已连通（该节点未提供 /user/subscription 余额查询，请直接点击右侧「用当前引擎试画一张」验证出图）",
+        }));
+    }
+
+    let snippet: String = text.trim().chars().take(160).collect();
+    let message = if snippet.is_empty() {
+        format!("NovelAI 节点返回 HTTP {code}")
+    } else {
+        format!("NovelAI 节点返回 HTTP {code}：{snippet}")
+    };
     Ok(json!({
-        "ok": ok,
-        "http_status": status.as_u16(),
-        "anlas": anlas,
-        "message": if ok { format!("NovelAI 鉴权成功（可用 Anlas: {anlas}）") } else { format!("NovelAI 返回 HTTP {}", status.as_u16()) }
+        "ok": false,
+        "http_status": code,
+        "anlas": 0,
+        "message": message,
     }))
 }
 
@@ -241,4 +354,88 @@ fn split_nai_v4_characters(prompt: &str) -> (String, Vec<Value>) {
         })
         .collect();
     (base, chars)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::image_gen::config::ImageProviderKind;
+
+    #[test]
+    fn normalizes_custom_base_url_and_bearer_token() {
+        assert_eq!(normalize_nai_base(""), "https://image.novelai.net");
+        assert_eq!(
+            normalize_nai_base("https://gnai.rbq.my/"),
+            "https://gnai.rbq.my"
+        );
+        assert_eq!(
+            normalize_nai_base("https://gnai.rbq.my/ai/generate-image"),
+            "https://gnai.rbq.my"
+        );
+        assert_eq!(
+            normalize_nai_base("https://gnai.rbq.my/ai/generate-image/"),
+            "https://gnai.rbq.my"
+        );
+        assert!(is_official_novelai_base("https://image.novelai.net"));
+        assert!(!is_official_novelai_base("https://gnai.rbq.my"));
+        assert_eq!(clean_bearer_token("Bearer pst-abc"), "pst-abc");
+        assert_eq!(clean_bearer_token("bearer   sk-123 "), "sk-123");
+        assert_eq!(clean_bearer_token("pst-raw"), "pst-raw");
+    }
+
+    #[test]
+    fn v45_payload_includes_official_anti_burn_parameters() {
+        let mut profile = ImageGenProfile::default();
+        profile.provider = ImageProviderKind::Novelai;
+        profile.nai_version = "v4.5".into();
+        profile.model = "nai-diffusion-4-5-full".into();
+        profile.nai_smea = true; // V4.5 上应强制忽略旧版 SMEA
+        let req = GenerateRequest {
+            prompt: "1girl, moonlit library".into(),
+            negative_prompt: "lowres, worst quality".into(),
+            width: 832,
+            height: 1216,
+            aspect: "2:3".into(),
+            seed: 12345,
+            active_vibes: vec![],
+            active_references: vec![],
+            init_image: None,
+            mask_image: None,
+            denoising_strength: None,
+            comfy_workflow: None,
+        };
+        let (model, body) = build_nai_payload(&profile, &req, 832, 1216).unwrap();
+        assert_eq!(model, "nai-diffusion-4-5-full");
+        let p = &body["parameters"];
+        assert_eq!(p["params_version"], 3);
+        assert_eq!(p["deliberate_euler_ancestral_bug"], false);
+        assert_eq!(p["prefer_brownian"], true);
+        assert_eq!(p["autoSmea"], false);
+        assert_eq!(p["sm"], false);
+        assert_eq!(p["sm_dyn"], false);
+        assert_eq!(p["uncond_scale"], 1.0);
+        assert_eq!(p["extra_noise_seed"], 12345);
+        assert_eq!(p["v4_prompt"]["caption"]["base_caption"], "1girl, moonlit library");
+        assert_eq!(p["v4_negative_prompt"]["legacy_uc"], false);
+    }
+
+    #[tokio::test]
+    async fn custom_nai_probe_targets_custom_host_and_tolerates_404_subscription() {
+        use axum::{http::StatusCode, routing::get, Router};
+        let app = Router::new().route("/user/subscription", get(|| async { StatusCode::NOT_FOUND }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut profile = ImageGenProfile::default();
+        profile.provider = ImageProviderKind::Novelai;
+        profile.base_url = format!("http://{addr}/ai/generate-image");
+        profile.api_key = "Bearer custom-proxy-token".into();
+
+        let res = probe(&profile).await.unwrap();
+        assert_eq!(res["ok"], true);
+        assert!(res["message"].as_str().unwrap_or("").contains("自定义 NAI 节点已连通"));
+    }
 }

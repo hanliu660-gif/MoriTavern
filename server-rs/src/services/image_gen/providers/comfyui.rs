@@ -88,16 +88,17 @@ pub async fn generate(
         .ok_or_else(|| "ComfyUI 未返回 prompt_id".to_string())?
         .to_string();
 
-    // 轮询 /history/{prompt_id}，最长 240 秒，每 700ms 一次，支持即时取消
+    // 轮询 /history/{prompt_id}，遵循 profile.timeout_secs（30..=900s），每 700ms 一次，支持即时取消
+    let poll_secs = profile.timeout_secs.clamp(30, 900);
     let history_url = format!("{base}/history/{prompt_id}");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(poll_secs);
     let (filename, subfolder, img_type) = loop {
         if *cancel.borrow() {
             let _ = client.post(format!("{base}/interrupt")).send().await;
             return Err("生图任务已取消".to_string());
         }
         if tokio::time::Instant::now() > deadline {
-            return Err("ComfyUI 轮询超时（240 秒未完成出图）".to_string());
+            return Err(format!("ComfyUI 轮询超时（{poll_secs} 秒未完成出图）"));
         }
 
         let mut hist_req = client.get(&history_url);

@@ -10,11 +10,21 @@ use super::{build_http_client, GenerateOutput, GenerateRequest};
 use crate::services::image_gen::config::ImageGenProfile;
 
 fn trim_base(url: &str) -> String {
-    let t = url.trim().trim_end_matches('/');
+    let mut t = url.trim().trim_end_matches('/').to_string();
+    for suffix in ["/sdapi/v1/txt2img", "/sdapi/v1/img2img"] {
+        if let Some(stripped) = t
+            .len()
+            .checked_sub(suffix.len())
+            .filter(|_| t.to_ascii_lowercase().ends_with(suffix))
+            .map(|n| t[..n].trim_end_matches('/').to_string())
+        {
+            t = stripped;
+        }
+    }
     if t.is_empty() {
         "http://127.0.0.1:7860".to_string()
     } else {
-        t.to_string()
+        t
     }
 }
 
@@ -90,10 +100,17 @@ pub async fn generate(
         }
     }
 
-    let client = build_http_client(300)?;
+    let timeout = profile.timeout_secs.clamp(30, 900);
+    let client = build_http_client(timeout)?;
     let mut request = client.post(&endpoint).json(&body);
-    if !profile.api_key.trim().is_empty() {
-        request = request.bearer_auth(profile.api_key.trim());
+    let raw_key = profile.api_key.trim();
+    let clean_key = if raw_key.len() >= 7 && raw_key[..7].eq_ignore_ascii_case("bearer ") {
+        raw_key[7..].trim()
+    } else {
+        raw_key
+    };
+    if !clean_key.is_empty() {
+        request = request.bearer_auth(clean_key);
     }
 
     let resp = tokio::select! {

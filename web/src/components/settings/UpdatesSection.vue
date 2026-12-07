@@ -33,7 +33,7 @@ const props = withDefaults(
   },
 );
 
-const FALLBACK_VERSION = '0.4.9';
+const FALLBACK_VERSION = '0.4.10';
 const version = ref(FALLBACK_VERSION);
 const checkingUpdate = ref(false);
 const updateResult = ref<UpdateCheckResult | null>(null);
