@@ -771,6 +771,7 @@ onBeforeUnmount(() => {
     @close="authorNoteOpen = false"
   />
   <PromptInspectorModal
+    v-if="promptInspectorOpen"
     :open="promptInspectorOpen"
     @close="promptInspectorOpen = false"
   />

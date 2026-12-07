@@ -27,7 +27,7 @@ const close = (): void => emit('close');
 useDialogFocus(modalMask, close);
 
 const store = useAppStore();
-const { currentSessionId, currentCharacterId, currentCharacterName, appMode, activeModel } =
+const { currentSessionId, currentCharacterId, currentCharacterName, appMode, model, mvuVariables } =
   storeToRefs(store);
 
 type InspectorTab = 'tree' | 'diag' | 'json';
@@ -51,27 +51,31 @@ const filteredBlocks = computed(() => {
     if (roleFilter.value !== 'all' && b.role !== roleFilter.value) return false;
     if (!q) return true;
     return (
-      b.content.toLowerCase().includes(q)
-      || b.sourceName.toLowerCase().includes(q)
-      || b.kind.toLowerCase().includes(q)
+      (b.content || '').toLowerCase().includes(q)
+      || (b.sourceName || '').toLowerCase().includes(q)
+      || (b.kind || '').toLowerCase().includes(q)
     );
   });
 });
 
-const redactedJsonText = computed(() =>
-  JSON.stringify(
-    buildRedactedPayload({
-      mode: sourceMode.value === 'st_preset' ? 'st_preset' : appMode.value,
-      presetName: presetName.value || undefined,
-      model: activeModel.value || undefined,
-      characterName: currentCharacterName.value || undefined,
-      blocks: blocks.value,
-      mvuVars: (store as unknown as { mvuVars?: Record<string, unknown> }).mvuVars ?? null,
-    }),
-    null,
-    2,
-  ),
-);
+const redactedJsonText = computed(() => {
+  try {
+    return JSON.stringify(
+      buildRedactedPayload({
+        mode: sourceMode.value === 'st_preset' ? 'st_preset' : appMode.value,
+        presetName: presetName.value || undefined,
+        model: model.value || undefined,
+        characterName: currentCharacterName.value || undefined,
+        blocks: blocks.value,
+        mvuVars: (mvuVariables.value as unknown as Record<string, unknown>) ?? null,
+      }),
+      null,
+      2,
+    );
+  } catch (e: unknown) {
+    return `// 脱敏快照生成失败：${e instanceof Error ? e.message : String(e)}`;
+  }
+});
 
 function toggleBlock(index: number): void {
   expandedIdx.value = { ...expandedIdx.value, [index]: !expandedIdx.value[index] };
@@ -105,14 +109,14 @@ async function loadInspector(): Promise<void> {
           });
           sourceMode.value = 'st_preset';
           presetName.value = preview.preset_name || 'ST 预设';
-          blocks.value = preview.messages.map((m) => ({
+          blocks.value = (preview.messages ?? []).map((m) => ({
             index: m.index,
-            role: m.role,
-            sourceId: m.source_id,
-            sourceName: m.source_name || m.source_id,
-            kind: m.kind,
+            role: m.role || 'system',
+            sourceId: m.source_id || `msg-${m.index}`,
+            sourceName: m.source_name || m.source_id || m.kind || `消息 #${m.index + 1}`,
+            kind: m.kind || '',
             depth: m.depth,
-            content: m.content,
+            content: m.content ?? '',
           }));
           loadedSt = true;
         }
@@ -129,14 +133,17 @@ async function loadInspector(): Promise<void> {
       );
       sourceMode.value = 'layers';
       warnings.value = (preview.warnings ?? []).map((w) => String(w));
-      blocks.value = preview.layers.map((l, idx) => ({
-        index: idx,
-        role: l.role,
-        sourceId: l.name,
-        sourceName: l.name,
-        kind: l.name,
-        content: l.content,
-      }));
+      blocks.value = (preview.layers ?? []).map((l, idx) => {
+        const label = l.source || `Layer ${l.layer}`;
+        return {
+          index: idx,
+          role: l.role || 'system',
+          sourceId: l.source || `layer-${l.layer}-${l.order}`,
+          sourceName: label,
+          kind: label,
+          content: l.content ?? '',
+        };
+      });
     }
 
     // 异步懒加载逐块 Token 估算

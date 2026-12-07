@@ -69,7 +69,7 @@ export function summarizeInspectorBlocks(blocks: InspectorBlock[]): InspectorSum
   for (const b of blocks) {
     const role = b.role || 'system';
     byRole[role] = (byRole[role] ?? 0) + 1;
-    totalChars += b.content.length;
+    totalChars += (b.content ?? '').length;
     totalTokens += typeof b.tokens === 'number' && Number.isFinite(b.tokens) ? b.tokens : 0;
     if (isWorldbookBlock(b)) {
       worldbookHits.push(b);

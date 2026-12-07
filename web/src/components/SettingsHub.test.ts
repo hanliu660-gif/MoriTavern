@@ -240,15 +240,16 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     expect(store.settingsNav).toBeNull();
   });
 
-  it('五种 panel 键都能在综合设置右侧原地内嵌展开', async () => {
+  it('全部 panel 键都能在综合设置右侧原地内嵌展开', async () => {
     const expectedTitle: Record<TutorialPanelKey, string> = {
       importBundle: '数据与记忆 · 综合导入 / 导出',
       assets: '外观与体验 · 扩展与插件',
       memory: '数据与记忆 · 记忆库与压缩',
+      scripts: '酒馆与创作 · 正则与脚本',
       groupChat: '酒馆与创作 · 多角色群聊',
       phoneSim: '酒馆与创作 · 剧情小手机',
     };
-    for (const panel of ['importBundle', 'assets', 'memory', 'groupChat', 'phoneSim'] as const) {
+    for (const panel of ['importBundle', 'assets', 'memory', 'scripts', 'groupChat', 'phoneSim'] as const) {
       setActivePinia(createPinia());
       const store = useAppStore();
       store.openSettingsPanel(panel);
