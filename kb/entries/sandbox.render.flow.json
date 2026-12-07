@@ -88,7 +88,7 @@
       "web/src/inlineCardRegistry.ts:79-125",
       "web/src/render.ts:731-743",
       "web/src/composables/useResourceFrames.ts:185-261",
-      "web/src/composables/useResourceFrames.ts:628-695",
+      "web/src/composables/useResourceFrames.ts:463-537",
       "server-rs/src/api/resource_frame_template.html:1113-1123",
       "server-rs/src/api/resource_frame_template.html:1148-1201"
     ],

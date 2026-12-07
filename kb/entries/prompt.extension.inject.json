@@ -42,7 +42,7 @@
       "server-rs/src/parsing/assistant/ctx.rs:42-56",
       "server-rs/src/parsing/assistant/ejs/exec.rs:793-824",
       "server-rs/src/agents/engine/messages/context.rs:411-419",
-      "server-rs/src/agents/engine/messages/context.rs:721-820",
+      "server-rs/src/agents/engine/messages/finalize.rs:263-366",
       "server-rs/src/agents/engine/messages/inject.rs:110-132"
     ],
     "note": "Kedai 无 ST 的 extension_prompts 字典（1_memory/2_floating_prompt 等）、无相对扩展挂入 main 槽及「无 main 转 ABSOLUTE 副本」机制，也无扩展内容回流世界书 scan 标志。但实现了平行替代通道：内建摘要槽/记忆槽/召回槽与文学 AN 段（build.rs/context.rs）、ST-Prompt-Template 的 [GENERATE:*]/@INJECT 与 EJS injectPrompt()（当前统一按 order 拼入 system 尾，未按 position 分流也未跨轮保持 sticky）。"

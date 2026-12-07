@@ -47,7 +47,7 @@
       "server-rs/src/agents/engine/worldbook.rs:192-197",
       "server-rs/src/agents/engine/worldbook.rs:225-228",
       "server-rs/src/agents/engine/messages/context.rs:340-361",
-      "server-rs/src/agents/engine/messages/context.rs:824-856",
+      "server-rs/src/agents/engine/messages/finalize.rs:306-366",
       "server-rs/src/agents/engine/messages/inject.rs:285-302",
       "web/src/components/WorldBookEntryEditor.vue:218-237"
     ],
