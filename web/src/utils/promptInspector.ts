@@ -23,26 +23,26 @@ export interface InspectorSummary {
 const SECRET_KEY_RE = /(api[_-]?key|authorization|token|secret|password|cookie)/i;
 const SECRET_VALUE_RE = /\b(sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,}|Bearer\s+[A-Za-z0-9._-]{8,})\b/g;
 
-/** 递归脱敏：清空疑似密钥字段，同时替换文本中偶然出现的 sk-/AIza/Bearer 片段。 */
-export function redactSecrets<T>(value: T): T {
+function redactUnknown(value: unknown): unknown {
   if (typeof value === 'string') {
-    return value.replace(SECRET_VALUE_RE, '[REDACTED]') as unknown as T;
+    return value.replace(SECRET_VALUE_RE, '[REDACTED]');
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactSecrets(item)) as unknown as T;
+    return value.map((item) => redactUnknown(item));
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (SECRET_KEY_RE.test(k)) {
-        out[k] = '[REDACTED]';
-      } else {
-        out[k] = redactSecrets(v);
-      }
+      out[k] = SECRET_KEY_RE.test(k) ? '[REDACTED]' : redactUnknown(v);
     }
-    return out as T;
+    return out;
   }
   return value;
+}
+
+/** 递归脱敏：清空疑似密钥字段，同时替换文本中偶然出现的 sk-/AIza/Bearer 片段。 */
+export function redactSecrets<T>(value: T): T {
+  return redactUnknown(value) as T;
 }
 
 /** 根据 kind / sourceName 判定是否属于世界书命中条目 */

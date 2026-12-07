@@ -171,10 +171,16 @@ export function buildMoriPublicApi(): MoriTavernPublicApi {
   });
 }
 
+declare global {
+  interface Window {
+    MoriTavern?: MoriTavernPublicApi;
+  }
+}
+
 export function installMoriPublicApi(): MoriTavernPublicApi {
   const api = buildMoriPublicApi();
   if (typeof window !== 'undefined') {
-    (window as unknown as { MoriTavern?: MoriTavernPublicApi }).MoriTavern = api;
+    window.MoriTavern = api;
     try {
       window.dispatchEvent(new CustomEvent('mori:ready', { detail: { apiVersion: MORI_API_VERSION } }));
     } catch {

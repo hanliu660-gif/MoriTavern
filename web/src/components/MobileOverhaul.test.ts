@@ -67,7 +67,8 @@ describe('移动端酒馆 UI 减法与重排回归测试', () => {
     // 切到 AGENT 模式自动露出工具权限行
     const agentBtn = drawer.findAll('button.sv-mcd-chip').find((b) => b.text() === 'AGENT');
     expect(agentBtn).toBeDefined();
-    await agentBtn!.trigger('click');
+    if (!agentBtn) return;
+    await agentBtn.trigger('click');
     await flushPromises();
     expect(store.agentMode).toBe('agent');
     expect(drawer.text()).toContain('工具权限');
@@ -75,12 +76,15 @@ describe('移动端酒馆 UI 减法与重排回归测试', () => {
     // 切思考强度到「高」
     const highBtn = drawer.findAll('button.sv-mcd-chip').find((b) => b.text() === '高');
     expect(highBtn).toBeDefined();
-    await highBtn!.trigger('click');
+    if (!highBtn) return;
+    await highBtn.trigger('click');
     expect(store.reasoningEffort).toBe('high');
 
     // 展开快捷回复并填入输入框后自动收起抽屉
     const qrBtn = drawer.findAll('button.sv-mcd-action-btn').find((b) => b.text().includes('快捷回复'));
-    await qrBtn!.trigger('click');
+    expect(qrBtn).toBeDefined();
+    if (!qrBtn) return;
+    await qrBtn.trigger('click');
     await flushPromises();
     expect(wrapper.find('.sv-mcd-qr-item').text()).toContain('继续剧情');
     await wrapper.get('.sv-mcd-qr-item').trigger('click');

@@ -551,16 +551,17 @@ describe('整页卡接管后的脚本失败提示口径', () => {
     const btn = card.querySelector<HTMLButtonElement>('button[data-kd-resource-collapse="1"]');
     const frame = harness.frames()[0];
     expect(btn).not.toBeNull();
-    expect(btn?.textContent?.trim()).toBe('收起');
+    if (!btn) return;
+    expect(btn.textContent?.trim()).toBe('收起');
 
-    btn!.click();
+    btn.click();
     expect(card.dataset.kdCollapsed).toBe('1');
-    expect(btn!.textContent?.trim()).toBe('展开');
+    expect(btn.textContent?.trim()).toBe('展开');
     expect(frame.style.display).toBe('none');
 
-    btn!.click();
+    btn.click();
     expect(card.dataset.kdCollapsed).toBe('');
-    expect(btn!.textContent?.trim()).toBe('收起');
+    expect(btn.textContent?.trim()).toBe('收起');
     expect(frame.style.display).toBe('');
   });
 });

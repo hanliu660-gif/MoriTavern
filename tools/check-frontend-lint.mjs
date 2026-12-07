@@ -59,9 +59,10 @@ const BASELINE = {
   // 二维批次 7a 下调 70 → 69:导入归一(useAgentFlow)重写后少掉 4 处双重断言,
   // 新增 2 处(测试里的 fetch/Blob 捕获桩),净 −1。ratchet 只降不升,顺势收紧。
   // TM-SET-2(2026-10-01)再下调 69 → 68:退役 R3a 测试删掉 1 处 `undefined as unknown as`。
-  asUnknownAs: 68,
-  tsExpectError: 5,
-  nonNull: 33,
+  // WP-05(2026-12-08)收紧:asUnknownAs 68 → 67、tsExpectError 5 → 0、nonNull 33 → 29。
+  asUnknownAs: 67,
+  tsExpectError: 0,
+  nonNull: 29,
 };
 
 /** 逐项匹配规则:名称 → 正则(全局)。 */

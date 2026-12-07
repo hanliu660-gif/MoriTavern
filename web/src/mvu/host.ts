@@ -149,8 +149,12 @@ export function installMvuGlobals(): void {
     isDuringExtraAnalysis: false,
     events: MVU_EVENTS,
     on: (event: string, cb: MvuEventCb) => {
-      if (!eventBus.has(event)) eventBus.set(event, new Set());
-      eventBus.get(event)!.add(cb);
+      let set = eventBus.get(event);
+      if (!set) {
+        set = new Set();
+        eventBus.set(event, set);
+      }
+      set.add(cb);
     },
     off: (event: string, cb: MvuEventCb) => {
       eventBus.get(event)?.delete(cb);

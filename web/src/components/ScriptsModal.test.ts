@@ -68,7 +68,8 @@ describe('ScriptsModal 组件(阶段 A 补测)', () => {
       .findAll('.sv-modal-head button')
       .find((b) => b.text().includes('✕'));
     expect(closeBtn).toBeDefined();
-    await closeBtn!.trigger('click');
+    if (!closeBtn) return;
+    await closeBtn.trigger('click');
     expect(store.scriptsOpen).toBe(false);
   });
 

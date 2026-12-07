@@ -8,19 +8,23 @@ import {
 } from './characterScriptSandbox';
 import { flushPendingSandboxEvents } from './sandbox/host-events';
 
+function fakeElement(partial: Partial<HTMLElement>): HTMLElement {
+  return partial as HTMLElement;
+}
+
 function rootWithScope(scopeId: string): HTMLElement {
   const container = {} as HTMLElement;
-  return {
-    querySelector: (selector: string) => selector.includes(scopeId) ? container : null,
-  } as unknown as HTMLElement;
+  return fakeElement({
+    querySelector: ((selector: string) => (selector.includes(scopeId) ? container : null)) as HTMLElement['querySelector'],
+  });
 }
 
 function rootWithReplaceableScope(scopeId: string): { root: HTMLElement; replaceContainer: () => HTMLElement } {
   let container = {} as HTMLElement;
   return {
-    root: {
-      querySelector: (selector: string) => selector.includes(scopeId) ? container : null,
-    } as unknown as HTMLElement,
+    root: fakeElement({
+      querySelector: ((selector: string) => (selector.includes(scopeId) ? container : null)) as HTMLElement['querySelector'],
+    }),
     replaceContainer: () => {
       container = {} as HTMLElement;
       return container;

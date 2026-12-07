@@ -49,10 +49,10 @@ describe('updateChecker', () => {
         },
       ],
     };
-    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-      if (String(url).includes('WebPatch')) return { ok: false, status: 404 };
-      return { ok: true, status: 200, json: async () => manifest };
-    }) as unknown as typeof fetch;
+    const mockFetch: typeof fetch = vi.fn(async (input) => {
+      if (String(input).includes('WebPatch')) return new Response(null, { status: 404 });
+      return new Response(JSON.stringify(manifest), { status: 200 });
+    });
 
     const newer = await checkForAppUpdate('0.4.5+st.1', { isAndroid: false, fetchImpl: mockFetch });
     expect(newer.status).toBe('update-available');
@@ -90,12 +90,12 @@ describe('updateChecker', () => {
     expect(pickPlatformFile(combined, true)?.sha256).toBe('apksha');
     expect(pickPlatformFile(combined, false)?.sha256).toBe('winsha');
 
-    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-      if (String(url).includes('MoriTavern.json')) {
-        return { ok: true, status: 200, json: async () => combined };
+    const mockFetch: typeof fetch = vi.fn(async (input) => {
+      if (String(input).includes('MoriTavern.json')) {
+        return new Response(JSON.stringify(combined), { status: 200 });
       }
-      return { ok: false, status: 404 };
-    }) as unknown as typeof fetch;
+      return new Response(null, { status: 404 });
+    });
 
     const res = await checkForAppUpdate('0.4.5+st.1', { isAndroid: true, fetchImpl: mockFetch });
     expect(res.status).toBe('up-to-date');
@@ -143,12 +143,12 @@ describe('updateChecker', () => {
         },
       ],
     };
-    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-      if (String(url).includes('WebPatch')) {
-        return { ok: true, status: 200, json: async () => patches };
+    const mockFetch: typeof fetch = vi.fn(async (input) => {
+      if (String(input).includes('WebPatch')) {
+        return new Response(JSON.stringify(patches), { status: 200 });
       }
-      return { ok: true, status: 200, json: async () => full0471 };
-    }) as unknown as typeof fetch;
+      return new Response(JSON.stringify(full0471), { status: 200 });
+    });
 
     // 1. On 0.4.7+1 (same base as full 0.4.7.1): selects compatible 0.4.7.2 web-patch, ignores 0.4.8.1
     const rPatch = await checkForAppUpdate('0.4.7+1', { isAndroid: true, fetchImpl: mockFetch });
@@ -177,17 +177,18 @@ describe('updateChecker', () => {
   });
 
   it('fetches live GitHub commits and falls back cleanly to OTA timeline when GitHub is unreachable', async () => {
-    const ghFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => [
-        {
-          sha: 'abc123456789',
-          html_url: 'https://github.com/hanliu660-gif/MoriTavern/commit/abc1234',
-          commit: { message: 'feat(st-compat): 实时更新测试\n\n细节', author: { date: '2026-12-08T02:20:00Z' } },
-        },
-      ],
-    }) as unknown as typeof fetch;
+    const ghFetch: typeof fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify([
+          {
+            sha: 'abc123456789',
+            html_url: 'https://github.com/hanliu660-gif/MoriTavern/commit/abc1234',
+            commit: { message: 'feat(st-compat): 实时更新测试\n\n细节', author: { date: '2026-12-08T02:20:00Z' } },
+          },
+        ]),
+        { status: 200 },
+      ),
+    );
 
     const live = await fetchLiveChangelog({ fetchImpl: ghFetch });
     expect(live.source).toBe('github');
@@ -197,7 +198,9 @@ describe('updateChecker', () => {
       date: '2026-12-08 02:20',
     });
 
-    const failingFetch = vi.fn().mockRejectedValue(new Error('network')) as unknown as typeof fetch;
+    const failingFetch: typeof fetch = vi.fn(async () => {
+      throw new Error('network');
+    });
     const fallback = await fetchLiveChangelog({
       fetchImpl: failingFetch,
       fallbackOta: [

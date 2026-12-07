@@ -30,7 +30,9 @@ describe('AuthorNoteModal', () => {
 
     await textarea.setValue('更新后的作者注');
     const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('保存作者注'));
-    await saveBtn!.trigger('click');
+    expect(saveBtn).toBeDefined();
+    if (!saveBtn) return;
+    await saveBtn.trigger('click');
     await flushPromises();
 
     expect(saveSpy).toHaveBeenCalledWith(

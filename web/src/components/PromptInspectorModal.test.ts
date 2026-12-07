@@ -77,7 +77,8 @@ describe('PromptInspectorModal', () => {
     const tabs = wrapper.findAll('[role="tab"]');
     const jsonTab = tabs.find((t) => t.text().includes('脱敏 JSON'));
     expect(jsonTab).toBeDefined();
-    await jsonTab!.trigger('click');
+    if (!jsonTab) return;
+    await jsonTab.trigger('click');
     await flushPromises();
 
     const jsonBox = wrapper.find('.pi-json-box');

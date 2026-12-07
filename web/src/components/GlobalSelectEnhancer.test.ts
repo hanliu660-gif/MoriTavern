@@ -116,10 +116,11 @@ describe('GlobalSelectEnhancer', () => {
     expect(document.body.querySelector('.sv-gs-group')?.textContent?.trim()).toBe('常用组');
     const search = document.body.querySelector<HTMLInputElement>('.sv-gs-search');
     expect(search).not.toBeNull();
+    if (!search) return;
 
     // 过滤到「预设选项 12」
-    search!.value = '12';
-    search!.dispatchEvent(new Event('input', { bubbles: true }));
+    search.value = '12';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
     const visibleItems = document.body.querySelectorAll('.sv-gs-item');
     expect(visibleItems.length).toBe(1);

@@ -123,15 +123,18 @@ function clearMask(): void {
 }
 
 function exportBinaryMaskDataUrl(): string {
-  const mask = maskCanvas.value!;
+  const mask = maskCanvas.value;
+  if (!mask) return '';
   const out = document.createElement('canvas');
   out.width = mask.width;
   out.height = mask.height;
-  const octx = out.getContext('2d')!;
+  const octx = out.getContext('2d');
+  const mctx = mask.getContext('2d');
+  if (!octx || !mctx) return '';
   // 背景纯黑（保留区域），涂抹像素转纯白（重绘区域）
   octx.fillStyle = '#000000';
   octx.fillRect(0, 0, out.width, out.height);
-  const srcData = mask.getContext('2d')!.getImageData(0, 0, mask.width, mask.height);
+  const srcData = mctx.getImageData(0, 0, mask.width, mask.height);
   const dstData = octx.getImageData(0, 0, out.width, out.height);
   for (let i = 0; i < srcData.data.length; i += 4) {
     if (srcData.data[i + 3] > 20) {

@@ -27,7 +27,9 @@ describe('useSafeMode & SafeModeBanner', () => {
     expect(wrapper.text()).toContain('一键整库抢救备份');
 
     const exitBtn = wrapper.findAll('button').find((b) => b.text().includes('退出安全模式'));
-    await exitBtn!.trigger('click');
+    expect(exitBtn).toBeDefined();
+    if (!exitBtn) return;
+    await exitBtn.trigger('click');
     expect(safeModeActive.value).toBe(false);
     wrapper.unmount();
   });
