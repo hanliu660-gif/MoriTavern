@@ -3,25 +3,20 @@
   "threshold": 1000,
   "note": "C-2E 基线:超千行非测试源文件只降不升。拆分后跑 --update;确需增长用 --update --force 并在提交正文说明。",
   "files": {
-    "server-rs/src/agents/engine/messages/trim.rs": 1195,
-    "server-rs/src/api/tasks.rs": 1018,
+    "server-rs/src/api/tasks.rs": 1016,
     "server-rs/src/connectors/mock.rs": 1274,
     "server-rs/src/mcp/mod.rs": 1114,
-    "server-rs/src/migration/mod.rs": 1156,
-    "server-rs/src/models/types.rs": 1932,
+    "server-rs/src/models/types.rs": 1923,
     "server-rs/src/plugins/mod.rs": 1426,
     "server-rs/src/services/task_engine/delivery.rs": 1281,
     "server-rs/src/services/task_engine/runtime_check.rs": 1042,
     "server-rs/src/services/task_engine/wiring.rs": 1708,
-    "server-rs/src/services/task_service/db.rs": 1268,
-    "server-rs/src/services/task_service/executor.rs": 1464,
+    "server-rs/src/services/task_service/db.rs": 1263,
+    "server-rs/src/services/task_service/executor.rs": 1456,
     "server-rs/src/services/undo_service.rs": 1079,
     "server-rs/src/services/world_book_service.rs": 1013,
-    "server-rs/src/tools/agent_tools.rs": 1347,
-    "server-rs/src/tools/agent_tools_fs_patch.rs": 1239,
-    "server-rs/src/tools/registry.rs": 1021,
     "server-rs/src/tools/screenshot.rs": 1153,
     "web/src/stores/task.ts": 1168
   },
-  "updated": "2026-12-03"
+  "updated": "2026-12-07"
 }
