@@ -12,26 +12,3 @@ pub(super) fn blob_to_vec(blob: &[u8]) -> Option<Vec<f32>> {
     let (words, _) = blob.as_chunks::<4>();
     Some(words.iter().map(|c| f32::from_le_bytes(*c)).collect())
 }
-
-/// 解析 sqlite-vec 返回的向量文本格式 `[1.0,2.0,...]`(容错:空白跳过,非法项返回 None)。
-/// 注:vec0 的向量列在查询时以 BLOB 返回,此函数仅用于少数以 TEXT 形态取数的兼容路径。
-#[allow(dead_code)]
-pub(super) fn parse_vec_json(text: &str) -> Option<Vec<f32>> {
-    let t = text.trim();
-    let inner = t.strip_prefix('[')?.strip_suffix(']')?;
-    if inner.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    let mut out = Vec::new();
-    for part in inner.split(',') {
-        let p = part.trim();
-        if p.is_empty() {
-            continue;
-        }
-        match p.parse::<f32>() {
-            Ok(v) => out.push(v),
-            Err(_) => return None,
-        }
-    }
-    Some(out)
-}

@@ -14,7 +14,7 @@ use crate::models::db::Db;
 use crate::parsing::card_containers::read_zip_entries_filtered;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1128,17 +1128,6 @@ pub fn execute_kedai_import(
         restart_recommended,
         warnings,
     })
-}
-
-/// 辅助函数：把扫描报告序列化摘要供日志使用（仅内部调试）
-#[allow(dead_code)]
-pub fn summarize_table_counts(report: &KedaiScanReport) -> HashMap<&'static str, i64> {
-    HashMap::from([
-        ("characters", report.characters),
-        ("sessions", report.sessions),
-        ("messages", report.messages),
-        ("global_total_tokens", report.global_total_tokens),
-    ])
 }
 
 #[cfg(test)]

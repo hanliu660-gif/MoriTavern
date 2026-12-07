@@ -498,6 +498,7 @@ pub(crate) fn detect_st_installs_from_candidates(candidates: Vec<PathBuf>) -> Ve
 }
 
 /// Android 共享存储（`/storage/emulated/0`）TT / SD / ST 目录与备份 ZIP 自动探测核心逻辑（跨平台可单测）。
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn detect_st_installs_in_mobile_roots(storage_roots: &[PathBuf]) -> Vec<DetectedStInstall> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let fixed_rel_dirs = [

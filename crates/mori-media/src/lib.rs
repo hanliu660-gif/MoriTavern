@@ -3,12 +3,12 @@
 pub(crate) use mori_core::{models, parsing};
 pub(crate) mod utils {
     #[allow(unused_imports)]
-    pub use mori_core::utils::*;
+    pub(crate) use mori_core::utils::*;
     #[cfg(test)]
-    pub use mori_test_support as test_support;
+    pub(crate) use mori_test_support as test_support;
 }
 pub(crate) mod services {
-    pub use mori_secrets::secret_store;
+    pub(crate) use mori_secrets::secret_store;
 }
 
 #[path = "../../../server-rs/src/services/image_service.rs"]

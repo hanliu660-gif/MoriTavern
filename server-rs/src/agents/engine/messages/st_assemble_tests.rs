@@ -5,7 +5,7 @@ use crate::parsing::macros::MacroCtx;
 use crate::parsing::st_preset::{parse_st_preset_native, AuthorNoteConfig};
 
 use super::build::{CardTexts, PersonaTexts};
-use super::st_assemble::{assemble_st_preset, StAssembleInput};
+use super::st_assemble::{assemble_st_preset_with_opts, StAssembleInput};
 
 #[test]
 fn assembles_sparse_slots_depth_order_flip_override_and_prefill() {
@@ -93,7 +93,7 @@ fn assembles_sparse_slots_depth_order_flip_override_and_prefill() {
         control_prompts: &[],
     };
 
-    let (msgs, previews) = assemble_st_preset(&input, &mut mctx);
+    let (msgs, previews) = assemble_st_preset_with_opts(&input, &mut mctx, false);
     let summary: Vec<(&str, &str)> = msgs
         .iter()
         .map(|m| (m.role.as_str(), m.content.as_str()))
@@ -187,7 +187,7 @@ fn disabled_main_preserves_slot_order_without_shifting() {
         banned_hint: None,
         control_prompts: &[],
     };
-    let (msgs, _) = assemble_st_preset(&input, &mut mctx);
+    let (msgs, _) = assemble_st_preset_with_opts(&input, &mut mctx, false);
     let texts: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
     assert_eq!(texts, vec!["前置世界书", "自定义正文", "hi"]);
 }
@@ -271,7 +271,7 @@ fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered
         control_prompts: &[],
     };
 
-    let (mut msgs, mut previews) = assemble_st_preset(&input, &mut mctx);
+    let (mut msgs, mut previews) = assemble_st_preset_with_opts(&input, &mut mctx, false);
     let mut post_start = apply_static_post_hoist(&mut msgs, &mut previews, &doc).unwrap();
     let mut hist_start = find_history_boundary_start(&previews).unwrap();
 

@@ -87,14 +87,6 @@ struct SlotMessage {
     depth: Option<u32>,
 }
 
-/// 执行完整 ST 原生提示词装配,返回 `(messages, previews)`。
-pub fn assemble_st_preset<'a>(
-    input: &StAssembleInput<'a>,
-    mctx: &mut MacroCtx<'_>,
-) -> (Vec<LlmMessage>, Vec<AssembledMessagePreview>) {
-    assemble_st_preset_with_opts(input, mctx, false)
-}
-
 /// 带缓存护盾 `@D` 稳态化选项的 ST 原生预设装配器：
 /// `stabilize_at_depth = true` 时，将 `ABSOLUTE` 预设项、世界书 `@D` 与 `in_chat` 作者注中
 /// `depth >= 2` 的滑动深度统一锚定到 `depth = 0`（`chatHistory` 末尾、`historyEnd`/破限之前），

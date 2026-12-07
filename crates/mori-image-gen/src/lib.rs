@@ -3,11 +3,11 @@
 pub(crate) use mori_core::{models, utils};
 pub(crate) use mori_connectors::connectors;
 pub(crate) mod services {
-    pub use mori_media::image_service;
-    pub use mori_secrets::secret_store;
-    pub mod image_gen {
+    pub(crate) use mori_media::image_service;
+    pub(crate) use mori_secrets::secret_store;
+    pub(crate) mod image_gen {
         #[allow(unused_imports)]
-        pub use crate::{
+        pub(crate) use crate::{
             config, nai_advanced, prompt_director, providers, route_policy, tags, zip_extract,
         };
     }

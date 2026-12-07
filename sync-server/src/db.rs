@@ -22,7 +22,6 @@ pub struct UserRow {
     pub snapshot_bytes: u64,
     pub media_bytes: u64,
     pub updated_at: String,
-    #[allow(dead_code)]
     pub created_at: String,
 }
 

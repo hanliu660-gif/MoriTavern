@@ -58,12 +58,12 @@ pub fn fallbacks_for_base_url(primary_base_url: &str) -> Vec<String> {
 }
 
 pub(crate) mod services {
-    pub mod connection_fallback_service {
-        pub use crate::fallbacks_for_base_url;
+    pub(crate) mod connection_fallback_service {
+        pub(crate) use crate::fallbacks_for_base_url;
     }
     #[cfg(test)]
-    pub mod settings_service {
-        pub const TASK_DEFAULT_OUTPUT_TOKENS: u32 = 65536;
+    pub(crate) mod settings_service {
+        pub(crate) const TASK_DEFAULT_OUTPUT_TOKENS: u32 = 65536;
     }
 }
 

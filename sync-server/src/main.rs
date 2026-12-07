@@ -108,7 +108,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             if list.is_empty() {
                 println!("暂无邀请码");
             } else {
-                println!("{:<22} {:<10} {:<10} {}", "邀请码", "配额", "剩余/总次", "备注");
+                println!("{:<22} {:<10} {:<10} 备注", "邀请码", "配额", "剩余/总次");
                 for inv in list {
                     println!(
                         "{:<22} {:<10} {:<10} {}",
@@ -143,17 +143,18 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             );
             if !users.is_empty() {
                 println!(
-                    "{:<20} {:<12} {:<12} {:<8} {}",
+                    "{:<20} {:<12} {:<12} {:<8} {:<20} 创建时间",
                     "用户名", "已用", "配额", "版本", "最近更新"
                 );
                 for u in users {
                     println!(
-                        "{:<20} {:<12} {:<12} {:<8} {}",
+                        "{:<20} {:<12} {:<12} {:<8} {:<20} {}",
                         u.username,
                         human_bytes(u.snapshot_bytes + u.media_bytes),
                         human_bytes(u.quota_bytes),
                         format!("r{}", u.current_rev),
-                        u.updated_at
+                        u.updated_at,
+                        u.created_at
                     );
                 }
             }

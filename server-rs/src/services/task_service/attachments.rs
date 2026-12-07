@@ -20,7 +20,7 @@
 use super::TaskService;
 use crate::models::db::now_iso;
 use crate::models::types::TaskRecord;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -340,34 +340,6 @@ impl TaskService {
             }
         }
         Ok(true)
-    }
-
-    /// 单条附件是否存在(按 id;详情/删除路径的辅助)。
-    #[allow(dead_code)]
-    pub(crate) fn find_attachment(
-        &self,
-        task_id: &str,
-        attachment_id: &str,
-    ) -> Result<Option<TaskAttachmentRecord>, String> {
-        let conn = self.db.read()?;
-        conn.query_row(
-            "SELECT id, task_id, name, rel_path, size, mime, created_at
-               FROM task_attachments WHERE id = ?1 AND task_id = ?2",
-            params![attachment_id, task_id],
-            |row| {
-                Ok(TaskAttachmentRecord {
-                    id: row.get(0)?,
-                    task_id: row.get(1)?,
-                    name: row.get(2)?,
-                    rel_path: row.get(3)?,
-                    size: row.get(4)?,
-                    mime: row.get(5)?,
-                    created_at: row.get(6)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(|e| format!("读取附件记录失败: {e}"))
     }
 }
 
