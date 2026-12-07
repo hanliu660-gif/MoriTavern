@@ -887,26 +887,79 @@ function installJQueryLite() {
       el.dispatchEvent(e);
     });
   };
-  PROTO.click = function (fn) {
-    if (typeof fn === 'function') return this.on('click', fn);
-    return this.trigger('click');
-  };
+  ['click', 'change', 'input', 'submit', 'focus', 'blur', 'keydown', 'keyup', 'mouseenter', 'mouseleave'].forEach(function (evName) {
+    PROTO[evName] = function (fn) {
+      if (typeof fn === 'function') return this.on(evName, fn);
+      return this.trigger(evName);
+    };
+  });
+  function toKebab(s) { return String(s).replace(/([A-Z])/g, '-$1').toLowerCase(); }
+  function setAttrOne(el, k, v) {
+    if (!el || !el.setAttribute || typeof k !== 'string' || !k) return;
+    if (v === null || v === undefined || v === false) {
+      if (el.removeAttribute) el.removeAttribute(k);
+      return;
+    }
+    el.setAttribute(k, v === true ? k : String(v));
+  }
+  function setCssOne(el, k, v) {
+    if (!el || !el.style || typeof k !== 'string' || !k) return;
+    if (v === null || v === undefined || v === '') {
+      if (k.indexOf('-') >= 0) el.style.removeProperty(k);
+      else el.style[k] = '';
+      return;
+    }
+    if (k.indexOf('-') >= 0) {
+      el.style.setProperty(k, String(v));
+    } else {
+      var val = (typeof v === 'number' && !/^(opacity|zIndex|fontWeight|lineHeight|flex|flexGrow|flexShrink|order|zoom)$/i.test(k))
+        ? (v + 'px')
+        : String(v);
+      el.style[k] = val;
+    }
+  }
+  function setDataOne(el, k, v) {
+    if (!el || typeof k !== 'string' || !k) return;
+    var bag = el.__kdData || (el.__kdData = {});
+    bag[k] = v;
+    if (el.setAttribute && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) {
+      el.setAttribute('data-' + toKebab(k), String(v));
+    }
+  }
   ['text', 'html', 'val', 'attr', 'prop', 'css', 'data', 'width', 'height', 'scrollTop'].forEach(function (name) {
     PROTO[name] = function (a, b) {
-      var isGet = arguments.length === 0 || (name === 'css' && typeof a === 'string' && arguments.length === 1);
+      var isGet = arguments.length === 0
+        || ((name === 'css' || name === 'attr' || name === 'prop' || name === 'data') && typeof a === 'string' && arguments.length === 1);
       if (isGet) {
         var el = asElem(this[0]) || this[0];
-        if (!el) return name === 'text' || name === 'html' || name === 'css' || name === 'data' ? '' : undefined;
+        if (!el) return name === 'text' || name === 'html' || name === 'css' ? '' : undefined;
         if (name === 'text') return el.textContent;
         if (name === 'html') return el.innerHTML;
         if (name === 'val') return el.value;
-        if (name === 'attr' || name === 'prop' || name === 'data') {
-          var key = name === 'data' ? 'data-' + a : a;
-          return el.getAttribute ? el.getAttribute(key) : el[a];
+        if (name === 'attr') {
+          var av = el.getAttribute ? el.getAttribute(a) : undefined;
+          return av === null ? undefined : av;
+        }
+        if (name === 'prop') return el[a];
+        if (name === 'data') {
+          if (a === undefined) {
+            var all = Object.assign({}, el.__kdData || {});
+            if (el.dataset) {
+              for (var dk in el.dataset) if (Object.prototype.hasOwnProperty.call(el.dataset, dk) && !(dk in all)) all[dk] = el.dataset[dk];
+            }
+            return all;
+          }
+          if (el.__kdData && Object.prototype.hasOwnProperty.call(el.__kdData, a)) return el.__kdData[a];
+          var dv = el.getAttribute ? el.getAttribute('data-' + toKebab(a)) : null;
+          if (dv === null && el.getAttribute) dv = el.getAttribute('data-' + a);
+          return dv === null ? undefined : dv;
         }
         if (name === 'css') {
-          var got = el.ownerDocument.defaultView.getComputedStyle(el).getPropertyValue(a);
-          return el.style && el.style.getPropertyValue ? (el.style.getPropertyValue(a) || got) : got;
+          var propName = toKebab(a);
+          var got = el.ownerDocument && el.ownerDocument.defaultView
+            ? el.ownerDocument.defaultView.getComputedStyle(el).getPropertyValue(propName)
+            : '';
+          return el.style && el.style.getPropertyValue ? (el.style.getPropertyValue(propName) || got) : got;
         }
         if (name === 'width') return el.getBoundingClientRect().width;
         if (name === 'height') return el.getBoundingClientRect().height;
@@ -915,17 +968,39 @@ function installJQueryLite() {
       }
       return each(this, function (i, el) {
         if (!el) return;
-        if (name === 'text') { el.textContent = String(a); return; }
-        if (name === 'html') { el.innerHTML = String(a); return; }
-        if (name === 'val') { el.value = a; return; }
-        if (name === 'attr') { if (a === 'class') el.className = String(b); else el.setAttribute(a, b); return; }
-        if (name === 'prop') { el[a] = b; return; }
-        if (name === 'data') { el.setAttribute('data-' + a, b); return; }
+        if (name === 'text') { el.textContent = a == null ? '' : String(a); return; }
+        if (name === 'html') { el.innerHTML = a == null ? '' : String(a); return; }
+        if (name === 'val') { el.value = a == null ? '' : a; return; }
+        if (name === 'attr') {
+          if (a && typeof a === 'object') {
+            for (var ak in a) if (Object.prototype.hasOwnProperty.call(a, ak)) setAttrOne(el, ak, a[ak]);
+          } else if (typeof a === 'string') {
+            var nextAttr = typeof b === 'function' ? b.call(el, i, el.getAttribute ? el.getAttribute(a) : undefined) : b;
+            setAttrOne(el, a, nextAttr);
+          }
+          return;
+        }
+        if (name === 'prop') {
+          if (a && typeof a === 'object') {
+            for (var pk in a) if (Object.prototype.hasOwnProperty.call(a, pk)) el[pk] = a[pk];
+          } else if (typeof a === 'string') {
+            el[a] = typeof b === 'function' ? b.call(el, i, el[a]) : b;
+          }
+          return;
+        }
+        if (name === 'data') {
+          if (a && typeof a === 'object') {
+            for (var dk2 in a) if (Object.prototype.hasOwnProperty.call(a, dk2)) setDataOne(el, dk2, a[dk2]);
+          } else if (typeof a === 'string') {
+            setDataOne(el, a, b);
+          }
+          return;
+        }
         if (name === 'css') {
           if (a && typeof a === 'object') {
-            for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) el.style.setProperty(k, a[k]);
-          } else if (el.style && el.style.setProperty) {
-            el.style.setProperty(a, b);
+            for (var ck in a) if (Object.prototype.hasOwnProperty.call(a, ck)) setCssOne(el, ck, a[ck]);
+          } else if (typeof a === 'string') {
+            setCssOne(el, a, b);
           }
           return;
         }
@@ -935,6 +1010,16 @@ function installJQueryLite() {
       });
     };
   });
+  PROTO.removeAttr = function (names) {
+    var list = String(names || '').split(/\s+/).filter(Boolean);
+    return each(this, function (i, el) {
+      if (!el || !el.removeAttribute) return;
+      for (var k = 0; k < list.length; k++) el.removeAttribute(list[k]);
+    });
+  };
+  PROTO.removeProp = function (name) {
+    return each(this, function (i, el) { if (el && typeof name === 'string') { try { delete el[name]; } catch (e) {} } });
+  };
   ['addClass', 'removeClass', 'toggleClass'].forEach(function (name) {
     PROTO[name] = function (cls) {
       var list = String(cls || '').split(/\s+/).filter(Boolean);
@@ -1026,11 +1111,71 @@ function installJQueryLite() {
   PROTO.first = function () { return this.eq(0); };
   PROTO.last = function () { return this.eq(this.length - 1); };
   PROTO.get = function (i) { return i === undefined ? Array.prototype.slice.call(this) : this[i]; };
-  PROTO.show = function () { return each(this, function (i, el) { if (asElem(el)) el.style.display = ''; }); };
-  PROTO.hide = function () { return each(this, function (i, el) { if (asElem(el)) el.style.display = 'none'; }); };
+  PROTO.show = function (dur, cb) {
+    var fn = typeof dur === 'function' ? dur : cb;
+    each(this, function (i, el) { if (asElem(el)) el.style.display = ''; });
+    if (typeof fn === 'function') fn.call(this[0]);
+    return this;
+  };
+  PROTO.hide = function (dur, cb) {
+    var fn = typeof dur === 'function' ? dur : cb;
+    each(this, function (i, el) { if (asElem(el)) el.style.display = 'none'; });
+    if (typeof fn === 'function') fn.call(this[0]);
+    return this;
+  };
+  PROTO.toggle = function (state) {
+    return each(this, function (i, el) {
+      if (!asElem(el)) return;
+      var show = typeof state === 'boolean' ? state : (el.style.display === 'none');
+      el.style.display = show ? '' : 'none';
+    });
+  };
+  PROTO.fadeIn = PROTO.show;
+  PROTO.fadeOut = PROTO.hide;
+  PROTO.slideDown = PROTO.show;
+  PROTO.slideUp = PROTO.hide;
+  PROTO.slideToggle = PROTO.toggle;
+  PROTO.next = function () {
+    var out = [];
+    each(this, function (i, el) { if (asElem(el) && el.nextElementSibling) out.push(el.nextElementSibling); });
+    return wrap(out);
+  };
+  PROTO.prev = function () {
+    var out = [];
+    each(this, function (i, el) { if (asElem(el) && el.previousElementSibling) out.push(el.previousElementSibling); });
+    return wrap(out);
+  };
+  PROTO.index = function () {
+    var el = asElem(this[0]);
+    if (!el || !el.parentElement) return -1;
+    return Array.prototype.indexOf.call(el.parentElement.children, el);
+  };
+  PROTO.clone = function () {
+    var out = [];
+    each(this, function (i, el) { if (el && el.cloneNode) out.push(el.cloneNode(true)); });
+    return wrap(out);
+  };
   PROTO.remove = function () { return each(this, function (i, el) { if (el && el.remove) el.remove(); }); };
+  PROTO.detach = PROTO.remove;
   PROTO.empty = function () { return each(this, function (i, el) { if (el) el.innerHTML = ''; }); };
-  ['append', 'prepend', 'after', 'before', 'appendTo'].forEach(function (name) {
+  PROTO.replaceWith = function (content) {
+    return each(this, function (i, el) {
+      if (!el || !el.parentNode) return;
+      var frag;
+      if (typeof content === 'string') {
+        var tpl = document.createElement('template');
+        tpl.innerHTML = content;
+        frag = tpl.content;
+      } else if (content instanceof Node) {
+        frag = content;
+      } else if (content && typeof content.length === 'number') {
+        frag = document.createDocumentFragment();
+        for (var k = 0; k < content.length; k++) if (content[k] instanceof Node) frag.appendChild(content[k]);
+      }
+      if (frag) el.parentNode.replaceChild(frag, el);
+    });
+  };
+  ['append', 'prepend', 'after', 'before'].forEach(function (name) {
     PROTO[name] = function (content) {
       return each(this, function (i, el) {
         if (!el) return;
@@ -1046,13 +1191,20 @@ function installJQueryLite() {
           for (var k = 0; k < content.length; k++) if (content[k] instanceof Node) frag.appendChild(content[k]);
         }
         if (!frag) return;
-        if (name === 'append' || name === 'appendTo') el.appendChild(frag);
+        if (name === 'append') el.appendChild(frag);
         else if (name === 'prepend') el.insertBefore(frag, el.firstChild);
         else if (name === 'after') el.parentNode && el.parentNode.insertBefore(frag, el.nextSibling);
         else if (name === 'before') el.parentNode && el.parentNode.insertBefore(frag, el);
       });
     };
   });
+  PROTO.appendTo = function (target) {
+    var dest = $(target)[0];
+    if (dest && dest.appendChild) {
+      each(this, function (i, el) { if (el instanceof Node) dest.appendChild(el); });
+    }
+    return this;
+  };
   function $(arg, ctx) {
     if (typeof arg === 'function') {
       // ready:脚本在 body 重建后执行,文档已就绪,直接放入微/宏任务队列执行
@@ -1066,7 +1218,15 @@ function installJQueryLite() {
       if (s.charAt(0) === '<') {
         var tpl = document.createElement('template');
         tpl.innerHTML = s;
-        return wrap(Array.prototype.slice.call(tpl.content.childNodes));
+        var created = wrap(Array.prototype.slice.call(tpl.content.childNodes));
+        if (ctx && typeof ctx === 'object' && !ctx.nodeType) {
+          for (var k in ctx) {
+            if (!Object.prototype.hasOwnProperty.call(ctx, k)) continue;
+            if (typeof created[k] === 'function') created[k](ctx[k]);
+            else created.attr(k, ctx[k]);
+          }
+        }
+        return created;
       }
       var root = ctx ? (ctx.nodeType === 1 ? ctx : document) : document;
       return wrap(Array.prototype.slice.call(root.querySelectorAll(s)));
