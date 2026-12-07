@@ -940,12 +940,10 @@ async fn ejs_context_reads_world_quickreply_history_and_injects() {
     );
 }
 
-/// 端到端:RENDER 注入标签并入生成注入(system 首/尾)。
+/// 端到端:RENDER 注入标签严格隔离于 LLM 提示词之外（对齐酒馆 ST-Prompt-Template 语义）。
 /// 场景:角色卡内嵌两条 enabled 常驻条目,comment 分别为 [RENDER:BEFORE]/[RENDER:AFTER],
-/// content 为纯文本标记;发送 [[floors]] 回显完整消息,断言 BEFORE 内容出现在 system 开头、
-/// AFTER 内容出现在 system 末尾,且标签/EJS 源码不泄漏。
-/// 语义注记:酒馆原版 RENDER 仅影响显示渲染、不影响生成;kedai 无独立显示渲染管道,
-/// 故并入生成注入(system 首/尾),差异见 plan6-ecosystem-devtools.md 6a 实施记录。
+/// content 为纯文本标记;发送 [[floors]] 回显完整消息,断言 BEFORE/AFTER 内容与标签源码
+/// 均不进入 LLM system 提示词（前端展示层由隔离 V8 EJS 沙箱渲染）。
 #[tokio::test]
 async fn render_tag_injects_into_system_edges() {
     let _guard = test_lock_read().await;
@@ -1003,29 +1001,16 @@ async fn render_tag_injects_into_system_edges() {
         .expect("应有 finish 事件");
     let echoed = finish["content"].as_str().unwrap();
     let system = extract_system(echoed);
-    // RENDER:BEFORE 内容应出现在 system 开头(生成注入 system 首)
+    // RENDER:BEFORE / RENDER:AFTER 仅作用于前端展示层，严禁进入 LLM system 提示词
     assert!(
-        system.starts_with("开头注入标记"),
-        "RENDER:BEFORE 内容应在 system 开头: {system}"
+        !system.contains("开头注入标记"),
+        "RENDER:BEFORE 内容不应进入 LLM system 提示词: {system}"
     );
-    // RENDER:AFTER 内容应注入 system 尾部(生成注入 system 尾,计入 protected_tail);
-    // extract_system 会把回显分隔符(---FLOOR-SEP---)拼进尾部,故用 contains + 顺序断言
     assert!(
-        system.contains("结尾注入标记"),
-        "RENDER:AFTER 内容应注入 system: {system}"
+        !system.contains("结尾注入标记"),
+        "RENDER:AFTER 内容不应进入 LLM system 提示词: {system}"
     );
-    // 标签源码不泄漏(渲染后注入的是内容,非 comment 标签)
     assert!(!system.contains("[RENDER"), "标签源码不应泄漏: {system}");
-    // 边界顺序:BEFORE 在 AFTER 之前
-    let before_pos = system.find("开头注入标记").expect("应有 BEFORE 标记");
-    let after_pos = system.find("结尾注入标记").expect("应有 AFTER 标记");
-    assert!(before_pos < after_pos, "BEFORE 应位于 AFTER 之前");
-    // AFTER 是 system 尾部注入:其后仅剩回显分隔符/空白,无其它注入内容
-    let tail_after = &system[after_pos + "结尾注入标记".len()..];
-    assert!(
-        tail_after.trim().is_empty() || tail_after.trim() == "---FLOOR-SEP---",
-        "AFTER 内容应在 system 末尾,其后仅剩回显分隔符: {system}"
-    );
 }
 
 /// 端到端:@@ 装饰器(if/unless/var)在世界书注入前执行。

@@ -20,10 +20,15 @@ async fn user_persona_crud_and_validation() {
     let app = test_app();
     let _ = put_config(app, default_config()).await;
 
-    // 默认
+    // 默认（含 Phase 2 多面具人设扩展字段）
     let (status, body) = send_json(app, "GET", "/api/user-persona", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["config"], default_config());
+    assert_eq!(body["config"]["enabled"], json!(false));
+    assert_eq!(body["config"]["name"], json!(""));
+    assert_eq!(body["config"]["description"], json!(""));
+    assert_eq!(body["config"]["personas"], json!([]));
+    assert_eq!(body["config"]["default_persona_id"], json!(""));
+    assert_eq!(body["config"]["character_bindings"], json!({}));
 
     // 往返(enabled=false 也保留文本)
     let saved = json!({

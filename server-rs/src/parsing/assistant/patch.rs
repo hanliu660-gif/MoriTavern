@@ -91,12 +91,20 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
     }
     // 截断容错:尾部出现未闭合的 <UpdateVariable>（如达 max_tokens 被拦腰截断）时，
     // 仍抢救已完整输出的前序补丁，并从正文剥离残缺标签，避免原始标签泄入气泡。
+    // 注意跳过行内代码反引号包裹的 `<UpdateVariable>` 说明文本，防止正常正文或系统提示词回显被误截断。
     let tail_from = remove_ranges.last().map(|(_, e)| *e).unwrap_or(0);
     let open_re = regex::Regex::new(r"(?is)<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>")
         .expect("未闭合 UpdateVariable 起点正则为常量,编译必然成功");
-    if let Some(m) = open_re.find(&scan_text[tail_from..]) {
+    let bytes = scan_text.as_bytes();
+    for m in open_re.find_iter(&scan_text[tail_from..]) {
         let abs_start = tail_from + m.start();
         let abs_body_start = tail_from + m.end();
+        let in_inline_code = abs_start > 0
+            && bytes[abs_start - 1] == b'`'
+            && bytes.get(abs_body_start) == Some(&b'`');
+        if in_inline_code {
+            continue;
+        }
         let tail_block = &scan_text[abs_body_start..];
         if let Some(p) = extract_json_patch(tail_block) {
             ops.extend(p);
@@ -105,6 +113,7 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
             ops.extend(parse_set_statements(&masked_block));
         }
         remove_ranges.push((abs_start, text.len()));
+        break;
     }
     if remove_ranges.is_empty() {
         return (text.to_string(), ops);
@@ -813,6 +822,12 @@ mod tests {
                 reason: None
             }
         );
+
+        // 行内代码提及 `<UpdateVariable>` 属于说明文案而非截断协议块，不得截断后续正文
+        let quoted = "仅在未走工具时才使用 `<UpdateVariable>` 文本协议作为回退。\n后续正文应完整保留。";
+        let (clean_quoted, ops_quoted) = parse_update_variable(quoted);
+        assert_eq!(clean_quoted, quoted);
+        assert!(ops_quoted.is_empty());
     }
 
     /// 任务1+2:_.set 值内的转义字符串经语句解析同样还原(前后端结果一致)。

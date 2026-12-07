@@ -133,6 +133,16 @@ async fn deferred_archive_runs_after_finish_and_worldbook_update_is_undoable() {
     assert_eq!(s, StatusCode::CREATED);
     let sid = sess["id"].as_str().unwrap().to_string();
 
+    // 世界书角色档同步默认关闭（防自动污染角色卡内嵌世界书），本用例显式开启并在轮次结束后复位
+    let (st_on, _) = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({ "worldbook_sync_character_enabled": true }),
+    )
+    .await;
+    assert_eq!(st_on, StatusCode::OK);
+
     let events = sse_events(
         app,
         &sid,
@@ -221,6 +231,13 @@ async fn deferred_archive_runs_after_finish_and_worldbook_update_is_undoable() {
          [[reply_if_any:反思纪律|PASS]]\
          [[tool_if:归档与同步|worldbook_update {\"topic\":\"古代遗迹\",\"content\":\"北坡发现遗迹入口\"}]]",
         "deep",
+    )
+    .await;
+    let _ = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({ "worldbook_sync_character_enabled": false }),
     )
     .await;
     let tr2 = events2

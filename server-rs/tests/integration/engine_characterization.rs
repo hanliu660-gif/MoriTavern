@@ -757,7 +757,7 @@ async fn deep_mode_archive_step_runs_without_leaking_into_bubble() {
 /// 工具结果回填后一轮走固定完成回复,归档循环收敛。
 #[tokio::test]
 async fn deep_mode_archive_syncs_worldbook_entry() {
-    let _guard = test_lock_read().await;
+    let _guard = common::test_lock().await;
     let app = test_app();
     // 角色卡带内嵌世界书:一条蓝灯(常驻)条目
     let card = json!({
@@ -798,6 +798,16 @@ async fn deep_mode_archive_syncs_worldbook_entry() {
     let cid = char["id"].as_str().unwrap().to_string();
     let sid = new_session(app, &cid).await;
 
+    // 世界书角色档同步默认关闭，本用例显式开启并在轮次结束后复位
+    let (st_on, _) = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({ "worldbook_sync_character_enabled": true }),
+    )
+    .await;
+    assert_eq!(st_on, StatusCode::OK);
+
     let events = sse_events(
         app,
         &sid,
@@ -807,6 +817,13 @@ async fn deep_mode_archive_syncs_worldbook_entry() {
          [[reply_if_any:反思纪律|PASS]] \
          [[tool_if:归档与同步|worldbook_update {\"topic\":\"书店\",\"content\":\"招牌已换成霓虹灯\",\"keywords\":[\"招牌\",\"霓虹灯\"]}]]",
         "deep",
+    )
+    .await;
+    let _ = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({ "worldbook_sync_character_enabled": false }),
     )
     .await;
 
