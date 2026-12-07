@@ -304,8 +304,8 @@ const changelog: string[] = [
     <div class="sv-data-row upd-ota-panel">
       <div class="upd-ota-top">
         <div class="info">
-          <b>版本检查与高速下载（Huyasi OTA）</b>
-          <span>仅在你手动点击时请求 <code>ota.huyasi.top</code> 只读版本清单，绝不静默联网或后台自动更新。</span>
+          <b>在线检查更新</b>
+          <span>仅在你手动点击时获取官方版本清单并校验 SHA-256，绝不静默联网或后台自动更新。</span>
         </div>
         <div class="upd-ota-btns">
           <button
