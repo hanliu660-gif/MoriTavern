@@ -76,6 +76,14 @@ export interface DownloadedAsset {
   fileName: string;
 }
 
+export interface ZipUploadProgress {
+  uploaded: number;
+  total: number;
+  percent: number;
+}
+
+const ZIP_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
 async function parseError(res: Response): Promise<never> {
   let body: { error?: string; code?: string } = {};
   try {
@@ -147,7 +155,7 @@ export async function importLocalSt(
   return data.report;
 }
 
-/** POST /api/st-migrate/import-zip：执行 ST 官方备份 ZIP 7 类一键迁入 */
+/** POST /api/st-migrate/import-zip：执行 ST 官方备份 ZIP 7 类一键迁入（兼容小包直传） */
 export async function importStBackupZip(
   file: File,
   options: StMigrateOptions,
@@ -160,6 +168,92 @@ export async function importStBackupZip(
   );
   if (!res.ok) await parseError(res);
   const data = (await res.json()) as { ok: boolean; report: StMigrateReport };
+  return data.report;
+}
+
+/** DELETE /api/st-migrate/upload/{id}：清理暂存的大体积备份 ZIP 临时文件 */
+export async function cleanupUploadedStZip(uploadId: string): Promise<void> {
+  if (!uploadId) return;
+  try {
+    await retryOnUnauthorized(() =>
+      authorizedFetch(
+        `${BASE}/st-migrate/upload/${encodeURIComponent(uploadId)}`,
+        { method: 'DELETE' },
+        false,
+      ),
+    );
+  } catch {
+    /* 清理失败不阻塞主流程，服务端另有 2 小时自动过期回收 */
+  }
+}
+
+/** 分片流式上传大体积 ZIP（默认 8MB/片直写磁盘，避免 2GB+ SillyDroid 备份 OOM 闪退） */
+export async function uploadStBackupZipChunked(
+  file: File,
+  onProgress?: (progress: ZipUploadProgress) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  const initData = await request<{ ok: boolean; upload_id: string }>('/st-migrate/upload/init', {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, total_bytes: file.size }),
+    signal,
+  });
+  const uploadId = initData.upload_id;
+  const total = file.size;
+  onProgress?.({ uploaded: 0, total, percent: total === 0 ? 100 : 0 });
+
+  try {
+    for (let offset = 0; offset < total; offset += ZIP_UPLOAD_CHUNK_BYTES) {
+      if (signal?.aborted) {
+        throw new DOMException('上传已取消', 'AbortError');
+      }
+      const end = Math.min(offset + ZIP_UPLOAD_CHUNK_BYTES, total);
+      const chunk = file.slice(offset, end);
+      const res = await retryOnUnauthorized(() =>
+        authorizedFetch(
+          `${BASE}/st-migrate/upload/${encodeURIComponent(uploadId)}/chunk`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: chunk,
+            signal,
+          },
+          false,
+        ),
+      );
+      if (!res.ok) await parseError(res);
+      onProgress?.({
+        uploaded: end,
+        total,
+        percent: Math.min(100, Math.round((end / total) * 100)),
+      });
+    }
+    return uploadId;
+  } catch (err) {
+    void cleanupUploadedStZip(uploadId);
+    throw err;
+  }
+}
+
+/** POST /api/st-migrate/scan-uploaded：按需流式扫描已分片落盘的 ZIP 备份 */
+export async function scanUploadedStZip(uploadId: string, filename: string): Promise<StScanReport> {
+  const data = await request<{ ok: boolean; scan: StScanReport }>('/st-migrate/scan-uploaded', {
+    method: 'POST',
+    body: JSON.stringify({ upload_id: uploadId, filename }),
+  });
+  return data.scan;
+}
+
+/** POST /api/st-migrate/import-uploaded：复用已落盘的 ZIP 直接流式迁入（无需二次上传） */
+export async function importUploadedStZip(
+  uploadId: string,
+  filename: string,
+  options: StMigrateOptions,
+): Promise<StMigrateReport> {
+  const data = await request<{ ok: boolean; report: StMigrateReport }>('/st-migrate/import-uploaded', {
+    method: 'POST',
+    body: JSON.stringify({ upload_id: uploadId, filename, options }),
+  });
   return data.report;
 }
 

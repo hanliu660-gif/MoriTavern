@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  cleanupUploadedStZip,
   detectLocalStInstalls,
   exportCharacterStPng,
   exportChatStJsonl,
@@ -10,9 +11,12 @@ import {
   exportWorldBookStJson,
   importLocalSt,
   importStBackupZip,
+  importUploadedStZip,
   importUserPersonaStJson,
   scanLocalSt,
   scanStBackupZip,
+  scanUploadedStZip,
+  uploadStBackupZipChunked,
 } from './stMigrate';
 import { resetApiTokenForTest } from './client';
 
@@ -90,5 +94,58 @@ describe('api/stMigrate: ST 一键迁入与 7 类原生导出封装', () => {
       expect(a.blob.size).toBeGreaterThan(0);
     }
     expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it('分片流式上传大体积 ZIP 并复用 upload_id 执行扫描与迁入', async () => {
+    let chunkCalls = 0;
+    let deletedId = '';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/bootstrap')) return jsonRes({ token: 'tok' });
+      if (url.endsWith('/st-migrate/upload/init')) {
+        return jsonRes({ ok: true, upload_id: '0123456789abcdef0123456789abcdef' });
+      }
+      if (url.endsWith('/st-migrate/upload/0123456789abcdef0123456789abcdef/chunk')) {
+        chunkCalls += 1;
+        return jsonRes({ ok: true, written_bytes: chunkCalls * 1024 });
+      }
+      if (url.endsWith('/st-migrate/scan-uploaded')) {
+        return jsonRes({ ok: true, scan: { active_user: 'default-user', skipped_secrets: true } });
+      }
+      if (url.endsWith('/st-migrate/import-uploaded')) {
+        return jsonRes({ ok: true, report: { ok: true } });
+      }
+      if (url.includes('/st-migrate/upload/') && init?.method === 'DELETE') {
+        deletedId = url.split('/').pop() ?? '';
+        return jsonRes({ ok: true });
+      }
+      return jsonRes({ ok: true });
+    });
+
+    const bigBytes = new Uint8Array(9 * 1024 * 1024); // 9MB -> 应拆为 2 片（8MB + 1MB）
+    const file = new File([bigBytes], 'sillydroid-2gb-backup.zip', { type: 'application/zip' });
+    const percents: number[] = [];
+    const uploadId = await uploadStBackupZipChunked(file, (p) => percents.push(p.percent));
+    expect(uploadId).toBe('0123456789abcdef0123456789abcdef');
+    expect(chunkCalls).toBe(2);
+    expect(percents[percents.length - 1]).toBe(100);
+
+    const scanRes = await scanUploadedStZip(uploadId, file.name);
+    expect(scanRes.skipped_secrets).toBe(true);
+
+    const impRes = await importUploadedStZip(uploadId, file.name, {
+      characters: true,
+      chats: true,
+      worldbooks: true,
+      presets: true,
+      regex_scripts: true,
+      quick_replies: true,
+      personas: true,
+      conflict: 'skip',
+    });
+    expect(impRes.ok).toBe(true);
+
+    await cleanupUploadedStZip(uploadId);
+    expect(deletedId).toBe(uploadId);
   });
 });

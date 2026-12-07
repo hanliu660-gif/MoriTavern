@@ -517,3 +517,108 @@ async fn st_migrate_local_zip_and_7_category_native_exports() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn st_migrate_chunked_streaming_zip_and_local_zip_path() {
+    let tmp = std::env::temp_dir().join(format!(
+        "kedai-st-stream-zip-test-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let isolated_data = tmp.join("mori-data");
+    fs::create_dir_all(&isolated_data).unwrap();
+    kedai_server::enable_test_mode();
+    let mut cfg = kedai_server::config::AppConfig::from_env();
+    cfg.connector = "mock".into();
+    cfg.data_dir = isolated_data.clone();
+    cfg.auth_required = false;
+    let state = kedai_server::api::app_state::AppState::new(cfg).expect("构建隔离 AppState 失败");
+    let app = kedai_server::api::build_router(state);
+    seed_st_root(&tmp);
+    let zip_bytes = zip_dir_to_bytes(&tmp.join("data").join("default-user"));
+    let local_zip = tmp.join("sillydroid-2gb-sim.zip");
+    fs::write(&local_zip, &zip_bytes).unwrap();
+
+    // 1. 本机 .zip 路径免拷贝直读流式扫描
+    let (status, local_zip_scan) = send_json(
+        &app,
+        "POST",
+        "/api/st-migrate/scan",
+        json!({ "path": local_zip.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "local zip scan failed: {local_zip_scan}");
+    assert_eq!(local_zip_scan["scan"]["characters"]["count"], 1);
+    assert_eq!(local_zip_scan["scan"]["chats"]["count"], 1);
+    assert_eq!(local_zip_scan["scan"]["skipped_secrets"], true);
+    assert_eq!(local_zip_scan["scan"]["skipped_backups"], 1);
+
+    // 2. 分片流式上传（3 片）-> scan-uploaded -> import-uploaded -> 自动回收临时文件
+    let (st, init_res) = send_json(
+        &app,
+        "POST",
+        "/api/st-migrate/upload/init",
+        json!({ "filename": "sillydroid-2gb-sim.zip", "total_bytes": zip_bytes.len() }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "upload init failed: {init_res}");
+    let upload_id = init_res["upload_id"].as_str().unwrap().to_string();
+
+    let chunk_size = (zip_bytes.len() / 3).max(1);
+    for slice in zip_bytes.chunks(chunk_size) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/st-migrate/upload/{upload_id}/chunk"))
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(slice.to_vec()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    let (st, scan_res) = send_json(
+        &app,
+        "POST",
+        "/api/st-migrate/scan-uploaded",
+        json!({ "upload_id": upload_id, "filename": "sillydroid-2gb-sim.zip" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "scan-uploaded failed: {scan_res}");
+    assert_eq!(scan_res["scan"]["characters"]["count"], 1);
+    assert_eq!(scan_res["scan"]["worldbooks"]["count"], 1);
+    assert_eq!(scan_res["scan"]["chats"]["count"], 1);
+    assert_eq!(scan_res["scan"]["presets"]["count"], 1);
+    assert_eq!(scan_res["scan"]["regex_scripts"]["count"], 1);
+    assert_eq!(scan_res["scan"]["quick_replies"]["count"], 1);
+    assert_eq!(scan_res["scan"]["personas"]["count"], 1);
+    assert_eq!(scan_res["scan"]["skipped_secrets"], true);
+    assert_eq!(scan_res["scan"]["skipped_backups"], 1);
+
+    let (st, imp_res) = send_json(
+        &app,
+        "POST",
+        "/api/st-migrate/import-uploaded",
+        json!({ "upload_id": upload_id, "filename": "sillydroid-2gb-sim.zip" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "import-uploaded failed: {imp_res}");
+    let rep = &imp_res["report"];
+    assert_eq!(rep["characters"]["imported"], 1);
+    assert_eq!(rep["worldbooks"]["imported"], 1);
+    assert_eq!(rep["chats"]["imported"], 1);
+    assert_eq!(rep["presets"]["imported"], 1);
+    assert_eq!(rep["regex_scripts"]["imported"], 1);
+    assert_eq!(rep["quick_replies"]["imported"], 1);
+    assert_eq!(rep["personas"]["imported"], 1);
+
+    // 迁入完成后临时 ZIP 已自动释放，再次扫描应返回 400
+    let (st_after, _) = send_json(
+        &app,
+        "POST",
+        "/api/st-migrate/scan-uploaded",
+        json!({ "upload_id": upload_id }),
+    )
+    .await;
+    assert_eq!(st_after, StatusCode::BAD_REQUEST);
+
+    let _ = fs::remove_dir_all(&tmp);
+}

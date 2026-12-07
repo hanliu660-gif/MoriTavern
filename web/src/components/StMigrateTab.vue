@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // SillyTavern 一键扫描与迁入页签（本机目录自动探测 / 手动路径 / 官方备份 ZIP）。
 // 只读扫描源目录，绝不读取 secrets.json，跳过 backups/ 与 thumbnails/。
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useAppStore } from '../store';
 import { isAndroid } from '../platform';
 import * as api from '../api';
@@ -11,6 +11,7 @@ import type {
   StMigrateOptions,
   StMigrateReport,
   StScanReport,
+  ZipUploadProgress,
 } from '../api';
 
 const props = defineProps<{
@@ -27,6 +28,10 @@ const selectedUser = ref('');
 const zipFile = ref<File | null>(null);
 const zipInput = ref<HTMLInputElement | null>(null);
 const zipDragging = ref(false);
+const uploadedZipId = ref<string | null>(null);
+const uploadProgress = ref<ZipUploadProgress | null>(null);
+const uploadStage = ref<'idle' | 'uploading' | 'scanning'>('idle');
+let uploadAbort: AbortController | null = null;
 
 const scanning = ref(false);
 const importing = ref(false);
@@ -110,18 +115,54 @@ async function runLocalScan(): Promise<void> {
   }
 }
 
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
+
+function releaseUploadedZip(): void {
+  if (uploadAbort) {
+    uploadAbort.abort();
+    uploadAbort = null;
+  }
+  const id = uploadedZipId.value;
+  uploadedZipId.value = null;
+  if (id) void api.cleanupUploadedStZip(id);
+}
+
 async function handleZipFile(file: File): Promise<void> {
+  releaseUploadedZip();
   zipFile.value = file;
   scanning.value = true;
+  uploadStage.value = 'uploading';
+  uploadProgress.value = { uploaded: 0, total: file.size, percent: 0 };
   feedback.value = null;
   report.value = null;
+  scan.value = null;
+  const controller = new AbortController();
+  uploadAbort = controller;
   try {
-    scan.value = await api.scanStBackupZip(file);
+    const id = await api.uploadStBackupZipChunked(
+      file,
+      (p) => {
+        uploadProgress.value = p;
+      },
+      controller.signal,
+    );
+    uploadedZipId.value = id;
+    uploadStage.value = 'scanning';
+    scan.value = await api.scanUploadedStZip(id, file.name);
   } catch (e) {
+    if ((e as Error)?.name === 'AbortError') return;
     scan.value = null;
+    releaseUploadedZip();
     feedback.value = { kind: 'err', text: `ZIP 扫描失败：${(e as Error).message}` };
   } finally {
+    if (uploadAbort === controller) uploadAbort = null;
     scanning.value = false;
+    uploadStage.value = 'idle';
   }
 }
 
@@ -158,10 +199,24 @@ async function runImport(): Promise<void> {
   report.value = null;
   try {
     const payload: StMigrateOptions = { ...options };
-    const res =
-      sourceMode.value === 'zip' && zipFile.value
-        ? await api.importStBackupZip(zipFile.value, payload)
-        : await api.importLocalSt(manualPath.value.trim(), payload, selectedUser.value || undefined);
+    let res: StMigrateReport;
+    if (sourceMode.value === 'zip' && zipFile.value) {
+      let id = uploadedZipId.value;
+      if (!id) {
+        uploadStage.value = 'uploading';
+        uploadProgress.value = { uploaded: 0, total: zipFile.value.size, percent: 0 };
+        id = await api.uploadStBackupZipChunked(zipFile.value, (p) => {
+          uploadProgress.value = p;
+        });
+        uploadedZipId.value = id;
+        uploadStage.value = 'idle';
+      }
+      res = await api.importUploadedStZip(id, zipFile.value.name, payload);
+      // 后端迁入完成后已自动删除临时 ZIP 释放存储空间
+      uploadedZipId.value = null;
+    } else {
+      res = await api.importLocalSt(manualPath.value.trim(), payload, selectedUser.value || undefined);
+    }
     report.value = res;
     await refreshStoresAfterImport(res);
     const totalImported = CATEGORIES.reduce((sum, c) => sum + res[c.key].imported, 0);
@@ -174,6 +229,7 @@ async function runImport(): Promise<void> {
     feedback.value = { kind: 'err', text: `迁入失败：${(e as Error).message}` };
   } finally {
     importing.value = false;
+    uploadStage.value = 'idle';
   }
 }
 
@@ -193,6 +249,10 @@ onMounted(() => {
   if (!isAndroid) {
     void runDetect();
   }
+});
+
+onBeforeUnmount(() => {
+  releaseUploadedZip();
 });
 
 watch(
@@ -254,7 +314,7 @@ watch(
         </button>
       </div>
       <p v-else class="sv-note stm-zero-margin">
-        未自动探测到常见目录；可手动粘贴酒馆数据根目录或用户目录路径（手机端请切到右侧「备份 ZIP」）。
+        未自动探测到常见目录；可手动粘贴酒馆数据根目录、用户目录或本机 .zip 备份包完整路径（免拷贝零内存直读；手机端请切到右侧「备份 ZIP」）。
       </p>
 
       <div class="stm-path-row">
@@ -262,7 +322,7 @@ watch(
           v-model="manualPath"
           type="text"
           class="sv-input stm-path-input"
-          placeholder="粘贴酒馆数据根目录或 data/default-user 路径"
+          placeholder="粘贴酒馆目录或本机 .zip 备份包完整路径"
           @keydown.enter="runLocalScan"
         />
         <button
@@ -293,12 +353,40 @@ watch(
         @drop.prevent="onZipDrop"
         @click="zipInput?.click()"
       >
-        <b class="stm-drop-title">{{ zipFile ? zipFile.name : '选择或拖拽酒馆生态备份 ZIP' }}</b>
+        <b class="stm-drop-title">
+          {{ zipFile ? `${zipFile.name}（${formatSize(zipFile.size)}）` : '选择或拖拽酒馆生态备份 ZIP' }}
+        </b>
         <span class="sv-note stm-zero-margin">
-          兼容主流酒馆客户端导出的标准备份包（最大 1GB，自动跳过密钥与冗余备份）。
+          兼容 SillyDroid / SillyTavern / TauriTavern 备份包（8MB 分片流式落盘 + 按需索引，支持 2GB–10GB 超大包不闪退，自动跳过密钥与冗余备份）。
         </span>
-        <button type="button" class="sv-btn primary sv-btn-sm" :disabled="scanning">
-          {{ scanning ? '正在解压预览…' : zipFile ? '更换 ZIP 文件' : '选择备份 ZIP' }}
+        <div v-if="uploadStage !== 'idle' && uploadProgress" class="stm-progress-box">
+          <div class="stm-progress-head">
+            <span>
+              {{
+                uploadStage === 'uploading'
+                  ? `分片流式读取中：${formatSize(uploadProgress.uploaded)} / ${formatSize(uploadProgress.total)}`
+                  : '正在按需索引 ZIP 目录结构（低内存模式）…'
+              }}
+            </span>
+            <b>{{ uploadStage === 'uploading' ? `${uploadProgress.percent}%` : '索引中' }}</b>
+          </div>
+          <div class="stm-progress-track">
+            <div
+              class="stm-progress-fill"
+              :style="{ width: `${uploadStage === 'uploading' ? uploadProgress.percent : 100}%` }"
+            />
+          </div>
+        </div>
+        <button type="button" class="sv-btn primary sv-btn-sm" :disabled="scanning || importing">
+          {{
+            uploadStage === 'uploading'
+              ? `读取分片 ${uploadProgress?.percent ?? 0}%…`
+              : scanning
+                ? '正在索引预览…'
+                : zipFile
+                  ? '更换 ZIP 文件'
+                  : '选择备份 ZIP'
+          }}
         </button>
       </div>
       <input
@@ -404,6 +492,10 @@ watch(
 .stm-dropzone { border: var(--bw-thin) dashed var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); cursor: pointer; background: var(--sv-surface); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .stm-dropzone.dragging { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .stm-drop-title { font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); word-break: break-all; line-height: 1.4; max-width: 100%; }
+.stm-progress-box { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface-elevated); }
+.stm-progress-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--text-2xs); color: var(--sv-ink-dim); }
+.stm-progress-track { width: 100%; height: 6px; border-radius: 999px; background: var(--sv-line); overflow: hidden; }
+.stm-progress-fill { height: 100%; background: var(--sv-pink-deep); transition: width 160ms ease-out; }
 .stm-scan-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); color: var(--sv-ink-dim); }
 .stm-conflict-row { display: flex; align-items: center; gap: var(--space-1-5); }
 .stm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--space-2); }

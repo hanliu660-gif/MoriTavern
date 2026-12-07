@@ -129,6 +129,10 @@ async function processPickedFile(file: File): Promise<void> {
       }
     }
 
+    if (file.size > 64 * 1024 * 1024) {
+      throw new Error('该非 ZIP 文件超过 64MB，若为整库备份请确认为 .zip（SillyDroid / ST）或 .db 文件');
+    }
+
     const text = await file.text();
     pickedText.value = text;
 

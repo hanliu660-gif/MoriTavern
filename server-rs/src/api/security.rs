@@ -32,8 +32,10 @@ pub async fn guard(State(state): State<Arc<AppState>>, request: Request, next: N
         if !valid_origin(request.headers().get(header::ORIGIN)) {
             return reject(StatusCode::FORBIDDEN, "Origin 不受信任");
         }
+        let allow_binary_chunk =
+            path.starts_with("/api/st-migrate/upload/") && path.ends_with("/chunk");
         if has_request_body(request.method())
-            && !valid_content_type(request.headers().get(header::CONTENT_TYPE))
+            && !valid_content_type(request.headers().get(header::CONTENT_TYPE), allow_binary_chunk)
         {
             return reject(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -116,10 +118,11 @@ fn mutates(method: &Method) -> bool {
     )
 }
 
-fn valid_content_type(value: Option<&HeaderValue>) -> bool {
+fn valid_content_type(value: Option<&HeaderValue>, allow_octet_stream: bool) -> bool {
     value.and_then(|v| v.to_str().ok()).is_some_and(|v| {
         let lower = v.to_ascii_lowercase();
         JSON_TYPES.iter().any(|allowed| lower.starts_with(allowed))
+            || (allow_octet_stream && lower.starts_with("application/octet-stream"))
     })
 }
 

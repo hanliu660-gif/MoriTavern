@@ -162,13 +162,12 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
         .map(|p| p.name.to_lowercase())
         .collect();
 
-    // 1. 角色卡
-    let char_files = source.list_subdir_files("characters", &["png", "charx", "json"]);
+    // 1. 角色卡（流式单文件读取，解析完立刻释放字节，杜绝 2GB 大包爆内存）
     let mut characters = ScanCategorySummary::default();
     let mut known_char_keys: HashSet<String> = existing_chars.clone();
-    for f in &char_files {
-        let stem = stem_of(&f.rel_name);
-        let parsed_name = parse_character_card(&f.bytes, &f.rel_name)
+    source.for_each_subdir_file("characters", &["png", "charx", "json"], |rel_name, bytes| {
+        let stem = stem_of(rel_name);
+        let parsed_name = parse_character_card(&bytes, rel_name)
             .ok()
             .map(|c| c.name)
             .filter(|n| !n.trim().is_empty())
@@ -184,37 +183,35 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
         if characters.items.len() < 12 {
             characters.items.push(parsed_name);
         }
-    }
+    });
 
-    // 2. 聊天记录 .jsonl
-    let chat_files = source.list_chat_files();
+    // 2. 聊天记录 .jsonl（流式逐条校验，校验完立刻释放内存）
     let mut chats = ScanCategorySummary::default();
     let mut unmatched_chats = Vec::new();
-    for (folder, fname, bytes) in &chat_files {
+    source.for_each_chat_file(|folder, fname, bytes| {
         if bytes.is_empty() {
             warnings.push(format!("跳过空聊天文件：{folder}/{fname}"));
-            continue;
+            return;
         }
-        let text = String::from_utf8_lossy(bytes);
+        let text = String::from_utf8_lossy(&bytes);
         if let Err(e) = parse_st_jsonl(&text) {
             warnings.push(format!("聊天文件损坏已跳过：{folder}/{fname}（{e}）"));
-            continue;
+            return;
         }
         if !known_char_keys.contains(&folder.to_lowercase()) {
             unmatched_chats.push(format!("{folder}/{fname}"));
-            continue;
+            return;
         }
         chats.count += 1;
         if chats.items.len() < 12 {
             chats.items.push(format!("{folder} / {}", stem_of(fname)));
         }
-    }
+    });
 
-    // 3. 世界书
-    let wb_files = source.list_subdir_files("worlds", &["json"]);
+    // 3. 世界书（扫描阶段仅读文件名，零磁盘 I/O）
     let mut worldbooks = ScanCategorySummary::default();
-    for f in &wb_files {
-        let name = stem_of(&f.rel_name);
+    source.for_each_subdir_name("worlds", &["json"], |rel_name| {
+        let name = stem_of(rel_name);
         worldbooks.count += 1;
         if existing_wbs.contains(&name.to_lowercase()) {
             worldbooks.conflicts += 1;
@@ -222,21 +219,20 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
         if worldbooks.items.len() < 12 {
             worldbooks.items.push(name);
         }
-    }
+    });
 
     // 4. ST 预设（仅 Chat Completion：必须含 prompts 数组）
-    let preset_files = source.list_subdir_files("OpenAI Settings", &["json"]);
     let mut presets = ScanCategorySummary::default();
     let mut skipped_non_cc = 0usize;
-    for f in &preset_files {
-        let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) else {
-            continue;
+    source.for_each_subdir_file("OpenAI Settings", &["json"], |rel_name, bytes| {
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            return;
         };
         if !v.get("prompts").is_some_and(Value::is_array) {
             skipped_non_cc += 1;
-            continue;
+            return;
         }
-        let name = stem_of(&f.rel_name);
+        let name = stem_of(rel_name);
         presets.count += 1;
         if existing_presets.contains(&name.to_lowercase()) {
             presets.conflicts += 1;
@@ -244,7 +240,7 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
         if presets.items.len() < 12 {
             presets.items.push(name);
         }
-    }
+    });
     if skipped_non_cc > 0 {
         warnings.push(format!(
             "已自动过滤 {skipped_non_cc} 份非 Chat Completion 预设（缺少 prompts 数组）"
@@ -278,10 +274,9 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
     }
 
     // 6. 快速回复 QR
-    let qr_files = source.list_subdir_files("QuickReplies", &["json"]);
     let mut quick_replies = ScanCategorySummary::default();
-    for f in &qr_files {
-        if let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) {
+    source.for_each_subdir_file("QuickReplies", &["json"], |_rel_name, bytes| {
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
             for entry in parse_st_qr_entries(&v) {
                 quick_replies.count += 1;
                 if existing_qrs.contains(&entry.name.to_lowercase()) {
@@ -292,7 +287,7 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
                 }
             }
         }
-    }
+    });
 
     if skipped_secrets {
         warnings.push("已按安全红线自动屏蔽 secrets.json（绝不读取或迁入 ST API 密钥）".into());
@@ -342,11 +337,11 @@ pub fn execute_st_import(
         char_lookup.insert(c.chara_name.to_lowercase(), c.id.clone());
     }
 
-    // 1. 角色卡
+    // 1. 角色卡（流式单文件落库）
     if opts.characters {
-        for f in source.list_subdir_files("characters", &["png", "charx", "json"]) {
-            let stem = stem_of(&f.rel_name);
-            let parsed_name = parse_character_card(&f.bytes, &f.rel_name)
+        source.for_each_subdir_file("characters", &["png", "charx", "json"], |rel_name, bytes| {
+            let stem = stem_of(rel_name);
+            let parsed_name = parse_character_card(&bytes, rel_name)
                 .ok()
                 .map(|c| c.name)
                 .filter(|n| !n.trim().is_empty())
@@ -360,9 +355,9 @@ pub fn execute_st_import(
                     char_lookup.insert(stem.to_lowercase(), cid);
                 }
                 report.characters.skipped += 1;
-                continue;
+                return;
             }
-            match svcs.characters.upload(&f.bytes, &f.rel_name) {
+            match svcs.characters.upload(&bytes, rel_name) {
                 Ok(rec) => {
                     char_lookup.insert(stem.to_lowercase(), rec.id.clone());
                     char_lookup.insert(rec.chara_name.to_lowercase(), rec.id.clone());
@@ -374,10 +369,10 @@ pub fn execute_st_import(
                     report
                         .characters
                         .details
-                        .push(format!("{}：{}", f.rel_name, e));
+                        .push(format!("{rel_name}：{e}"));
                 }
             }
-        }
+        });
     }
 
     // 2. 世界书 + 还原 world_info.charLore / globalSelect 绑定
@@ -408,15 +403,15 @@ pub fn execute_st_import(
             .map(|w| w.name.to_lowercase())
             .collect();
 
-        for f in source.list_subdir_files("worlds", &["json"]) {
-            let name = stem_of(&f.rel_name);
+        source.for_each_subdir_file("worlds", &["json"], |rel_name, bytes| {
+            let name = stem_of(rel_name);
             let lower = name.to_lowercase();
             if skip_existing && existing_wbs.contains(&lower) {
                 report.worldbooks.skipped += 1;
-                continue;
+                return;
             }
             let bind_cid = book_to_char.get(&lower).map(String::as_str);
-            match svcs.world_books.upload(&f.bytes, &f.rel_name, bind_cid) {
+            match svcs.world_books.upload(&bytes, rel_name, bind_cid) {
                 Ok(wb) => {
                     if bind_cid.is_none() && !global_select.is_empty() {
                         let should_enable = global_select.contains(&lower);
@@ -431,22 +426,22 @@ pub fn execute_st_import(
                     report.worldbooks.details.push(format!("{name}：{e}"));
                 }
             }
-        }
+        });
     }
 
-    // 3. 聊天记录 .jsonl
+    // 3. 聊天记录 .jsonl（流式单会话导入）
     if opts.chats {
-        for (folder, fname, bytes) in source.list_chat_files() {
+        source.for_each_chat_file(|folder, fname, bytes| {
             if bytes.is_empty() {
                 report.chats.skipped += 1;
-                continue;
+                return;
             }
             let Some(cid) = char_lookup.get(&folder.to_lowercase()).cloned() else {
                 report.chats.skipped += 1;
                 report
                     .warnings
                     .push(format!("未匹配到角色，已跳过会话：{folder}/{fname}"));
-                continue;
+                return;
             };
             let text = String::from_utf8_lossy(&bytes);
             let parsed = match parse_st_jsonl(&text) {
@@ -457,10 +452,10 @@ pub fn execute_st_import(
                         .chats
                         .details
                         .push(format!("{folder}/{fname}：{e}"));
-                    continue;
+                    return;
                 }
             };
-            let title = format!("ST 迁入 · {}", stem_of(&fname));
+            let title = format!("ST 迁入 · {}", stem_of(fname));
             match svcs.sessions.create(&cid, Some(&title)) {
                 Ok(sess) => match svcs.sessions.import_chat(&sess.id, parsed.messages) {
                     Ok(_) => report.chats.imported += 1,
@@ -480,7 +475,7 @@ pub fn execute_st_import(
                         .push(format!("{folder}/{fname}：{e}"));
                 }
             }
-        }
+        });
     }
 
     // 4. ST 预设（OpenAI Settings）
@@ -491,19 +486,19 @@ pub fn execute_st_import(
             .unwrap_or_else(|e| e.into_inner());
         let mut existing: HashSet<String> =
             lib.list().into_iter().map(|p| p.name.to_lowercase()).collect();
-        for f in source.list_subdir_files("OpenAI Settings", &["json"]) {
-            let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) else {
-                continue;
+        source.for_each_subdir_file("OpenAI Settings", &["json"], |rel_name, bytes| {
+            let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+                return;
             };
             if !v.get("prompts").is_some_and(Value::is_array) {
-                continue;
+                return;
             }
-            let name = stem_of(&f.rel_name);
+            let name = stem_of(rel_name);
             if skip_existing && existing.contains(&name.to_lowercase()) {
                 report.presets.skipped += 1;
-                continue;
+                return;
             }
-            let text = String::from_utf8_lossy(&f.bytes);
+            let text = String::from_utf8_lossy(&bytes);
             match parse_st_preset_native(&text, Some(&name)).and_then(|doc| lib.create(doc)) {
                 Ok(entry) => {
                     existing.insert(entry.name.to_lowercase());
@@ -514,7 +509,7 @@ pub fn execute_st_import(
                     report.presets.details.push(format!("{name}：{e}"));
                 }
             }
-        }
+        });
     }
 
     // 5. 全局正则（settings.json -> extension_settings.regex）
@@ -548,9 +543,9 @@ pub fn execute_st_import(
             .into_iter()
             .map(|q| q.name.to_lowercase())
             .collect();
-        for f in source.list_subdir_files("QuickReplies", &["json"]) {
-            let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) else {
-                continue;
+        source.for_each_subdir_file("QuickReplies", &["json"], |_rel_name, bytes| {
+            let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+                return;
             };
             for rec in parse_st_qr_entries(&v) {
                 let key = rec.name.to_lowercase();
@@ -569,7 +564,7 @@ pub fn execute_st_import(
                     }
                 }
             }
-        }
+        });
     }
 
     // 7. 人设面具 Persona（含角色锁还原）

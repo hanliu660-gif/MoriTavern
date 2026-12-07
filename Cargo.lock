@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "kedai-desktop"
-version = "0.4.10"
+version = "0.4.11"
 dependencies = [
  "kedai-assets",
  "kedai-server",
@@ -2125,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "kedai-server"
-version = "0.4.10"
+version = "0.4.11"
 dependencies = [
  "async-stream",
  "axum",

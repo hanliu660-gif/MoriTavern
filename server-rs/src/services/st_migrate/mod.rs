@@ -20,8 +20,9 @@ use crate::services::world_book_service::WorldBookService;
 
 pub use importer::{execute_st_import, scan_st_source};
 pub use source::{
-    detect_local_st_installs, is_blocked_or_noise_path, open_local_st_source, open_zip_st_source,
-    StSource, MAX_ST_ZIP_ENTRY_BYTES, MAX_ST_ZIP_TOTAL_BYTES,
+    detect_local_st_installs, is_blocked_or_noise_path, open_local_st_source,
+    open_zip_file_st_source, open_zip_st_source, StSource, MAX_ST_ZIP_ENTRY_BYTES,
+    MAX_ST_ZIP_TOTAL_BYTES,
 };
 
 /// 自动探测到的本机 SillyTavern 安装条目

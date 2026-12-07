@@ -111,10 +111,27 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             get(quick_replies::list).post(quick_replies::create),
         )
         .route("/api/quick-replies/export", get(quick_replies::export_st))
-        // SillyTavern 一键扫描与迁入(本地目录只读探测/扫描/迁入；ZIP 路由在 api/mod.rs 单独挂载 1GB 上限，避免被全局 35MB 限流拦截 413)
+        // SillyTavern 一键扫描与迁入(本地目录/本地 ZIP 扫描迁入 + 分片流式上传/扫描/迁入；兼容旧单请求 ZIP 路由仍在 api/mod.rs 保留)
         .route("/api/st-migrate/detect", get(st_migrate::detect))
         .route("/api/st-migrate/scan", post(st_migrate::scan_local))
         .route("/api/st-migrate/import", post(st_migrate::import_local))
+        .route("/api/st-migrate/upload/init", post(st_migrate::upload_init))
+        .route(
+            "/api/st-migrate/upload/{upload_id}/chunk",
+            post(st_migrate::upload_chunk),
+        )
+        .route(
+            "/api/st-migrate/upload/{upload_id}",
+            axum::routing::delete(st_migrate::upload_cleanup),
+        )
+        .route(
+            "/api/st-migrate/scan-uploaded",
+            post(st_migrate::scan_uploaded),
+        )
+        .route(
+            "/api/st-migrate/import-uploaded",
+            post(st_migrate::import_uploaded),
+        )
         .route(
             "/api/quick-replies/{id}",
             put(quick_replies::update).delete(quick_replies::delete),

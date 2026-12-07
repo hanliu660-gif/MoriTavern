@@ -6,20 +6,29 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::parsing::card_containers::read_zip_entries_filtered;
+use crate::parsing::zip_stream::{extract_zip_entry, index_zip_file, ZipStreamEntryMeta};
 
 use super::DetectedStInstall;
 
-/// ST/TT 备份 ZIP 单条目上限(64 MiB)与累计解压上限(512 MiB;跳过图片/缓存/备份目录)
+/// ST/TT 备份 ZIP 单条目上限(64 MiB)与内存模式累计上限(512 MiB；磁盘流式模式不再受总包大小限制)
 pub const MAX_ST_ZIP_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_ST_ZIP_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 
-/// 统一只读数据源抽象：本机目录 或 ZIP 内存映像
+/// 统一只读数据源抽象：本机目录、磁盘流式 ZIP（零全量进内存，支持 2GB–10GB 大包）或小包内存映像
 pub enum StSource {
     LocalDir {
         root_label: String,
         user_dir: PathBuf,
         users: Vec<String>,
         active_user: String,
+    },
+    ZipFileOnDisk {
+        label: String,
+        zip_path: PathBuf,
+        prefix: String,
+        entries: Vec<ZipStreamEntryMeta>,
+        skipped_secrets: bool,
+        skipped_backups: usize,
     },
     ZipFiles {
         label: String,
@@ -28,12 +37,6 @@ pub enum StSource {
         skipped_secrets: bool,
         skipped_backups: usize,
     },
-}
-
-pub(crate) struct RawFileEntry {
-    /// 相对资产子目录的文件名（如 `Seraphina.png`）
-    pub(crate) rel_name: String,
-    pub(crate) bytes: Vec<u8>,
 }
 
 /// 安全红线：判断相对路径是否属于必须跳过的敏感/噪音目录或文件
@@ -128,7 +131,26 @@ pub fn open_local_st_source(
         return Err("请填写 SillyTavern 目录路径".into());
     }
     let path = PathBuf::from(trimmed);
-    if !path.exists() || !path.is_dir() {
+    if !path.exists() {
+        return Err(format!("路径不存在或无法访问：{trimmed}"));
+    }
+    // 支持直接在「本机目录」粘贴本地 .zip 备份包路径，零上传直接磁盘流式读取
+    if path.is_file() {
+        if path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+        {
+            let label = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("backup.zip")
+                .to_string();
+            return open_zip_file_st_source(&path, &label);
+        }
+        return Err(format!("该路径不是目录或 .zip 备份包：{trimmed}"));
+    }
+    if !path.is_dir() {
         return Err(format!("目录不存在或无法访问：{trimmed}"));
     }
 
@@ -213,6 +235,40 @@ pub fn open_local_st_source(
     Err("未在该目录下检测到 SillyTavern 用户数据（characters / worlds / chats / OpenAI Settings / settings.json）".into())
 }
 
+/// 从磁盘路径以零全量内存方式索引 ST / SillyDroid / TT 备份 ZIP（支持 2GB–10GB 大包与 ZIP64）。
+pub fn open_zip_file_st_source(path: &Path, file_name: &str) -> Result<StSource, String> {
+    let all_entries = index_zip_file(path)?;
+    let mut skipped_secrets = false;
+    let mut skipped_backups = 0usize;
+    let mut entries = Vec::new();
+    for ent in all_entries {
+        let lower = ent.path.to_lowercase();
+        if lower.ends_with("secrets.json") || lower.ends_with("/.env") || lower == ".env" {
+            skipped_secrets = true;
+            continue;
+        }
+        if lower.split('/').any(|s| s == "backups") {
+            skipped_backups += 1;
+            continue;
+        }
+        if is_wanted_st_zip_entry(&ent.path) {
+            entries.push(ent);
+        }
+    }
+    if entries.is_empty() {
+        return Err("ZIP 内未发现可识别的 SillyTavern / SillyDroid 数据文件（characters / worlds / chats / OpenAI Settings / QuickReplies / settings.json）".into());
+    }
+    let prefix = detect_zip_user_prefix_from_paths(entries.iter().map(|e| e.path.as_str()));
+    Ok(StSource::ZipFileOnDisk {
+        label: file_name.to_string(),
+        zip_path: path.to_path_buf(),
+        prefix,
+        entries,
+        skipped_secrets,
+        skipped_backups,
+    })
+}
+
 /// 打开 ST 官方备份 ZIP（如 `default-user-*.zip`），解压前直接跳过 secrets/backups/thumbnails
 pub fn open_zip_st_source(buf: &[u8], file_name: &str) -> Result<StSource, String> {
     let mut skipped_secrets = false;
@@ -239,7 +295,7 @@ pub fn open_zip_st_source(buf: &[u8], file_name: &str) -> Result<StSource, Strin
         return Err("ZIP 内未发现可识别的 SillyTavern 数据文件（characters / worlds / chats / OpenAI Settings / QuickReplies / settings.json）".into());
     }
 
-    let prefix = detect_zip_user_prefix(&files);
+    let prefix = detect_zip_user_prefix_from_paths(files.keys().map(String::as_str));
     Ok(StSource::ZipFiles {
         label: file_name.to_string(),
         prefix,
@@ -250,7 +306,10 @@ pub fn open_zip_st_source(buf: &[u8], file_name: &str) -> Result<StSource, Strin
 }
 
 /// 确定性打分探测 ZIP 内的用户根目录前缀（兼容官方 ST、TauriTavern `data/default-user/` 与 SillyDroid `config/data/plugins/public` 包）
-fn detect_zip_user_prefix(files: &HashMap<String, Vec<u8>>) -> String {
+fn detect_zip_user_prefix_from_paths<'a, I>(paths: I) -> String
+where
+    I: Iterator<Item = &'a str>,
+{
     let anchors = [
         "characters/",
         "chats/",
@@ -260,7 +319,7 @@ fn detect_zip_user_prefix(files: &HashMap<String, Vec<u8>>) -> String {
         "settings.json",
     ];
     let mut scores: HashMap<String, HashSet<usize>> = HashMap::new();
-    for path in files.keys() {
+    for path in paths {
         let norm = path.replace('\\', "/");
         let lower = norm.to_lowercase();
         for (idx, a) in anchors.iter().enumerate() {
@@ -385,14 +444,17 @@ impl StSource {
     pub(crate) fn label(&self) -> String {
         match self {
             StSource::LocalDir { root_label, .. } => root_label.clone(),
-            StSource::ZipFiles { label, .. } => label.clone(),
+            StSource::ZipFileOnDisk { label, .. } | StSource::ZipFiles { label, .. } => {
+                label.clone()
+            }
         }
     }
 
     pub(crate) fn resolved_dir(&self) -> String {
         match self {
             StSource::LocalDir { user_dir, .. } => user_dir.to_string_lossy().to_string(),
-            StSource::ZipFiles { label, prefix, .. } => {
+            StSource::ZipFileOnDisk { label, prefix, .. }
+            | StSource::ZipFiles { label, prefix, .. } => {
                 if prefix.is_empty() {
                     format!("zip://{label}")
                 } else {
@@ -407,7 +469,7 @@ impl StSource {
             StSource::LocalDir {
                 users, active_user, ..
             } => (users.clone(), active_user.clone()),
-            StSource::ZipFiles { prefix, .. } => {
+            StSource::ZipFileOnDisk { prefix, .. } | StSource::ZipFiles { prefix, .. } => {
                 let u = prefix
                     .trim_end_matches('/')
                     .rsplit('/')
@@ -430,7 +492,12 @@ impl StSource {
                     .unwrap_or(0);
                 (has_secrets, backups_count)
             }
-            StSource::ZipFiles {
+            StSource::ZipFileOnDisk {
+                skipped_secrets,
+                skipped_backups,
+                ..
+            }
+            | StSource::ZipFiles {
                 skipped_secrets,
                 skipped_backups,
                 ..
@@ -442,6 +509,19 @@ impl StSource {
         let read_rel = |rel: &str| -> Option<Value> {
             let bytes = match self {
                 StSource::LocalDir { user_dir, .. } => fs::read(user_dir.join(rel)).ok()?,
+                StSource::ZipFileOnDisk {
+                    zip_path,
+                    prefix,
+                    entries,
+                    ..
+                } => {
+                    let key = format!("{prefix}{rel}");
+                    let meta = entries
+                        .iter()
+                        .find(|e| e.path == key || e.path.eq_ignore_ascii_case(&key))?;
+                    let mut f = fs::File::open(zip_path).ok()?;
+                    extract_zip_entry(&mut f, meta, MAX_ST_ZIP_ENTRY_BYTES).ok()?
+                }
                 StSource::ZipFiles { prefix, files, .. } => {
                     let key = format!("{prefix}{rel}");
                     files
@@ -475,12 +555,71 @@ impl StSource {
         if merged.is_object() { Some(merged) } else { None }
     }
 
-    /// 列出指定一层子目录的文件（支持大小写无关目录名，自动跳过噪音/敏感文件）
-    pub(crate) fn list_subdir_files(&self, subdir: &str, exts: &[&str]) -> Vec<RawFileEntry> {
-        let mut out = Vec::new();
+    /// 零读取扫描指定一层子目录的文件名列表（不读任何正文，内存零占用）。
+    pub(crate) fn for_each_subdir_name<F>(&self, subdir: &str, exts: &[&str], mut cb: F)
+    where
+        F: FnMut(&str),
+    {
+        let mut names: Vec<String> = Vec::new();
         match self {
             StSource::LocalDir { user_dir, .. } => {
                 let target = user_dir.join(subdir);
+                if let Ok(rd) = fs::read_dir(&target) {
+                    for ent in rd.flatten() {
+                        if !ent.path().is_file() {
+                            continue;
+                        }
+                        let name = ent.file_name().to_string_lossy().to_string();
+                        if matches_ext(&name, exts) && !is_blocked_or_noise_path(&name) {
+                            names.push(name);
+                        }
+                    }
+                }
+            }
+            StSource::ZipFileOnDisk {
+                prefix, entries, ..
+            } => {
+                let want_prefix = format!("{prefix}{subdir}/").to_lowercase();
+                for ent in entries {
+                    let lower = ent.path.to_lowercase();
+                    if !lower.starts_with(&want_prefix) {
+                        continue;
+                    }
+                    let rest = &ent.path[want_prefix.len()..];
+                    if !rest.contains('/') && matches_ext(rest, exts) {
+                        names.push(rest.to_string());
+                    }
+                }
+            }
+            StSource::ZipFiles { prefix, files, .. } => {
+                let want_prefix = format!("{prefix}{subdir}/").to_lowercase();
+                for path in files.keys() {
+                    let lower = path.to_lowercase();
+                    if !lower.starts_with(&want_prefix) {
+                        continue;
+                    }
+                    let rest = &path[want_prefix.len()..];
+                    if !rest.contains('/') && matches_ext(rest, exts) {
+                        names.push(rest.to_string());
+                    }
+                }
+            }
+        }
+        names.sort();
+        for name in &names {
+            cb(name);
+        }
+    }
+
+    /// 流式逐文件读取指定一层子目录（每次只在内存保留单个文件，处理完毕立刻释放，彻底杜绝大包 OOM）。
+    pub(crate) fn for_each_subdir_file<F>(&self, subdir: &str, exts: &[&str], mut cb: F)
+    where
+        F: FnMut(&str, Vec<u8>),
+    {
+        match self {
+            StSource::LocalDir { user_dir, .. } => {
+                let target = user_dir.join(subdir);
+                let mut items: Vec<(String, PathBuf)> = Vec::new();
                 if let Ok(rd) = fs::read_dir(&target) {
                     for ent in rd.flatten() {
                         let p = ent.path();
@@ -488,46 +627,76 @@ impl StSource {
                             continue;
                         }
                         let name = ent.file_name().to_string_lossy().to_string();
-                        if !matches_ext(&name, exts) || is_blocked_or_noise_path(&name) {
-                            continue;
+                        if matches_ext(&name, exts) && !is_blocked_or_noise_path(&name) {
+                            items.push((name, p));
                         }
-                        if let Ok(bytes) = fs::read(&p) {
-                            out.push(RawFileEntry {
-                                rel_name: name,
-                                bytes,
-                            });
-                        }
+                    }
+                }
+                items.sort_by(|a, b| a.0.cmp(&b.0));
+                for (name, p) in items {
+                    if let Ok(bytes) = fs::read(&p) {
+                        cb(&name, bytes);
+                    }
+                }
+            }
+            StSource::ZipFileOnDisk {
+                zip_path,
+                prefix,
+                entries,
+                ..
+            } => {
+                let want_prefix = format!("{prefix}{subdir}/").to_lowercase();
+                let mut matched: Vec<(String, &ZipStreamEntryMeta)> = Vec::new();
+                for ent in entries {
+                    let lower = ent.path.to_lowercase();
+                    if !lower.starts_with(&want_prefix) {
+                        continue;
+                    }
+                    let rest = &ent.path[want_prefix.len()..];
+                    if !rest.contains('/') && matches_ext(rest, exts) {
+                        matched.push((rest.to_string(), ent));
+                    }
+                }
+                matched.sort_by(|a, b| a.0.cmp(&b.0));
+                let Ok(mut f) = fs::File::open(zip_path) else {
+                    return;
+                };
+                for (name, ent) in matched {
+                    if let Ok(bytes) = extract_zip_entry(&mut f, ent, MAX_ST_ZIP_ENTRY_BYTES) {
+                        cb(&name, bytes);
                     }
                 }
             }
             StSource::ZipFiles { prefix, files, .. } => {
                 let want_prefix = format!("{prefix}{subdir}/").to_lowercase();
+                let mut matched: Vec<(String, &Vec<u8>)> = Vec::new();
                 for (path, bytes) in files {
                     let lower = path.to_lowercase();
                     if !lower.starts_with(&want_prefix) {
                         continue;
                     }
                     let rest = &path[want_prefix.len()..];
-                    if rest.contains('/') || !matches_ext(rest, exts) {
-                        continue;
+                    if !rest.contains('/') && matches_ext(rest, exts) {
+                        matched.push((rest.to_string(), bytes));
                     }
-                    out.push(RawFileEntry {
-                        rel_name: rest.to_string(),
-                        bytes: bytes.clone(),
-                    });
+                }
+                matched.sort_by(|a, b| a.0.cmp(&b.0));
+                for (name, bytes) in matched {
+                    cb(&name, bytes.clone());
                 }
             }
         }
-        out.sort_by(|a, b| a.rel_name.cmp(&b.rel_name));
-        out
     }
 
-    /// 列出 `chats/<CharFolder>/*.jsonl`（仅两层结构，跳过 backups）
-    pub(crate) fn list_chat_files(&self) -> Vec<(String, String, Vec<u8>)> {
-        let mut out = Vec::new();
+    /// 流式逐个读取 `chats/<CharFolder>/*.jsonl`（每次仅在内存保留单条会话文件）。
+    pub(crate) fn for_each_chat_file<F>(&self, mut cb: F)
+    where
+        F: FnMut(&str, &str, Vec<u8>),
+    {
         match self {
             StSource::LocalDir { user_dir, .. } => {
                 let chats_root = user_dir.join("chats");
+                let mut items: Vec<(String, String, PathBuf)> = Vec::new();
                 if let Ok(rd) = fs::read_dir(&chats_root) {
                     for ent in rd.flatten() {
                         let folder_path = ent.path();
@@ -545,19 +714,54 @@ impl StSource {
                                     continue;
                                 }
                                 let fname = f.file_name().to_string_lossy().to_string();
-                                if !matches_ext(&fname, &["jsonl"]) {
-                                    continue;
-                                }
-                                if let Ok(bytes) = fs::read(&fp) {
-                                    out.push((folder.clone(), fname, bytes));
+                                if matches_ext(&fname, &["jsonl"]) {
+                                    items.push((folder.clone(), fname, fp));
                                 }
                             }
                         }
                     }
                 }
+                items.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+                for (folder, fname, fp) in items {
+                    if let Ok(bytes) = fs::read(&fp) {
+                        cb(&folder, &fname, bytes);
+                    }
+                }
+            }
+            StSource::ZipFileOnDisk {
+                zip_path,
+                prefix,
+                entries,
+                ..
+            } => {
+                let want_prefix = format!("{prefix}chats/").to_lowercase();
+                let mut matched: Vec<(String, String, &ZipStreamEntryMeta)> = Vec::new();
+                for ent in entries {
+                    let lower = ent.path.to_lowercase();
+                    if !lower.starts_with(&want_prefix) {
+                        continue;
+                    }
+                    let rest = &ent.path[want_prefix.len()..];
+                    let mut segs = rest.splitn(2, '/');
+                    let Some(folder) = segs.next() else { continue };
+                    let Some(fname) = segs.next() else { continue };
+                    if !fname.contains('/') && matches_ext(fname, &["jsonl"]) {
+                        matched.push((folder.to_string(), fname.to_string(), ent));
+                    }
+                }
+                matched.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+                let Ok(mut f) = fs::File::open(zip_path) else {
+                    return;
+                };
+                for (folder, fname, ent) in matched {
+                    if let Ok(bytes) = extract_zip_entry(&mut f, ent, MAX_ST_ZIP_ENTRY_BYTES) {
+                        cb(&folder, &fname, bytes);
+                    }
+                }
             }
             StSource::ZipFiles { prefix, files, .. } => {
                 let want_prefix = format!("{prefix}chats/").to_lowercase();
+                let mut matched: Vec<(String, String, &Vec<u8>)> = Vec::new();
                 for (path, bytes) in files {
                     let lower = path.to_lowercase();
                     if !lower.starts_with(&want_prefix) {
@@ -567,15 +771,16 @@ impl StSource {
                     let mut segs = rest.splitn(2, '/');
                     let Some(folder) = segs.next() else { continue };
                     let Some(fname) = segs.next() else { continue };
-                    if fname.contains('/') || !matches_ext(fname, &["jsonl"]) {
-                        continue;
+                    if !fname.contains('/') && matches_ext(fname, &["jsonl"]) {
+                        matched.push((folder.to_string(), fname.to_string(), bytes));
                     }
-                    out.push((folder.to_string(), fname.to_string(), bytes.clone()));
+                }
+                matched.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+                for (folder, fname, bytes) in matched {
+                    cb(&folder, &fname, bytes.clone());
                 }
             }
         }
-        out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-        out
     }
 }
 
