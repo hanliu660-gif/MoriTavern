@@ -10,6 +10,7 @@ import { lazyModal } from './asyncModal';
 import { lazyMain } from './asyncMain';
 import { MODALS, MODAL_FLAGS } from './modals';
 import { shouldShowOnboarding } from './onboarding';
+import { markFirstScreenReady } from './bootReady';
 import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
@@ -272,45 +273,76 @@ function onHashChange(): void {
   if (shouldOpenSettings()) store.settingsOpen = true;
 }
 
+function runAfterIdle(task: () => void): void {
+  if (typeof window === 'undefined') {
+    task();
+    return;
+  }
+  const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+    .requestIdleCallback;
+  if (typeof ric === 'function') {
+    ric(task, { timeout: 300 });
+  } else {
+    setTimeout(task, 60);
+  }
+}
+
+let deferredBootStarted = false;
+function runDeferredBootTasks(): void {
+  if (deferredBootStarted) return;
+  deferredBootStarted = true;
+  runAfterIdle(() => {
+    // P1 延后启动任务：在首屏丝滑揭幕后静默拉取，不再抢占冷启动首帧主线程
+    const secondaryLoads = [store.testConnection(), store.loadModel(), store.loadModels()];
+    void imgStore.ensureLoaded();
+    void ensureTtsLoaded();
+    void Promise.allSettled(secondaryLoads).then((results) => {
+      const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed.length > 0) {
+        console.error(`[kedai] 后台连接/模型加载 ${failed.length}/${secondaryLoads.length} 项失败`, failed.map((f) => f.reason));
+      }
+    });
+    // DB-7 双库分叉提示:独立探测,失败不计入启动错误
+    void getDataDirs()
+      .then((report) => store.setSplitDataDirs(report))
+      .catch((e: unknown) => {
+        console.warn('[kedai] 数据目录分叉检测不可用', e);
+      });
+  });
+}
+
 onMounted(() => {
-  // 启动加载竞态修复:loadTasks 依赖 loadSettings 按 appMode 写入的运行期设置,
-  // 显式串行(loadSettings 完成后再 loadTasks),消除「并行发射后不管」的时序竞争。
-  // 其余 4 个 load 保持并行;聚合错误提示:任一失败在 console 汇总(连接失败同时由
-  // testConnection 落入 connStatus,UI 已有展示机制,不新增 UI),不阻塞其余加载。
-  const parallelLoads = [store.loadCharacters(), store.testConnection(), store.loadModel(), store.loadModels()];
-  // 用户设定(USERPERSONA-1):启动懒加载,供显示层 {{user}} 展开;失败静默回退「用户」。
-  void useUserPersona().ensureLoaded();
-  // 全栈生图配置懒加载 + 消息插画槽位实时同步回调
+  // 全栈生图消息插画槽位同步回调先注册（零 I/O 开销）
   registerImageSlotsSyncHandler((sessionId, messageId, slots) => {
     store.setMessageGeneratedImages(sessionId, messageId, slots);
   });
-  void imgStore.ensureLoaded();
-  void ensureTtsLoaded();
-  void Promise.allSettled(parallelLoads).then((results) => {
-    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (failed.length > 0) {
-      console.error(`[kedai] 启动加载 ${failed.length}/${parallelLoads.length} 项失败`, failed.map((f) => f.reason));
-    }
-  });
-  void store.loadSettings().then(() => {
-    // 刷新后停留在任务模式时,补齐任务列表加载(loadSettings 已按 appMode 读对应设置),
-    // 并启动任务事件 SSE 订阅(WP5:取代轮询;setAppMode 路径同样会启动,此处幂等)。
-    // 实跑问题 4:列表就绪后恢复上次选中的任务,Agent 面板/调用记录才有入口加载。
+
+  // P0 核心首屏加载：仅拉取首屏必需的角色/会话、设置与用户面具，其余网络与副功能延后到揭幕后
+  const p0Settings = store.loadSettings().then(() => {
     if (store.appMode === 'task') {
       void store.loadTasks().then(() => store.restoreSelectedTask());
       void store.loadGlobalTaskUsage();
       store.startTaskEvents();
     }
   });
-  // DB-7 双库分叉提示:后端仅在启动日志里 warn,用户界面此前完全没有线索——
-  // 「聊天记录没了」只能靠用户自己猜。这里独立拉一次探测(不并入上面的并行组:
-  // 它失败**不该**计入启动失败数,分叉检测挂掉不影响正常使用)。
-  void getDataDirs()
-    .then((report) => store.setSplitDataDirs(report))
-    .catch((e: unknown) => {
-      // 静默降级但留痕:旧版后端没有该端点(404),不该在控制台制造噪声级错误
-      console.warn('[kedai] 数据目录分叉检测不可用', e);
+  const p0Loads = [store.loadCharacters(), p0Settings, useUserPersona().ensureLoaded()];
+  void Promise.allSettled(p0Loads).then((results) => {
+    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed.length > 0) {
+      console.error(`[kedai] 首屏核心加载 ${failed.length}/${p0Loads.length} 项失败`, failed.map((f) => f.reason));
+    }
+    void nextTick(() => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => markFirstScreenReady());
+      } else {
+        markFirstScreenReady();
+      }
     });
+  });
+
+  if (store.splashDone) {
+    runDeferredBootTasks();
+  }
   if (shouldOpenSettings()) store.settingsOpen = true;
   // Android 真全面屏安全区兜底同步（与 theme-boot.js 双保险）
   try {
@@ -391,7 +423,9 @@ watch(
 watch(
   () => store.splashDone,
   (done) => {
-    if (done && shouldShowOnboarding(localStorage)) store.onboardingOpen = true;
+    if (!done) return;
+    runDeferredBootTasks();
+    if (shouldShowOnboarding(localStorage)) store.onboardingOpen = true;
   },
   { once: true },
 );

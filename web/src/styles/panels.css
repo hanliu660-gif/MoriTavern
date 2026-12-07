@@ -889,8 +889,15 @@ input[type="range"].sv-range::-moz-range-thumb {
   align-items: center;
   justify-content: center;
   background: var(--sv-paper);
+  will-change: opacity, transform;
+  contain: layout paint;
 }
-.sv-splash.fade-out { opacity: 0; pointer-events: none; transition: opacity var(--dur-slower) var(--ease-standard); }
+.sv-splash.fade-out {
+  opacity: 0;
+  transform: scale(1.015);
+  pointer-events: none;
+  transition: opacity 240ms var(--ease-standard), transform 240ms var(--ease-standard);
+}
 .sv-splash-content {
   text-align: center;
   position: relative;
@@ -900,11 +907,12 @@ input[type="range"].sv-range::-moz-range-thumb {
   height: 80px;
   margin: 0 auto var(--space-5);
   object-fit: cover;
+  border-radius: 18px;
   animation: sv-splash-logo-pulse var(--dur-pulse-slow) var(--ease-in-out) infinite;
 }
 @keyframes sv-splash-logo-pulse {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.05); }
+  50% { transform: scale(1.03); }
 }
 .sv-splash-title {
   font-family: var(--font-display);
@@ -919,15 +927,11 @@ input[type="range"].sv-range::-moz-range-thumb {
   animation: sv-splash-letter var(--dur-splash) ease forwards;
 }
 @keyframes sv-splash-letter {
-  from { opacity: 0; transform: translateY(12px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 主界面淡入 */
+/* 主界面淡入：由 SplashScreen 统一负责揭幕淡出，不再对整屏主容器做二次透明度重绘 */
 .sv-app-enter {
-  animation: sv-app-fade-in var(--dur-slower) var(--ease-standard);
-}
-@keyframes sv-app-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  opacity: 1;
 }

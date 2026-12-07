@@ -10,12 +10,61 @@
     <meta http-equiv="Expires" content="0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/logo.png" />
-    <!-- 夜间模式首帧引导(NIGHT-1):放在样式与模块脚本之前同步执行,挂上 <html data-theme>,
-         消掉「深色偏好用户在 JS 包下载完之前先看到一帧亮色」。与 src/theme.ts 的存储键/默认值同源。 -->
+    <!-- 夜间模式与世界观主题首帧引导(NIGHT-1):在任何样式与模块脚本之前同步挂上 data-theme / data-palette -->
     <script src="/theme-boot.js"></script>
+    <!-- 零毫秒首帧静态开屏壳:在 JS/CSS 外部模块下载解析前即按当前主题色稳稳绘出，Vue 挂载后原地无缝接管，根除白屏与跳变 -->
+    <style id="kd-boot-style">
+      :root { --kd-boot-bg: #f4ebd8; --kd-boot-ink: #241a12; }
+      :root[data-theme='dark'] { --kd-boot-bg: #191410; --kd-boot-ink: #f0e6d2; }
+      :root[data-palette='synth'] { --kd-boot-bg: #e6e8e2; --kd-boot-ink: #171a18; }
+      :root[data-palette='synth'][data-theme='dark'] { --kd-boot-bg: #141615; --kd-boot-ink: #edf0ed; }
+      :root[data-palette='clay'] { --kd-boot-bg: #dde5dc; --kd-boot-ink: #1a2821; }
+      :root[data-palette='clay'][data-theme='dark'] { --kd-boot-bg: #19211d; --kd-boot-ink: #eaf3ed; }
+      :root[data-palette='aqua'] { --kd-boot-bg: #e8eef7; --kd-boot-ink: #162436; }
+      :root[data-palette='aqua'][data-theme='dark'] { --kd-boot-bg: #121822; --kd-boot-ink: #e4ecf7; }
+      :root[data-palette='glass'] { --kd-boot-bg: #eef4ff; --kd-boot-ink: #0f172a; }
+      :root[data-palette='glass'][data-theme='dark'] { --kd-boot-bg: #0b1120; --kd-boot-ink: #e2e8f0; }
+      html, body { margin: 0; height: 100%; background: var(--kd-boot-bg); color: var(--kd-boot-ink); }
+      #kd-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--kd-boot-bg);
+      }
+      #kd-boot-splash .kd-boot-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+      #kd-boot-splash img {
+        width: 80px;
+        height: 80px;
+        margin: 0 auto 20px;
+        object-fit: cover;
+        border-radius: 18px;
+      }
+      #kd-boot-splash .kd-boot-title {
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        font-size: clamp(20px, 5.5vw, 28px);
+        font-weight: 800;
+        letter-spacing: 0.2em;
+        line-height: 1.6;
+        visibility: hidden;
+      }
+    </style>
     <title>MoriTavern</title>
   </head>
   <body>
+    <div id="kd-boot-splash" aria-hidden="true">
+      <div class="kd-boot-inner">
+        <img src="/logo.png" alt="MoriTavern" draggable="false" />
+        <div class="kd-boot-title">MORITAVERN</div>
+      </div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

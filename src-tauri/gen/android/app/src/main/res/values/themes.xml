@@ -1,6 +1,16 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!--
-      Kedai 浅色沉浸主题（真 Edge-to-Edge，透明系统栏 + 深色图标，冷启动直出清透浅蓝白底）。
+      Android 12+ 标准首屏开屏主题（Theme.SplashScreen）：
+      冷启动即以「森屿木屋」暖羊皮纸底 + Mori 图标稳住画面，待 WebView 绘制首帧后无缝淡出。
+    -->
+    <style name="Theme.MoriTavern.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/kedai_paper</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.kedai_desktop</item>
+    </style>
+
+    <!--
+      MoriTavern 浅色沉浸主题（真 Edge-to-Edge，透明系统栏 + 深色图标，冷启动直出暖羊皮纸底）。
     -->
     <style name="Theme.kedai_desktop" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>

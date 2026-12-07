@@ -1,25 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Kedai Android 颜色资源：对齐液态玻璃默认色板（浅蓝白基底 / 深海夜底），
-  消除旧淡粉冷启动过渡色与割裂系统栏色条。
+  MoriTavern Android 颜色资源：对齐默认「森屿木屋」色板（暖羊皮纸 / 深胡桃夜底），
+  让 Android 12+ 系统 SplashScreen、Activity 背景与前端首帧底色像素级一致，零闪白跳色。
 -->
 <resources>
-    <color name="kedai_paper">#EEF4FF</color>
-    <color name="kedai_paper_dark">#0B1120</color>
-    <color name="kedai_surface">#E3ECFA</color>
-    <color name="kedai_ink">#0F172A</color>
+    <color name="kedai_paper">#F4EBD8</color>
+    <color name="kedai_paper_dark">#191410</color>
+    <color name="kedai_surface">#E8DCC2</color>
+    <color name="kedai_ink">#241A12</color>
 
-    <color name="colorPrimary">#0F172A</color>
-    <color name="colorPrimaryDark">#0F172A</color>
-    <color name="colorAccent">#2563EB</color>
-    <color name="colorSurface">#EEF4FF</color>
-    <color name="colorOnSurface">#0F172A</color>
+    <color name="colorPrimary">#241A12</color>
+    <color name="colorPrimaryDark">#191410</color>
+    <color name="colorAccent">#B5842B</color>
+    <color name="colorSurface">#F4EBD8</color>
+    <color name="colorOnSurface">#241A12</color>
 
-    <color name="purple_200">#E3ECFA</color>
-    <color name="purple_500">#0F172A</color>
-    <color name="purple_700">#0F172A</color>
-    <color name="teal_200">#2563EB</color>
-    <color name="teal_700">#0F172A</color>
+    <color name="purple_200">#E8DCC2</color>
+    <color name="purple_500">#241A12</color>
+    <color name="purple_700">#191410</color>
+    <color name="teal_200">#B5842B</color>
+    <color name="teal_700">#7A5212</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

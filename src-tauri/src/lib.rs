@@ -19,7 +19,40 @@ mod native_bridge;
 pub mod process_owner;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
-const READY_INTERVAL: Duration = Duration::from_millis(250);
+const READY_INTERVAL: Duration = Duration::from_millis(25);
+#[cfg(desktop)]
+const FIRST_FRAME_READY_EVENT: &str = "kedai://first-frame-ready";
+#[cfg(desktop)]
+const FIRST_FRAME_WAIT_TIMEOUT: Duration = Duration::from_millis(1200);
+
+/// 桌面端首帧就绪闸门：窗口在隐藏态 navigate 到本地服务后，等待前端绘出首帧
+/// （`kedai://first-frame-ready`，带 1.2s 兜底超时）再 `window.show()`，根除白屏闪一下。
+#[cfg(desktop)]
+#[derive(Clone, Default)]
+struct FirstFrameGate {
+    ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    notify: std::sync::Arc<tokio::sync::Notify>,
+}
+
+#[cfg(desktop)]
+impl FirstFrameGate {
+    fn mark_ready(&self) {
+        self.ready
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    async fn wait_or_timeout(&self, timeout: Duration) {
+        if self.ready.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let notified = self.notify.notified();
+        if self.ready.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let _ = tokio::time::timeout(timeout, notified).await;
+    }
+}
 
 /// 关闭确认的二次关闭兜底标记(2026-09-16 批次 5)。
 ///
@@ -423,9 +456,18 @@ pub fn run() {
             }
 
             let config = kedai_server::config::AppConfig::from_env();
-            // 关闭确认的二次关闭兜底标记(仅桌面有 CloseRequested 事件)
+            // 关闭确认的二次关闭兜底标记 + 桌面首帧无白屏展示闸门
             #[cfg(desktop)]
-            app.manage(ExitGuard::default());
+            {
+                app.manage(ExitGuard::default());
+                let gate = FirstFrameGate::default();
+                let gate_for_event = gate.clone();
+                app.manage(gate);
+                use tauri::Listener;
+                app.listen(FIRST_FRAME_READY_EVENT, move |_| {
+                    gate_for_event.mark_ready();
+                });
+            }
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) =
@@ -595,19 +637,24 @@ async fn start_and_wait_ready(
         }
     });
 
+    let health_client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(800))
+        .no_proxy()
+        .build()
+        .ok();
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
         if let Ok(error) = server_error_rx.try_recv() {
             // 双启动时只复用完整路径和数据目录都已核验的实例。
             #[cfg(windows)]
             if verified_other_instance(&config).await.is_ok() {
-                show_main_window(&app, &service_url)?;
+                show_main_window(&app, &service_url).await?;
                 clear_start_error(&log_dir);
                 return Ok(());
             }
             return Err(format!("Kedai 后端启动失败: {error}"));
         }
-        if health_ok(&config).await {
+        if health_ok_with_client(health_client.as_ref(), &config).await {
             #[cfg(windows)]
             if !process_owner::listener_owned_by(service_endpoint(&config)?, std::process::id())
                 .map_err(|error| format!("核对当前实例监听进程失败：{error}"))?
@@ -615,7 +662,7 @@ async fn start_and_wait_ready(
                 tokio::time::sleep(READY_INTERVAL).await;
                 continue;
             }
-            show_main_window(&app, &service_url)?;
+            show_main_window(&app, &service_url).await?;
             // 启动成功:清掉历史失败留下的陈旧错误日志,避免误导排查
             clear_start_error(&log_dir);
             return Ok(());
@@ -630,13 +677,19 @@ async fn start_and_wait_ready(
 }
 
 /// 导航到服务地址并展示/聚焦主窗口(启动成功与复用已有实例两条路径共用)。
-fn show_main_window(app: &tauri::AppHandle, service_url: &str) -> Result<(), String> {
+/// 桌面端先在隐藏态完成导航，等前端绘出匹配主题的首帧（或 1.2s 兜底）后再 show()，
+/// 彻底消除旧版窗口刚弹出时闪一帧纯白 about:blank 的顿挫感。
+async fn show_main_window(app: &tauri::AppHandle, service_url: &str) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "找不到主窗口".to_string())?;
     window
         .navigate(url::Url::parse(service_url).map_err(|e| format!("服务地址非法: {e}"))?)
         .map_err(|e| format!("主窗口导航失败: {e}"))?;
+    #[cfg(desktop)]
+    if let Some(gate) = app.try_state::<FirstFrameGate>() {
+        gate.wait_or_timeout(FIRST_FRAME_WAIT_TIMEOUT).await;
+    }
     window.show().map_err(|e| format!("主窗口显示失败: {e}"))?;
     window
         .set_focus()
@@ -658,14 +711,25 @@ fn service_url(config: &kedai_server::config::AppConfig) -> String {
     format!("http://{host}:{}/", config.port)
 }
 
-async fn health_ok(config: &kedai_server::config::AppConfig) -> bool {
+async fn health_ok_with_client(
+    cached_client: Option<&reqwest::Client>,
+    config: &kedai_server::config::AppConfig,
+) -> bool {
     let url = format!("{}api/health", service_url(config));
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_millis(1200))
-        .build()
-    {
-        Ok(client) => client,
-        Err(_) => return false,
+    let owned_client;
+    let client = match cached_client {
+        Some(c) => c,
+        None => {
+            owned_client = match reqwest::Client::builder()
+                .timeout(Duration::from_millis(800))
+                .no_proxy()
+                .build()
+            {
+                Ok(c) => c,
+                Err(_) => return false,
+            };
+            &owned_client
+        }
     };
     match client.get(url).send().await {
         Ok(response) if response.status().is_success() => matches!(
@@ -674,6 +738,11 @@ async fn health_ok(config: &kedai_server::config::AppConfig) -> bool {
         ),
         _ => false,
     }
+}
+
+#[cfg(target_os = "android")]
+async fn health_ok(config: &kedai_server::config::AppConfig) -> bool {
+    health_ok_with_client(None, config).await
 }
 
 /// 将健康请求指向的地址解析成一个 TCP 端点，进程核验与 HTTP 必须看同一地址。

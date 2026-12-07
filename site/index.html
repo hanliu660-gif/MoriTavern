@@ -340,9 +340,10 @@
     }
 
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
     body {
       margin: 0;
+      overflow-x: clip;
       font-family: var(--font-sans);
       color: var(--ink);
       background-color: var(--bg-page);
@@ -693,6 +694,8 @@
       display: flex;
       flex-direction: column;
       gap: 13px;
+      min-width: 0;
+      max-width: 100%;
     }
     .dl-top {
       display: flex;
@@ -725,13 +728,21 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
     }
     .dl-well-row {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px 8px;
       font-size: 12.5px;
+      min-width: 0;
+    }
+    .dl-well-row strong {
+      word-break: break-all;
+      min-width: 0;
     }
     .dl-well-sub { color: var(--oled-sub); font-size: 11.5px; }
     .sha-row {
@@ -998,16 +1009,51 @@
     }
 
     @media (max-width: 960px) {
-      .hero, .dl-grid, .trust-grid { grid-template-columns: 1fr; }
+      .hero, .dl-grid, .trust-grid { grid-template-columns: minmax(0, 1fr); }
       .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .worlds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    @media (max-width: 600px) {
-      .wrap { padding: 12px 12px 48px; }
-      .panel { padding: 18px; }
-      .bento, .worlds-grid { grid-template-columns: 1fr; }
-      .mockup { grid-template-columns: 1fr; }
+    @media (max-width: 640px) {
+      .wrap { padding: 10px 10px 44px; width: 100%; max-width: 100%; }
+      .topbar {
+        position: static;
+        padding: 12px;
+        gap: 10px;
+        margin-bottom: 14px;
+        border-radius: var(--radius);
+      }
+      .brand { width: 100%; min-width: 0; }
+      .brand > div { min-width: 0; flex: 1; }
+      .brand-title { flex-wrap: wrap; font-size: 15px; }
+      .brand-sub { font-size: 11px; line-height: 1.4; }
+      .theme-bar {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+        scrollbar-width: none;
+      }
+      .theme-bar::-webkit-scrollbar { display: none; }
+      .t-pill { flex-shrink: 0; padding: 5px 10px; font-size: 11.5px; }
+      .panel { padding: 16px 14px; margin-bottom: 14px; border-radius: var(--radius); min-width: 0; }
+      .sec-head h2 { font-size: 19px; line-height: 1.3; }
+      .os-detect-pill { margin-left: 0; margin-top: 6px; }
+      .hero h1 { font-size: 26px; }
+      .hero-desc { font-size: 14px; }
+      .cta-row { flex-direction: column; gap: 9px; }
+      .cta-row .btn { width: 100%; }
+      .dl-card { padding: 14px; gap: 11px; }
+      .dl-top { flex-wrap: wrap; }
+      .dl-title { font-size: 16px; }
+      .dl-well { padding: 10px 11px; }
+      .dl-actions { flex-direction: column; gap: 8px; }
+      .dl-actions .btn { width: 100%; flex: none; }
+      .bento, .worlds-grid { grid-template-columns: minmax(0, 1fr); }
+      .mockup { grid-template-columns: minmax(0, 1fr); }
       .mock-side { border-right: 0; border-bottom: 1px solid var(--line); }
+      .compat-table { font-size: 12.5px; }
+      .compat-table th, .compat-table td { padding: 8px 9px; }
     }
   </style>
 </head>
@@ -1114,7 +1160,7 @@
     <!-- 双端实时下载区（同源自动同步胡雅斯 OTA 清单） -->
     <section id="download" class="panel">
       <div class="sec-head">
-        <h2>双端直链下载（实时同步 Huyasi OTA）<span id="os-detect-pill" class="os-detect-pill" style="display:none"></span></h2>
+        <h2>双端直链下载<span id="os-detect-pill" class="os-detect-pill" style="display:none"></span></h2>
         <p id="ota-sync-note">正在核对最新版本号与 SHA256…</p>
       </div>
 
@@ -1140,7 +1186,7 @@
             </div>
           </div>
           <div class="dl-actions">
-            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.7.1-win64-portable.zip">高速直链下载（OTA）</a>
+            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.7.1-win64-portable.zip">高速直链下载</a>
             <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
           </div>
           <p class="dl-note">个人开源项目未购商业代码签名，首次运行若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」即可。解压即用，所有数据仅保存在本机。</p>
@@ -1167,7 +1213,7 @@
             </div>
           </div>
           <div class="dl-actions">
-            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.7.1-android-arm64.apk">高速直链下载（OTA）</a>
+            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.7.1-android-arm64.apk">高速直链下载</a>
             <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
           </div>
           <p class="dl-note">免装 Termux，安装即用；内置 30 秒极速起飞引导，开启系统通知权限即可息屏等待回复。</p>
