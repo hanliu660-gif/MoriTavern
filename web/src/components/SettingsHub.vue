@@ -171,6 +171,7 @@ const domains: Domain[] = [
   {
     key: 'about', label: '高级与关于', dot: 'red',
     items: [
+      { type: 'section', key: 'updates', label: '版本与更新' },
       { type: 'section', key: 'about', label: '关于与教程' },
       { type: 'action', key: 'optimize', label: '优化面板', run: openPanel('optimizeOpen') },
       { type: 'action', key: 'prompts', label: '提示词管理（旧版6层）', run: openPanel('promptsOpen') },
@@ -831,39 +832,59 @@ watch(
 .hub-dev-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   width: 100%;
   margin-top: var(--space-1-5);
-  padding: 5px var(--space-2);
-  border: var(--bw-thin) dashed var(--sv-line-strong);
-  border-radius: var(--radius-sm);
+  padding: 5px var(--space-2-5);
+  border: var(--bw-thin) solid transparent;
+  border-radius: var(--radius);
   background: transparent;
-  color: var(--sv-ink-faint);
-  font-size: var(--text-xs);
+  color: var(--sv-ink-dim);
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition: color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard),
-    background var(--dur-fast) var(--ease-standard);
+  position: relative;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+.hub-dev-toggle::before {
+  content: '';
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  top: calc(var(--space-1) * -1);
+  height: 1px;
+  background: var(--sv-line);
+  pointer-events: none;
 }
 .hub-dev-toggle:hover,
 .hub-dev-toggle.open {
-  color: var(--sv-ink-dim);
-  border-color: var(--sv-ink-faint);
-  background: var(--sv-surface-elevated);
+  background: var(--sv-white);
+  border-color: var(--sv-pink);
+  color: var(--sv-ink);
 }
 .hub-dev-caret {
+  width: 8px;
+  text-align: center;
+  flex: none;
   font-size: 10px;
   line-height: 1;
+  color: var(--sv-ink-faint);
 }
 .hub-dev-count {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--sv-surface-elevated);
-  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
   font-size: 10px;
-  color: var(--sv-ink-faint);
+  font-weight: 800;
 }
 .hub-dev-item {
   align-items: flex-start;
@@ -1142,8 +1163,14 @@ watch(
     width: auto;
     margin-top: 0;
     border-radius: 999px;
-    padding: 5px 10px;
+    padding: 5px 12px;
+    font-size: var(--text-xs);
+    border: var(--bw-thin) solid var(--sv-line);
+    background: var(--sv-surface-elevated);
     flex: none;
+  }
+  .hub-dev-toggle::before {
+    display: none;
   }
   .hub-dev-item {
     align-items: center;
@@ -1153,12 +1180,11 @@ watch(
     white-space: nowrap;
   }
   .sv-hub-mc-dev-toggle {
-    border-style: dashed;
     color: var(--sv-ink-soft);
-    background: transparent;
+    background: var(--sv-surface);
   }
   .sv-hub-mc-dev-chip {
-    border-style: dashed;
+    background: var(--sv-surface);
   }
   .sv-hub-content {
     padding: var(--space-3);

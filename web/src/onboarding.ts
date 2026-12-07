@@ -21,7 +21,7 @@ export type SettingsSectionKey =
   | 'agent' | 'flow' | 'exec' | 'coding' | 'literary' | 'vision'
   | 'data' | 'sync'
   | 'ui'
-  | 'about'
+  | 'updates' | 'about'
   /** 已退役分区键(2026-11-07 并入 api,保留联合以兼容旧深链接重定向) */
   | 'model';
 

@@ -38,6 +38,7 @@ const DataLocationSection = lazyModal(() => import('./settings/DataLocationSecti
 const McpSection = lazyModal(() => import('./settings/McpSection.vue'), '设置区:MCP 服务', 'settingsOpen');
 const UiSection = lazyModal(() => import('./settings/UiSection.vue'), '设置区:界面', 'settingsOpen');
 const EmbeddingSection = lazyModal(() => import('./settings/EmbeddingSection.vue'), '设置区:向量化模型', 'settingsOpen');
+const UpdatesSection = lazyModal(() => import('./settings/UpdatesSection.vue'), '设置区:版本与更新', 'settingsOpen');
 const AboutSection = lazyModal(() => import('./settings/AboutSection.vue'), '设置区:关于', 'settingsOpen');
 
 const props = withDefaults(defineProps<{
@@ -93,6 +94,7 @@ watch(
     <McpSection v-if="visitedSections.has('mcp')" :show="props.activeSection === 'mcp'" />
     <EmbeddingSection v-if="visitedSections.has('embedding')" :show="props.activeSection === 'embedding'" />
     <UiSection v-if="visitedSections.has('ui')" :state="dataManager" :show="props.activeSection === 'ui'" />
+    <UpdatesSection v-if="visitedSections.has('updates')" :show="props.activeSection === 'updates'" />
     <AboutSection v-if="visitedSections.has('about')" :show="props.activeSection === 'about'" />
   </div>
 </template>

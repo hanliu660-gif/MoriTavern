@@ -518,9 +518,9 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
       .find((b) => b.text().includes('高级与关于'));
     await aboutDomain?.trigger('click');
 
-    // 默认折叠：只展示「关于与教程」，不直接暴露 5 个底层调试项
+    // 默认折叠：只展示「版本与更新」和「关于与教程」，不直接暴露 5 个底层调试项
     const collapsedLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
-    expect(collapsedLabels).toEqual(['关于与教程']);
+    expect(collapsedLabels).toEqual(['版本与更新', '关于与教程']);
     const toggle = wrapper.find('.hub-dev-toggle');
     expect(toggle.exists()).toBe(true);
     expect(toggle.text()).toContain('开发者调试工具');
