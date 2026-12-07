@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub const PHONE_SIM_CONFIG_FILE: &str = "phone_sim_config.json";
 const PHONE_SIM_DIR: &str = "phone_sim";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PhoneSimConfig {
     /// 全局是否启用剧情小手机快捷入口（默认关闭，开启即用）
     #[serde(default)]
@@ -28,17 +28,6 @@ pub struct PhoneSimConfig {
     /// 是否将最新 2 条朋友圈及玩家互动轻量回灌到主聊天上下文（默认关）
     #[serde(default)]
     pub inject_moments_into_chat: bool,
-}
-
-impl Default for PhoneSimConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            connection_id: String::new(),
-            model_override: String::new(),
-            inject_moments_into_chat: false,
-        }
-    }
 }
 
 impl PhoneSimConfig {

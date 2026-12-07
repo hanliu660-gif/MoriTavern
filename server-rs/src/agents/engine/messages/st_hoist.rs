@@ -151,8 +151,7 @@ pub fn apply_static_post_hoist(
 
     let mut hoist_idx: Vec<usize> = Vec::new();
     let mut keep_tail_idx: Vec<usize> = Vec::new();
-    for i in (last_h + 1)..messages.len() {
-        let p = &previews[i];
+    for (i, p) in previews.iter().enumerate().take(messages.len()).skip(last_h + 1) {
         let raw_content = raw_by_id
             .get(p.source_id.as_str())
             .map(|it| it.content.as_str())

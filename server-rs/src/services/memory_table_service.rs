@@ -640,8 +640,10 @@ mod tests {
 
     #[test]
     fn delta_patch_upserts_deletes_and_formats_prompt_and_image_context() {
-        let mut cfg = MemoryTableConfig::default();
-        cfg.enabled = true;
+        let cfg = MemoryTableConfig {
+            enabled: true,
+            ..MemoryTableConfig::default()
+        };
 
         let mut base = MemoryTableSnapshot::new();
         base.insert(

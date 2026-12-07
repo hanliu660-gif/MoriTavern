@@ -19,19 +19,14 @@ const API_KEY_MASK: &str = "••••••••";
 const MAX_CACHE_FILES: usize = 200;
 const MAX_SEGMENTS: usize = 24;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TtsProviderKind {
+    #[default]
     OpenaiCompat,
     GptSovits,
     Indextts2,
     BrowserTts,
-}
-
-impl Default for TtsProviderKind {
-    fn default() -> Self {
-        Self::OpenaiCompat
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -197,14 +192,24 @@ pub fn strip_non_spoken(raw: &str) -> String {
     static RE_HTML: OnceLock<Regex> = OnceLock::new();
     static RE_MD_LINK: OnceLock<Regex> = OnceLock::new();
 
-    let re_think = RE_THINK.get_or_init(|| Regex::new(r"(?is)<think>.*?</think>").unwrap());
-    let re_update = RE_UPDATE
-        .get_or_init(|| Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>").unwrap());
-    let re_code = RE_CODE.get_or_init(|| Regex::new(r"(?s)```.*?```").unwrap());
-    let re_img = RE_IMG_TAG
-        .get_or_init(|| Regex::new(r"(?is)\[\s*(?:image|img|画图|插画)\s*:[^\]]*\]").unwrap());
-    let re_html = RE_HTML.get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap());
-    let re_md_link = RE_MD_LINK.get_or_init(|| Regex::new(r"!?\[([^\]]*)\]\([^)]+\)").unwrap());
+    let re_think = RE_THINK.get_or_init(|| {
+        Regex::new(r"(?is)<think>.*?</think>").unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_update = RE_UPDATE.get_or_init(|| {
+        Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_code = RE_CODE
+        .get_or_init(|| Regex::new(r"(?s)```.*?```").unwrap_or_else(|_| unreachable!("static regex")));
+    let re_img = RE_IMG_TAG.get_or_init(|| {
+        Regex::new(r"(?is)\[\s*(?:image|img|画图|插画)\s*:[^\]]*\]")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_html = RE_HTML
+        .get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap_or_else(|_| unreachable!("static regex")));
+    let re_md_link = RE_MD_LINK.get_or_init(|| {
+        Regex::new(r"!?\[([^\]]*)\]\([^)]+\)").unwrap_or_else(|_| unreachable!("static regex"))
+    });
 
     let s = re_think.replace_all(raw, "");
     let s = re_update.replace_all(&s, "");
@@ -242,7 +247,8 @@ pub fn segment_for_tts(
 ) -> Vec<TtsSegmentPlan> {
     static RE_QUOTE: OnceLock<Regex> = OnceLock::new();
     let re_quote = RE_QUOTE.get_or_init(|| {
-        Regex::new(r#"“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"]+)""#).unwrap()
+        Regex::new(r#"“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"]+)""#)
+            .unwrap_or_else(|_| unreachable!("static regex"))
     });
 
     let clean = strip_non_spoken(raw_text);
@@ -258,7 +264,9 @@ pub fn segment_for_tts(
     let mut cursor = 0usize;
 
     for cap in re_quote.captures_iter(&clean) {
-        let m = cap.get(0).unwrap();
+        let Some(m) = cap.get(0) else {
+            continue;
+        };
         if m.start() > cursor {
             let narr = clean[cursor..m.start()].trim();
             if !dialogue_only && has_spoken_chars(narr) {
@@ -618,9 +626,11 @@ mod tests {
 
     #[test]
     fn strips_thinking_and_segments_dialogue_with_character_voices() {
-        let mut cfg = TtsConfig::default();
-        cfg.narrator_voice = "narrator-zh".into();
-        cfg.default_dialogue_voice = "girl-default".into();
+        let mut cfg = TtsConfig {
+            narrator_voice: "narrator-zh".into(),
+            default_dialogue_voice: "girl-default".into(),
+            ..TtsConfig::default()
+        };
         cfg.character_voices.push(TtsVoiceBinding {
             id: "v1".into(),
             character_name: "矢车菊".into(),
@@ -646,8 +656,10 @@ mod tests {
 
     #[test]
     fn masks_api_key_and_validates_cache_filenames() {
-        let mut cfg = TtsConfig::default();
-        cfg.api_key = "sk-secret-key".into();
+        let cfg = TtsConfig {
+            api_key: "sk-secret-key".into(),
+            ..TtsConfig::default()
+        };
         let pub_view = cfg.to_public_view();
         assert!(pub_view.has_api_key);
         assert_eq!(pub_view.api_key, API_KEY_MASK);

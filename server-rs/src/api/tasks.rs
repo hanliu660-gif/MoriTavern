@@ -631,6 +631,7 @@ pub async fn file_change_rollback(
 /// 3. 每项成功都再记 `op=rollback`(复用单文件同一核心函数,不写第二份)。
 ///
 /// 可逆性:对同一任务再调一次 = 逐项切回「改动后」状态(取最新一行的自然结果,非新语义)。
+#[allow(clippy::result_large_err)]
 pub async fn file_change_rollback_all(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,

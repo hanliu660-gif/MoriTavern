@@ -71,7 +71,7 @@ pub fn derive_master_keys(
     if salt.len() < 12 {
         return Err("kdf_salt 长度无效".into());
     }
-    let nz = NonZeroU32::new(iters.clamp(100_000, 2_000_000)).unwrap();
+    let nz = NonZeroU32::new(iters.clamp(100_000, 2_000_000)).unwrap_or(NonZeroU32::MIN);
     let mut master = [0u8; 32];
     pbkdf2::derive(
         pbkdf2::PBKDF2_HMAC_SHA256,
@@ -102,7 +102,7 @@ pub fn derive_webdav_passphrase_key(passphrase: &str) -> Result<[u8; 32], String
     let mut key = [0u8; 32];
     pbkdf2::derive(
         pbkdf2::PBKDF2_HMAC_SHA256,
-        NonZeroU32::new(WEBDAV_KDF_ITERS).unwrap(),
+        NonZeroU32::new(WEBDAV_KDF_ITERS).unwrap_or(NonZeroU32::MIN),
         b"mori-webdav-e2ee-v1-salt",
         trimmed.as_bytes(),
         &mut key,

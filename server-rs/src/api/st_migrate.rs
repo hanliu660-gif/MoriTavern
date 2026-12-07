@@ -46,6 +46,7 @@ fn is_valid_upload_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+#[allow(clippy::result_large_err)]
 fn staged_zip_path(state: &AppState, upload_id: &str) -> Result<PathBuf, Response> {
     if !is_valid_upload_id(upload_id) {
         return Err(validation("无效的 upload_id"));

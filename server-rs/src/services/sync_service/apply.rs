@@ -713,10 +713,8 @@ pub fn apply_sync_bundle_mirror(
                 write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入 {file} 失败: {e}"))?;
                 report.configs_updated += 1;
             }
-        } else if target.is_file() {
-            if std::fs::remove_file(&target).is_ok() {
-                report.configs_updated += 1;
-            }
+        } else if target.is_file() && std::fs::remove_file(&target).is_ok() {
+            report.configs_updated += 1;
         }
     }
 

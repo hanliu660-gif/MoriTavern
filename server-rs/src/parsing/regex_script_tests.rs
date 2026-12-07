@@ -469,7 +469,7 @@ fn export_st_regex_scripts_roundtrip_preserves_camel_case_fields() {
         "maxDepth": 5
     });
     let norm = normalize_script(&raw).expect("应成功归一");
-    let exported = export_st_regex_scripts(&[norm.clone()]);
+    let exported = export_st_regex_scripts(std::slice::from_ref(&norm));
     let arr = exported.as_array().expect("导出应为数组");
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["scriptName"], "去思考标签");

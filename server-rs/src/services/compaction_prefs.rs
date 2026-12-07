@@ -108,16 +108,24 @@ pub fn clean_message_for_compaction(raw: &str) -> String {
     static RE_BLOCKS: OnceLock<Vec<Regex>> = OnceLock::new();
     let regexes = RE_BLOCKS.get_or_init(|| {
         vec![
-            Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>").unwrap(),
-            Regex::new(r"(?is)<thought>.*?</thought>").unwrap(),
-            Regex::new(r"(?is)<details[^>]*>.*?</details>").unwrap(),
-            Regex::new(r"(?is)<style[^>]*>.*?</style>").unwrap(),
-            Regex::new(r"(?is)<script[^>]*>.*?</script>").unwrap(),
-            Regex::new(r"(?is)<images>.*?</images>").unwrap(),
-            Regex::new(r"(?is)image###.*?###").unwrap(),
-            Regex::new(r"(?is)\[ILLUST:[^\]]*\]").unwrap(),
-            Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>").unwrap(),
-            Regex::new(r"(?is)<status_bar[^>]*>.*?</status_bar>").unwrap(),
+            Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<thought>.*?</thought>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<details[^>]*>.*?</details>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<style[^>]*>.*?</style>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<script[^>]*>.*?</script>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<images>.*?</images>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)image###.*?###").unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)\[ILLUST:[^\]]*\]").unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
+            Regex::new(r"(?is)<status_bar[^>]*>.*?</status_bar>")
+                .unwrap_or_else(|_| unreachable!("static regex")),
         ]
     });
 
@@ -127,7 +135,8 @@ pub fn clean_message_for_compaction(raw: &str) -> String {
     }
     // 折叠连续空行，保留自然段结构
     static RE_BLANKS: OnceLock<Regex> = OnceLock::new();
-    let re_blanks = RE_BLANKS.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
+    let re_blanks = RE_BLANKS
+        .get_or_init(|| Regex::new(r"\n{3,}").unwrap_or_else(|_| unreachable!("static regex")));
     let cleaned = re_blanks.replace_all(out.trim(), "\n\n").trim().to_string();
     if cleaned.is_empty() {
         raw.trim().to_string()

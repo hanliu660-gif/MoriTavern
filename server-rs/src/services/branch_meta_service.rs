@@ -173,6 +173,7 @@ impl BranchMetaService {
         let mut out = Vec::with_capacity(sessions.len());
         let mut visited = HashSet::new();
 
+        #[allow(clippy::too_many_arguments)]
         fn dfs<'a>(
             parent_key: Option<&'a str>,
             depth: usize,
@@ -384,14 +385,24 @@ pub fn strip_dirty_tags_for_reading(raw: &str) -> String {
     static RE_IMG: OnceLock<Regex> = OnceLock::new();
     static RE_BLANKS: OnceLock<Regex> = OnceLock::new();
 
-    let re_think = RE_THINK.get_or_init(|| Regex::new(r"(?is)<(?:think|thinking)>.*?</(?:think|thinking)>").unwrap());
-    let re_update = RE_UPDATE
-        .get_or_init(|| Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>").unwrap());
-    let re_status =
-        RE_STATUS.get_or_init(|| Regex::new(r"(?is)<StatusPlaceHolderImpl\s*/?>").unwrap());
-    let re_img = RE_IMG
-        .get_or_init(|| Regex::new(r"(?is)\[\s*(?:image|img|画图|插画)\s*:[^\]]*\]").unwrap());
-    let re_blanks = RE_BLANKS.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
+    let re_think = RE_THINK.get_or_init(|| {
+        Regex::new(r"(?is)<(?:think|thinking)>.*?</(?:think|thinking)>")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_update = RE_UPDATE.get_or_init(|| {
+        Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_status = RE_STATUS.get_or_init(|| {
+        Regex::new(r"(?is)<StatusPlaceHolderImpl\s*/?>")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_img = RE_IMG.get_or_init(|| {
+        Regex::new(r"(?is)\[\s*(?:image|img|画图|插画)\s*:[^\]]*\]")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let re_blanks = RE_BLANKS
+        .get_or_init(|| Regex::new(r"\n{3,}").unwrap_or_else(|_| unreachable!("static regex")));
 
     let s = re_think.replace_all(raw, "");
     let s = re_update.replace_all(&s, "");

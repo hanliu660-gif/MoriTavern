@@ -134,6 +134,7 @@ pub struct StarterMeta {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum UrlInstallOutcome {
     Installed {
         extension: InstalledExtensionRecord,
@@ -233,8 +234,9 @@ pub fn strip_single_top_dir(entries: HashMap<String, Vec<u8>>) -> Result<HashMap
         .keys()
         .filter_map(|k| k.split('/').next().map(str::to_string))
         .collect();
-    if first_segments.len() == 1 {
-        let prefix = format!("{}/", first_segments.into_iter().next().unwrap());
+    let mut seg_iter = first_segments.into_iter();
+    if let (Some(first), None) = (seg_iter.next(), seg_iter.next()) {
+        let prefix = format!("{first}/");
         if clean.keys().all(|k| k.starts_with(&prefix)) {
             let mut stripped = HashMap::new();
             for (k, v) in clean {
@@ -615,7 +617,8 @@ pub fn install_starter(data_dir: &Path, starter_id: &str) -> Result<InstalledExt
             let mut files = HashMap::new();
             files.insert(
                 "manifest.json".to_string(),
-                serde_json::to_vec_pretty(&manifest).unwrap(),
+                serde_json::to_vec_pretty(&manifest)
+                    .map_err(|e| format!("序列化示例 manifest 失败: {e}"))?,
             );
             install_from_files(data_dir, files, "starter", None, None)
         }
@@ -680,7 +683,8 @@ pub fn install_starter(data_dir: &Path, starter_id: &str) -> Result<InstalledExt
             let mut files = HashMap::new();
             files.insert(
                 "manifest.json".to_string(),
-                serde_json::to_vec_pretty(&manifest).unwrap(),
+                serde_json::to_vec_pretty(&manifest)
+                    .map_err(|e| format!("序列化示例 manifest 失败: {e}"))?,
             );
             files.insert("index.html".to_string(), html.as_bytes().to_vec());
             install_from_files(data_dir, files, "starter", None, None)

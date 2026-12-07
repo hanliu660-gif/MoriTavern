@@ -161,7 +161,7 @@ pub async fn create_group(
 
     let session = match state.sessions.create(&host_char_id, Some(&group_name)) {
         Ok(s) => s,
-        Err(e) => return err_status(&format!("创建群聊会话失败: {e}"), StatusCode::INTERNAL_SERVER_ERROR),
+        Err(e) => return err_status(format!("创建群聊会话失败: {e}"), StatusCode::INTERNAL_SERVER_ERROR),
     };
 
     // 写入群聊开场白：自定义文案 > 选定成员卡 first_mes > 简短入场提示
@@ -369,10 +369,8 @@ pub async fn delete_group(
     Path(session_id): Path<String>,
     Query(query): Query<DeleteGroupQuery>,
 ) -> Response {
-    if query.delete_session {
-        if crate::api::sessions::is_session_generating(&state, &session_id) {
-            return err_status("该群聊正在生成中，请稍后再删除", StatusCode::CONFLICT);
-        }
+    if query.delete_session && crate::api::sessions::is_session_generating(&state, &session_id) {
+        return err_status("该群聊正在生成中，请稍后再删除", StatusCode::CONFLICT);
     }
     let res = {
         let mut svc = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());

@@ -691,12 +691,12 @@ fn effective_recursion_depth_respects_character_book_flag_and_delay_entries() {
     delayed_disabled.st.delay_until_recursion = true;
 
     // 默认未声明 recursive_scanning 且无启用的 delay_until_recursion → 0（防索引条目引爆整本世界书）
-    assert_eq!(effective_recursion_depth(None, &[normal.clone()]), 0);
+    assert_eq!(effective_recursion_depth(None, std::slice::from_ref(&normal)), 0);
     assert_eq!(effective_recursion_depth(None, &[normal.clone(), delayed_disabled]), 0);
     // 显式关闭即使存在 delay_until_recursion 也必须为 0
     assert_eq!(effective_recursion_depth(Some(false), &[normal.clone(), delayed.clone()]), 0);
     // 显式开启或条目显式声明 delay_until_recursion → 3
-    assert_eq!(effective_recursion_depth(Some(true), &[normal.clone()]), 3);
+    assert_eq!(effective_recursion_depth(Some(true), std::slice::from_ref(&normal)), 3);
     assert_eq!(effective_recursion_depth(None, &[normal, delayed]), 3);
 }
 

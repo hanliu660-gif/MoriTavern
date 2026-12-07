@@ -89,7 +89,7 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
     assert_eq!(resp.status(), StatusCode::OK);
 
     // 验证优化面板 prompt-preview 在原生 ST 预设模式下不再混入 runtime_prompt / custom_template
-    let (st_prev, prev_json) = send_json(&app, "GET", "/api/settings/prompt-preview?mode=roleplay", json!({})).await;
+    let (st_prev, prev_json) = send_json(app, "GET", "/api/settings/prompt-preview?mode=roleplay", json!({})).await;
     assert_eq!(st_prev, StatusCode::OK);
     let sources: Vec<&str> = prev_json["layers"]
         .as_array()
@@ -103,7 +103,7 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
     assert!(sources.iter().any(|s| s.starts_with("st_preset:")), "应展示启用的 ST 预设条目: {sources:?}");
 
     // 验证 /api/presets/preview 展开了 {{// 注释}} 与 {{trim}} 且无残余宏
-    let (st_p, p_json) = send_json(&app, "GET", "/api/presets/preview", json!({})).await;
+    let (st_p, p_json) = send_json(app, "GET", "/api/presets/preview", json!({})).await;
     assert_eq!(st_p, StatusCode::OK);
     let preview_dump = p_json.to_string();
     assert!(!preview_dump.contains("内部注释"), "{{// 注释}} 必须被清空");
@@ -184,7 +184,7 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
         .await
         .unwrap();
     assert_eq!(resp3.status(), StatusCode::OK);
-    let (st_p3, p3_json) = send_json(&app, "GET", "/api/presets/preview", json!({})).await;
+    let (st_p3, p3_json) = send_json(app, "GET", "/api/presets/preview", json!({})).await;
     assert_eq!(st_p3, StatusCode::OK);
     let p3_dump = p3_json.to_string();
     assert!(!p3_dump.contains("{{xbgetvar::"), "{{xbgetvar}} 必须被展开/清空不泄露原文");

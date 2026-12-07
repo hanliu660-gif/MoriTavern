@@ -110,12 +110,11 @@ fn heal_stray_data_images(data_dir: &Path, images_dir: &Path) {
             continue;
         }
         let dst = images_dir.join(name);
-        if !dst.exists() {
-            if std::fs::rename(&src, &dst).is_err() {
-                if std::fs::copy(&src, &dst).is_ok() {
-                    let _ = std::fs::remove_file(&src);
-                }
-            }
+        if !dst.exists()
+            && std::fs::rename(&src, &dst).is_err()
+            && std::fs::copy(&src, &dst).is_ok()
+        {
+            let _ = std::fs::remove_file(&src);
         }
     }
 }

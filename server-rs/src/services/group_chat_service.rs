@@ -625,6 +625,7 @@ pub fn take_active_speaker(session_id: &str) -> Option<GroupSpeakerChoice> {
 
 /// Phase 4 引擎上下文统一挂点（群聊发言人选择 + 历史署名防串角 + 朋友圈轻量回灌）：
 /// 仅在群聊会话或用户主动开启朋友圈回灌时返回额外提示段；单人常规会话零开销返回原值。
+#[allow(clippy::too_many_arguments)]
 pub fn enrich_phase4_prompt_block(
     data_dir: &Path,
     session_id: &str,

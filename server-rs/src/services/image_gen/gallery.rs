@@ -138,7 +138,7 @@ pub fn list_gallery(
                     .unwrap_or(std::time::UNIX_EPOCH);
                 disk_files.push((mtime, name));
             }
-            disk_files.sort_by(|a, b| b.0.cmp(&a.0));
+            disk_files.sort_by_key(|b| std::cmp::Reverse(b.0));
             for (mtime, name) in disk_files {
                 if !seen_ids.insert(name.clone()) {
                     continue;

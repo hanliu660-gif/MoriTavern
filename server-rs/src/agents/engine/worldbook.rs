@@ -662,7 +662,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         // 2) 动态或绿灯触发的 @D >= 2 条目压到历史末尾 @D0（位于 historyEnd/破限之前）。
         if opts.stabilize_at_depth
             && e.constant
-            && matches!(e.position, 2 | 3 | 4)
+            && matches!(e.position, 2..=4)
             && !world_entry_has_dynamic_content(&e.content)
         {
             buckets.after_char.insert(0, text);

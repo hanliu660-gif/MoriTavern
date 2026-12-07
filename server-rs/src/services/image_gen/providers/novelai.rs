@@ -385,11 +385,13 @@ mod tests {
 
     #[test]
     fn v45_payload_includes_official_anti_burn_parameters() {
-        let mut profile = ImageGenProfile::default();
-        profile.provider = ImageProviderKind::Novelai;
-        profile.nai_version = "v4.5".into();
-        profile.model = "nai-diffusion-4-5-full".into();
-        profile.nai_smea = true; // V4.5 上应强制忽略旧版 SMEA
+        let profile = ImageGenProfile {
+            provider: ImageProviderKind::Novelai,
+            nai_version: "v4.5".into(),
+            model: "nai-diffusion-4-5-full".into(),
+            nai_smea: true, // V4.5 上应强制忽略旧版 SMEA
+            ..ImageGenProfile::default()
+        };
         let req = GenerateRequest {
             prompt: "1girl, moonlit library".into(),
             negative_prompt: "lowres, worst quality".into(),
@@ -429,10 +431,12 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let mut profile = ImageGenProfile::default();
-        profile.provider = ImageProviderKind::Novelai;
-        profile.base_url = format!("http://{addr}/ai/generate-image");
-        profile.api_key = "Bearer custom-proxy-token".into();
+        let profile = ImageGenProfile {
+            provider: ImageProviderKind::Novelai,
+            base_url: format!("http://{addr}/ai/generate-image"),
+            api_key: "Bearer custom-proxy-token".into(),
+            ..ImageGenProfile::default()
+        };
 
         let res = probe(&profile).await.unwrap();
         assert_eq!(res["ok"], true);

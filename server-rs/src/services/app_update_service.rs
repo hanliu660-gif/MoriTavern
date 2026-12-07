@@ -245,7 +245,7 @@ pub fn get_status() -> AppUpdateStatus {
     let exe = std::env::current_exe().ok();
     let (can_apply_in_app, capability_note) =
         check_self_update_capability(platform, exe.as_deref());
-    let st = state_lock().lock().unwrap();
+    let st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     AppUpdateStatus {
         platform,
         can_apply_in_app,
@@ -265,7 +265,7 @@ pub fn get_status() -> AppUpdateStatus {
 }
 
 pub fn reset_state() -> AppUpdateStatus {
-    let mut st = state_lock().lock().unwrap();
+    let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = st.staged_path.take() {
         let _ = std::fs::remove_file(p);
     }
@@ -298,7 +298,7 @@ pub fn start_download(req: StartUpdateRequest) -> Result<AppUpdateStatus, String
         .or_else(|| url.rsplit('/').next().map(str::to_string));
 
     let generation = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
         if matches!(st.phase, UpdatePhase::Downloading | UpdatePhase::Verifying) {
             return Err("正在下载更新中，请稍候".into());
         }
@@ -322,7 +322,7 @@ pub fn start_download(req: StartUpdateRequest) -> Result<AppUpdateStatus, String
 
     tokio::spawn(async move {
         if let Err(err) = run_download_job(generation, platform, url, expected_sha).await {
-            let mut st = state_lock().lock().unwrap();
+            let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
             if st.generation == generation {
                 st.phase = UpdatePhase::Error;
                 st.error = Some(err.clone());
@@ -394,7 +394,7 @@ async fn run_download_job(
         }
     }
     {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != generation {
             return Ok(());
         }
@@ -442,7 +442,7 @@ async fn run_download_job(
                 .filter(|&t| t > 0)
                 .map(|t| ((downloaded as f64 / t as f64) * 100.0).min(100.0) as f32)
                 .unwrap_or(0.0);
-            let mut st = state_lock().lock().unwrap();
+            let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
             if st.generation != generation {
                 drop(file);
                 let _ = std::fs::remove_file(&part_path);
@@ -459,7 +459,7 @@ async fn run_download_job(
     drop(file);
 
     {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != generation {
             let _ = std::fs::remove_file(&part_path);
             return Ok(());
@@ -485,7 +485,7 @@ async fn run_download_job(
         .await
         .map_err(|e| format!("解包校验线程异常: {e}"))??;
 
-    let mut st = state_lock().lock().unwrap();
+    let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     if st.generation != generation {
         let _ = std::fs::remove_file(&staged_path);
         return Ok(());
@@ -582,7 +582,7 @@ fn stage_verified_package(platform: UpdatePlatform, part_path: &Path) -> Result<
 pub fn apply_staged_update() -> Result<ApplyUpdateResponse, String> {
     let platform = detect_platform();
     let staged_path = {
-        let st = state_lock().lock().unwrap();
+        let st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
         if !matches!(
             st.phase,
             UpdatePhase::Ready | UpdatePhase::NeedPermission | UpdatePhase::Applying
@@ -595,7 +595,7 @@ pub fn apply_staged_update() -> Result<ApplyUpdateResponse, String> {
     };
 
     if !staged_path.is_file() {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
         st.phase = UpdatePhase::Error;
         st.error = Some("暂存的更新文件已被系统清理，请重新点击下载".into());
         return Err("暂存的更新文件不存在，请重新下载".into());
@@ -611,7 +611,7 @@ pub fn apply_staged_update() -> Result<ApplyUpdateResponse, String> {
                 return Err(cap_note.unwrap_or_else(|| "当前环境不支持原地覆盖".into()));
             }
             replace_running_exe(&current_exe, &staged_path)?;
-            let mut st = state_lock().lock().unwrap();
+            let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
             st.phase = UpdatePhase::Restarting;
             st.staged_path = None;
             st.message = Some("新版程序已替换完成，正在重启 MoriTavern…".into());
@@ -626,7 +626,7 @@ pub fn apply_staged_update() -> Result<ApplyUpdateResponse, String> {
             {
                 let path_str = staged_path.to_string_lossy().to_string();
                 let res = crate::services::native_bridge_android::install_apk(&path_str)?;
-                let mut st = state_lock().lock().unwrap();
+                let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
                 if res == "need_permission" {
                     st.phase = UpdatePhase::NeedPermission;
                     st.message = Some(
@@ -663,14 +663,12 @@ pub fn replace_running_exe(current_exe: &Path, staged_exe: &Path) -> Result<(), 
         .parent()
         .ok_or_else(|| "无法确定程序目录".to_string())?;
     let mut backup = dir.join("MoriTavern.old.exe");
-    if backup.exists() {
-        if std::fs::remove_file(&backup).is_err() {
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            backup = dir.join(format!("MoriTavern.old.{ts}.exe"));
-        }
+    if backup.exists() && std::fs::remove_file(&backup).is_err() {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        backup = dir.join(format!("MoriTavern.old.{ts}.exe"));
     }
     std::fs::rename(current_exe, &backup)
         .map_err(|e| format!("无法让位当前可执行文件（请关闭其它占用的进程后重试）: {e}"))?;

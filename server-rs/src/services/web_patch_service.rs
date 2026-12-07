@@ -46,9 +46,11 @@ pub struct ApplyWebPatchRequest {
     pub patch_version: String,
 }
 
-static ACTIVE_CACHE: OnceLock<Mutex<Option<(PathBuf, Option<WebPatchMeta>)>>> = OnceLock::new();
+type ActivePatchCache = Option<(PathBuf, Option<WebPatchMeta>)>;
 
-fn active_cache() -> &'static Mutex<Option<(PathBuf, Option<WebPatchMeta>)>> {
+static ACTIVE_CACHE: OnceLock<Mutex<ActivePatchCache>> = OnceLock::new();
+
+fn active_cache() -> &'static Mutex<ActivePatchCache> {
     ACTIVE_CACHE.get_or_init(|| Mutex::new(None))
 }
 
@@ -99,7 +101,7 @@ pub fn load_compatible_meta(data_dir: &Path) -> Option<WebPatchMeta> {
 
 /// 供 `static_files.rs` 在热路径快速读取当前激活热补丁目录（带内存缓存，零频繁磁盘 IO）。
 pub fn active_patch_dir_if_valid(data_dir: &Path) -> Option<PathBuf> {
-    let mut guard = active_cache().lock().unwrap();
+    let mut guard = active_cache().lock().unwrap_or_else(|e| e.into_inner());
     let active_dir = active_patch_dir(data_dir);
     if let Some((cached_dir, cached_meta)) = guard.as_ref() {
         if cached_dir == &active_dir {
@@ -113,7 +115,7 @@ pub fn active_patch_dir_if_valid(data_dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn invalidate_cache() {
-    let mut guard = active_cache().lock().unwrap();
+    let mut guard = active_cache().lock().unwrap_or_else(|e| e.into_inner());
     *guard = None;
 }
 

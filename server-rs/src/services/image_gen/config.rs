@@ -15,20 +15,15 @@ pub const CONFIG_FILE_NAME: &str = "image_gen.json";
 pub const API_KEY_MASK: &str = "********";
 pub const MAX_CONCURRENCY_LIMIT: usize = 6;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageProviderKind {
+    #[default]
     OpenaiCompat,
     GeminiNative,
     Novelai,
     SdWebui,
     Comfyui,
-}
-
-impl Default for ImageProviderKind {
-    fn default() -> Self {
-        Self::OpenaiCompat
-    }
 }
 
 impl ImageProviderKind {

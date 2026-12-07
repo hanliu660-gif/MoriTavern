@@ -271,7 +271,7 @@ pub async fn generate_moment(
     let (sys, usr) = build_moment_prompt(&author_name, &author_desc, &user_name, &story);
     let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1024, true).await {
         Ok(t) => t,
-        Err(e) => return err_status(&format!("生成朋友圈失败: {e}"), StatusCode::BAD_GATEWAY),
+        Err(e) => return err_status(format!("生成朋友圈失败: {e}"), StatusCode::BAD_GATEWAY),
     };
     let (resolved_author, content, location, mood, npc_likes) = match extract_json_object(&raw) {
         Some(obj) => {
@@ -477,7 +477,7 @@ pub async fn generate_diary(
     let (sys, usr) = build_diary_prompt(&author_name, &author_desc, &user_name, &story);
     let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1200, true).await {
         Ok(t) => t,
-        Err(e) => return err_status(&format!("生成内心日记失败: {e}"), StatusCode::BAD_GATEWAY),
+        Err(e) => return err_status(format!("生成内心日记失败: {e}"), StatusCode::BAD_GATEWAY),
     };
     let (resolved_author, title, mood, content) = match extract_json_object(&raw) {
         Some(obj) => (
@@ -528,7 +528,7 @@ pub async fn generate_theater(
     let (sys, usr) = build_theater_prompt(&author_name, &author_desc, &user_name, &theme, &story);
     let raw = match run_phone_llm(&state, &cfg, &sys, &usr, 1800, true).await {
         Ok(t) => t,
-        Err(e) => return err_status(&format!("生成小剧场失败: {e}"), StatusCode::BAD_GATEWAY),
+        Err(e) => return err_status(format!("生成小剧场失败: {e}"), StatusCode::BAD_GATEWAY),
     };
     let (title, content) = match extract_json_object(&raw) {
         Some(obj) => (

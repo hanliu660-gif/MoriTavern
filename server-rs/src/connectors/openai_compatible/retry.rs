@@ -60,13 +60,7 @@ pub(super) async fn send_with_abort(
                 timeout.as_secs()
             ))),
         },
-        changed = abort.changed() => {
-            if changed.is_err() || *abort.borrow() {
-                Err(LlmError::generation("生成已中断"))
-            } else {
-                Err(LlmError::generation("生成已中断"))
-            }
-        }
+        _ = abort.changed() => Err(LlmError::generation("生成已中断")),
     }
 }
 
