@@ -1,0 +1,29 @@
+[package]
+name = "mori-sync-server"
+version = "0.1.0"
+edition = "2021"
+description = "MoriTavern 零知识端到端加密（E2EE）多端同步服务端（单目录自包含、开源可自建）"
+license = "MIT"
+
+[dependencies]
+axum = "0.8"
+base64 = "0.22"
+chrono = "0.4"
+ring = "0.17"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "io-util"] }
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

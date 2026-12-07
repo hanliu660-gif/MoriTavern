@@ -1,6 +1,6 @@
 [package]
 name = "kedai-server"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2021"
 description = "Kedai 后端库:Rust + axum + SQLite + SSE + Agent 引擎"
 license = "MIT"
@@ -67,6 +67,9 @@ flate2 = "1"
 # fancy-regex:世界书 JS 前瞻正则 (?=...) / (?!...) 回退支持(C7)。
 # 已在双锁依赖树中(经 tiktoken-rs 传入,0.17.0),显式声明零新依赖、双锁零漂移。
 fancy-regex = "0.17"
+# ring:多端零知识端到端加密同步（PBKDF2-HMAC-SHA256 / HKDF-SHA256 / AES-256-GCM / HMAC-SHA256）。
+# 已在双锁依赖树中（0.17.14，Windows x64 与 Android aarch64 均已验证零痛编译），显式声明不引入新体量。
+ring = "0.17"
 
 # Windows DPAPI:API Key 静态加密(CryptProtectData / CryptUnprotectData)
 # Windows Job Object:命令执行的进程树清理(services/exec/desktop.rs,HARNESS3-1)

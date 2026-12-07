@@ -15,6 +15,7 @@ import { inTauri } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useReplyNotify } from './composables/useReplyNotify';
+import { useAutoSync } from './composables/useAutoSync';
 import { initSafeModeGuard } from './composables/useSafeMode';
 import { useUserPersona } from './composables/useUserPersona';
 import { ensureTtsLoaded, toggleSpeakMessage, useTtsPlayer } from './composables/useTtsPlayer';
@@ -50,6 +51,7 @@ const imgStore = useImageGenStore();
 const toolboxOpen = ref(false);
 initSafeModeGuard();
 useReplyNotify();
+useAutoSync();
 
 /** 壳事件监听的注销句柄(listen 返回的 unlisten;未注册成功时为 null) */
 let unlistenCloseRequested: (() => void) | null = null;

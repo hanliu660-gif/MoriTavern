@@ -9,6 +9,8 @@
 //! 3. **非破坏性增量合并 + 拉取前自动快照**：拉取合并前自动把本地数据库备份至
 //!    `DATA_DIR/backups/pre-sync-latest.db`；新会话双向保留，同 ID 会话仅当远端更新更全时才覆盖；
 //! 4. **媒体按 SHA-256 增量传输**：`avatars/` 与 `images/` 仅传对端缺失或哈希不同的文件。
+pub mod cloud;
+pub mod e2ee;
 pub mod lan_net;
 pub mod media;
 pub mod webdav;
@@ -19,7 +21,11 @@ pub use lan_net::{
 };
 pub use media::{
     merge_message_extra_json, resolve_existing_media_path, resolve_media_path, scan_media_manifest,
+    scan_media_manifest_scoped,
 };
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 
 use crate::models::db::Db;
 use crate::services::secret_store;
@@ -48,7 +54,55 @@ pub const SYNCABLE_CONFIG_FILES: &[&str] = &[
     "phone_sim_config.json",
 ];
 
-/// 持久化配置（落盘至 DATA_DIR/sync.json，WebDAV 密码使用本机 secret_store 加密）。
+/// 自定义同步内容范围（6 项勾选，默认轻量优先：生图画廊默认关闭以节省云端空间）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncScope {
+    #[serde(default = "default_true")]
+    pub characters_worldbooks: bool,
+    #[serde(default = "default_true")]
+    pub chats_and_usage: bool,
+    #[serde(default = "default_true")]
+    pub memory: bool,
+    #[serde(default = "default_true")]
+    pub configs: bool,
+    #[serde(default = "default_true")]
+    pub avatars: bool,
+    #[serde(default)]
+    pub gallery_images: bool,
+}
+
+impl Default for SyncScope {
+    fn default() -> Self {
+        Self {
+            characters_worldbooks: true,
+            chats_and_usage: true,
+            memory: true,
+            configs: true,
+            avatars: true,
+            gallery_images: false,
+        }
+    }
+}
+
+impl SyncScope {
+    pub fn full() -> Self {
+        Self {
+            characters_worldbooks: true,
+            chats_and_usage: true,
+            memory: true,
+            configs: true,
+            avatars: true,
+            gallery_images: true,
+        }
+    }
+
+    pub fn any_media(&self) -> bool {
+        self.avatars || self.gallery_images
+    }
+}
+
+/// 持久化配置（落盘至 DATA_DIR/sync.json，所有密码/令牌/密钥均走本机 secret_store 加密）。
+/// 遵循自建优先原则：`cloud_url` 默认留空，未主动配置前绝不发起任何外部联网请求。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
     #[serde(default)]
@@ -57,10 +111,30 @@ pub struct SyncConfig {
     pub webdav_username: String,
     #[serde(default)]
     pub webdav_password_enc: String,
+    #[serde(default)]
+    pub webdav_e2ee_enabled: bool,
+    #[serde(default)]
+    pub webdav_e2ee_passphrase_enc: String,
     #[serde(default = "default_true")]
     pub sync_media: bool,
     #[serde(default = "default_device_name")]
     pub device_name: String,
+    #[serde(default)]
+    pub cloud_url: String,
+    #[serde(default)]
+    pub cloud_user_id: String,
+    #[serde(default)]
+    pub cloud_username: String,
+    #[serde(default)]
+    pub cloud_token_enc: String,
+    #[serde(default)]
+    pub cloud_vault_key_enc: String,
+    #[serde(default)]
+    pub cloud_last_rev: u64,
+    #[serde(default)]
+    pub auto_sync_enabled: bool,
+    #[serde(default)]
+    pub scope: SyncScope,
     #[serde(default)]
     pub last_sync_at: Option<String>,
     #[serde(default)]
@@ -92,34 +166,66 @@ impl Default for SyncConfig {
             webdav_url: String::new(),
             webdav_username: String::new(),
             webdav_password_enc: String::new(),
+            webdav_e2ee_enabled: false,
+            webdav_e2ee_passphrase_enc: String::new(),
             sync_media: true,
             device_name: default_device_name(),
+            cloud_url: String::new(),
+            cloud_user_id: String::new(),
+            cloud_username: String::new(),
+            cloud_token_enc: String::new(),
+            cloud_vault_key_enc: String::new(),
+            cloud_last_rev: 0,
+            auto_sync_enabled: false,
+            scope: SyncScope::default(),
             last_sync_at: None,
             last_sync_summary: String::new(),
         }
     }
 }
 
-/// 暴露给前端的安全视图（不回传明文或密文密码，仅标明是否已设置）。
+/// 暴露给前端的安全视图（不回传明文或密文密码/令牌/密钥，仅标明状态）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfigView {
     pub webdav_url: String,
     pub webdav_username: String,
     pub has_password: bool,
+    pub webdav_e2ee_enabled: bool,
+    pub has_webdav_e2ee_passphrase: bool,
     pub sync_media: bool,
     pub device_name: String,
+    pub cloud_url: String,
+    pub cloud_username: String,
+    pub cloud_logged_in: bool,
+    pub cloud_last_rev: u64,
+    pub auto_sync_enabled: bool,
+    pub scope: SyncScope,
     pub last_sync_at: Option<String>,
     pub last_sync_summary: String,
 }
 
 impl SyncConfig {
+    pub fn is_cloud_logged_in(&self) -> bool {
+        !self.cloud_url.trim().is_empty()
+            && !self.cloud_token_enc.trim().is_empty()
+            && !self.cloud_vault_key_enc.trim().is_empty()
+    }
+
     pub fn to_view(&self) -> SyncConfigView {
         SyncConfigView {
             webdav_url: self.webdav_url.clone(),
             webdav_username: self.webdav_username.clone(),
             has_password: !self.webdav_password_enc.trim().is_empty(),
+            webdav_e2ee_enabled: self.webdav_e2ee_enabled,
+            has_webdav_e2ee_passphrase: !self.webdav_e2ee_passphrase_enc.trim().is_empty(),
             sync_media: self.sync_media,
             device_name: self.device_name.clone(),
+            cloud_url: self.cloud_url.clone(),
+            cloud_username: self.cloud_username.clone(),
+            cloud_logged_in: self.is_cloud_logged_in(),
+            cloud_last_rev: self.cloud_last_rev,
+            auto_sync_enabled: self.auto_sync_enabled,
+            scope: self.scope.clone(),
             last_sync_at: self.last_sync_at.clone(),
             last_sync_summary: self.last_sync_summary.clone(),
         }
@@ -145,23 +251,68 @@ impl SyncConfig {
         }
         Ok(secret_store::unprotect(raw))
     }
+
+    pub fn decrypt_webdav_e2ee_passphrase(&self) -> Result<String, String> {
+        let raw = self.webdav_e2ee_passphrase_enc.trim();
+        if raw.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(secret_store::unprotect(raw))
+    }
+
+    pub fn decrypt_cloud_token(&self) -> Result<String, String> {
+        let raw = self.cloud_token_enc.trim();
+        if raw.is_empty() {
+            return Err("尚未登录云同步账号".into());
+        }
+        Ok(secret_store::unprotect(raw))
+    }
+
+    pub fn decrypt_cloud_vault_key(&self) -> Result<[u8; 32], String> {
+        let raw = self.cloud_vault_key_enc.trim();
+        if raw.is_empty() {
+            return Err("本地缺少端到端加密主密钥，请重新登录云同步账号".into());
+        }
+        let b64 = secret_store::unprotect(raw);
+        let decoded = B64
+            .decode(b64.trim())
+            .map_err(|_| "本地加密主密钥解码失败，请重新登录".to_string())?;
+        if decoded.len() != 32 {
+            return Err("本地加密主密钥长度异常，请重新登录".into());
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&decoded);
+        Ok(key)
+    }
 }
 
-/// 前端更新配置载荷（password 为 None 或空串时保留既有已加密密码）。
+/// 前端更新配置载荷（password/passphrase 为 None 或空串时保留既有已加密值）。
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateSyncConfigInput {
     #[serde(default)]
-    pub webdav_url: String,
+    pub webdav_url: Option<String>,
     #[serde(default)]
-    pub webdav_username: String,
+    pub webdav_username: Option<String>,
     #[serde(default)]
     pub webdav_password: Option<String>,
     #[serde(default)]
     pub clear_password: bool,
-    #[serde(default = "default_true")]
-    pub sync_media: bool,
     #[serde(default)]
-    pub device_name: String,
+    pub webdav_e2ee_enabled: Option<bool>,
+    #[serde(default)]
+    pub webdav_e2ee_passphrase: Option<String>,
+    #[serde(default)]
+    pub clear_webdav_e2ee_passphrase: bool,
+    #[serde(default)]
+    pub sync_media: Option<bool>,
+    #[serde(default)]
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub cloud_url: Option<String>,
+    #[serde(default)]
+    pub auto_sync_enabled: Option<bool>,
+    #[serde(default)]
+    pub scope: Option<SyncScope>,
 }
 
 /// 局域网同步主机状态（由 api/sync.rs 驱动，L1 仅持元数据与关闭通道）。
@@ -206,17 +357,25 @@ impl SyncService {
 
     pub fn update_config(&mut self, input: UpdateSyncConfigInput) -> Result<SyncConfigView, String> {
         let mut next = self.config.clone();
-        let trimmed_dav = input.webdav_url.trim();
-        next.webdav_url = if trimmed_dav.is_empty() {
-            String::new()
-        } else {
-            normalize_http_url(trimmed_dav)?
-        };
-        next.webdav_username = input.webdav_username.trim().to_string();
-        next.sync_media = input.sync_media;
-        let dname = input.device_name.trim();
-        if !dname.is_empty() {
-            next.device_name = dname.chars().take(48).collect();
+        if let Some(raw_dav) = input.webdav_url {
+            let trimmed_dav = raw_dav.trim();
+            next.webdav_url = if trimmed_dav.is_empty() {
+                String::new()
+            } else {
+                normalize_http_url(trimmed_dav)?
+            };
+        }
+        if let Some(user) = input.webdav_username {
+            next.webdav_username = user.trim().to_string();
+        }
+        if let Some(sm) = input.sync_media {
+            next.sync_media = sm;
+        }
+        if let Some(raw_name) = input.device_name {
+            let dname = raw_name.trim();
+            if !dname.is_empty() {
+                next.device_name = dname.chars().take(48).collect();
+            }
         }
         if input.clear_password {
             next.webdav_password_enc.clear();
@@ -225,6 +384,68 @@ impl SyncService {
                 next.webdav_password_enc = secret_store::protect(&pw)?;
             }
         }
+        if let Some(e2ee_on) = input.webdav_e2ee_enabled {
+            next.webdav_e2ee_enabled = e2ee_on;
+        }
+        if input.clear_webdav_e2ee_passphrase {
+            next.webdav_e2ee_passphrase_enc.clear();
+        } else if let Some(pass) = input.webdav_e2ee_passphrase {
+            if !pass.is_empty() {
+                next.webdav_e2ee_passphrase_enc = secret_store::protect(&pass)?;
+            }
+        }
+        if let Some(raw_cloud) = input.cloud_url {
+            let trimmed = raw_cloud.trim();
+            next.cloud_url = if trimmed.is_empty() {
+                String::new()
+            } else {
+                normalize_http_url(trimmed)?
+            };
+        }
+        if let Some(auto_on) = input.auto_sync_enabled {
+            next.auto_sync_enabled = auto_on;
+        }
+        if let Some(scope) = input.scope {
+            next.scope = scope;
+        }
+        next.save(&self.data_dir)?;
+        self.config = next;
+        Ok(self.config.to_view())
+    }
+
+    pub fn save_cloud_session(
+        &mut self,
+        cloud_url: String,
+        user_id: String,
+        username: String,
+        access_token: &str,
+        vault_key: &[u8; 32],
+        rev: u64,
+    ) -> Result<SyncConfigView, String> {
+        let mut next = self.config.clone();
+        next.cloud_url = normalize_http_url(cloud_url.trim())?;
+        next.cloud_user_id = user_id;
+        next.cloud_username = username;
+        next.cloud_token_enc = secret_store::protect(access_token)?;
+        next.cloud_vault_key_enc = secret_store::protect(&B64.encode(vault_key))?;
+        next.cloud_last_rev = rev;
+        next.save(&self.data_dir)?;
+        self.config = next;
+        Ok(self.config.to_view())
+    }
+
+    pub fn update_cloud_rev(&mut self, rev: u64) {
+        self.config.cloud_last_rev = rev;
+        let _ = self.config.save(&self.data_dir);
+    }
+
+    pub fn clear_cloud_session(&mut self) -> Result<SyncConfigView, String> {
+        let mut next = self.config.clone();
+        next.cloud_user_id.clear();
+        next.cloud_username.clear();
+        next.cloud_token_enc.clear();
+        next.cloud_vault_key_enc.clear();
+        next.cloud_last_rev = 0;
         next.save(&self.data_dir)?;
         self.config = next;
         Ok(self.config.to_view())
@@ -370,11 +591,53 @@ pub struct SyncUserScript {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SyncGlobalUsage {
+    pub total_prompt: i64,
+    pub total_completion: i64,
+    pub total_tokens: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncSessionUsage {
+    pub session_id: String,
+    pub total_prompt: i64,
+    pub total_completion: i64,
+    pub total_tokens: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncMemoryEntry {
+    pub character_id: String,
+    pub source_session_id: Option<String>,
+    pub kind: String,
+    pub content: String,
+    pub usage_count: i64,
+    pub last_usage: Option<String>,
+    pub selected: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    pub pinned: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncSessionCompaction {
+    pub session_id: String,
+    pub upto_message_index: i64,
+    pub summary: String,
+    pub model: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncBundle {
     pub schema_version: u32,
     pub exported_at: String,
     pub device_name: String,
+    #[serde(default)]
+    pub included_scope: Option<SyncScope>,
     #[serde(default)]
     pub characters: Vec<SyncCharacter>,
     #[serde(default)]
@@ -387,6 +650,14 @@ pub struct SyncBundle {
     pub user_scripts: Vec<SyncUserScript>,
     #[serde(default)]
     pub config_files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub global_usage: Option<SyncGlobalUsage>,
+    #[serde(default)]
+    pub session_usage: Vec<SyncSessionUsage>,
+    #[serde(default)]
+    pub memory_entries: Vec<SyncMemoryEntry>,
+    #[serde(default)]
+    pub session_compactions: Vec<SyncSessionCompaction>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -398,6 +669,10 @@ pub struct SyncReport {
     pub sessions_merged: usize,
     pub messages_merged: usize,
     pub world_books_merged: usize,
+    #[serde(default)]
+    pub memory_merged: usize,
+    #[serde(default)]
+    pub usage_synced: bool,
     pub configs_updated: usize,
     pub media_uploaded: usize,
     pub media_downloaded: usize,
@@ -417,12 +692,22 @@ pub struct SyncReport {
 
 // 媒体路径解析与清单扫描位于 media.rs（兼容根模式 outputs/images 与旧模式 data/images）
 
-/// 从本地 SQLite 与便携配置文件导出完整同步快照包。
+/// 从本地 SQLite 与便携配置文件导出完整同步快照包（兼容既有全量调用）。
 pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result<SyncBundle, String> {
+    export_sync_bundle_scoped(db, data_dir, device_name, &SyncScope::full())
+}
+
+/// 按 `SyncScope` 自定义范围导出同步快照包（支持累计 Token、长期记忆、会话压缩与便携配置）。
+pub fn export_sync_bundle_scoped(
+    db: &Db,
+    data_dir: &Path,
+    device_name: &str,
+    scope: &SyncScope,
+) -> Result<SyncBundle, String> {
     let conn = db.read().map_err(|e| format!("读取数据库失败: {e}"))?;
 
     let mut characters = Vec::new();
-    {
+    if scope.characters_worldbooks {
         let mut stmt = conn
             .prepare(
                 "SELECT id, name, chara_name, description, avatar_path, data_raw, created_at, derived_json FROM characters",
@@ -456,7 +741,9 @@ pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result
     }
 
     let mut sessions = Vec::new();
-    {
+    let mut global_usage = None;
+    let mut session_usage = Vec::new();
+    if scope.chats_and_usage {
         let mut s_stmt = conn
             .prepare("SELECT id, character_id, title, created_at, updated_at FROM sessions")
             .map_err(|e| e.to_string())?;
@@ -509,10 +796,43 @@ pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result
                 assistant_vars,
             });
         }
+
+        global_usage = conn
+            .query_row(
+                "SELECT total_prompt, total_completion, total_tokens, updated_at FROM global_usage WHERE id = 1",
+                [],
+                |r| {
+                    Ok(SyncGlobalUsage {
+                        total_prompt: r.get(0)?,
+                        total_completion: r.get(1)?,
+                        total_tokens: r.get(2)?,
+                        updated_at: r.get(3)?,
+                    })
+                },
+            )
+            .ok();
+
+        if let Ok(mut u_stmt) = conn.prepare(
+            "SELECT session_id, total_prompt, total_completion, total_tokens, updated_at FROM session_usage",
+        ) {
+            if let Ok(rows) = u_stmt.query_map([], |r| {
+                Ok(SyncSessionUsage {
+                    session_id: r.get(0)?,
+                    total_prompt: r.get(1)?,
+                    total_completion: r.get(2)?,
+                    total_tokens: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            }) {
+                for row in rows.flatten() {
+                    session_usage.push(row);
+                }
+            }
+        }
     }
 
     let mut world_books = Vec::new();
-    {
+    if scope.characters_worldbooks {
         let mut stmt = conn
             .prepare("SELECT id, name, character_id, enabled, source, entry_count, data_raw, created_at FROM world_books")
             .map_err(|e| e.to_string())?;
@@ -536,7 +856,9 @@ pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result
     }
 
     let mut quick_replies = Vec::new();
-    {
+    let mut user_scripts = Vec::new();
+    let mut config_files = BTreeMap::new();
+    if scope.configs {
         let mut stmt = conn
             .prepare("SELECT name, label, content, enabled, position, sort_order, created_at, updated_at FROM quick_replies")
             .map_err(|e| e.to_string())?;
@@ -557,14 +879,11 @@ pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result
         for row in rows.flatten() {
             quick_replies.push(row);
         }
-    }
 
-    let mut user_scripts = Vec::new();
-    {
-        let mut stmt = conn
+        let mut sc_stmt = conn
             .prepare("SELECT id, scope, owner_id, data_json, updated_at FROM user_scripts")
             .map_err(|e| e.to_string())?;
-        let rows = stmt
+        let sc_rows = sc_stmt
             .query_map([], |r| {
                 Ok(SyncUserScript {
                     id: r.get(0)?,
@@ -575,31 +894,82 @@ pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result
                 })
             })
             .map_err(|e| e.to_string())?;
-        for row in rows.flatten() {
+        for row in sc_rows.flatten() {
             user_scripts.push(row);
+        }
+
+        for file in SYNCABLE_CONFIG_FILES {
+            let p = data_dir.join(file);
+            if let Ok(content) = std::fs::read_to_string(&p) {
+                if !content.trim().is_empty() {
+                    config_files.insert((*file).to_string(), content);
+                }
+            }
         }
     }
 
-    let mut config_files = BTreeMap::new();
-    for file in SYNCABLE_CONFIG_FILES {
-        let p = data_dir.join(file);
-        if let Ok(content) = std::fs::read_to_string(&p) {
-            if !content.trim().is_empty() {
-                config_files.insert((*file).to_string(), content);
+    let mut memory_entries = Vec::new();
+    let mut session_compactions = Vec::new();
+    if scope.memory {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT character_id, source_session_id, kind, content, usage_count, last_usage, selected, created_at, updated_at, pinned FROM memory_entries ORDER BY id ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok(SyncMemoryEntry {
+                    character_id: r.get(0)?,
+                    source_session_id: r.get(1)?,
+                    kind: r.get(2)?,
+                    content: r.get(3)?,
+                    usage_count: r.get(4)?,
+                    last_usage: r.get(5)?,
+                    selected: r.get(6)?,
+                    created_at: r.get(7)?,
+                    updated_at: r.get(8)?,
+                    pinned: r.get(9)?,
+                })
+            }) {
+                for row in rows.flatten() {
+                    memory_entries.push(row);
+                }
+            }
+        }
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT sc.session_id,
+                    (SELECT COUNT(*) FROM messages m WHERE m.session_id = sc.session_id AND m.id <= sc.upto_message_id),
+                    sc.summary, sc.model, sc.created_at
+             FROM session_compactions sc",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok(SyncSessionCompaction {
+                    session_id: r.get(0)?,
+                    upto_message_index: r.get(1)?,
+                    summary: r.get(2)?,
+                    model: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            }) {
+                for row in rows.flatten() {
+                    session_compactions.push(row);
+                }
             }
         }
     }
 
     Ok(SyncBundle {
-        schema_version: 1,
+        schema_version: 2,
         exported_at: chrono::Utc::now().to_rfc3339(),
         device_name: device_name.to_string(),
+        included_scope: Some(scope.clone()),
         characters,
         sessions,
         world_books,
         quick_replies,
         user_scripts,
         config_files,
+        global_usage,
+        session_usage,
+        memory_entries,
+        session_compactions,
     })
 }
 
@@ -642,13 +1012,16 @@ fn create_pre_mirror_backup(data_dir: &Path) -> Option<String> {
     }
 }
 
-/// 镜像模式下清理本地不在源端清单中的孤立头像与生图文件（严格限制在 avatars/ 与 images/ 内）。
-pub fn prune_orphan_media(
+/// 镜像模式下清理本地不在源端清单中的孤立头像与生图文件（按开关严格限制目录）。
+pub fn prune_orphan_media_scoped(
     data_dir: &Path,
     images_dir: &Path,
     keep_rels: &std::collections::HashSet<String>,
+    include_avatars: bool,
+    include_gallery: bool,
 ) -> usize {
-    let local_manifest = scan_media_manifest(data_dir, images_dir, "");
+    let local_manifest =
+        scan_media_manifest_scoped(data_dir, images_dir, "", include_avatars, include_gallery);
     let mut deleted = 0usize;
     for rel in local_manifest.media.keys() {
         if keep_rels.contains(rel) {
@@ -663,8 +1036,168 @@ pub fn prune_orphan_media(
     deleted
 }
 
-/// 将远端同步包非破坏性合并进本地数据库与便携配置文件。
+/// 镜像模式下清理本地全部孤立媒体（兼容既有局域网调用）。
+pub fn prune_orphan_media(
+    data_dir: &Path,
+    images_dir: &Path,
+    keep_rels: &std::collections::HashSet<String>,
+) -> usize {
+    prune_orphan_media_scoped(data_dir, images_dir, keep_rels, true, true)
+}
+
+fn merge_usage_and_memory_tx(
+    tx: &rusqlite::Transaction<'_>,
+    bundle: &SyncBundle,
+    apply_usage: bool,
+    apply_memory: bool,
+    report: &mut SyncReport,
+) {
+    if apply_usage {
+        if let Some(gu) = &bundle.global_usage {
+            let local_gu: Option<(i64, i64, i64, String)> = tx
+                .query_row(
+                    "SELECT total_prompt, total_completion, total_tokens, updated_at FROM global_usage WHERE id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .ok();
+            let (lp, lc, lt, lu) = local_gu.unwrap_or((0, 0, 0, String::new()));
+            let np = lp.max(gu.total_prompt);
+            let nc = lc.max(gu.total_completion);
+            let nt = lt.max(gu.total_tokens);
+            let nu = if gu.updated_at > lu { &gu.updated_at } else { &lu };
+            if np != lp || nc != lc || nt != lt {
+                let _ = tx.execute(
+                    "INSERT INTO global_usage (id, total_prompt, total_completion, total_tokens, updated_at)
+                     VALUES (1, ?1, ?2, ?3, ?4)
+                     ON CONFLICT(id) DO UPDATE SET
+                       total_prompt = excluded.total_prompt,
+                       total_completion = excluded.total_completion,
+                       total_tokens = excluded.total_tokens,
+                       updated_at = excluded.updated_at",
+                    params![np, nc, nt, nu],
+                );
+                report.usage_synced = true;
+            }
+        }
+        for su in &bundle.session_usage {
+            let s_exists: bool = tx
+                .query_row("SELECT 1 FROM sessions WHERE id = ?1", params![&su.session_id], |_| Ok(true))
+                .unwrap_or(false);
+            if !s_exists {
+                continue;
+            }
+            let local: Option<(i64, i64, i64, String)> = tx
+                .query_row(
+                    "SELECT total_prompt, total_completion, total_tokens, updated_at FROM session_usage WHERE session_id = ?1",
+                    params![&su.session_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .ok();
+            let local_missing = local.is_none();
+            let (lp, lc, lt, lu) = local.unwrap_or((0, 0, 0, String::new()));
+            let np = lp.max(su.total_prompt);
+            let nc = lc.max(su.total_completion);
+            let nt = lt.max(su.total_tokens);
+            let nu = if su.updated_at > lu { &su.updated_at } else { &lu };
+            if local_missing || np != lp || nc != lc || nt != lt {
+                let _ = tx.execute(
+                    "INSERT INTO session_usage (session_id, total_prompt, total_completion, total_tokens, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(session_id) DO UPDATE SET
+                       total_prompt = excluded.total_prompt,
+                       total_completion = excluded.total_completion,
+                       total_tokens = excluded.total_tokens,
+                       updated_at = excluded.updated_at",
+                    params![&su.session_id, np, nc, nt, nu],
+                );
+                report.usage_synced = true;
+            }
+        }
+    }
+
+    if apply_memory {
+        for mem in &bundle.memory_entries {
+            let exists: Option<(i64, String)> = tx
+                .query_row(
+                    "SELECT id, updated_at FROM memory_entries WHERE character_id = ?1 AND kind = ?2 AND content = ?3 LIMIT 1",
+                    params![&mem.character_id, &mem.kind, &mem.content],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            match exists {
+                None => {
+                    if tx
+                        .execute(
+                            "INSERT INTO memory_entries (character_id, source_session_id, kind, content, usage_count, last_usage, selected, created_at, updated_at, pinned)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                            params![
+                                &mem.character_id,
+                                &mem.source_session_id,
+                                &mem.kind,
+                                &mem.content,
+                                mem.usage_count,
+                                &mem.last_usage,
+                                mem.selected,
+                                &mem.created_at,
+                                &mem.updated_at,
+                                mem.pinned
+                            ],
+                        )
+                        .is_ok()
+                    {
+                        report.memory_merged += 1;
+                    }
+                }
+                Some((mid, local_upd)) if mem.updated_at > local_upd => {
+                    let _ = tx.execute(
+                        "UPDATE memory_entries SET usage_count = MAX(usage_count, ?1), last_usage = COALESCE(?2, last_usage), selected = ?3, updated_at = ?4, pinned = ?5 WHERE id = ?6",
+                        params![mem.usage_count, &mem.last_usage, mem.selected, &mem.updated_at, mem.pinned, mid],
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        for comp in &bundle.session_compactions {
+            if comp.upto_message_index <= 0 {
+                continue;
+            }
+            let target_msg_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM messages WHERE session_id = ?1 ORDER BY id ASC LIMIT 1 OFFSET ?2",
+                    params![&comp.session_id, (comp.upto_message_index - 1).max(0)],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(msg_id) = target_msg_id {
+                let _ = tx.execute(
+                    "INSERT INTO session_compactions (session_id, upto_message_id, summary, model, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(session_id, upto_message_id) DO UPDATE SET
+                       summary = excluded.summary,
+                       model = excluded.model,
+                       created_at = excluded.created_at
+                     WHERE excluded.created_at > session_compactions.created_at",
+                    params![&comp.session_id, msg_id, &comp.summary, &comp.model, &comp.created_at],
+                );
+            }
+        }
+    }
+}
+
+/// 将远端同步包非破坏性合并进本地数据库与便携配置文件（全量范围，兼容既有调用）。
 pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Result<SyncReport, String> {
+    apply_sync_bundle_scoped(db, data_dir, bundle, &SyncScope::full())
+}
+
+/// 按 `SyncScope` 过滤非破坏性合并远端同步包。
+pub fn apply_sync_bundle_scoped(
+    db: &Db,
+    data_dir: &Path,
+    bundle: &SyncBundle,
+    scope: &SyncScope,
+) -> Result<SyncReport, String> {
     let backup_path = create_pre_sync_backup(data_dir);
     let mut report = SyncReport {
         mode: "merge".to_string(),
@@ -677,216 +1210,226 @@ pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Resul
     let tx = conn.transaction().map_err(|e| format!("开启事务失败: {e}"))?;
 
     // 1. 合并角色卡（按 id 增量插入，缺失则新增，保留本地既有；avatar_path 归一化到本机 avatars/）
-    for ch in &bundle.characters {
-        let exists: bool = tx
-            .query_row("SELECT 1 FROM characters WHERE id = ?1", params![&ch.id], |_| Ok(true))
-            .unwrap_or(false);
-        let local_avatar = ch
-            .avatar_name
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|name| data_dir.join("avatars").join(name).to_string_lossy().to_string());
-        if !exists {
-            let local_file = data_dir
-                .join("characters")
-                .join(format!("{}.json", ch.id))
-                .to_string_lossy()
-                .to_string();
-            tx.execute(
-                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    &ch.id,
-                    &ch.name,
-                    &ch.chara_name,
-                    &ch.description,
-                    &local_file,
-                    &local_avatar,
-                    &ch.data_raw,
-                    &ch.created_at,
-                    &ch.derived_json
-                ],
-            )
-            .map_err(|e| format!("合并角色失败: {e}"))?;
-            report.characters_merged += 1;
+    if scope.characters_worldbooks {
+        for ch in &bundle.characters {
+            let exists: bool = tx
+                .query_row("SELECT 1 FROM characters WHERE id = ?1", params![&ch.id], |_| Ok(true))
+                .unwrap_or(false);
+            let local_avatar = ch
+                .avatar_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|name| data_dir.join("avatars").join(name).to_string_lossy().to_string());
+            if !exists {
+                let local_file = data_dir
+                    .join("characters")
+                    .join(format!("{}.json", ch.id))
+                    .to_string_lossy()
+                    .to_string();
+                tx.execute(
+                    "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        &ch.id,
+                        &ch.name,
+                        &ch.chara_name,
+                        &ch.description,
+                        &local_file,
+                        &local_avatar,
+                        &ch.data_raw,
+                        &ch.created_at,
+                        &ch.derived_json
+                    ],
+                )
+                .map_err(|e| format!("合并角色失败: {e}"))?;
+                report.characters_merged += 1;
+            }
         }
     }
 
     // 2. 合并会话与消息：新会话直接插入；同 ID 会话仅在远端更新时间更新（或同时间但消息数更多）时更新
-    for s in &bundle.sessions {
-        let char_exists: bool = tx
-            .query_row(
-                "SELECT 1 FROM characters WHERE id = ?1",
-                params![&s.character_id],
-                |_| Ok(true),
-            )
-            .unwrap_or(false);
-        if !char_exists {
-            continue;
-        }
-        let local_meta: Option<(String, i64)> = tx
-            .query_row(
-                "SELECT s.updated_at, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) FROM sessions s WHERE s.id = ?1",
-                params![&s.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .ok();
-
-        let should_apply = match local_meta {
-            None => true,
-            Some((local_updated, local_count)) => {
-                s.updated_at > local_updated
-                    || (s.updated_at == local_updated && (s.messages.len() as i64) > local_count)
-            }
-        };
-
-        let local_msgs: Vec<(i64, String, String, String)> = {
-            let mut lstmt = tx
-                .prepare("SELECT id, role, content, extra FROM messages WHERE session_id = ?1 ORDER BY id ASC")
-                .map_err(|e| e.to_string())?;
-            let rows = lstmt
-                .query_map(params![&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-                .map_err(|e| e.to_string())?;
-            rows.flatten().collect()
-        };
-
-        if should_apply {
-            tx.execute(
-                "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at",
-                params![&s.id, &s.character_id, &s.title, &s.created_at, &s.updated_at],
-            )
-            .map_err(|e| format!("合并会话失败: {e}"))?;
-            tx.execute("DELETE FROM messages WHERE session_id = ?1", params![&s.id])
-                .map_err(|e| e.to_string())?;
-            for (idx, m) in s.messages.iter().enumerate() {
-                // 保留本地已有画廊图/附件引用（按同角色同正文或同位置匹配并做无损并集）
-                let local_extra = local_msgs
-                    .get(idx)
-                    .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
-                    .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content))
-                    .map(|(_, _, _, e)| e.as_str())
-                    .unwrap_or("{}");
-                let (merged_extra, _) = merge_message_extra_json(local_extra, &m.extra, true);
-                tx.execute(
-                    "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![&s.id, &m.role, &m.content, &merged_extra, &m.created_at],
+    if scope.chats_and_usage {
+        for s in &bundle.sessions {
+            let char_exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM characters WHERE id = ?1",
+                    params![&s.character_id],
+                    |_| Ok(true),
                 )
-                .map_err(|e| format!("合并消息失败: {e}"))?;
-                report.messages_merged += 1;
+                .unwrap_or(false);
+            if !char_exists {
+                continue;
             }
-            for (k, v) in &s.session_vars {
-                tx.execute(
-                    "INSERT INTO session_vars (session_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT(session_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                    params![&s.id, k, v, &s.updated_at],
+            let local_meta: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT s.updated_at, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) FROM sessions s WHERE s.id = ?1",
+                    params![&s.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
-                .map_err(|e| e.to_string())?;
-            }
-            if let Some(av) = &s.assistant_vars {
-                tx.execute(
-                    "INSERT INTO session_assistant_vars (session_id, data_raw, updated_at) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(session_id) DO UPDATE SET data_raw = excluded.data_raw, updated_at = excluded.updated_at",
-                    params![&s.id, av, &s.updated_at],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-            report.sessions_merged += 1;
-        } else if !local_msgs.is_empty() {
-            // 即使本地会话时间戳不旧于远端，也要把远端新增的画廊插图/附件/表格快照并回本地消息 extra
-            let mut extra_updated = false;
-            for (idx, m) in s.messages.iter().enumerate() {
-                if m.extra.trim().is_empty() || m.extra.trim() == "{}" {
-                    continue;
+                .ok();
+
+            let should_apply = match local_meta {
+                None => true,
+                Some((local_updated, local_count)) => {
+                    s.updated_at > local_updated
+                        || (s.updated_at == local_updated && (s.messages.len() as i64) > local_count)
                 }
-                let matched = local_msgs
-                    .get(idx)
-                    .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
-                    .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content));
-                if let Some((lid, _, _, lextra)) = matched {
-                    let (merged_extra, changed) = merge_message_extra_json(lextra, &m.extra, false);
-                    if changed {
-                        let _ = tx.execute(
-                            "UPDATE messages SET extra = ?1 WHERE id = ?2",
-                            params![&merged_extra, lid],
-                        );
-                        extra_updated = true;
-                        report.messages_merged += 1;
+            };
+
+            let local_msgs: Vec<(i64, String, String, String)> = {
+                let mut lstmt = tx
+                    .prepare("SELECT id, role, content, extra FROM messages WHERE session_id = ?1 ORDER BY id ASC")
+                    .map_err(|e| e.to_string())?;
+                let rows = lstmt
+                    .query_map(params![&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                    .map_err(|e| e.to_string())?;
+                rows.flatten().collect()
+            };
+
+            if should_apply {
+                tx.execute(
+                    "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at",
+                    params![&s.id, &s.character_id, &s.title, &s.created_at, &s.updated_at],
+                )
+                .map_err(|e| format!("合并会话失败: {e}"))?;
+                tx.execute("DELETE FROM messages WHERE session_id = ?1", params![&s.id])
+                    .map_err(|e| e.to_string())?;
+                for (idx, m) in s.messages.iter().enumerate() {
+                    let local_extra = local_msgs
+                        .get(idx)
+                        .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
+                        .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content))
+                        .map(|(_, _, _, e)| e.as_str())
+                        .unwrap_or("{}");
+                    let (merged_extra, _) = merge_message_extra_json(local_extra, &m.extra, true);
+                    tx.execute(
+                        "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![&s.id, &m.role, &m.content, &merged_extra, &m.created_at],
+                    )
+                    .map_err(|e| format!("合并消息失败: {e}"))?;
+                    report.messages_merged += 1;
+                }
+                for (k, v) in &s.session_vars {
+                    tx.execute(
+                        "INSERT INTO session_vars (session_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT(session_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                        params![&s.id, k, v, &s.updated_at],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                if let Some(av) = &s.assistant_vars {
+                    tx.execute(
+                        "INSERT INTO session_assistant_vars (session_id, data_raw, updated_at) VALUES (?1, ?2, ?3)
+                         ON CONFLICT(session_id) DO UPDATE SET data_raw = excluded.data_raw, updated_at = excluded.updated_at",
+                        params![&s.id, av, &s.updated_at],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                report.sessions_merged += 1;
+            } else if !local_msgs.is_empty() {
+                let mut extra_updated = false;
+                for (idx, m) in s.messages.iter().enumerate() {
+                    if m.extra.trim().is_empty() || m.extra.trim() == "{}" {
+                        continue;
+                    }
+                    let matched = local_msgs
+                        .get(idx)
+                        .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
+                        .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content));
+                    if let Some((lid, _, _, lextra)) = matched {
+                        let (merged_extra, changed) = merge_message_extra_json(lextra, &m.extra, false);
+                        if changed {
+                            let _ = tx.execute(
+                                "UPDATE messages SET extra = ?1 WHERE id = ?2",
+                                params![&merged_extra, lid],
+                            );
+                            extra_updated = true;
+                            report.messages_merged += 1;
+                        }
                     }
                 }
-            }
-            if extra_updated {
-                report.sessions_merged += 1;
+                if extra_updated {
+                    report.sessions_merged += 1;
+                }
             }
         }
     }
 
     // 3. 合并世界书（按 id 增量）
-    for wb in &bundle.world_books {
-        if let Some(cid) = &wb.character_id {
-            let ok: bool = tx
-                .query_row("SELECT 1 FROM characters WHERE id = ?1", params![cid], |_| Ok(true))
-                .unwrap_or(false);
-            if !ok {
-                continue;
+    if scope.characters_worldbooks {
+        for wb in &bundle.world_books {
+            if let Some(cid) = &wb.character_id {
+                let ok: bool = tx
+                    .query_row("SELECT 1 FROM characters WHERE id = ?1", params![cid], |_| Ok(true))
+                    .unwrap_or(false);
+                if !ok {
+                    continue;
+                }
             }
-        }
-        let inserted = tx
-            .execute(
-                "INSERT OR IGNORE INTO world_books (id, name, character_id, enabled, source, entry_count, data_raw, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    &wb.id,
-                    &wb.name,
-                    &wb.character_id,
-                    wb.enabled,
-                    &wb.source,
-                    wb.entry_count,
-                    &wb.data_raw,
-                    &wb.created_at
-                ],
-            )
-            .map_err(|e| format!("合并世界书失败: {e}"))?;
-        if inserted > 0 {
-            report.world_books_merged += 1;
+            let inserted = tx
+                .execute(
+                    "INSERT OR IGNORE INTO world_books (id, name, character_id, enabled, source, entry_count, data_raw, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        &wb.id,
+                        &wb.name,
+                        &wb.character_id,
+                        wb.enabled,
+                        &wb.source,
+                        wb.entry_count,
+                        &wb.data_raw,
+                        &wb.created_at
+                    ],
+                )
+                .map_err(|e| format!("合并世界书失败: {e}"))?;
+            if inserted > 0 {
+                report.world_books_merged += 1;
+            }
         }
     }
 
-    // 4. 合并快速回复（按 name 去重增量）
-    for qr in &bundle.quick_replies {
-        let exists: bool = tx
-            .query_row("SELECT 1 FROM quick_replies WHERE name = ?1", params![&qr.name], |_| Ok(true))
-            .unwrap_or(false);
-        if !exists {
+    // 4. 合并快速回复与用户脚本
+    if scope.configs {
+        for qr in &bundle.quick_replies {
+            let exists: bool = tx
+                .query_row("SELECT 1 FROM quick_replies WHERE name = ?1", params![&qr.name], |_| Ok(true))
+                .unwrap_or(false);
+            if !exists {
+                let _ = tx.execute(
+                    "INSERT INTO quick_replies (name, label, content, enabled, position, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![&qr.name, &qr.label, &qr.content, qr.enabled, qr.position, qr.sort_order, &qr.created_at, &qr.updated_at],
+                );
+            }
+        }
+
+        for sc in &bundle.user_scripts {
             let _ = tx.execute(
-                "INSERT INTO quick_replies (name, label, content, enabled, position, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![&qr.name, &qr.label, &qr.content, qr.enabled, qr.position, qr.sort_order, &qr.created_at, &qr.updated_at],
+                "INSERT INTO user_scripts (id, scope, owner_id, data_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(scope, owner_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at WHERE excluded.updated_at > user_scripts.updated_at",
+                params![&sc.id, &sc.scope, &sc.owner_id, &sc.data_json, &sc.updated_at],
             );
         }
     }
 
-    // 5. 合并用户脚本
-    for sc in &bundle.user_scripts {
-        let _ = tx.execute(
-            "INSERT INTO user_scripts (id, scope, owner_id, data_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(scope, owner_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at WHERE excluded.updated_at > user_scripts.updated_at",
-            params![&sc.id, &sc.scope, &sc.owner_id, &sc.data_json, &sc.updated_at],
-        );
-    }
+    // 5. 合并累计用量与长期记忆/会话压缩
+    merge_usage_and_memory_tx(&tx, bundle, scope.chats_and_usage, scope.memory, &mut report);
 
     tx.commit().map_err(|e| format!("提交同步事务失败: {e}"))?;
     drop(conn);
 
     // 6. 合并白名单安全 JSON 配置文件
-    for (name, content) in &bundle.config_files {
-        if !SYNCABLE_CONFIG_FILES.contains(&name.as_str()) {
-            continue;
-        }
-        let target = data_dir.join(name);
-        let same = std::fs::read_to_string(&target)
-            .ok()
-            .is_some_and(|cur| cur == *content);
-        if !same {
-            write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入 {name} 失败: {e}"))?;
-            report.configs_updated += 1;
+    if scope.configs {
+        for (name, content) in &bundle.config_files {
+            if !SYNCABLE_CONFIG_FILES.contains(&name.as_str()) {
+                continue;
+            }
+            let target = data_dir.join(name);
+            let same = std::fs::read_to_string(&target)
+                .ok()
+                .is_some_and(|cur| cur == *content);
+            if !same {
+                write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入 {name} 失败: {e}"))?;
+                report.configs_updated += 1;
+            }
         }
     }
 
@@ -1119,6 +1662,9 @@ pub fn apply_sync_bundle_mirror(
         );
     }
 
+    // 5b. 镜像同步也同步合入累计用量与长期记忆
+    merge_usage_and_memory_tx(&tx, bundle, true, true, &mut report);
+
     tx.commit().map_err(|e| format!("提交镜像事务失败: {e}"))?;
     drop(conn);
 
@@ -1303,5 +1849,82 @@ mod tests {
         let pruned = prune_orphan_media(dir_b.path(), &dir_b.path().join("images"), &keep);
         assert_eq!(pruned, 1);
         assert!(!dir_b.path().join("avatars").join("orphan.png").exists());
+    }
+
+    #[test]
+    fn scoped_sync_preserves_usage_memory_and_defaults_to_self_hosted_opt_in() {
+        let default_cfg = SyncConfig::default();
+        assert!(default_cfg.cloud_url.is_empty());
+        assert!(!default_cfg.auto_sync_enabled);
+        assert!(default_cfg.scope.avatars);
+        assert!(!default_cfg.scope.gallery_images);
+
+        let dir_a = TempDataDir::new("sync-scope-a");
+        let dir_b = TempDataDir::new("sync-scope-b");
+        let db_a = Db::open(&dir_a.path().join("kedai.db"), dir_a.path()).unwrap();
+        let db_b = Db::open(&dir_b.path().join("kedai.db"), dir_b.path()).unwrap();
+
+        {
+            let conn = db_a.write();
+            conn.execute(
+                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES ('c1', 'Mori', 'Mori', 'desc', '/tmp/m.json', NULL, '{}', '2026-12-01T00:00:00Z', '{}')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, character_id, title, created_at, updated_at) VALUES ('s1', 'c1', '测试会话', '2026-12-01T00:00:00Z', '2026-12-06T00:00:00Z')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "UPDATE global_usage SET total_prompt = 1200, total_completion = 800, total_tokens = 2000, updated_at = '2026-12-06T00:00:00Z' WHERE id = 1",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO session_usage (session_id, total_prompt, total_completion, total_tokens, updated_at) VALUES ('s1', 300, 200, 500, '2026-12-06T00:00:00Z')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO memory_entries (character_id, source_session_id, kind, content, usage_count, selected, created_at, updated_at, pinned) VALUES ('c1', 's1', 'manual', '千夏喜欢温润木屋风', 1, 1, '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z', 1)",
+                [],
+            ).unwrap();
+        }
+        std::fs::create_dir_all(dir_a.path().join("avatars")).unwrap();
+        std::fs::create_dir_all(dir_a.path().join("images")).unwrap();
+        std::fs::write(dir_a.path().join("avatars").join("mori.png"), b"avatar").unwrap();
+        std::fs::write(dir_a.path().join("images").join("big.png"), b"gallery").unwrap();
+
+        // 默认 SyncScope 关闭生图画廊，仅扫 avatars/ 不扫 images/
+        let scope = SyncScope::default();
+        let manifest = scan_media_manifest_scoped(
+            dir_a.path(),
+            &dir_a.path().join("images"),
+            "PC",
+            scope.avatars,
+            scope.gallery_images,
+        );
+        assert!(manifest.media.contains_key("avatars/mori.png"));
+        assert!(!manifest.media.contains_key("images/big.png"));
+
+        let bundle = export_sync_bundle_scoped(&db_a, dir_a.path(), "PC", &scope).unwrap();
+        let report = apply_sync_bundle_scoped(&db_b, dir_b.path(), &bundle, &scope).unwrap();
+        assert!(report.usage_synced);
+        assert_eq!(report.memory_merged, 1);
+
+        // 再次同步幂等不重复写入 memory_entries
+        let again = apply_sync_bundle_scoped(&db_b, dir_b.path(), &bundle, &scope).unwrap();
+        assert_eq!(again.memory_merged, 0);
+
+        let conn_b = db_b.read().unwrap();
+        let gt: i64 = conn_b
+            .query_row("SELECT total_tokens FROM global_usage WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        let st: i64 = conn_b
+            .query_row("SELECT total_tokens FROM session_usage WHERE session_id = 's1'", [], |r| r.get(0))
+            .unwrap();
+        let mem_cnt: i64 = conn_b
+            .query_row("SELECT COUNT(*) FROM memory_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(gt, 2000);
+        assert_eq!(st, 500);
+        assert_eq!(mem_cnt, 1);
     }
 }

@@ -25,8 +25,16 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
             "/api/data-location",
             get(data_location::get).put(data_location::put),
         )
-        // 多端增量同步(Phase 2.2: 局域网直连配对 + 自动发现 + 标准 WebDAV)
+        // 多端增量同步(Phase 2.2: 零知识自建云账号 E2EE + 局域网直连配对 + 自动发现 + 标准/加密 WebDAV)
         .route("/api/sync/config", get(sync::get_config).put(sync::update_config))
+        .route("/api/sync/cloud/info", get(sync::cloud_info))
+        .route("/api/sync/cloud/register", post(sync::cloud_register))
+        .route("/api/sync/cloud/login", post(sync::cloud_login))
+        .route("/api/sync/cloud/recover", post(sync::cloud_recover))
+        .route("/api/sync/cloud/logout", post(sync::cloud_logout))
+        .route("/api/sync/cloud/meta", get(sync::cloud_meta))
+        .route("/api/sync/cloud/run", post(sync::cloud_run))
+        .route("/api/sync/cloud/media", delete(sync::cloud_clear_media))
         .route("/api/sync/webdav/test", post(sync::test_webdav))
         .route("/api/sync/webdav/run", post(sync::run_webdav))
         .route("/api/sync/lan/start", post(sync::start_lan_host))

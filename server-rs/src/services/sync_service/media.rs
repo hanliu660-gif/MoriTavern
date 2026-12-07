@@ -121,18 +121,35 @@ fn heal_stray_data_images(data_dir: &Path, images_dir: &Path) {
 }
 
 /// 扫描本地 `avatars/`（`data_dir/avatars`）与图像产物目录（`images_dir`，根模式下即 `<root>/outputs/images`）
-/// 构建按内容哈希索引的增量媒体清单。
-pub fn scan_media_manifest(data_dir: &Path, images_dir: &Path, device_name: &str) -> SyncManifest {
-    heal_stray_data_images(data_dir, images_dir);
+/// 构建按内容哈希索引的增量媒体清单（按开关分别控制头像与生图画廊）。
+pub fn scan_media_manifest_scoped(
+    data_dir: &Path,
+    images_dir: &Path,
+    device_name: &str,
+    include_avatars: bool,
+    include_gallery: bool,
+) -> SyncManifest {
+    if include_gallery {
+        heal_stray_data_images(data_dir, images_dir);
+    }
     let mut media = BTreeMap::new();
-    scan_dir_into(&mut media, &data_dir.join("avatars"), "avatars", true);
-    scan_dir_into(&mut media, images_dir, "images", true);
+    if include_avatars {
+        scan_dir_into(&mut media, &data_dir.join("avatars"), "avatars", true);
+    }
+    if include_gallery {
+        scan_dir_into(&mut media, images_dir, "images", true);
+    }
     SyncManifest {
         schema_version: 1,
         device_name: device_name.to_string(),
         generated_at: chrono::Utc::now().to_rfc3339(),
         media,
     }
+}
+
+/// 扫描本地全部媒体（头像 + 画廊），兼容既有局域网同步调用方。
+pub fn scan_media_manifest(data_dir: &Path, images_dir: &Path, device_name: &str) -> SyncManifest {
+    scan_media_manifest_scoped(data_dir, images_dir, device_name, true, true)
 }
 
 /// 合并两条消息的 `extra` JSON：对 `generated_images`（艺术画廊槽位）、`image_refs` 与

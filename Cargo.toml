@@ -12,8 +12,8 @@ members = [
     "server-rs",
     "src-tauri",
 ]
-# launcher 零第三方依赖且使用独立 opt-level="z" + panic="abort" 最小体积极速配置，保持独立包
-exclude = ["launcher"]
+# launcher 与 sync-server 为独立二进制包，排除在桌面客户端 workspace 之外
+exclude = ["launcher", "sync-server"]
 
 [profile.dev]
 debug = 1

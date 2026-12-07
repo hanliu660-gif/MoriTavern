@@ -1,18 +1,32 @@
 <script setup lang="ts">
-// 设置区：多端增量同步（Phase 2.2 · 05 数据与记忆 → 多端同步）。
-// 双模式清爽收口：Tab 1 局域网直连（同 Wi-Fi 自动发现附近设备 + 6 位配对码秒同步，免手输协议）；
-// Tab 2 标准 WebDAV（兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud）。
+// 设置区：多端增量同步（05 数据与记忆 → 多端同步）。
+// 三模式清爽收口：
+// Tab 1 自建云账号（零知识端到端加密 E2EE，默认留空自建优先、绝不强制登录、实时空间配额条）；
+// Tab 2 局域网直连（同 Wi-Fi 自动发现附近设备 + 6 位配对码秒同步）；
+// Tab 3 WebDAV 网盘（兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud，支持端到端加密 MORIENC1）。
+// 底部共享卡片：自定义同步内容（6 项勾选，画廊默认关省空间）+ 自动增量同步开关（默认关）。
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import {
+  clearCloudMedia,
+  DEFAULT_SYNC_SCOPE,
   discoverLanSyncPeers,
+  getCloudInfo,
+  getCloudMeta,
   getSyncConfig,
+  loginCloudAccount,
+  logoutCloudAccount,
+  recoverCloudAccount,
+  registerCloudAccount,
+  runCloudSync,
   runLanSync,
   runWebdavSync,
   saveSyncConfig,
   startLanSyncHost,
   stopLanSyncHost,
   testWebdavSync,
+  type CloudServerInfo,
+  type CloudVaultMeta,
   type DiscoveredLanPeer,
   type LanHostStatus,
   type SyncConfigView,
@@ -29,7 +43,7 @@ const props = withDefaults(defineProps<{ show?: boolean }>(), { show: true });
 const store = useAppStore();
 const userPersona = useUserPersona();
 
-const activeTab = ref<'lan' | 'webdav'>('lan');
+const activeTab = ref<'cloud' | 'lan' | 'webdav'>('cloud');
 const tabsRef = ref<HTMLElement | null>(null);
 const { hasThumb, thumbStyle } = useSlidingIndicator(
   tabsRef,
@@ -40,12 +54,38 @@ const config = ref<SyncConfigView>({
   webdav_url: '',
   webdav_username: '',
   has_password: false,
+  webdav_e2ee_enabled: false,
+  has_webdav_e2ee_passphrase: false,
   sync_media: true,
   device_name: '',
+  cloud_url: '',
+  cloud_username: '',
+  cloud_logged_in: false,
+  cloud_last_rev: 0,
+  auto_sync_enabled: false,
+  scope: { ...DEFAULT_SYNC_SCOPE },
   last_sync_at: null,
   last_sync_summary: '',
 });
+
+// 云账号（E2EE）表单状态
+const cloudAuthMode = ref<'login' | 'register' | 'recover'>('login');
+const cloudUrlInput = ref('');
+const cloudUsernameInput = ref('');
+const cloudPasswordInput = ref('');
+const cloudInviteInput = ref('');
+const cloudRecoveryKeyInput = ref('');
+const cloudServerInfo = ref<CloudServerInfo | null>(null);
+const probingCloud = ref(false);
+const cloudMeta = ref<CloudVaultMeta | null>(null);
+const freshRecoveryKey = ref('');
+const recoveryConfirmed = ref(false);
+
+// WebDAV 表单状态
 const passwordInput = ref('');
+const webdavE2eePassInput = ref('');
+
+// 局域网直连状态
 const lan = ref<LanHostStatus>({
   active: false,
   lan_url: '',
@@ -57,7 +97,6 @@ const selectedHostIdx = ref(0);
 const peerUrl = ref('');
 const peerCode = ref('');
 const pairCodeInputRef = ref<HTMLInputElement | null>(null);
-
 const discoveredPeers = ref<DiscoveredLanPeer[]>([]);
 const scanning = ref(false);
 const hasScanned = ref(false);
@@ -71,6 +110,32 @@ const lastReport = ref<SyncReport | null>(null);
 function stripHttpScheme(url: string): string {
   return url.replace(/^http:\/\//i, '');
 }
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+const quotaPercent = computed<number>(() => {
+  const m = cloudMeta.value;
+  if (!m || !m.quota_bytes) return 0;
+  return Math.min(100, Math.round((m.used_bytes / m.quota_bytes) * 100));
+});
+
+const quotaTone = computed<'ok' | 'warn' | 'danger'>(() => {
+  if (quotaPercent.value >= 90) return 'danger';
+  if (quotaPercent.value >= 75) return 'warn';
+  return 'ok';
+});
+
+const showInviteField = computed<boolean>(() => {
+  if (cloudAuthMode.value !== 'register') return false;
+  if (!cloudServerInfo.value) return true;
+  return cloudServerInfo.value.register_mode === 'invite_only';
+});
 
 const hostUrls = computed<string[]>(() => {
   const list = lan.value.lan_urls?.filter(Boolean) ?? [];
@@ -89,6 +154,32 @@ const remotePeers = computed<DiscoveredLanPeer[]>(() =>
   discoveredPeers.value.filter((p) => !p.same_machine),
 );
 
+function setFeedback(msg: string, isErr = false): void {
+  feedback.value = msg;
+  feedbackErr.value = isErr;
+}
+
+async function copyText(text: string, label: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`已复制${label}`, 'success');
+  } catch {
+    showToast('复制失败，请手动选中复制', 'error');
+  }
+}
+
+async function refreshCloudMetaSilent(): Promise<void> {
+  if (!config.value.cloud_logged_in) {
+    cloudMeta.value = null;
+    return;
+  }
+  try {
+    cloudMeta.value = await getCloudMeta();
+  } catch {
+    // 离线时不打扰用户
+  }
+}
+
 async function refresh(): Promise<void> {
   loading.value = true;
   try {
@@ -96,10 +187,189 @@ async function refresh(): Promise<void> {
     config.value = res.config;
     lan.value = res.lan;
     selectedHostIdx.value = 0;
+    if (!cloudUrlInput.value && res.config.cloud_url) {
+      cloudUrlInput.value = res.config.cloud_url;
+    }
+    if (res.config.cloud_logged_in) {
+      void refreshCloudMetaSilent();
+    } else {
+      cloudMeta.value = null;
+    }
   } catch (e) {
     setFeedback(`读取同步配置失败：${(e as Error).message}`, true);
   } finally {
     loading.value = false;
+  }
+}
+
+async function onProbeCloudServer(): Promise<void> {
+  const url = cloudUrlInput.value.trim();
+  if (!url) {
+    setFeedback('请先填写自建同步服务器地址（例如 https://your-sync.example/sync）', true);
+    return;
+  }
+  probingCloud.value = true;
+  setFeedback('');
+  try {
+    const info = await getCloudInfo(url);
+    cloudServerInfo.value = info;
+    const modeLabel =
+      info.register_mode === 'invite_only'
+        ? '邀请码注册'
+        : info.register_mode === 'closed'
+          ? '暂停新注册'
+          : '开放注册';
+    setFeedback(
+      `节点连接成功（v${info.version} · ${modeLabel} · 默认配额 ${formatBytes(info.default_quota_bytes)} · 单媒体上限 ${formatBytes(info.max_media_bytes)}）`,
+    );
+  } catch (e) {
+    cloudServerInfo.value = null;
+    setFeedback(`探测节点失败：${(e as Error).message}`, true);
+  } finally {
+    probingCloud.value = false;
+  }
+}
+
+async function onCloudSubmit(): Promise<void> {
+  const url = cloudUrlInput.value.trim();
+  const uname = cloudUsernameInput.value.trim();
+  const pw = cloudPasswordInput.value;
+  if (!url) {
+    setFeedback('请先填写自建同步服务器地址', true);
+    return;
+  }
+  if (!uname) {
+    setFeedback('请填写用户名（任意代号，请勿填邮箱/手机号）', true);
+    return;
+  }
+  if (pw.length < 6) {
+    setFeedback('主密码至少需要 6 位字符', true);
+    return;
+  }
+  busy.value = true;
+  setFeedback('');
+  try {
+    if (cloudAuthMode.value === 'register') {
+      const res = await registerCloudAccount({
+        cloud_url: url,
+        username: uname,
+        password: pw,
+        invite_code: cloudInviteInput.value.trim() || undefined,
+      });
+      config.value = res.config;
+      cloudPasswordInput.value = '';
+      cloudInviteInput.value = '';
+      freshRecoveryKey.value = res.recovery_key || '';
+      recoveryConfirmed.value = false;
+      setFeedback('零知识云账号注册成功！请务必立刻复制保存下方恢复密钥（忘记主密码的唯一救回凭证）。');
+      await refreshCloudMetaSilent();
+    } else if (cloudAuthMode.value === 'login') {
+      const res = await loginCloudAccount({
+        cloud_url: url,
+        username: uname,
+        password: pw,
+      });
+      config.value = res.config;
+      cloudPasswordInput.value = '';
+      setFeedback(`已登录 @${res.config.cloud_username}（本地已解包端到端加密密钥）`);
+      await refreshCloudMetaSilent();
+    } else {
+      if (!cloudRecoveryKeyInput.value.trim()) {
+        setFeedback('请粘贴注册时保存的恢复密钥（MORI-...）', true);
+        return;
+      }
+      const res = await recoverCloudAccount({
+        cloud_url: url,
+        username: uname,
+        recovery_key: cloudRecoveryKeyInput.value.trim(),
+        new_password: pw,
+      });
+      config.value = res.config;
+      cloudPasswordInput.value = '';
+      cloudRecoveryKeyInput.value = '';
+      cloudAuthMode.value = 'login';
+      setFeedback('主密码已凭恢复密钥重置并自动登录，云端加密数据完好保留！');
+      await refreshCloudMetaSilent();
+    }
+  } catch (e) {
+    setFeedback(`${(e as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onCloudLogout(): Promise<void> {
+  const ok = await askConfirm({
+    title: '退出云同步账号',
+    message: '退出仅清除本机保存的同步令牌与本地密钥缓存，不会删除本机任何角色卡或聊天记录，也不会删除云端数据。确认退出？',
+    confirmText: '确认退出',
+  });
+  if (!ok) return;
+  busy.value = true;
+  try {
+    config.value = await logoutCloudAccount();
+    cloudMeta.value = null;
+    freshRecoveryKey.value = '';
+    setFeedback('已退出云同步账号（本地数据完全保留）');
+  } catch (e) {
+    setFeedback(`退出失败：${(e as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onClearCloudMedia(): Promise<void> {
+  const ok = await askConfirm({
+    title: '清空云端媒体缓存释放配额',
+    message: '仅删除云端保存的加密头像与画廊图片以释放服务器配额，不会删除云端的角色卡/聊天记录/世界书快照，也不会删除你本机的任何图片。确认清理？',
+    confirmText: '确认释放配额',
+    danger: true,
+  });
+  if (!ok) return;
+  busy.value = true;
+  setFeedback('');
+  try {
+    const res = await clearCloudMedia();
+    setFeedback(`已清理云端 ${res.deleted_count} 个加密媒体，释放 ${formatBytes(res.freed_bytes)} 空间`);
+    await refreshCloudMetaSilent();
+  } catch (e) {
+    setFeedback(`清理失败：${(e as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onRunCloudSync(direction: SyncDirection, mode: SyncMode = 'merge'): Promise<void> {
+  if (mode === 'mirror' && (direction === 'push' || direction === 'pull')) {
+    const ok = await confirmMirrorAction('cloud', direction);
+    if (!ok) return;
+  }
+  busy.value = true;
+  setFeedback('');
+  try {
+    const { report, meta } = await runCloudSync(direction, mode);
+    lastReport.value = report;
+    cloudMeta.value = meta;
+    setFeedback(report.summary);
+    await afterPullRefresh(direction);
+  } catch (e) {
+    setFeedback(`加密云同步失败：${(e as Error).message}`, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onSaveScopeAndAuto(): Promise<void> {
+  try {
+    const saved = await saveSyncConfig({
+      scope: { ...config.value.scope },
+      auto_sync_enabled: config.value.auto_sync_enabled,
+      sync_media: config.value.scope.avatars || config.value.scope.gallery_images,
+    });
+    config.value = saved;
+    showToast('同步范围与自动同步偏好已保存', 'success');
+  } catch (e) {
+    setFeedback(`保存同步偏好失败：${(e as Error).message}`, true);
   }
 }
 
@@ -121,20 +391,6 @@ async function selectPeer(peer: DiscoveredLanPeer): Promise<void> {
   setFeedback(`已选中「${peer.device_name}」（${peer.ip}:${peer.port}），请输入 6 位配对码`);
   await nextTick();
   pairCodeInputRef.value?.focus();
-}
-
-function setFeedback(msg: string, isErr = false): void {
-  feedback.value = msg;
-  feedbackErr.value = isErr;
-}
-
-async function copyText(text: string, label: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast(`已复制${label}`, 'success');
-  } catch {
-    showToast('复制失败，请手动选中复制', 'error');
-  }
 }
 
 async function onStartLanHost(): Promise<void> {
@@ -173,17 +429,21 @@ async function afterPullRefresh(direction: SyncDirection): Promise<void> {
   await refresh();
 }
 
-async function confirmMirrorAction(channel: 'lan' | 'webdav', direction: 'push' | 'pull'): Promise<boolean> {
+async function confirmMirrorAction(
+  channel: 'cloud' | 'lan' | 'webdav',
+  direction: 'push' | 'pull',
+): Promise<boolean> {
   const isPush = direction === 'push';
-  const targetLabel = channel === 'lan' ? (isPush ? '对端主机设备' : '本机') : isPush ? 'WebDAV 云端' : '本机';
-  const sourceLabel = channel === 'lan' ? (isPush ? '本机' : '对端主机设备') : isPush ? '本机' : 'WebDAV 云端';
+  const remoteName = channel === 'cloud' ? '加密云端' : channel === 'lan' ? '对端主机设备' : 'WebDAV 云端';
+  const targetLabel = isPush ? remoteName : '本机';
+  const sourceLabel = isPush ? '本机' : remoteName;
   return askConfirm({
     title: isPush ? `确认镜像推送（覆盖${targetLabel}）` : `确认镜像拉取（覆盖${targetLabel}）`,
     message:
       `镜像模式会以「${sourceLabel}」为唯一基准严格对齐「${targetLabel}」，` +
       `并在「${targetLabel}」删除源端已移除的角色卡、会话历史、世界书、便携配置` +
-      `${config.value.sync_media ? '及孤立头像/配图' : ''}。` +
-      `本机 API 密钥不受影响，且被覆盖端在执行前会自动落盘 backups/pre-mirror-*.db 快照。确认继续？`,
+      `${config.value.scope.avatars || config.value.scope.gallery_images ? '及孤立头像/配图' : ''}。` +
+      `本机 API 密钥不受影响，且本机被覆盖前会自动落盘 backups/pre-mirror-*.db 快照。确认继续？`,
     confirmText: isPush ? '确认镜像推送' : '确认镜像拉取',
     danger: true,
   });
@@ -206,7 +466,7 @@ async function onRunLanSync(direction: SyncDirection, mode: SyncMode = 'merge'):
       pair_code: peerCode.value.trim(),
       direction,
       mode,
-      sync_media: config.value.sync_media,
+      sync_media: config.value.scope.avatars || config.value.scope.gallery_images,
     });
     lastReport.value = report;
     setFeedback(report.summary);
@@ -218,7 +478,7 @@ async function onRunLanSync(direction: SyncDirection, mode: SyncMode = 'merge'):
   }
 }
 
-async function onSaveWebdav(clearPassword = false): Promise<boolean> {
+async function onSaveWebdav(clearPassword = false, clearE2eePass = false): Promise<boolean> {
   busy.value = true;
   setFeedback('');
   try {
@@ -227,12 +487,24 @@ async function onSaveWebdav(clearPassword = false): Promise<boolean> {
       webdav_username: config.value.webdav_username,
       webdav_password: passwordInput.value || undefined,
       clear_password: clearPassword,
-      sync_media: config.value.sync_media,
+      webdav_e2ee_enabled: config.value.webdav_e2ee_enabled,
+      webdav_e2ee_passphrase: webdavE2eePassInput.value || undefined,
+      clear_webdav_e2ee_passphrase: clearE2eePass,
+      sync_media: config.value.scope.avatars || config.value.scope.gallery_images,
       device_name: config.value.device_name,
+      scope: { ...config.value.scope },
+      auto_sync_enabled: config.value.auto_sync_enabled,
     });
     config.value = saved;
     passwordInput.value = '';
-    setFeedback(clearPassword ? '已清除保存的密码' : '同步配置已保存（密码已本机加密）');
+    webdavE2eePassInput.value = '';
+    setFeedback(
+      clearPassword
+        ? '已清除 WebDAV 密码'
+        : clearE2eePass
+          ? '已清除 WebDAV 加密口令'
+          : 'WebDAV 与端到端加密配置已保存（敏感凭证均走本机加密存储）',
+    );
     return true;
   } catch (e) {
     setFeedback(`保存失败：${(e as Error).message}`, true);
@@ -243,8 +515,8 @@ async function onSaveWebdav(clearPassword = false): Promise<boolean> {
 }
 
 async function onTestWebdav(): Promise<void> {
-  if (passwordInput.value) {
-    const ok = await onSaveWebdav(false);
+  if (passwordInput.value || webdavE2eePassInput.value) {
+    const ok = await onSaveWebdav(false, false);
     if (!ok) return;
   }
   busy.value = true;
@@ -264,8 +536,8 @@ async function onRunWebdav(direction: SyncDirection, mode: SyncMode = 'merge'): 
     const ok = await confirmMirrorAction('webdav', direction);
     if (!ok) return;
   }
-  if (passwordInput.value) {
-    const ok = await onSaveWebdav(false);
+  if (passwordInput.value || webdavE2eePassInput.value) {
+    const ok = await onSaveWebdav(false, false);
     if (!ok) return;
   }
   busy.value = true;
@@ -284,16 +556,16 @@ async function onRunWebdav(direction: SyncDirection, mode: SyncMode = 'merge'): 
 
 onMounted(() => {
   void refresh();
-  if (props.show && activeTab.value === 'lan') {
-    void onScanLanPeers();
-  }
 });
 
 watch(
-  () => props.show,
-  (visible) => {
-    if (visible && activeTab.value === 'lan' && !hasScanned.value) {
+  () => [props.show, activeTab.value] as const,
+  ([visible, tab]) => {
+    if (visible && tab === 'lan' && !hasScanned.value) {
       void onScanLanPeers();
+    }
+    if (visible && tab === 'cloud' && config.value.cloud_logged_in) {
+      void refreshCloudMetaSilent();
     }
   },
 );
@@ -304,31 +576,259 @@ watch(
     <div class="sv-field-label"><span class="sv-supreme yellow" /> 多端增量同步</div>
     <div class="sv-stack">
       <p class="sv-note">
-        在电脑与手机间增量同步角色卡、会话历史、世界书、多面具库、正则与头像配图；
-        拉取前自动备份本地库，且绝不覆盖本机 API 密钥。
+        完全可选、绝不强制登录；支持自建零知识端到端加密（E2EE）云同步、局域网直连与 WebDAV 网盘。
+        拉取前自动备份本地库，且永久排除本机 API 密钥。
       </p>
 
-      <!-- 双模式滑块切换 -->
+      <!-- 三模式滑块切换 -->
       <div ref="tabsRef" class="kd-sync-tabs" :class="{ 'has-thumb': hasThumb }" role="tablist">
         <span class="sv-seg-thumb kd-sync-thumb" :style="thumbStyle" aria-hidden="true" />
         <button
           type="button"
           role="tab"
           class="kd-sync-tab"
+          :class="{ active: activeTab === 'cloud' }"
+          @click="activeTab = 'cloud'"
+        >自建云账号（E2EE）</button>
+        <button
+          type="button"
+          role="tab"
+          class="kd-sync-tab"
           :class="{ active: activeTab === 'lan' }"
           @click="activeTab = 'lan'"
-        >局域网直连（同 Wi-Fi）</button>
+        >局域网直连</button>
         <button
           type="button"
           role="tab"
           class="kd-sync-tab"
           :class="{ active: activeTab === 'webdav' }"
           @click="activeTab = 'webdav'"
-        >WebDAV 云同步（飞牛 / 坚果云）</button>
+        >WebDAV 网盘</button>
       </div>
 
-      <!-- 模式 A：局域网直连 -->
-      <div v-if="activeTab === 'lan'" class="kd-sync-grid">
+      <!-- 模式 1：自建零知识 E2EE 云账号 -->
+      <section v-if="activeTab === 'cloud'" class="kd-sync-card">
+        <div class="kd-sync-card-head">
+          <strong>零知识端到端加密云同步</strong>
+          <span v-if="config.cloud_logged_in" class="kd-sync-pill on">E2EE 已登录</span>
+          <span v-else class="kd-sync-pill">自建优先 · 默认离线</span>
+        </div>
+
+        <!-- 注册成功后一次性恢复密钥备份强提示 -->
+        <div v-if="freshRecoveryKey" class="kd-recovery-alert">
+          <div class="kd-recovery-title">⚠️ 请立即保存您的恢复密钥（仅展示这一次）</div>
+          <p class="sv-note">
+            因采用真·零知识端到端加密，服务端无法重置主密码。若日后忘记主密码，凭此恢复密钥是救回全部云端数据的唯一途径：
+          </p>
+          <div class="kd-recovery-code-row">
+            <code class="kd-recovery-code">{{ freshRecoveryKey }}</code>
+            <button
+              type="button"
+              class="sv-btn primary sv-btn-sm"
+              @click="copyText(freshRecoveryKey, '恢复密钥')"
+            >一键复制</button>
+          </div>
+          <label class="kd-sync-check">
+            <input v-model="recoveryConfirmed" type="checkbox" />
+            <span>我已妥善抄录或保存该恢复密钥</span>
+          </label>
+          <div class="sv-btn-row">
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :disabled="!recoveryConfirmed"
+              @click="freshRecoveryKey = ''"
+            >关闭此提示</button>
+          </div>
+        </div>
+
+        <!-- 已登录工作台 -->
+        <template v-if="config.cloud_logged_in">
+          <div class="kd-cloud-banner">
+            <div class="kd-cloud-user-row">
+              <div>
+                <strong class="kd-cloud-username">@{{ config.cloud_username }}</strong>
+                <div class="kd-cloud-host">{{ config.cloud_url }}</div>
+              </div>
+              <span class="kd-sync-pill">版本 r{{ cloudMeta?.rev ?? config.cloud_last_rev }}</span>
+            </div>
+
+            <!-- 实时空间配额进度条 -->
+            <div class="kd-quota-wrap">
+              <div class="kd-quota-head">
+                <span>云端加密空间占用</span>
+                <span class="sv-tnum">
+                  <template v-if="cloudMeta">
+                    {{ formatBytes(cloudMeta.used_bytes) }} / {{ formatBytes(cloudMeta.quota_bytes) }}（{{ quotaPercent }}%）
+                  </template>
+                  <template v-else>点击右侧刷新查看实时配额</template>
+                </span>
+              </div>
+              <div class="kd-quota-bar" role="progressbar" :aria-valuenow="quotaPercent" aria-valuemin="0" aria-valuemax="100">
+                <div
+                  class="kd-quota-fill"
+                  :class="quotaTone"
+                  :style="{ width: `${quotaPercent}%` }"
+                />
+              </div>
+              <div v-if="cloudMeta" class="kd-quota-sub">
+                <span>文本快照 {{ formatBytes(cloudMeta.snapshot_bytes) }}</span>
+                <span>加密媒体 {{ formatBytes(cloudMeta.media_bytes) }}（{{ cloudMeta.media_count }} 个）</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sv-btn-row">
+            <button
+              type="button"
+              class="sv-btn primary sv-btn-fill"
+              :disabled="busy"
+              @click="onRunCloudSync('both', 'merge')"
+            >{{ busy ? '加密同步中…' : '一键双向加密同步' }}</button>
+            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunCloudSync('pull', 'merge')">仅拉取</button>
+            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunCloudSync('push', 'merge')">仅推送</button>
+          </div>
+
+          <div class="sv-btn-row">
+            <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="refreshCloudMetaSilent">刷新配额</button>
+            <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="onClearCloudMedia">清空云端媒体缓存</button>
+            <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="onCloudLogout">退出登录</button>
+          </div>
+
+          <details class="kd-mirror-box">
+            <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 自动清理云端孤立媒体）</summary>
+            <p class="sv-note kd-mirror-desc">
+              镜像推送会以本机为准覆盖云端并立即回收云端孤立媒体配额；镜像拉取会以云端为准严格对齐本机（执行前自动备份 <code>backups/pre-mirror-*.db</code>，绝不碰 API 密钥）。
+            </p>
+            <div class="sv-btn-row">
+              <button
+                type="button"
+                class="sv-btn danger sv-btn-sm"
+                :disabled="busy"
+                @click="onRunCloudSync('push', 'mirror')"
+              >镜像推送（以本机为准）</button>
+              <button
+                type="button"
+                class="sv-btn danger sv-btn-sm"
+                :disabled="busy"
+                @click="onRunCloudSync('pull', 'mirror')"
+              >镜像拉取（以云端为准）</button>
+            </div>
+          </details>
+        </template>
+
+        <!-- 未登录表单（自建优先：地址默认留空，不硬编码私服） -->
+        <template v-else>
+          <p class="sv-note">
+            填入你自建的开源 <code>mori-sync-server</code> 节点地址即可使用（纯 MIT 开源，Docker 一键部署，未填写前绝不发起任何网络请求）。
+            所有数据均在本机通过 <code>AES-256-GCM</code> 端到端加密后上传，服务端无法解密任何内容。
+          </p>
+
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">同步节点</label>
+            <input
+              v-model="cloudUrlInput"
+              type="text"
+              class="sv-input"
+              placeholder="填写自建节点地址，如 https://your-sync.example/sync"
+              spellcheck="false"
+            />
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :disabled="probingCloud || busy"
+              @click="onProbeCloudServer"
+            >{{ probingCloud ? '探测中…' : '探测节点' }}</button>
+          </div>
+
+          <div class="kd-auth-mode-row">
+            <button
+              type="button"
+              class="kd-lan-chip"
+              :class="{ active: cloudAuthMode === 'login' }"
+              @click="cloudAuthMode = 'login'"
+            >登录已有账号</button>
+            <button
+              type="button"
+              class="kd-lan-chip"
+              :class="{ active: cloudAuthMode === 'register' }"
+              @click="cloudAuthMode = 'register'"
+            >注册新账号</button>
+            <button
+              type="button"
+              class="kd-lan-chip"
+              :class="{ active: cloudAuthMode === 'recover' }"
+              @click="cloudAuthMode = 'recover'"
+            >忘记密码（恢复密钥）</button>
+          </div>
+
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">用户名</label>
+            <input
+              v-model="cloudUsernameInput"
+              type="text"
+              class="sv-input"
+              placeholder="3–32 位字母/数字/下划线（请勿填写邮箱或手机号）"
+              spellcheck="false"
+            />
+          </div>
+
+          <div v-if="cloudAuthMode === 'recover'" class="sv-inp-row">
+            <label class="sv-inp-tag">恢复密钥</label>
+            <input
+              v-model="cloudRecoveryKeyInput"
+              type="text"
+              class="sv-input"
+              placeholder="粘贴注册时保存的 MORI-XXXX-XXXX-... 恢复密钥"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="sv-inp-row">
+            <label class="sv-inp-tag">{{ cloudAuthMode === 'recover' ? '新主密码' : '主密码' }}</label>
+            <input
+              v-model="cloudPasswordInput"
+              type="password"
+              autocomplete="off"
+              class="sv-input"
+              placeholder="至少 6 位（仅在本地派生加密密钥，永不明文发送）"
+            />
+          </div>
+
+          <div v-if="showInviteField" class="sv-inp-row">
+            <label class="sv-inp-tag">邀请码</label>
+            <input
+              v-model="cloudInviteInput"
+              type="text"
+              class="sv-input"
+              :placeholder="cloudServerInfo?.register_mode === 'invite_only' ? '该自建节点开启了邀请码防蹭盘，请填写邀请码' : '可选：若自建节点启用邀请码请填写，开放节点留空'"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="sv-btn-row">
+            <button
+              type="button"
+              class="sv-btn primary sv-btn-fill"
+              :disabled="busy"
+              @click="onCloudSubmit"
+            >
+              {{
+                busy
+                  ? '本地密钥派生与连接中…'
+                  : cloudAuthMode === 'register'
+                    ? '生成本地密钥并注册'
+                    : cloudAuthMode === 'recover'
+                      ? '验证恢复密钥并重设密码'
+                      : '零知识加密登录'
+              }}
+            </button>
+          </div>
+        </template>
+      </section>
+
+      <!-- 模式 2：局域网直连 -->
+      <div v-else-if="activeTab === 'lan'" class="kd-sync-grid">
         <section class="kd-sync-card">
           <div class="kd-sync-card-head">
             <strong>1. 作为同步主机（通常在电脑端开启）</strong>
@@ -391,7 +891,6 @@ watch(
             >{{ scanning ? '扫描中…' : '扫描附近设备' }}</button>
           </div>
 
-          <!-- 自动发现设备列表 -->
           <div class="kd-peer-box">
             <div v-if="scanning && discoveredPeers.length === 0" class="sv-note">
               正在搜索同 Wi-Fi 下开启了同步主机的 MoriTavern 设备…
@@ -442,10 +941,6 @@ watch(
               spellcheck="false"
             />
           </div>
-          <label class="kd-sync-check">
-            <input v-model="config.sync_media" type="checkbox" />
-            <span>增量同步角色头像与剧情配图（按内容哈希去重，不重复传旧图）</span>
-          </label>
           <div class="sv-btn-row">
             <button
               type="button"
@@ -479,10 +974,10 @@ watch(
         </section>
       </div>
 
-      <!-- 模式 B：标准 WebDAV -->
+      <!-- 模式 3：标准 / 端到端加密 WebDAV -->
       <section v-else class="kd-sync-card">
         <div class="kd-sync-card-head">
-          <strong>标准 WebDAV 同步</strong>
+          <strong>标准 / 加密 WebDAV 同步</strong>
           <span class="sv-note">兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud</span>
         </div>
         <div class="sv-inp-row">
@@ -491,7 +986,7 @@ watch(
             v-model="config.webdav_url"
             type="text"
             class="sv-input"
-            placeholder="例如：192.168.1.10:5005/kedai 或 https://dav.jianguoyun.com/dav/kedai"
+            placeholder="例如：192.168.1.10:5005/mori 或 https://dav.jianguoyun.com/dav/mori"
             spellcheck="false"
           />
         </div>
@@ -501,7 +996,7 @@ watch(
             v-model="config.webdav_username"
             type="text"
             class="sv-input"
-            placeholder="WebDAV 用户名或邮箱"
+            placeholder="WebDAV 用户名"
             spellcheck="false"
           />
         </div>
@@ -519,15 +1014,35 @@ watch(
             type="button"
             class="sv-btn ghost sv-btn-sm"
             :disabled="busy"
-            @click="onSaveWebdav(true)"
+            @click="onSaveWebdav(true, false)"
           >清除</button>
         </div>
+
         <label class="kd-sync-check">
-          <input v-model="config.sync_media" type="checkbox" />
-          <span>增量同步角色头像与剧情配图（首次会上传已有图片，后续只传新增）</span>
+          <input v-model="config.webdav_e2ee_enabled" type="checkbox" />
+          <span>启用 WebDAV 端到端加密（上传前本地 AES-256-GCM 封装，网盘服务商无法查看内容）</span>
         </label>
+
+        <div v-if="config.webdav_e2ee_enabled" class="sv-inp-row">
+          <label class="sv-inp-tag">加密口令</label>
+          <input
+            v-model="webdavE2eePassInput"
+            type="password"
+            autocomplete="off"
+            class="sv-input"
+            :placeholder="config.has_webdav_e2ee_passphrase ? '已加密保存（多端须填写相同口令）' : '至少 4 位，所有设备须一致'"
+          />
+          <button
+            v-if="config.has_webdav_e2ee_passphrase"
+            type="button"
+            class="sv-btn ghost sv-btn-sm"
+            :disabled="busy"
+            @click="onSaveWebdav(false, true)"
+          >清除</button>
+        </div>
+
         <div class="sv-btn-row">
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onSaveWebdav(false)">保存配置</button>
+          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onSaveWebdav(false, false)">保存配置</button>
           <button type="button" class="sv-btn ghost" :disabled="busy" @click="onTestWebdav">测试连接</button>
           <button
             type="button"
@@ -541,7 +1056,7 @@ watch(
         <details class="kd-mirror-box">
           <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 覆盖前自动快照）</summary>
           <p class="sv-note kd-mirror-desc">
-            镜像上传会同步清理云端孤立媒体；镜像拉取会以云端快照严格对齐本机（清理本机多余角色/会话/世界书/媒体），执行前自动备份 <code>backups/pre-mirror-*.db</code>，绝不覆盖本机 API 密钥。
+            镜像上传会同步清理云端孤立媒体；镜像拉取会以云端快照严格对齐本机（执行前自动备份 <code>backups/pre-mirror-*.db</code>，绝不覆盖本机 API 密钥）。
           </p>
           <div class="sv-btn-row">
             <button
@@ -558,6 +1073,45 @@ watch(
             >镜像拉取（以云端为准）</button>
           </div>
         </details>
+      </section>
+
+      <!-- 共享卡片：自定义同步内容（6 项勾选）+ 自动增量同步 -->
+      <section class="kd-sync-card">
+        <div class="kd-sync-card-head">
+          <strong>自定义同步内容与自动同步</strong>
+          <span class="sv-note">按需勾选省空间 · 永久排除 API 密钥</span>
+        </div>
+        <div class="kd-scope-grid">
+          <label class="kd-sync-check">
+            <input v-model="config.scope.characters_worldbooks" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>角色卡与世界书</span>
+          </label>
+          <label class="kd-sync-check">
+            <input v-model="config.scope.chats_and_usage" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>聊天记录与累计 Token</span>
+          </label>
+          <label class="kd-sync-check">
+            <input v-model="config.scope.memory" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>长期记忆与会话压缩</span>
+          </label>
+          <label class="kd-sync-check">
+            <input v-model="config.scope.configs" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>面具 / 正则 / 脚本 / 群聊配置</span>
+          </label>
+          <label class="kd-sync-check">
+            <input v-model="config.scope.avatars" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>角色头像（小图，推荐开启）</span>
+          </label>
+          <label class="kd-sync-check">
+            <input v-model="config.scope.gallery_images" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>聊天配图与生图画廊（占空间较大）</span>
+          </label>
+        </div>
+
+        <label class="kd-sync-check kd-auto-sync-row">
+          <input v-model="config.auto_sync_enabled" type="checkbox" @change="onSaveScopeAndAuto" />
+          <span>开启自动增量同步（默认关闭；启动 10 秒后静默拉取，回复结束 45 秒后静默推送，仅对已登录云账号或已配置 WebDAV 生效）</span>
+        </label>
       </section>
 
       <!-- 结果与上次同步状态 -->
@@ -592,7 +1146,7 @@ watch(
   z-index: 1;
   flex: 1;
   min-height: 34px;
-  padding: var(--space-1-5) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2);
   border: 0;
   border-radius: calc(var(--radius) * 0.7);
   background: transparent;
@@ -638,10 +1192,123 @@ watch(
   border-radius: 999px;
   font-size: var(--text-2xs);
   font-weight: 700;
+  background: var(--sv-bg);
+  color: var(--sv-ink-soft);
+  border: var(--bw-thin) solid var(--sv-line);
 }
 .kd-sync-pill.on {
   background: var(--sv-pink-light);
   color: var(--sv-pink-deep);
+  border-color: transparent;
+}
+.kd-auth-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+.kd-cloud-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-bg);
+}
+.kd-cloud-user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.kd-cloud-username {
+  font-size: var(--text-base);
+  color: var(--sv-ink);
+}
+.kd-cloud-host {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+  word-break: break-all;
+}
+.kd-quota-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.kd-quota-head,
+.kd-quota-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--sv-ink-soft);
+  flex-wrap: wrap;
+}
+.kd-quota-sub {
+  font-size: var(--text-2xs);
+  color: var(--sv-ink-faint);
+}
+.kd-quota-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sv-line);
+  overflow: hidden;
+}
+.kd-quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sv-pink-deep);
+  transition: width 240ms var(--ease-standard);
+}
+.kd-quota-fill.warn {
+  background: #d9822b;
+}
+.kd-quota-fill.danger {
+  background: var(--sv-red);
+}
+.kd-recovery-alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: 1.5px solid color-mix(in srgb, #d9822b 65%, var(--sv-line-strong));
+  background: color-mix(in srgb, #d9822b 9%, var(--sv-surface));
+}
+.kd-recovery-title {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.kd-recovery-code-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.kd-recovery-code {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2);
+  border-radius: calc(var(--radius) * 0.7);
+  background: var(--sv-bg);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--sv-ink);
+  word-break: break-all;
+  user-select: all;
+}
+.kd-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2);
+}
+.kd-auto-sync-row {
+  padding-top: var(--space-2);
+  border-top: var(--bw-thin) dashed var(--sv-line);
 }
 .kd-lan-box {
   display: flex;
@@ -754,11 +1421,15 @@ watch(
 }
 .kd-sync-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--sv-ink-soft);
   cursor: pointer;
+}
+.kd-sync-check input[type='checkbox'] {
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 .kd-mirror-box {
   margin-top: var(--space-1);

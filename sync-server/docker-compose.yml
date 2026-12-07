@@ -1,0 +1,20 @@
+services:
+  mori-sync:
+    build: .
+    container_name: mori-sync
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      MORI_SYNC_DATA_DIR: /data
+      MORI_SYNC_BIND: 0.0.0.0:8787
+      # 注册模式：open（开放注册） | invite_only（邀请码注册，推荐公网自建防蹭盘） | closed（暂停注册）
+      MORI_SYNC_REGISTER_MODE: invite_only
+      MORI_SYNC_DEFAULT_QUOTA_MB: "100"
+      MORI_SYNC_MAX_TOTAL_GB: "50"
+      MORI_SYNC_MAX_SNAPSHOT_MB: "20"
+      MORI_SYNC_MAX_MEDIA_MB: "5"
+      MORI_SYNC_KEEP_SNAPSHOTS: "2"
+      MORI_SYNC_TOKEN_TTL_DAYS: "30"
+    volumes:
+      - /data/mori-sync:/data
