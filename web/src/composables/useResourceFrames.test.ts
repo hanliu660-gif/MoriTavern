@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
-import { useResourceFrames } from './useResourceFrames';
+import { useResourceFrames, type UseResourceFramesOptions } from './useResourceFrames';
 import { buildRemoteResourceHtml, clearScriptErrorNotices, isCardOwnedByFrame } from '../render';
 import { allowResourceDomain, allowedResourceDomains } from '../resourceDomains';
 import { resetApiTokenForTest } from '../api/client';
@@ -23,7 +23,7 @@ interface Harness {
 }
 
 /** 挂一个宿主组件:composable 在 setup 内调用(mounted 钩子可用),画布内容即卡片 HTML。 */
-function mountHarness(cardHtml: string, options: { onCardSend?: (text: string) => void } = {}): Harness {
+function mountHarness(cardHtml: string, options: Partial<UseResourceFramesOptions> = {}): Harness {
   let api!: FramesApi;
   const scrollArea = ref<HTMLElement | null>(null);
   const currentCharacter = ref<CharacterRecord | null>(null);
@@ -339,6 +339,68 @@ describe('整页卡的 createChatMessages / triggerSlash 两步', () => {
     const replies = spy.mock.calls.map(([m]) => m as { type?: string; ok?: boolean; error?: string }).filter((m) => m.type === 'tavern-result');
     expect(replies[0]?.ok).toBe(false);
     expect(String(replies[0]?.error)).toContain('未实现该指令');
+  });
+
+  it('多路线开场卡：支持 setChatMessages(swipe_id)、管道 /swipes-go、/send 与 /setinput', async () => {
+    allowResourceDomain(URL_A);
+    installFetchMock();
+    const switched: number[] = [];
+    const sent: string[] = [];
+    const filled: string[] = [];
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'), {
+      onSwitchGreeting: (idx) => { switched.push(idx); },
+      onCardSend: (t) => { sent.push(t); },
+      onCardFill: (t) => { filled.push(t); },
+    });
+    await harness.api.hydrate();
+    const cw = harness.frames()[0].contentWindow as Window;
+    const nonce = nonceOf();
+    const call = (callId: string, method: string, args: unknown): void => {
+      harness?.api.handleMessage(
+        messageFrom(cw, { channel: 'kedai-resource-frame-v1', nonce, type: 'tavern-call', callId, method, args }),
+      );
+    };
+
+    call('s1', 'setChatMessages', [[{ message_id: 0, swipe_id: 2 }], { refresh: 'all' }]);
+    await flush();
+    expect(switched).toEqual([2]);
+
+    call('s2', 'triggerSlash', '/setvar key=mother true | /swipes-go 1');
+    await flush();
+    expect(switched).toEqual([2, 1]);
+
+    call('s3', 'triggerSlash', '/send 开启路线 01');
+    await flush();
+    expect(sent).toEqual(['开启路线 01']);
+
+    call('s4', 'triggerSlash', '/setinput 试填内容');
+    await flush();
+    expect(filled).toEqual(['试填内容']);
+  });
+
+  it('getChatMessages 支持字符串楼层 "0" 与负数 "-1" 索引', async () => {
+    allowResourceDomain(URL_A);
+    installFetchMock();
+    const messages = ref([
+      { id: 101, role: 'assistant', content: '开场目录' },
+      { id: 102, role: 'user', content: '玩家发言' },
+    ]);
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'), { messages });
+    await harness.api.hydrate();
+    const cw = harness.frames()[0].contentWindow as Window;
+    const spy = vi.spyOn(cw, 'postMessage');
+    const nonce = nonceOf();
+
+    harness.api.handleMessage(
+      messageFrom(cw, { channel: 'kedai-resource-frame-v1', nonce, type: 'tavern-call', callId: 'g0', method: 'getChatMessages', args: ['0', { include_swipes: true }] }),
+    );
+    harness.api.handleMessage(
+      messageFrom(cw, { channel: 'kedai-resource-frame-v1', nonce, type: 'tavern-call', callId: 'gLast', method: 'getChatMessages', args: [-1, null] }),
+    );
+    await flush();
+    const replies = spy.mock.calls.map(([m]) => m as { type?: string; callId?: string; value?: Array<{ message?: string }> }).filter((m) => m.type === 'tavern-result');
+    expect(replies.find((r) => r.callId === 'g0')?.value?.[0]?.message).toBe('开场目录');
+    expect(replies.find((r) => r.callId === 'gLast')?.value?.[0]?.message).toBe('玩家发言');
   });
 });
 

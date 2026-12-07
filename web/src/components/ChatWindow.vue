@@ -212,6 +212,8 @@ const frames = useResourceFrames({
     const drafts = useComposerDraftsStore();
     drafts.setChatText(drafts.chatDraft(currentCharacterId.value, currentSessionId.value), text);
   },
+  onSwitchGreeting: (greetingIndex) => store.switchGreeting(greetingIndex),
+  onUpdateMessage: (messageId, content) => store.updateMessage(messageId, content),
 });
 
 async function hydrateRenderPanels(): Promise<void> { await panelHost.value?.hydrate(); }

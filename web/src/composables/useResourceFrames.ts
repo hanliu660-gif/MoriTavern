@@ -18,7 +18,9 @@ import { onBeforeUnmount, onMounted } from 'vue';
 import type { Ref } from 'vue';
 import { ApiError, apiErrorMessage, authorizedFetch, BASE } from '../api/client';
 import { getCharacter } from '../api/characters';
+import { getCharacterWorldEntries, saveCharacterWorldEntries } from '../api/worldbooks';
 import type { CharacterRecord } from '../api/types';
+import { showToast } from './useFeedback';
 import { applyResourceSync, loadResourceSnapshot, type ResourceSyncMessage } from '../resourceStore';
 import { allowResourceDomain, isResourceDomainAllowed, resourceDomainOf } from '../resourceDomains';
 import { inlineCardPayload } from '../inlineCardRegistry';
@@ -77,6 +79,10 @@ export interface UseResourceFramesOptions {
   onCardSend?: (text: string) => void;
   /** 框架内选项面板写入酒馆输入框（仅填入 / 增量填入模式）时回填宿主输入框 */
   onCardFill?: (text: string) => void;
+  /** 框架内开场抉择卡调用 setChatMessages(swipe_id) / triggerSlash('/swipes-go N') 时切换开场白(0-based) */
+  onSwitchGreeting?: (greetingIndex: number) => void | Promise<void>;
+  /** 框架内调用 setChatMessages([{ message_id, message }]) 更新指定消息正文时回调 */
+  onUpdateMessage?: (messageId: number, content: string) => void | Promise<void>;
 }
 
 /** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层) */
@@ -140,6 +146,52 @@ function sanitizePlaneObject(input: unknown): Record<string, unknown> {
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
 }
 
+/** 从当前角色卡提取开场白数组(0 = first_mes, 1..N = 非空 alternate_greetings;与 character store 口径一致) */
+function characterGreetingsOf(ch: CharacterRecord | null): string[] {
+  if (!ch) return [];
+  const list: string[] = [];
+  if (ch.first_mes?.trim()) list.push(ch.first_mes);
+  for (const g of ch.alternate_greetings ?? []) {
+    if (g.trim()) list.push(g);
+  }
+  return list;
+}
+
+/** 按未转义的 `|` 切分 STScript 管道斜杠指令 */
+function splitSlashPipeline(raw: string): string[] {
+  const parts: string[] = [];
+  let buf = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw[i];
+    if (c === '\\' && raw[i + 1] === '|') {
+      buf += '|';
+      i += 1;
+      continue;
+    }
+    if (c === '|') {
+      const t = buf.trim();
+      if (t) parts.push(t);
+      buf = '';
+      continue;
+    }
+    buf += c;
+  }
+  const tail = buf.trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+/** 剥除 /send /sendas 开头可选命名参数(name=... / at=... / compact=...)取出正文 */
+function stripLeadingNamedArgs(raw: string): string {
+  let s = raw.trim();
+  while (s.length > 0) {
+    const m = /^[a-z_][a-z0-9_-]*=(?:"[^"]*"|'[^']*'|\S+)\s*/i.exec(s);
+    if (!m) break;
+    s = s.slice(m[0].length);
+  }
+  return s.trim();
+}
+
 export function useResourceFrames(opts: UseResourceFramesOptions) {
   /** 已注册的资源框架:contentWindow(跨 reload 稳定)→ 条目 */
   const resourceFrames = new Map<Window, ResourceEntry>();
@@ -195,35 +247,71 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       const snapshot = await loadResourceSnapshot(url);
       // 酒馆助手式资源页需要当前角色卡元数据推导资源包口令(TavernHelper shim)
       const ch = opts.currentCharacter.value;
+      const greetings = characterGreetingsOf(ch);
+      const includeGreetingsInCharData = (() => {
+        try {
+          return JSON.stringify(greetings).length <= 512 * 1024;
+        } catch {
+          return false;
+        }
+      })();
       const charData = ch
         ? {
             name: ch.chara_name || ch.name,
             creator: ch.creator ?? null,
             character_version: ch.character_version ?? null,
             creator_notes: ch.creator_notes ?? null,
+            ...(includeGreetingsInCharData
+              ? { first_mes: ch.first_mes ?? '', alternate_greetings: ch.alternate_greetings ?? [] }
+              : {}),
           }
         : null;
       // 世界书随 boot 下发:作者页 getCharWorldbookNames 是同步接口,走不了 postMessage
-      // RPC,只能预发数据由 shim 读内存(吸血鬼卡的开局消息/设定在世界书条目里)。
-      // 体积保护:超 512KB 不下发(世界书巨大时作者页按无世界书容错,界面仍可运行)。
-      // 注意:角色列表接口不带 data_raw(体积大,仅详情返回),worldbook 提取必须先
-      // 拉详情兜底——否则开局消息/设定永远缺失(实测卡死在游戏 home)。
+      // RPC,只能预发数据由 shim 读内存(吸血鬼卡的开局消息/设定与雨宫家人物登场开关均在世界书里)。
+      // 优先读后端 DB 实时条目(带已持久化 enabled 开关),兜底回退 data_raw.character_book(兼容 Array/Object)。
       let worldbook: { name: string; entries: unknown[] } | null = null;
       let rawBook = (ch?.data_raw as Record<string, unknown> | undefined)?.character_book as
-        | { name?: string; entries?: unknown[] }
+        | { name?: string; entries?: unknown }
         | undefined;
       if (!rawBook && ch?.id) {
         try {
           const detail = await getCharacter(ch.id);
           rawBook = (detail?.data_raw as Record<string, unknown> | undefined)?.character_book as
-            | { name?: string; entries?: unknown[] }
+            | { name?: string; entries?: unknown }
             | undefined;
         } catch {
-          /* 详情拉取失败:按无世界书继续 */
+          /* 详情拉取失败:按无 data_raw 继续,仍可尝试实时世界书接口 */
         }
       }
-      if (rawBook?.name && Array.isArray(rawBook.entries) && rawBook.entries.length > 0) {
-        const candidate = { name: rawBook.name, entries: rawBook.entries };
+      const rawEntries: unknown[] = Array.isArray(rawBook?.entries)
+        ? rawBook.entries
+        : (rawBook?.entries && typeof rawBook.entries === 'object' ? Object.values(rawBook.entries as Record<string, unknown>) : []);
+      let mergedEntries: unknown[] = rawEntries;
+      if (ch?.id) {
+        try {
+          const liveEntries = await getCharacterWorldEntries(ch.id);
+          if (liveEntries.length > 0) {
+            mergedEntries = liveEntries.map((e) => ({
+              uid: e.id,
+              id: e.id,
+              comment: e.comment ?? '',
+              name: e.comment ?? '',
+              key: Array.isArray(e.keys) ? e.keys : [],
+              keys: Array.isArray(e.keys) ? e.keys : [],
+              content: e.content ?? '',
+              enabled: e.enabled !== false,
+              disable: e.enabled === false,
+            }));
+          }
+        } catch {
+          /* 实时读取失败则沿用 data_raw 快照 */
+        }
+      }
+      if (mergedEntries.length > 0) {
+        const wbName = (typeof rawBook?.name === 'string' && rawBook.name.trim())
+          ? rawBook.name.trim()
+          : (ch?.chara_name || ch?.name || 'character-book');
+        const candidate = { name: wbName, entries: mergedEntries };
         try {
           if (JSON.stringify(candidate).length <= 512 * 1024) worldbook = candidate;
         } catch {
@@ -248,6 +336,17 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           mvuSnapshot = null; // 循环引用等异常:按无变量继续 boot
         }
       }
+      const list = opts.messages?.value ?? [];
+      const msgEl = frame.closest<HTMLElement>('[data-kd-vm-id]');
+      const domMsgId = msgEl?.dataset.kdVmId;
+      let floorIndex = 0;
+      if (domMsgId !== undefined) {
+        const foundIdx = list.findIndex((item) => String(item.id) === domMsgId);
+        if (foundIdx >= 0) floorIndex = foundIdx;
+      } else if (list.length > 0) {
+        floorIndex = list.length - 1;
+      }
+      const lastMessageId = Math.max(0, list.length - 1);
       win.postMessage(
         {
           channel: 'kedai-resource-frame-v1',
@@ -256,6 +355,9 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           html,
           snapshot,
           charData,
+          greetings,
+          messageId: floorIndex,
+          lastMessageId,
           worldbook,
           mvu: mvuSnapshot,
         },
@@ -428,6 +530,15 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       }
       return;
     }
+    if (m.type === 'toast') {
+      const detail = m as { level?: unknown; message?: unknown };
+      const text = typeof detail.message === 'string' ? detail.message.trim() : '';
+      if (text) {
+        const level = detail.level === 'success' ? 'success' : detail.level === 'error' ? 'error' : 'info';
+        showToast(text.slice(0, 160), level);
+      }
+      return;
+    }
     if (m.type === 'collapse') {
       const card = entry.frame.closest<HTMLElement>('[data-kd-resource="1"]');
       if (card) setCardCollapsed(card, true);
@@ -468,33 +579,65 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       display_data: sanitizePlaneObject(unwrapStatTree(opts.mvuVariables?.value?.display_data ?? {})),
     };
     const list = opts.messages?.value ?? [];
-    const rows = list.map((msg, index) => ({
-      message_id: msg.id,
-      id: msg.id,
-      role: msg.role,
-      name: msg.role === 'user' ? 'user' : 'character',
-      message: msg.content,
-      content: msg.content,
-      data: JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>,
-      index,
-    }));
+    const greetings = characterGreetingsOf(opts.currentCharacter.value);
+    const rows = list.map((msg, index) => {
+      const isGreetingFloor = index === 0 && msg.role === 'assistant' && greetings.length > 0;
+      const swipes = isGreetingFloor ? greetings : [msg.content];
+      const matchedIdx = isGreetingFloor ? greetings.findIndex((g) => g === msg.content) : 0;
+      const swipeId = matchedIdx >= 0 ? matchedIdx : 0;
+      return {
+        message_id: index,
+        db_id: msg.id,
+        id: msg.id,
+        role: msg.role,
+        name: msg.role === 'user' ? 'user' : (opts.currentCharacter.value?.chara_name || opts.currentCharacter.value?.name || 'character'),
+        message: msg.content,
+        content: msg.content,
+        swipe_id: swipeId,
+        swipes,
+        swipes_data: swipes.map(() => JSON.parse(JSON.stringify(snapshot))),
+        swipes_info: swipes.map(() => ({})),
+        data: JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>,
+        index,
+      };
+    });
     const raw = Array.isArray(args) ? args[0] : args;
     const ids: unknown[] = Array.isArray(raw) ? raw : [raw];
-    if (ids.length === 0 || ids[0] === null || ids[0] === undefined) return rows;
+    if (ids.length === 0 || ids[0] === null || ids[0] === undefined || ids[0] === 'all') return rows;
     const picked: Array<Record<string, unknown>> = [];
+    const pushByIdx = (idx: number): void => {
+      const resolved = idx < 0 ? rows.length + idx : idx;
+      const item = rows[resolved];
+      if (item && !picked.includes(item)) picked.push(item);
+    };
     for (const id of ids) {
-      if (typeof id === 'string' && id === 'latest') {
-        const last = rows[rows.length - 1];
-        if (last) picked.push(last);
-        continue;
+      if (typeof id === 'string') {
+        const s = id.trim();
+        if (!s || s === 'all') return rows;
+        if (s === 'latest') {
+          if (rows.length > 0) pushByIdx(rows.length - 1);
+          continue;
+        }
+        const rangeM = /^(-?\d+)\s*-\s*(?:(-?\d+)|\{\{\s*lastMessageId\s*\}\})$/i.exec(s);
+        if (rangeM) {
+          const startRaw = Number(rangeM[1]);
+          const endRaw = rangeM[2] !== undefined ? Number(rangeM[2]) : Math.max(0, rows.length - 1);
+          const start = Math.max(0, startRaw < 0 ? rows.length + startRaw : startRaw);
+          const end = Math.min(rows.length - 1, endRaw < 0 ? rows.length + endRaw : endRaw);
+          for (let i = start; i <= end; i += 1) pushByIdx(i);
+          continue;
+        }
+        if (/^-?\d+$/.test(s)) {
+          pushByIdx(Number(s));
+          continue;
+        }
       }
-      if (typeof id === 'number') {
-        const byIndex = rows[id];
-        if (byIndex) picked.push(byIndex);
+      if (typeof id === 'number' && Number.isFinite(id)) {
+        pushByIdx(Math.trunc(id));
         continue;
       }
       const hit = rows.find((r) => r.id === id);
-      if (hit) picked.push(hit);
+      if (hit && !picked.includes(hit)) picked.push(hit);
     }
     return picked;
   }
@@ -546,25 +689,194 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       }
       return;
     }
-    if (m.method === 'triggerSlash') {
-      const command = typeof m.args === 'string' ? m.args.trim() : '';
-      const pending = (entry.pendingCardTexts ?? []).join('\n');
-      entry.pendingCardTexts = [];
-      if (!/^\/(trigger|gen|generate|continue)\b/i.test(command)) {
-        // 其余 slash 指令 Kedai 没有对应实现:明确拒绝,别让作者页以为执行成功
-        reply(false, undefined, `MoriTavern 未实现该指令:${command || '(空)'}`);
+    if (m.method === 'switchGreeting') {
+      const greetings = characterGreetingsOf(opts.currentCharacter.value);
+      const idx = Number(m.args);
+      if (!opts.onSwitchGreeting) {
+        reply(false, undefined, '当前界面不支持切换开场白');
         return;
       }
-      if (!opts.onCardSend) {
-        reply(false, undefined, '当前界面不支持从角色卡发起对话');
+      if (!Number.isFinite(idx) || idx < 0) {
+        reply(false, undefined, `无效的开场索引:${String(m.args)}`);
         return;
       }
-      if (!pending) {
-        // 没有暂存正文(重复点确认 / 只调 /trigger):按幂等处理,不重复开一轮生成
+      const clamped = greetings.length > 0 ? Math.min(Math.floor(idx), greetings.length - 1) : Math.floor(idx);
+      try {
+        await opts.onSwitchGreeting(clamped);
+        reply(true, clamped);
+      } catch (err) {
+        reply(false, undefined, err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+    if (m.method === 'setChatMessages') {
+      const rawArgs = Array.isArray(m.args) ? m.args[0] : m.args;
+      const patches = Array.isArray(rawArgs) ? rawArgs : (rawArgs ? [rawArgs] : []);
+      const list = opts.messages?.value ?? [];
+      const greetings = characterGreetingsOf(opts.currentCharacter.value);
+      for (const raw of patches) {
+        if (!raw || typeof raw !== 'object') continue;
+        const p = raw as { message_id?: unknown; id?: unknown; swipe_id?: unknown; message?: unknown; content?: unknown };
+        const rawMid = p.message_id !== undefined && p.message_id !== null ? p.message_id : p.id;
+        const midNum = rawMid === undefined || rawMid === null ? 0 : (typeof rawMid === 'number' ? rawMid : Number(rawMid));
+        // 优先处理开场路线切换（swipe_id 0-based，社区多路线开场卡核心接口）
+        const parsedSwipe = (p.swipe_id !== undefined && p.swipe_id !== null) ? Number(p.swipe_id) : NaN;
+        if (Number.isInteger(parsedSwipe) && parsedSwipe >= 0 && (midNum === 0 || list.length <= 1)) {
+          if (opts.onSwitchGreeting) {
+            const clamped = greetings.length > 0 ? Math.min(parsedSwipe, greetings.length - 1) : parsedSwipe;
+            await opts.onSwitchGreeting(clamped);
+          }
+          continue;
+        }
+        const nextText = typeof p.message === 'string' ? p.message : (typeof p.content === 'string' ? p.content : null);
+        if (nextText !== null) {
+          if (midNum === 0 && opts.onSwitchGreeting && greetings.length > 0) {
+            const matchedGreetingIdx = greetings.findIndex((g) => g === nextText);
+            if (matchedGreetingIdx >= 0) {
+              await opts.onSwitchGreeting(matchedGreetingIdx);
+              continue;
+            }
+          }
+          if (opts.onUpdateMessage) {
+            const target = Number.isInteger(midNum) && midNum >= 0 && midNum < list.length
+              ? list[midNum]
+              : list.find((item) => item.id === rawMid);
+            if (target && typeof target.id === 'number') {
+              await opts.onUpdateMessage(target.id, nextText);
+            }
+          }
+        }
+      }
+      reply(true, null);
+      return;
+    }
+    if (m.method === 'updateWorldbookEntries') {
+      // 安全白名单：只允许同步角色内嵌世界书条目的 enabled 布尔开关（如开局界面勾选角色登场开关），
+      // 严禁作者脚本篡改世界书正文内容，与 cardScriptHost.ts 的安全边界完全一致。
+      const cid = opts.currentCharacterId.value;
+      const payload = (m.args && typeof m.args === 'object' ? m.args : {}) as {
+        patches?: Array<{ uid?: unknown; comment?: unknown; enabled?: unknown }>;
+      };
+      const patches = Array.isArray(payload.patches) ? payload.patches : [];
+      if (!cid || patches.length === 0) {
         reply(true, null);
         return;
       }
-      opts.onCardSend(pending);
+      try {
+        const current = await getCharacterWorldEntries(cid);
+        let changed = false;
+        const next = current.map((e) => {
+          const hit = patches.find((p) => {
+            if (!p || typeof p.enabled !== 'boolean') return false;
+            if (p.uid !== undefined && p.uid !== null && Number(p.uid) === e.id) return true;
+            if (typeof p.comment === 'string' && p.comment && e.comment && p.comment === e.comment) return true;
+            return false;
+          });
+          if (!hit || typeof hit.enabled !== 'boolean') return e;
+          if ((e.enabled !== false) === hit.enabled) return e;
+          changed = true;
+          return { ...e, enabled: hit.enabled };
+        });
+        if (changed) {
+          await saveCharacterWorldEntries(cid, next);
+        }
+        reply(true, null);
+      } catch (err) {
+        reply(false, undefined, err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+    if (m.method === 'triggerSlash') {
+      const command = typeof m.args === 'string' ? m.args.trim() : '';
+      const segments = splitSlashPipeline(command);
+      if (segments.length === 0) {
+        reply(false, undefined, 'MoriTavern 未实现该指令:(空)');
+        return;
+      }
+      const greetings = characterGreetingsOf(opts.currentCharacter.value);
+      const list = opts.messages?.value ?? [];
+      let handledAny = false;
+      let lastUnsupported = '';
+      for (let i = 0; i < segments.length; i += 1) {
+        const seg = segments[i];
+        const cmdMatch = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(seg);
+        if (!cmdMatch) continue;
+        const cmd = cmdMatch[1].toLowerCase();
+        const rest = (cmdMatch[2] ?? '').trim();
+
+        if (cmd === 'swipes-go' || cmd === 'setswipe' || cmd === 'swipe' || cmd === 'swipes') {
+          if (!opts.onSwitchGreeting) {
+            reply(false, undefined, '当前界面不支持切换开场白');
+            return;
+          }
+          const arg = stripLeadingNamedArgs(rest).toLowerCase();
+          const curIdx = list[0] ? Math.max(0, greetings.findIndex((g) => g === list[0].content)) : 0;
+          let targetIdx: number | null = null;
+          if (arg === 'left' || arg === 'prev' || arg === 'previous') {
+            targetIdx = Math.max(0, curIdx - 1);
+          } else if (arg === 'right' || arg === 'next' || arg === '') {
+            targetIdx = greetings.length > 0 ? Math.min(greetings.length - 1, curIdx + 1) : curIdx + 1;
+          } else {
+            const parsed = Number(arg.split(/\s+/)[0]);
+            if (Number.isFinite(parsed) && parsed >= 0) {
+              targetIdx = greetings.length > 0 ? Math.min(Math.floor(parsed), greetings.length - 1) : Math.floor(parsed);
+            }
+          }
+          if (targetIdx !== null) {
+            await opts.onSwitchGreeting(targetIdx);
+            handledAny = true;
+          }
+          continue;
+        }
+        if (cmd === 'send' || cmd === 'sendas') {
+          const text = stripLeadingNamedArgs(rest);
+          if (text) {
+            const hasLaterTrigger = segments.slice(i + 1).some((s) => /^\/(trigger|gen|generate|continue)\b/i.test(s));
+            if (hasLaterTrigger) {
+              entry.pendingCardTexts = [...(entry.pendingCardTexts ?? []), text];
+            } else if (opts.onCardSend) {
+              opts.onCardSend(text);
+            }
+            handledAny = true;
+          }
+          continue;
+        }
+        if (cmd === 'setinput') {
+          if (opts.onCardFill) opts.onCardFill(rest);
+          handledAny = true;
+          continue;
+        }
+        if (cmd === 'echo') {
+          const text = stripLeadingNamedArgs(rest);
+          if (text) showToast(text, 'info');
+          handledAny = true;
+          continue;
+        }
+        if (cmd === 'trigger' || cmd === 'gen' || cmd === 'generate' || cmd === 'continue') {
+          const pending = (entry.pendingCardTexts ?? []).join('\n');
+          entry.pendingCardTexts = [];
+          if (!opts.onCardSend) {
+            reply(false, undefined, '当前界面不支持从角色卡发起对话');
+            return;
+          }
+          if (pending) opts.onCardSend(pending);
+          handledAny = true;
+          continue;
+        }
+        if (
+          cmd === 'setvar' || cmd === 'addvar' || cmd === 'flushvar' || cmd === 'getvar'
+          || cmd === 'setglobalvar' || cmd === 'getglobalvar' || cmd === 'let' || cmd === 'var'
+          || cmd === 'pass' || cmd === 'delay'
+        ) {
+          handledAny = true;
+          continue;
+        }
+        lastUnsupported = seg;
+      }
+      if (!handledAny && lastUnsupported) {
+        reply(false, undefined, `MoriTavern 未实现该指令:${lastUnsupported}`);
+        return;
+      }
       reply(true, null);
       return;
     }

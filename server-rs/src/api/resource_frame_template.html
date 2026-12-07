@@ -288,10 +288,24 @@ function installTavernHelper(charData, worldbook) {
   // 直接透传原始数据会导致「No enabled "start*" entry found」、开场白缺失。
   function normalizeEntry(e) {
     if (!e || typeof e !== 'object') return e;
-    if (typeof e.name !== 'string' || !e.name) {
-      if (typeof e.comment === 'string' && e.comment) return Object.assign({}, e, { name: e.comment });
-    }
-    return e;
+    var name = (typeof e.name === 'string' && e.name) ? e.name : (typeof e.comment === 'string' ? e.comment : '');
+    var comment = (typeof e.comment === 'string' && e.comment) ? e.comment : name;
+    var uid = e.uid !== undefined ? e.uid : e.id;
+    var enabled = typeof e.enabled === 'boolean' ? e.enabled : (e.disable !== true);
+    var keys = Array.isArray(e.keys) ? e.keys : (Array.isArray(e.key) ? e.key : []);
+    return Object.assign({}, e, {
+      uid: uid,
+      id: e.id !== undefined ? e.id : uid,
+      name: name,
+      comment: comment,
+      enabled: enabled,
+      disable: !enabled,
+      key: keys,
+      keys: keys,
+      strategy: (e.strategy && typeof e.strategy === 'object')
+        ? e.strategy
+        : { type: e.constant ? 'constant' : 'selective', keys: keys }
+    });
   }
   var wbEntries = ((worldbook && worldbook.entries) || []).map(normalizeEntry);
   function readVars() {
@@ -301,7 +315,7 @@ function installTavernHelper(charData, worldbook) {
     } catch (e) { return {}; }
   }
   window.TavernHelper = {
-    getCharData: function () { return { data: charData || null }; },
+    getCharData: function () { return Object.assign({}, charData || {}, { data: charData || null }); },
     getVariables: function () { return readVars(); },
     insertOrAssignVariables: function (vars) {
       var all = readVars();
@@ -313,22 +327,79 @@ function installTavernHelper(charData, worldbook) {
       try { __kdMemoryStorage.setItem(VAR_KEY, JSON.stringify(all)); } catch (e) { /* 序列化失败忽略 */ }
       return Promise.resolve();
     },
-    // 世界书(数据随 boot 下发,同步接口读内存)
+    // 世界书(数据随 boot 下发,同步接口读内存;写回经宿主 RPC 仅同步 enabled 开关白名单)
     getCharWorldbookNames: function () {
       return wbName ? { primary: wbName, additional: [] } : null;
     },
+    getWorldbookNames: function () {
+      return Promise.resolve(wbName ? [wbName] : []);
+    },
     getWorldbook: function (name) {
-      if (!wbName || String(name) !== wbName) return Promise.resolve(null);
-      return Promise.resolve(wbEntries.map(function (e) { return e; }));
+      if (!wbName || (name && String(name) !== wbName)) return Promise.resolve([]);
+      return Promise.resolve(wbEntries.map(function (e) { return Object.assign({}, e); }));
     },
     updateWorldbookWith: function (name, fn) {
-      if (wbName && String(name) === wbName && typeof fn === 'function') {
-        try {
-          var next = fn(wbEntries.map(function (e) { return e; }));
-          if (next) wbEntries = next.map(normalizeEntry);
-        } catch (e) { /* 作者回调异常忽略 */ }
+      if (wbName && (!name || String(name) === wbName) && typeof fn === 'function') {
+        var before = wbEntries.map(function (e) { return Object.assign({}, e); });
+        var draft = wbEntries.map(function (e) { return Object.assign({}, e); });
+        return Promise.resolve()
+          .then(function () { return fn(draft); })
+          .then(function (res) {
+            var nextRaw = Array.isArray(res) ? res : draft;
+            wbEntries = nextRaw.map(function (e, idx) {
+              if (!e || typeof e !== 'object') return e;
+              var prev = before[idx];
+              var prevEnabled = prev ? (prev.enabled !== false) : true;
+              var nextEnabled = e.enabled !== false;
+              if (typeof e.disable === 'boolean' && prev && e.disable !== (prev.disable === true) && nextEnabled === prevEnabled) {
+                e = Object.assign({}, e, { enabled: !e.disable });
+              }
+              return normalizeEntry(e);
+            });
+            var patches = wbEntries.map(function (e) {
+              return {
+                uid: e.uid !== undefined ? e.uid : e.id,
+                comment: e.comment || e.name || '',
+                enabled: e.enabled !== false
+              };
+            });
+            return tavernCall('updateWorldbookEntries', { name: wbName, patches: patches })
+              .catch(function () { return null; })
+              .then(function () { return wbEntries; });
+          })
+          .catch(function (e) {
+            recordError('updateWorldbookWith', e);
+            return wbEntries;
+          });
       }
       return Promise.resolve(wbEntries);
+    },
+    replaceWorldbook: function (name, entries) {
+      return window.TavernHelper.updateWorldbookWith(name, function () { return Array.isArray(entries) ? entries : []; });
+    },
+    // TavernHelper v2 旧版世界书别名（部分社区卡仍调用 getCharLorebooks / getLorebookEntries / setLorebookEntries）
+    getCharLorebooks: function () {
+      return wbName ? { primary: wbName, additional: [] } : { primary: null, additional: [] };
+    },
+    getLorebookEntries: function (name) {
+      return window.TavernHelper.getWorldbook(name);
+    },
+    setLorebookEntries: function (name, patches) {
+      if (!Array.isArray(patches) || !patches.length) return Promise.resolve();
+      return window.TavernHelper.updateWorldbookWith(name, function (list) {
+        return list.map(function (entry) {
+          for (var i = 0; i < patches.length; i += 1) {
+            var p = patches[i];
+            if (!p || typeof p !== 'object') continue;
+            var hitUid = p.uid !== undefined && (entry.uid === p.uid || entry.id === p.uid);
+            var hitComment = typeof p.comment === 'string' && p.comment && (entry.comment === p.comment || entry.name === p.comment);
+            if (hitUid || hitComment) {
+              return Object.assign({}, entry, typeof p.enabled === 'boolean' ? { enabled: p.enabled } : {});
+            }
+          }
+          return entry;
+        });
+      });
     },
     createWorldbookEntries: function () { return Promise.resolve(null); },
     deleteWorldbookEntries: function () { return Promise.resolve(false); },
@@ -524,12 +595,21 @@ function installStGlobals(bootMsg) {
       };
     };
   }
-  var messageId = (bootMsg && typeof bootMsg.messageId === 'string' && bootMsg.messageId) || null;
+  var messageId = (bootMsg && (typeof bootMsg.messageId === 'number' || (typeof bootMsg.messageId === 'string' && bootMsg.messageId !== '')))
+    ? bootMsg.messageId
+    : 0;
+  var lastMessageId = (bootMsg && typeof bootMsg.lastMessageId === 'number')
+    ? bootMsg.lastMessageId
+    : messageId;
   if (typeof window.getCurrentMessageId !== 'function') {
     window.getCurrentMessageId = function () { return messageId; };
   }
   if (typeof window.getLastMessageId !== 'function') {
-    window.getLastMessageId = function () { return messageId; };
+    window.getLastMessageId = function () { return lastMessageId; };
+  }
+  if (window.TavernHelper) {
+    window.TavernHelper.getCurrentMessageId = window.getCurrentMessageId;
+    window.TavernHelper.getLastMessageId = window.getLastMessageId;
   }
   if (typeof window.getChatMessages !== 'function') {
     window.getChatMessages = function (idOrIds, options) {
@@ -567,27 +647,112 @@ function installStGlobals(bootMsg) {
       return tavernCall('triggerSlash', typeof command === 'string' ? command : '');
     };
   }
+  if (typeof window.setChatMessages !== 'function') {
+    window.setChatMessages = function (messages, options) {
+      return tavernCall('setChatMessages', [Array.isArray(messages) ? messages : [messages], options || null]);
+    };
+  }
+  if (typeof window.setChatMessage !== 'function') {
+    window.setChatMessage = function (patch, id, options) {
+      var msgId = id !== undefined && id !== null ? id : 0;
+      var rec = typeof patch === 'string'
+        ? { message_id: msgId, message: patch }
+        : Object.assign({ message_id: msgId }, patch || {});
+      return window.setChatMessages([rec], options || null);
+    };
+  }
+  if (typeof window.setSwipeId !== 'function') {
+    window.setSwipeId = function (idx) {
+      return tavernCall('switchGreeting', idx);
+    };
+  }
+  if (typeof window.refreshOneMessage !== 'function') {
+    window.refreshOneMessage = function () { return Promise.resolve(); };
+  }
+  if (typeof window.updateChatMessagesWith !== 'function') {
+    window.updateChatMessagesWith = function (range, fn, options) {
+      return Promise.resolve(window.getChatMessages(range, { include_swipes: true })).then(function (msgs) {
+        if (typeof fn !== 'function') return msgs;
+        var draft = Array.isArray(msgs) ? msgs.map(function (x) { return Object.assign({}, x); }) : [];
+        return Promise.resolve(fn(draft)).then(function (res) {
+          var next = Array.isArray(res) ? res : draft;
+          return window.setChatMessages(next, options || null).then(function () { return next; });
+        });
+      });
+    };
+  }
+  // 将 TavernHelper 世界书与消息接口同时挂成裸全局（TavernHelper v3/v4 社区卡普遍直接裸调）
+  if (window.TavernHelper) {
+    if (typeof window.getCharWorldbookNames !== 'function') window.getCharWorldbookNames = window.TavernHelper.getCharWorldbookNames;
+    if (typeof window.getWorldbookNames !== 'function') window.getWorldbookNames = window.TavernHelper.getWorldbookNames;
+    if (typeof window.getWorldbook !== 'function') window.getWorldbook = window.TavernHelper.getWorldbook;
+    if (typeof window.updateWorldbookWith !== 'function') window.updateWorldbookWith = window.TavernHelper.updateWorldbookWith;
+    if (typeof window.replaceWorldbook !== 'function') window.replaceWorldbook = window.TavernHelper.replaceWorldbook;
+    if (typeof window.getCharLorebooks !== 'function') window.getCharLorebooks = window.TavernHelper.getCharLorebooks;
+    if (typeof window.getLorebookEntries !== 'function') window.getLorebookEntries = window.TavernHelper.getLorebookEntries;
+    if (typeof window.setLorebookEntries !== 'function') window.setLorebookEntries = window.TavernHelper.setLorebookEntries;
+  }
   if (!Object.getOwnPropertyDescriptor(window, 'SillyTavern')) {
     var stCharName = (bootMsg && bootMsg.charData && typeof bootMsg.charData.name === 'string') ? bootMsg.charData.name : '';
+    var stGreetings = (bootMsg && Array.isArray(bootMsg.greetings)) ? bootMsg.greetings : [];
+    var stInitialMes = stGreetings[0] || '';
+    var stChatSeed = stGreetings.length > 0
+      ? [{ name: stCharName, is_user: false, mes: stInitialMes, swipe_id: 0, swipes: stGreetings.slice() }]
+      : [];
+    var stCharObj = stCharName
+      ? {
+          name: stCharName,
+          first_mes: stInitialMes,
+          alternate_greetings: stGreetings.slice(1),
+          data: Object.assign(
+            { name: stCharName, first_mes: stInitialMes, alternate_greetings: stGreetings.slice(1) },
+            (bootMsg && bootMsg.charData) || {}
+          )
+        }
+      : null;
+    function syncStChatSeed() {
+      var first = stChatSeed[0];
+      if (!first) return Promise.resolve();
+      if (typeof first.swipe_id === 'number' && first.swipe_id !== 0) {
+        var idx = first.swipe_id;
+        return window.setSwipeId(idx);
+      }
+      if (typeof first.mes === 'string' && first.mes && first.mes !== stInitialMes) {
+        return window.setChatMessages([{ message_id: 0, message: first.mes }]);
+      }
+      return Promise.resolve();
+    }
     var stCtx = {
       get name1() { return '用户'; },
       get name2() { return stCharName; },
-      get characters() { return stCharName ? [{ name: stCharName }] : []; },
-      get chat() { return []; },
+      get characterId() { return stCharObj ? 0 : undefined; },
+      get this_chid() { return stCharObj ? 0 : undefined; },
+      get characters() { return stCharObj ? [stCharObj] : []; },
+      get chat() { return stChatSeed; },
       get chatMetadata() { return {}; },
       get extensionSettings() { return {}; },
-      event_types: (window.TavernHelper && window.TavernHelper.tavern_events) || { CHAT_CHANGED: 'chat_id_changed' },
+      event_types: (window.TavernHelper && window.TavernHelper.tavern_events) || { CHAT_CHANGED: 'chat_id_changed', MESSAGE_SWIPED: 'message_swiped' },
       eventSource: {
         on: function (ev, cb) { return typeof window.eventOn === 'function' ? window.eventOn(ev, cb) : function () {}; },
         off: function (ev, cb) { if (typeof window.eventOff === 'function') window.eventOff(ev, cb); },
         emit: function (ev, payload) { return typeof window.eventEmit === 'function' ? window.eventEmit(ev, payload) : Promise.resolve(true); },
       },
+      swipe: {
+        left: function () { return window.triggerSlash('/swipes-go left'); },
+        right: function () { return window.triggerSlash('/swipes-go right'); },
+        to: function (idx) { return window.setSwipeId(idx); },
+      },
       generate: function () { return __kdSendVirtualComposer(); },
       saveSettingsDebounced: function () {},
       saveMetadata: function () { return Promise.resolve(); },
+      saveChat: function () { return syncStChatSeed(); },
+      reloadCurrentChat: function () { return syncStChatSeed(); },
+      setSwipeId: function (idx) { return window.setSwipeId(idx); },
       substituteParams: function (text) { return typeof window.substitudeMacros === 'function' ? window.substitudeMacros(text) : String(text == null ? '' : text); },
       executeSlashCommands: function (cmd) { return typeof window.triggerSlash === 'function' ? window.triggerSlash(cmd) : Promise.resolve(''); },
+      executeSlashCommandsWithOptions: function (cmd) { return typeof window.triggerSlash === 'function' ? window.triggerSlash(cmd) : Promise.resolve(''); },
       callPopup: function (html) { try { return Promise.resolve(confirm(String(html == null ? '' : html))); } catch (e) { return Promise.resolve(false); } },
+      callGenericPopup: function (html) { try { return Promise.resolve(confirm(String(html == null ? '' : html))); } catch (e) { return Promise.resolve(false); } },
       registerMacro: function () {},
       getContext: function () { return stCtx; },
     };
@@ -597,11 +762,15 @@ function installStGlobals(bootMsg) {
     } catch (e) { window.SillyTavern = stApi; }
   }
   if (!window.toastr) {
+    function emitToast(level, msg) {
+      var text = msg == null ? '' : String(msg).trim();
+      if (text) kdPost({ type: 'toast', level: level, message: text.slice(0, 180) });
+    }
     window.toastr = {
-      info: function (msg) { console.info('[kd-toastr]', msg); },
-      success: function (msg) { console.info('[kd-toastr]', msg); },
-      warning: function (msg) { console.warn('[kd-toastr]', msg); },
-      error: function (msg) { console.error('[kd-toastr]', msg); },
+      info: function (msg) { console.info('[kd-toastr]', msg); emitToast('info', msg); },
+      success: function (msg) { console.info('[kd-toastr]', msg); emitToast('success', msg); },
+      warning: function (msg) { console.warn('[kd-toastr]', msg); emitToast('info', msg); },
+      error: function (msg) { console.error('[kd-toastr]', msg); emitToast('error', msg); },
       remove: function () {},
       clear: function () {},
       options: {},
@@ -628,6 +797,17 @@ function installStGlobals(bootMsg) {
     window.substituteMacros = window.substitudeMacros;
   }
   if (window.TavernHelper) {
+    if (typeof window.TavernHelper.triggerSlash !== 'function') window.TavernHelper.triggerSlash = window.triggerSlash;
+    if (typeof window.TavernHelper.createChatMessages !== 'function') window.TavernHelper.createChatMessages = window.createChatMessages;
+    if (typeof window.TavernHelper.setChatMessages !== 'function') window.TavernHelper.setChatMessages = window.setChatMessages;
+    if (typeof window.TavernHelper.setChatMessage !== 'function') window.TavernHelper.setChatMessage = window.setChatMessage;
+    if (typeof window.TavernHelper.updateChatMessagesWith !== 'function') window.TavernHelper.updateChatMessagesWith = window.updateChatMessagesWith;
+    if (typeof window.TavernHelper.setSwipeId !== 'function') window.TavernHelper.setSwipeId = window.setSwipeId;
+    if (typeof window.TavernHelper.refreshOneMessage !== 'function') window.TavernHelper.refreshOneMessage = window.refreshOneMessage;
+    if (typeof window.TavernHelper.errorCatched !== 'function') window.TavernHelper.errorCatched = window.errorCatched;
+    if (typeof window.TavernHelper.updateVariablesWith !== 'function' && typeof window.updateVariablesWith === 'function') window.TavernHelper.updateVariablesWith = window.updateVariablesWith;
+    if (typeof window.TavernHelper.replaceVariables !== 'function' && typeof window.replaceVariables === 'function') window.TavernHelper.replaceVariables = window.replaceVariables;
+    if (typeof window.TavernHelper.getAllVariables !== 'function' && typeof window.getAllVariables === 'function') window.TavernHelper.getAllVariables = window.getAllVariables;
     if (typeof window.TavernHelper.eventOnButton !== 'function') window.TavernHelper.eventOnButton = window.eventOnButton;
     if (typeof window.TavernHelper.substitudeMacros !== 'function') window.TavernHelper.substitudeMacros = window.substitudeMacros;
     if (typeof window.TavernHelper.substituteMacros !== 'function') window.TavernHelper.substituteMacros = window.substitudeMacros;
