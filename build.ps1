@@ -109,7 +109,7 @@ function Assert-VersionConsistency {
     $declared["src-tauri/Cargo.toml"] = Get-TomlVersion "src-tauri\Cargo.toml"
     $declared["launcher/Cargo.toml"] = Get-TomlVersion "launcher\Cargo.toml"
     $declared["src-tauri/tauri.conf.json"] = Get-JsonVersion "src-tauri\tauri.conf.json"
-    $declared["AboutSection.vue(FALLBACK_VERSION)"] = Get-AboutFallbackVersion "web\src\components\settings\AboutSection.vue"
+    $declared["UpdatesSection.vue(FALLBACK_VERSION)"] = Get-AboutFallbackVersion "web\src\components\settings\UpdatesSection.vue"
 
     $distinct = @($declared.Values | Select-Object -Unique)
     if ($distinct.Count -gt 1) {

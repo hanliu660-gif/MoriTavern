@@ -182,7 +182,7 @@ Update-TomlVersion "server-rs\Cargo.toml"
 Update-TomlVersion "src-tauri\Cargo.toml"
 Update-TomlVersion "launcher\Cargo.toml"
 Update-JsonVersion "src-tauri\tauri.conf.json"
-Update-AboutFallbackVersion "web\src\components\settings\AboutSection.vue"
+Update-AboutFallbackVersion "web\src\components\settings\UpdatesSection.vue"
 Update-LockFileVersion "package-lock.json"
 Update-MaintenanceDoc "MAINTENANCE.md"
 
