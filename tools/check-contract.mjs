@@ -45,27 +45,27 @@ const MAPPINGS = [
   },
   {
     label: '任务记录',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskRecord' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskRecord' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskRecord', kind: 'interface' },
   },
   {
     label: '任务步骤',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskStep' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskStep' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskStep', kind: 'interface' },
   },
   {
     label: '任务子任务',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskSubtaskRecord' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskSubtaskRecord' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskSubtask', kind: 'interface' },
   },
   {
     label: '任务 LLM 调用记录',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskLlmCallRecord' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskLlmCallRecord' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskLlmCall', kind: 'interface' },
   },
   {
     label: '任务文件变更行',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskFileChangeRecord' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskFileChangeRecord' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskFileChange', kind: 'interface' },
   },
   {
@@ -75,19 +75,19 @@ const MAPPINGS = [
   },
   {
     label: '任务事件分类枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskEventKind' },
+    rust: { file: 'server-rs/src/models/types/sse.rs', name: 'TaskEventKind' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskEventKind', kind: 'union' },
   },
   {
     // 2026-11-06 三档授权:确认卡与快照端点共用的载荷。此前未登记,字段改名
     // (如 session_id)会让前端决议请求带着 undefined 发出,只在运行期 400。
     label: '任务待确认工具调用',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskToolAuthorization' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskToolAuthorization' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskToolAuthorization', kind: 'type-literal' },
   },
   {
     label: '任务待确认收束结果',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskToolAuthorizationDecision' },
+    rust: { file: 'server-rs/src/models/types/sse.rs', name: 'TaskToolAuthorizationDecision' },
     ts: {
       file: 'web/src/api/types/task.ts',
       name: 'TaskToolAuthorizationDecision',
@@ -100,19 +100,19 @@ const MAPPINGS = [
     // 前端静默读到 undefined(而这两个字段正是流式缓冲 liveBuffers 的 key)。
     // 用枚举结构体变体形态登记:字段集合与可选性逐条比对。
     label: '任务事件载荷',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'SseEvent', variant: 'Task' },
+    rust: { file: 'server-rs/src/models/types/sse.rs', name: 'SseEvent', variant: 'Task' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskEvent', kind: 'type-literal' },
     // 线格式判别式:serde 由 `#[serde(tag = "type")]` 注入,TS 侧手写 `type: 'task'`
     tsIgnore: ['type'],
   },
   {
     label: '任务执行模式枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskRunMode' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskRunMode' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskRunMode', kind: 'union' },
   },
   {
     label: '任务状态枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskStatus' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskStatus' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskStatus', kind: 'union' },
   },
   {
@@ -120,13 +120,13 @@ const MAPPINGS = [
     // plan JSON 的反序列化走 from_str_lossy 容错回退,前端手写 union 若漏一个取值,
     // 界面会把合法状态显示成未知。
     label: '任务步骤状态枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskStepStatus' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskStepStatus' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskStepStatus', kind: 'union' },
   },
   {
     // 同上(缺口的另一半):子任务状态比步骤多一个 ended。
     label: '任务子任务状态枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskSubtaskStatus' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskSubtaskStatus' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskSubtaskStatus', kind: 'union' },
   },
   {
@@ -134,7 +134,7 @@ const MAPPINGS = [
     // 核对(6b 的 sub_flow_id 就是手工同步的)。节点是双路径共享结构——任务 custom 与
     // 聊天 agent_mode=custom 吃同一份,漏一个字段会静默丢掉该节点的配置。
     label: '流程节点',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'PlanStep' },
+    rust: { file: 'server-rs/src/models/types/llm.rs', name: 'PlanStep' },
     ts: { file: 'web/src/api/types/agentFlow.ts', name: 'AgentFlowStep', kind: 'interface' },
   },
   {
@@ -254,7 +254,7 @@ const MAPPINGS = [
     // 登记后漏改即 FAIL;switch 侧的漏接由 sseReducer.ts / task.ts 的 never 穷尽断言在
     // 类型检查阶段拦住(两处配合才闭环)。
     label: 'SSE 顶层事件枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'SseEvent' },
+    rust: { file: 'server-rs/src/models/types/sse.rs', name: 'SseEvent' },
     ts: { file: 'web/src/api/types/chat.ts', name: 'SseEvent', kind: 'tagged-union' },
   },
   {
@@ -275,7 +275,7 @@ const MAPPINGS = [
     // `scan_depth` 时,前端 `types.ts` 漏改不会报错,编辑面静默丢字段(独立书 GET 此前还是
     // `entry_to_view` 的内联重复实现,两侧线格式更容易各走各路)。
     label: '世界书条目编辑视图',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'WorldBookEntryView' },
+    rust: { file: 'server-rs/src/models/types/chat.rs', name: 'WorldBookEntryView' },
     ts: { file: 'web/src/api/types/worldbook.ts', name: 'WorldBookEntry', kind: 'interface' },
   },
   {
@@ -304,7 +304,7 @@ const MAPPINGS = [
     // **两个视角**:调用记录是每次调用的记账(token/耗时/摘要),轨迹是执行内容的正文
     // (思考 / 工具入出参 / 节点产出)。前端三档显示的档 2 与档 3 都直接消费本组字段。
     label: '任务执行轨迹条目',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskTraceRecord' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskTraceRecord' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskTrace', kind: 'interface' },
   },
   {
@@ -314,7 +314,7 @@ const MAPPINGS = [
     // 后端还有 `as_str` / `from_wire` 两处手写映射进 `task_trace.kind` 列,漂移会
     // 让「落库的分类」与「前端认识的分类」对不上账。
     label: '任务轨迹分类枚举',
-    rust: { file: 'server-rs/src/models/types.rs', name: 'TaskTraceKind' },
+    rust: { file: 'server-rs/src/models/types/task.rs', name: 'TaskTraceKind' },
     ts: { file: 'web/src/api/types/task.ts', name: 'TaskTraceKind', kind: 'union' },
   },
 ];
