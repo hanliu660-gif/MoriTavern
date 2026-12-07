@@ -197,6 +197,17 @@ async function executeCurrentMessageScripts(): Promise<void> {
   });
 }
 
+function handleCardSend(text: string): void {
+  void store.sendMessage(text || '开始游戏');
+}
+function handleCardFill(text: string): void {
+  const drafts = useComposerDraftsStore();
+  drafts.setChatText(drafts.chatDraft(currentCharacterId.value, currentSessionId.value), text);
+}
+function handleCardSwitchGreeting(greetingIndex: number): Promise<void> {
+  return store.switchGreeting(greetingIndex);
+}
+
 // 远程资源与整页脚本卡宿主(扫描/投递/存储同步/MVU 同步/TavernHelper RPC 桥,实现见 composable)
 const frames = useResourceFrames({
   scrollArea,
@@ -205,14 +216,9 @@ const frames = useResourceFrames({
   mvuVariables,
   messages,
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
-  onCardSend: (text) => {
-    void store.sendMessage(text || '开始游戏');
-  },
-  onCardFill: (text) => {
-    const drafts = useComposerDraftsStore();
-    drafts.setChatText(drafts.chatDraft(currentCharacterId.value, currentSessionId.value), text);
-  },
-  onSwitchGreeting: (greetingIndex) => store.switchGreeting(greetingIndex),
+  onCardSend: handleCardSend,
+  onCardFill: handleCardFill,
+  onSwitchGreeting: handleCardSwitchGreeting,
   onUpdateMessage: (messageId, content) => store.updateMessage(messageId, content),
 });
 
@@ -464,7 +470,13 @@ function bindRowRef(id: number, target: unknown): void {
 
     <!-- 舞台:消息/空态在墨石暖白纸面上(z-index 1) -->
     <div class="sv-stage">
-      <RenderPanelHost ref="panelHost" transparent>
+      <RenderPanelHost
+        ref="panelHost"
+        transparent
+        @fill-input="handleCardFill"
+        @send-message="handleCardSend"
+        @switch-greeting="handleCardSwitchGreeting"
+      >
         <ChatEmptyStage v-if="messages.length === 0 && !loadingHistory" />
 
         <!-- 有消息时只展示会话与条数；角色留在顶栏，模型留在输入区。 -->

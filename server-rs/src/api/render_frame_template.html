@@ -17,9 +17,279 @@
 //     记录,事件回推与 TavernHelper API 注入留扩展位)。
 // 注意:不要在此顶层声明 const/let 与注入脚本同名的标识符(如 CHANNEL)。
 'use strict';
+var REAL_PARENT = window.parent;
 let booted = false;
 const bootNonce = decodeURIComponent(location.hash.slice(1));
 location.hash = '';
+
+function kdPanelPost(msg) {
+  msg.channel = 'kedai-render-panel-v1';
+  msg.nonce = bootNonce;
+  REAL_PARENT.postMessage(msg, '*');
+}
+
+// 虚拟酒馆输入框/发送钮 + window.parent/window.top 代理：
+// 使代码块渲染面板内的选项卡片（如星庇岛/小猫之神等）无需逐卡适配即可一键回填输入框或发送消息。
+var __kdFillTimer = 0;
+var __kdLastSyncedInput = '';
+var __kdVirtualForm = null;
+var __kdVirtualTa = null;
+var __kdVirtualBtn = null;
+var __kdNativeTaValDesc = null;
+try { __kdNativeTaValDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value'); } catch (_e) {}
+
+function __kdReadTa() {
+  if (!__kdVirtualTa) return '';
+  if (__kdNativeTaValDesc && typeof __kdNativeTaValDesc.get === 'function') return String(__kdNativeTaValDesc.get.call(__kdVirtualTa) || '');
+  return String(__kdVirtualTa.value || '');
+}
+function __kdWriteTa(v) {
+  if (!__kdVirtualTa) return;
+  var s = v == null ? '' : String(v);
+  if (__kdNativeTaValDesc && typeof __kdNativeTaValDesc.set === 'function') __kdNativeTaValDesc.set.call(__kdVirtualTa, s);
+  else __kdVirtualTa.value = s;
+}
+function __kdScheduleFill() {
+  if (!__kdVirtualTa) return;
+  if (__kdFillTimer) clearTimeout(__kdFillTimer);
+  var val = __kdReadTa();
+  __kdFillTimer = setTimeout(function () {
+    __kdFillTimer = 0;
+    var cur = __kdReadTa();
+    if (cur === val && cur.trim() && cur !== __kdLastSyncedInput) {
+      __kdLastSyncedInput = cur;
+      kdPanelPost({ type: 'kd-panel-fill', text: cur });
+    }
+  }, 30);
+}
+function __kdSendVirtual() {
+  if (__kdFillTimer) { clearTimeout(__kdFillTimer); __kdFillTimer = 0; }
+  var text = __kdReadTa().trim();
+  if (!text) return Promise.resolve();
+  __kdWriteTa('');
+  __kdLastSyncedInput = '';
+  kdPanelPost({ type: 'kd-panel-send', text: text });
+  return Promise.resolve();
+}
+function __kdEnsureComposer() {
+  if (!__kdVirtualForm) {
+    __kdVirtualForm = document.createElement('form');
+    __kdVirtualForm.id = 'send_form';
+    __kdVirtualForm.setAttribute('aria-hidden', 'true');
+    __kdVirtualForm.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;';
+    __kdVirtualForm.addEventListener('submit', function (e) { e.preventDefault(); __kdSendVirtual(); });
+  }
+  if (!__kdVirtualTa) {
+    var ta = document.createElement('textarea');
+    ta.id = 'send_textarea';
+    ta.name = 'text';
+    ta.className = 'text_pole';
+    ta.setAttribute('aria-hidden', 'true');
+    if (__kdNativeTaValDesc && typeof __kdNativeTaValDesc.get === 'function' && typeof __kdNativeTaValDesc.set === 'function') {
+      try {
+        Object.defineProperty(ta, 'value', {
+          configurable: true,
+          enumerable: true,
+          get: function () { return __kdNativeTaValDesc.get.call(ta); },
+          set: function (v) { __kdNativeTaValDesc.set.call(ta, v == null ? '' : String(v)); __kdScheduleFill(); }
+        });
+      } catch (_e) {}
+    }
+    ta.addEventListener('input', __kdScheduleFill);
+    ta.addEventListener('change', __kdScheduleFill);
+    ta.addEventListener('keyup', __kdScheduleFill);
+    ta.addEventListener('keydown', function (e) { if (e && e.key === 'Enter' && !e.shiftKey) __kdSendVirtual(); });
+    __kdVirtualTa = ta;
+    __kdVirtualForm.appendChild(ta);
+  }
+  if (!__kdVirtualBtn) {
+    var btn = document.createElement('button');
+    btn.id = 'send_but';
+    btn.type = 'button';
+    btn.setAttribute('aria-hidden', 'true');
+    btn.addEventListener('click', function () { __kdSendVirtual(); });
+    __kdVirtualBtn = btn;
+    __kdVirtualForm.appendChild(btn);
+  }
+  if (document.body && !__kdVirtualForm.isConnected) {
+    try { document.body.appendChild(__kdVirtualForm); } catch (_e) {}
+  }
+}
+
+function __kdHandleSlash(command) {
+  var raw = String(command == null ? '' : command).trim();
+  if (!raw) return Promise.resolve('');
+  var segs = raw.split(/\s*\|\s*/);
+  for (var i = 0; i < segs.length; i += 1) {
+    var m = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(segs[i].trim());
+    if (!m) continue;
+    var cmd = m[1].toLowerCase();
+    var rest = (m[2] || '').trim();
+    if (cmd === 'setinput') {
+      __kdEnsureComposer();
+      __kdWriteTa(rest);
+      __kdLastSyncedInput = rest;
+      kdPanelPost({ type: 'kd-panel-fill', text: rest });
+    } else if (cmd === 'send' || cmd === 'sendas') {
+      var clean = rest.replace(/^(?:[a-z_][a-z0-9_-]*=(?:"[^"]*"|'[^']*'|\S+)\s*)+/i, '').trim();
+      if (clean) kdPanelPost({ type: 'kd-panel-send', text: clean });
+    } else if (cmd === 'trigger' || cmd === 'gen' || cmd === 'generate') {
+      __kdSendVirtual();
+    } else if (cmd === 'swipes-go' || cmd === 'setswipe' || cmd === 'swipe') {
+      var idx = Number(rest.split(/\s+/)[0]);
+      if (Number.isFinite(idx) && idx >= 0) kdPanelPost({ type: 'kd-panel-switch-greeting', index: Math.floor(idx) });
+    } else if (cmd === 'echo' && rest) {
+      kdPanelPost({ type: 'kd-panel-toast', level: 'info', message: rest.slice(0, 160) });
+    }
+  }
+  return Promise.resolve('');
+}
+
+function installPanelCompat() {
+  if (typeof window.triggerSlash !== 'function') window.triggerSlash = __kdHandleSlash;
+  if (typeof window.setSwipeId !== 'function') {
+    window.setSwipeId = function (idx) {
+      var n = Number(idx);
+      if (Number.isFinite(n) && n >= 0) kdPanelPost({ type: 'kd-panel-switch-greeting', index: Math.floor(n) });
+      return Promise.resolve();
+    };
+  }
+  if (!window.TavernHelper) {
+    window.TavernHelper = {
+      triggerSlash: __kdHandleSlash,
+      setSwipeId: window.setSwipeId,
+      setChatMessages: function (list) {
+        var arr = Array.isArray(list) ? list : [list];
+        for (var i = 0; i < arr.length; i += 1) {
+          var item = arr[i];
+          if (item && item.swipe_id !== undefined && item.swipe_id !== null) window.setSwipeId(item.swipe_id);
+        }
+        return Promise.resolve();
+      },
+      createChatMessages: function (list) {
+        var arr = Array.isArray(list) ? list : [list];
+        var texts = [];
+        for (var i = 0; i < arr.length; i += 1) {
+          var t = arr[i] && (arr[i].message || arr[i].content);
+          if (typeof t === 'string' && t.trim()) texts.push(t.trim());
+        }
+        if (texts.length) {
+          __kdEnsureComposer();
+          __kdWriteTa(texts.join('\n'));
+        }
+        return Promise.resolve();
+      },
+    };
+  }
+  if (!window.SillyTavern) {
+    var ctx = {
+      generate: __kdSendVirtual,
+      executeSlashCommands: __kdHandleSlash,
+      executeSlashCommandsWithOptions: __kdHandleSlash,
+      setSwipeId: window.setSwipeId,
+      saveChat: function () { return Promise.resolve(); },
+      getContext: function () { return ctx; },
+    };
+    window.SillyTavern = { getContext: function () { return ctx; } };
+  }
+  if (!window.toastr) {
+    var toast = function (level) {
+      return function (msg) {
+        var t = msg == null ? '' : String(msg).trim();
+        if (t) kdPanelPost({ type: 'kd-panel-toast', level: level, message: t.slice(0, 160) });
+      };
+    };
+    window.toastr = { info: toast('info'), success: toast('success'), warning: toast('info'), error: toast('error'), clear: function () {}, remove: function () {} };
+  }
+  var parentDoc = new Proxy(document, {
+    get: function (target, prop) {
+      if (prop === 'getElementById') {
+        return function (id) {
+          __kdEnsureComposer();
+          if (id === 'send_textarea') return __kdVirtualTa;
+          if (id === 'send_but') return __kdVirtualBtn;
+          if (id === 'send_form') return __kdVirtualForm;
+          return target.getElementById(id);
+        };
+      }
+      if (prop === 'querySelector') {
+        return function (sel) {
+          __kdEnsureComposer();
+          var s = typeof sel === 'string' ? sel.trim() : '';
+          if (s === '#send_textarea' || s === 'textarea#send_textarea' || s === '#send_form textarea' || s === '#chat_form textarea' || s === 'textarea.text_pole') return __kdVirtualTa;
+          if (s === '#send_but' || s === '#send_form #send_but') return __kdVirtualBtn;
+          if (s === '#send_form') return __kdVirtualForm;
+          return target.querySelector(sel);
+        };
+      }
+      if (prop === 'querySelectorAll') {
+        return function (sel) {
+          __kdEnsureComposer();
+          var res = target.querySelectorAll(sel);
+          if (res && res.length > 0) return res;
+          var s = typeof sel === 'string' ? sel.trim() : '';
+          if (s === '#send_textarea' || s === 'textarea#send_textarea' || s === '#send_form textarea' || s === '#chat_form textarea' || s === 'textarea.text_pole') return [__kdVirtualTa];
+          if (s === '#send_but') return [__kdVirtualBtn];
+          if (s === '#send_form') return [__kdVirtualForm];
+          return res;
+        };
+      }
+      var v = target[prop];
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+    set: function (target, prop, value) { try { target[prop] = value; } catch (_e) {} return true; }
+  });
+  var proxy = new Proxy({}, {
+    get: function (_t, p) {
+      if (p === 'document') return parentDoc;
+      if (p === 'top' || p === 'parent' || p === 'self' || p === 'window') return proxy;
+      if (p === 'postMessage') return function (msg, origin) {
+        if (msg && typeof msg === 'object' && msg.type === 'resizeIframe') {
+          var rh = Number(msg.height);
+          if (Number.isFinite(rh) && rh >= 32) kdPanelPost({ type: 'kd-panel-resize', height: Math.round(rh) });
+          else reportHeight();
+          return;
+        }
+        return REAL_PARENT.postMessage(msg, origin);
+      };
+      if (typeof p === 'symbol') return undefined;
+      var sv = window[p];
+      if (typeof sv === 'function') {
+        if (p === '$' || p === 'jQuery' || p === '_' || p === 'lodash' || Object.keys(sv).length > 0) return sv;
+        return sv.bind(window);
+      }
+      return sv;
+    },
+    set: function () { return true; }
+  });
+  window.__kdParentProxy = proxy;
+  try { window.parent = proxy; } catch (_e) {}
+}
+function __kdRewritePanelCode(code) {
+  return String(code || '')
+    .replace(/\b(?:window|self|globalThis)\.top\b/g, 'window.__kdParentProxy')
+    .replace(/(^|[^.\w$])top(?=\s*\.(?:document|\$|jQuery|TavernHelper|SillyTavern|triggerSlash|setChatMessages|getChatMessages|Mvu|toastr|postMessage|window|parent)\b)/g, '$1window.__kdParentProxy');
+}
+function __kdRewritePanelEventAttrs(root) {
+  if (!root || root.nodeType !== 1) return;
+  var stack = [root];
+  while (stack.length > 0) {
+    var el = stack.pop();
+    if (el.attributes) {
+      for (var i = 0; i < el.attributes.length; i += 1) {
+        var attr = el.attributes[i];
+        if (attr && /^on[a-z]+$/i.test(attr.name) && attr.value) {
+          var next = __kdRewritePanelCode(attr.value);
+          if (next !== attr.value) el.setAttribute(attr.name, next);
+        }
+      }
+    }
+    if (el.children) {
+      for (var c = 0; c < el.children.length; c += 1) stack.push(el.children[c]);
+    }
+  }
+}
+
 // 高度自适应兜底(实跑问题 5):面板脚本未主动上报 kd-panel-resize 时(多数角色卡
 // 状态栏都不上报),宿主 iframe 保持固定 420px,高于它的内容被 overflow:hidden 裁掉,
 // 表现为「状态栏文案显示不全」。这里在注入完成后测量实际高度并上报;ResizeObserver
@@ -30,15 +300,16 @@ function reportHeight() {
       document.documentElement ? document.documentElement.scrollHeight : 0,
       document.body ? document.body.scrollHeight : 0,
     );
-    if (h > 0) parent.postMessage({ channel: 'kedai-render-panel-v1', nonce: bootNonce, type: 'kd-panel-resize', height: h }, '*');
+    if (h > 0) kdPanelPost({ type: 'kd-panel-resize', height: h });
   } catch (_e) { /* 忽略:高度上报失败不影响面板内容 */ }
 }
 addEventListener('message', function (event) {
   const m = event.data;
-  if (event.source !== parent) return;
+  if (event.source !== REAL_PARENT) return;
   if (!m || m.channel !== 'kedai-render-panel-v1' || m.nonce !== bootNonce || booted) return;
   if (m.type !== 'boot' || typeof m.html !== 'string') return;
   booted = true;
+  try { installPanelCompat(); } catch (_e) {}
   // 保留 <head> 与 <body> 内的 <style> 样式，并重建内联 <script> 节点确保真正执行
   // （HTML5 规范中 document.importNode 复制出来的 <script> 不会执行；外部 src 脚本在断网 CSP 下跳过）。
   const body = document.body;
@@ -68,6 +339,7 @@ addEventListener('message', function (event) {
           }
           ns.remove();
         }
+        __kdRewritePanelEventAttrs(cloned);
         dstParent.appendChild(cloned);
       } else if (!isHead && child.nodeType === 3 && child.textContent.trim()) {
         dstParent.appendChild(child.cloneNode(true));
@@ -76,14 +348,27 @@ addEventListener('message', function (event) {
   }
   collectAndMount(doc.head, document.head, true);
   collectAndMount(doc.body, body, false);
+  __kdEnsureComposer();
+  document.addEventListener('click', function () {
+    setTimeout(function () {
+      if (!__kdVirtualTa) return;
+      var cur = __kdReadTa();
+      if (cur.trim() && cur !== __kdLastSyncedInput) {
+        __kdLastSyncedInput = cur;
+        kdPanelPost({ type: 'kd-panel-fill', text: cur });
+      }
+    }, 60);
+  }, true);
   for (let i = 0; i < pendingScripts.length; i++) {
     const s = document.createElement('script');
     if (pendingScripts[i].type && pendingScripts[i].type.toLowerCase() !== 'module') {
       s.type = pendingScripts[i].type;
     }
-    s.textContent = pendingScripts[i].text;
+    s.textContent = __kdRewritePanelCode(pendingScripts[i].text);
     body.appendChild(s);
   }
+  try { document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true })); } catch (_e) {}
+  setTimeout(function () { try { window.dispatchEvent(new Event('load')); } catch (_e) {} }, 0);
   // 注入后测量:同步一次 + 下一帧 + 定时兜底(脚本同步/异步撑高都要覆盖)
   reportHeight();
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reportHeight);
@@ -93,5 +378,5 @@ addEventListener('message', function (event) {
     try { new ResizeObserver(reportHeight).observe(document.body); } catch (_e) { /* 忽略 */ }
   }
 });
-parent.postMessage({ channel: 'kedai-render-panel-v1', nonce: bootNonce, type: 'ready' }, '*');
+REAL_PARENT.postMessage({ channel: 'kedai-render-panel-v1', nonce: bootNonce, type: 'ready' }, '*');
 </script>

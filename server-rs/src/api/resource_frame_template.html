@@ -1267,7 +1267,10 @@ function installJQueryLite() {
 // 酒馆页面自带 lodash,Kedai 的隔离文档没有 → `$o` 里第一行 ReferenceError。
 // 只补常用纯函数(get/set/has/clamp/add 与判定/集合/节流),不碰模板与链式调用。
 function installLodashLite() {
-  if (window._ && typeof window._.get === 'function') return;
+  if (window._ && typeof window._.get === 'function') {
+    if (!window.lodash) window.lodash = window._;
+    return;
+  }
   function toPath(p) {
     if (Array.isArray(p)) return p.slice();
     return String(p == null ? '' : p)
@@ -1711,53 +1714,186 @@ function handleTavernResult(m) {
 // 收到点击/generate 时走 createChatMessages + triggerSlash('/trigger') 立刻发给宿主，
 // 仅填入/增量填入时走 fillInput 回填到底部输入框。
 var __kdFillTimer = 0;
+var __kdLastSyncedInput = '';
+var __kdVirtualForm = null;
+var __kdVirtualTa = null;
+var __kdVirtualBtn = null;
+var __kdNativeTaValDesc = null;
+try {
+  __kdNativeTaValDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+} catch (e) { __kdNativeTaValDesc = null; }
+
+function __kdReadVirtualTaValue() {
+  if (!__kdVirtualTa) return '';
+  if (__kdNativeTaValDesc && typeof __kdNativeTaValDesc.get === 'function') {
+    return String(__kdNativeTaValDesc.get.call(__kdVirtualTa) || '');
+  }
+  return String(__kdVirtualTa.value || '');
+}
+function __kdWriteVirtualTaValue(v) {
+  if (!__kdVirtualTa) return;
+  var s = v == null ? '' : String(v);
+  if (__kdNativeTaValDesc && typeof __kdNativeTaValDesc.set === 'function') {
+    __kdNativeTaValDesc.set.call(__kdVirtualTa, s);
+  } else {
+    __kdVirtualTa.value = s;
+  }
+}
+function __kdScheduleFillSync() {
+  if (!__kdVirtualTa) return;
+  if (__kdFillTimer) clearTimeout(__kdFillTimer);
+  var val = __kdReadVirtualTaValue();
+  __kdFillTimer = setTimeout(function () {
+    __kdFillTimer = 0;
+    var cur = __kdReadVirtualTaValue();
+    if (cur === val && cur.trim() && cur !== __kdLastSyncedInput) {
+      __kdLastSyncedInput = cur;
+      tavernCall('fillInput', cur).catch(function () {});
+    }
+  }, 30);
+}
 function __kdSendVirtualComposer() {
   if (__kdFillTimer) { clearTimeout(__kdFillTimer); __kdFillTimer = 0; }
-  var ta = document.getElementById('send_textarea');
-  var text = ta && typeof ta.value === 'string' ? ta.value.trim() : '';
+  var text = __kdReadVirtualTaValue().trim();
   if (!text) return Promise.resolve(null);
-  ta.value = '';
+  __kdWriteVirtualTaValue('');
+  __kdLastSyncedInput = '';
   return Promise.resolve(window.createChatMessages([{ role: 'user', message: text }]))
     .then(function () { return window.triggerSlash('/trigger'); });
 }
-function installVirtualComposerBridge() {
-  var ta = document.getElementById('send_textarea');
-  if (!ta) {
-    ta = document.createElement('textarea');
-    ta.id = 'send_textarea';
-    ta.style.display = 'none';
-    ta.setAttribute('aria-hidden', 'true');
-    ta.addEventListener('input', function () {
-      if (__kdFillTimer) clearTimeout(__kdFillTimer);
-      var val = ta.value;
-      __kdFillTimer = setTimeout(function () {
-        __kdFillTimer = 0;
-        if (ta.value === val && val.trim()) {
-          tavernCall('fillInput', val).catch(function () {});
-        }
-      }, 40);
+function __kdEnsureVirtualComposerNodes() {
+  if (!__kdVirtualForm) {
+    __kdVirtualForm = document.createElement('form');
+    __kdVirtualForm.id = 'send_form';
+    __kdVirtualForm.setAttribute('aria-hidden', 'true');
+    __kdVirtualForm.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;';
+    __kdVirtualForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      __kdSendVirtualComposer().catch(function (err) { recordError('send_form', err); });
     });
-    document.body.appendChild(ta);
   }
-  var btn = document.getElementById('send_but');
-  if (!btn) {
-    btn = document.createElement('button');
+  if (!__kdVirtualTa) {
+    var ta = document.createElement('textarea');
+    ta.id = 'send_textarea';
+    ta.name = 'text';
+    ta.className = 'text_pole';
+    ta.setAttribute('aria-hidden', 'true');
+    if (__kdNativeTaValDesc && typeof __kdNativeTaValDesc.get === 'function' && typeof __kdNativeTaValDesc.set === 'function') {
+      try {
+        Object.defineProperty(ta, 'value', {
+          configurable: true,
+          enumerable: true,
+          get: function () { return __kdNativeTaValDesc.get.call(ta); },
+          set: function (v) {
+            __kdNativeTaValDesc.set.call(ta, v == null ? '' : String(v));
+            __kdScheduleFillSync();
+          }
+        });
+      } catch (e) { /* 忽略 */ }
+    }
+    ta.addEventListener('input', __kdScheduleFillSync);
+    ta.addEventListener('change', __kdScheduleFillSync);
+    ta.addEventListener('keyup', __kdScheduleFillSync);
+    ta.addEventListener('keydown', function (e) {
+      if (e && e.key === 'Enter' && !e.shiftKey) {
+        __kdSendVirtualComposer().catch(function (err) { recordError('send_textarea', err); });
+      }
+    });
+    __kdVirtualTa = ta;
+    __kdVirtualForm.appendChild(ta);
+  }
+  if (!__kdVirtualBtn) {
+    var btn = document.createElement('button');
     btn.id = 'send_but';
     btn.type = 'button';
-    btn.style.display = 'none';
     btn.setAttribute('aria-hidden', 'true');
     btn.addEventListener('click', function () {
       __kdSendVirtualComposer().catch(function (e) { recordError('send_but', e); });
     });
-    document.body.appendChild(btn);
+    __kdVirtualBtn = btn;
+    __kdVirtualForm.appendChild(btn);
   }
+  if (document.body && !__kdVirtualForm.isConnected) {
+    try { document.body.appendChild(__kdVirtualForm); } catch (e) { /* 忽略 */ }
+  }
+}
+var __kdClickSyncBound = false;
+function installVirtualComposerBridge() {
+  __kdEnsureVirtualComposerNodes();
+  if (!__kdClickSyncBound) {
+    __kdClickSyncBound = true;
+    // 兜底：部分脚本通过 HTMLTextAreaElement.prototype.value.set.call(ta, text) 写入且不派发事件，
+    // 每次点击后 60ms 检视一次虚拟输入框值变化即可 100% 捕获。
+    document.addEventListener('click', function () {
+      setTimeout(function () {
+        if (!__kdVirtualTa) return;
+        var cur = __kdReadVirtualTaValue();
+        if (cur.trim() && cur !== __kdLastSyncedInput) {
+          __kdLastSyncedInput = cur;
+          tavernCall('fillInput', cur).catch(function () {});
+        }
+      }, 60);
+    }, true);
+  }
+}
+
+function __kdMakeParentDocumentProxy() {
+  return new Proxy(document, {
+    get: function (target, prop) {
+      if (prop === 'getElementById') {
+        return function (id) {
+          __kdEnsureVirtualComposerNodes();
+          if (id === 'send_textarea') return __kdVirtualTa;
+          if (id === 'send_but') return __kdVirtualBtn;
+          if (id === 'send_form') return __kdVirtualForm;
+          return target.getElementById(id);
+        };
+      }
+      if (prop === 'querySelector') {
+        return function (sel) {
+          __kdEnsureVirtualComposerNodes();
+          var s = typeof sel === 'string' ? sel.trim() : '';
+          if (s === '#send_textarea' || s === 'textarea#send_textarea' || s === '#send_form textarea' || s === '#chat_form textarea' || s === 'textarea.text_pole') {
+            return __kdVirtualTa;
+          }
+          if (s === '#send_but' || s === '#send_form #send_but') return __kdVirtualBtn;
+          if (s === '#send_form') return __kdVirtualForm;
+          var found = target.querySelector(sel);
+          if (!found && s === '#chat') return target.body;
+          return found;
+        };
+      }
+      if (prop === 'querySelectorAll') {
+        return function (sel) {
+          __kdEnsureVirtualComposerNodes();
+          var res = target.querySelectorAll(sel);
+          if (res && res.length > 0) return res;
+          var s = typeof sel === 'string' ? sel.trim() : '';
+          if (s === '#send_textarea' || s === 'textarea#send_textarea' || s === '#send_form textarea' || s === '#chat_form textarea' || s === 'textarea.text_pole') {
+            return [__kdVirtualTa];
+          }
+          if (s === '#send_but') return [__kdVirtualBtn];
+          if (s === '#send_form') return [__kdVirtualForm];
+          return res;
+        };
+      }
+      var v = target[prop];
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+    set: function (target, prop, value) {
+      try { target[prop] = value; } catch (e) { /* 忽略 */ }
+      return true;
+    }
+  });
 }
 
 function installParentShim() {
   var real = REAL_PARENT;
+  var parentDoc = __kdMakeParentDocumentProxy();
   var proxy = new Proxy({}, {
     get: function (t, p) {
-      if (p === 'document') return document;
+      if (p === 'document') return parentDoc;
+      if (p === 'top' || p === 'parent' || p === 'self' || p === 'window') return proxy;
       if (p === 'postMessage') return function (msg, origin) {
         // 酒馆前端面板标准高度同步协议({ type: 'resizeIframe', height })：
         // 猫猫预设「前端综合面板」「思维链折叠 2.5」等面板在展开/收起时直接发此消息；
@@ -1778,7 +1914,11 @@ function installParentShim() {
       if (p === '__kdParentShim') return true;
       if (typeof p === 'symbol') return undefined; // 防 Promise resolve/类型转换把代理当目标
       var sv = window[p];
-      if (typeof sv === 'function') return sv.bind(window);
+      if (typeof sv === 'function') {
+        // 切勿对 $ / jQuery / _ / lodash 等带静态属性的对象函数做 .bind(window)，否则 $.fn / _.get 全部丢失！
+        if (p === '$' || p === 'jQuery' || p === '_' || p === 'lodash' || Object.keys(sv).length > 0) return sv;
+        return sv.bind(window);
+      }
       if (sv !== undefined) return sv;
       try { // 白名单属性(closed/length 等跨源可读)
         var pv = real[p];
@@ -1787,6 +1927,7 @@ function installParentShim() {
     },
     set: function () { return true; }
   });
+  window.__kdParentProxy = proxy;
   try { window.parent = proxy; } catch (e) { /* 不可遮蔽则维持原行为 */ }
 }
 
@@ -1810,15 +1951,45 @@ function loadVueGlobal() {
   return vueLoading;
 }
 
-// 把 author 文档里的 <script> 复制成可执行元素(importNode 来的脚本不会执行)。
-// storage/caches 字面量替换成内存 shim:\bcaches\b 同时覆盖裸 caches / window.caches /
-// self.caches / globalThis.caches(__kdCaches 经 var 提升为全局对象属性,四种写法都解析到 shim)。
-function installScriptElement(src, parent) {
-  var s = document.createElement('script');
-  var rawText = (src.textContent || '')
+// 统一改写作者脚本/行内事件中的沙箱受限全局：
+// localStorage/sessionStorage/caches → 内存持久化 shim；
+// window.top / self.top / globalThis.top / top.document 等 → window.__kdParentProxy（解决跨域 SecurityError）
+function __kdRewriteSandboxCode(code) {
+  return String(code || '')
     .replace(/\blocalStorage\b/g, '__kdMemoryStorage')
     .replace(/\bsessionStorage\b/g, '__kdSessionStorage')
-    .replace(/\bcaches\b/g, '__kdCaches');
+    .replace(/\bcaches\b/g, '__kdCaches')
+    .replace(/\b(?:window|self|globalThis)\.top\b/g, 'window.__kdParentProxy')
+    .replace(/(^|[^.\w$])top(?=\s*\.(?:document|\$|jQuery|TavernHelper|SillyTavern|triggerSlash|setChatMessages|getChatMessages|Mvu|toastr|postMessage|window|parent)\b)/g, '$1window.__kdParentProxy');
+}
+function __kdRewriteInlineEventAttrs(root) {
+  if (!root || root.nodeType !== 1) return;
+  var stack = [root];
+  while (stack.length > 0) {
+    var el = stack.pop();
+    if (el.attributes) {
+      for (var i = 0; i < el.attributes.length; i += 1) {
+        var attr = el.attributes[i];
+        if (attr && /^on[a-z]+$/i.test(attr.name) && attr.value) {
+          var next = __kdRewriteSandboxCode(attr.value);
+          if (next !== attr.value) el.setAttribute(attr.name, next);
+        }
+      }
+    }
+    if (el.children) {
+      for (var c = 0; c < el.children.length; c += 1) stack.push(el.children[c]);
+    }
+  }
+}
+function installScriptElement(src, parent) {
+  var srcUrl = src.getAttribute('src') || '';
+  // 已内置真实离线 jQuery / Lodash：直接跳过重复外链 CDN，避免断网/慢网阻塞 3 秒
+  if (srcUrl) {
+    if (window.jQuery && /(?:^|\/)jquery(?:-\d[\d.]*)?(?:\.slim)?(?:\.min)?\.js(?:\?|$)/i.test(srcUrl)) return null;
+    if (window._ && typeof window._.VERSION === 'string' && /(?:^|\/)lodash(?:\.min)?\.js(?:\?|$)/i.test(srcUrl)) return null;
+  }
+  var s = document.createElement('script');
+  var rawText = __kdRewriteSandboxCode(src.textContent || '');
   var rewritten = __kdRewriteEsmImports(rawText);
   var isMod = (src.getAttribute('type') || '').toLowerCase() === 'module';
   var hasRemainingImport = /\bimport(?:\s+|(?=[{*]))[\s\S]+?\s*from\s*['"]/.test(rewritten.code);
@@ -1843,6 +2014,7 @@ function installScriptsInOrder(list, parent) {
       return function () {
         return new Promise(function (resolve) {
           var el = installScriptElement(node, parent);
+          if (!el) { resolve(); return; }
           var type = (node.getAttribute('type') || '').toLowerCase();
           var needsWait = !!node.getAttribute('src') || type === 'module';
           if (!needsWait) { resolve(); return; }
@@ -1936,6 +2108,7 @@ addEventListener('message', function (event) {
           nested[j].remove();
         }
       }
+      __kdRewriteInlineEventAttrs(cloned);
       body.appendChild(cloned);
     }
     else if (child.nodeType === 3 && child.textContent.trim()) body.appendChild(child.cloneNode(true));

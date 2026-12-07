@@ -83,14 +83,18 @@ pub(crate) async fn image_file(
 /// 父页面的 CSP,而全站 CSP 是 `script-src 'self'`(无 'unsafe-inline'),内联脚本
 /// 会被直接拒绝;用 src 加载的文档则按自身响应头的 CSP 计算(见 security::sandbox_headers)。
 /// 动态注入 `<script>` 走的是 script-src,不需要 'unsafe-eval'。
-/// 离线 Vue 3 运行时（内联注入 /sandbox.html 与 /render-frame.html，供 tavern_helper_template 等现代前端卡
-/// 在零外网 CSP 沙箱内直接使用 window.Vue，无需外部 unpkg/jsdelivr CDN）。
+/// 离线前端运行时（内联注入 /sandbox.html、/resource-frame.html 与 /render-frame.html，
+/// 对齐酒馆原生全局环境：真实 jQuery 3.7.1 + Lodash 4.17.21 + Vue 3，零外网依赖且不放宽 CSP）。
+const VENDOR_JQUERY_JS: &str = include_str!("vendor_jquery.min.js");
+const VENDOR_LODASH_JS: &str = include_str!("vendor_lodash.min.js");
 const VENDOR_VUE_JS: &str = include_str!("vendor_vue.global.prod.js");
 
 fn inject_vendor_vue(template: &str) -> String {
-    let tag = format!("<script>{VENDOR_VUE_JS}</script>\n<script>");
+    let tag = format!(
+        "<script>{VENDOR_JQUERY_JS}</script>\n<script>{VENDOR_LODASH_JS}\nif(window._&&!window.lodash)window.lodash=window._;</script>\n<script>{VENDOR_VUE_JS}</script>\n<script>"
+    );
     if let Some(pos) = template.find("<script>") {
-        let mut out = String::with_capacity(template.len() + VENDOR_VUE_JS.len() + 32);
+        let mut out = String::with_capacity(template.len() + tag.len() + 32);
         out.push_str(&template[..pos]);
         out.push_str(&tag);
         out.push_str(&template[pos + "<script>".len()..]);

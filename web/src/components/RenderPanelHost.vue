@@ -11,6 +11,13 @@
 // (自 ChatWindow 拆出:原为 scrollArea 上手动 addEventListener 的全局委托,语义不变。)
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { buildRenderDocument, RENDER_PANEL_CHANNEL } from '../renderPanel';
+import { showToast } from '../composables/useFeedback';
+
+const emit = defineEmits<{
+  (e: 'fill-input', text: string): void;
+  (e: 'send-message', text: string): void;
+  (e: 'switch-greeting', index: number): void;
+}>();
 
 /** 消息画布根元素(ChatWindow 经 expose 取用:滚动容器、脚本容器与资源卡片扫描的根) */
 const el = ref<HTMLElement | null>(null);
@@ -58,6 +65,15 @@ function handlePanelMessage(ev: MessageEvent): void {
   } else if (m.type === 'kd-panel-resize' && typeof m.height === 'number') {
     const h = Math.min(Math.max(Math.round(m.height), 80), 3000);
     if (rec.frame.style.height !== `${h}px`) rec.frame.style.height = `${h}px`;
+  } else if (m.type === 'kd-panel-fill' && typeof m.text === 'string') {
+    emit('fill-input', m.text);
+  } else if (m.type === 'kd-panel-send' && typeof m.text === 'string') {
+    emit('send-message', m.text);
+  } else if (m.type === 'kd-panel-switch-greeting' && typeof m.index === 'number') {
+    emit('switch-greeting', m.index);
+  } else if (m.type === 'kd-panel-toast' && typeof m.message === 'string') {
+    const level = m.level === 'success' ? 'success' : m.level === 'error' ? 'error' : 'info';
+    showToast(m.message.slice(0, 160), level);
   } else if (m.type === 'kd-panel-event') {
     console.info('[kedai-render-panel]', m.message ?? '');
   }
