@@ -103,13 +103,24 @@ function baselineValue(name) {
   return m ? Number(m[1]) : -1;
 }
 
-/** types.rs 里某个枚举的变体个数(枚举块内 4 空格缩进的变体行)。 */
+/** types/*.rs 里某个枚举的变体个数(枚举块内 4 空格缩进的变体行)。 */
 function enumVariantCount(name) {
-  const src = readFile('server-rs/src/models/types.rs');
-  const start = src.indexOf(`pub enum ${name} {`);
-  if (start < 0) return -1;
-  const block = src.slice(start, src.indexOf('\n}', start));
-  return (block.match(/^ {4}[A-Z][A-Za-z0-9_]*\s*[({,]/gm) || []).length;
+  const candidates = [
+    'server-rs/src/models/types/sse.rs',
+    'server-rs/src/models/types/task.rs',
+    'server-rs/src/models/types/llm.rs',
+    'server-rs/src/models/types/chat.rs',
+    'server-rs/src/models/types/tool_runtime.rs',
+    'server-rs/src/models/types.rs',
+  ];
+  for (const file of candidates) {
+    const src = readFile(file);
+    const start = src.indexOf(`pub enum ${name} {`);
+    if (start < 0) continue;
+    const block = src.slice(start, src.indexOf('\n}', start));
+    return (block.match(/^ {4}[A-Z][A-Za-z0-9_]*\s*[({,]/gm) || []).length;
+  }
+  return -1;
 }
 
 /** check-all.ps1 的 Invoke-Stage 调用数(不含函数定义)。 */
