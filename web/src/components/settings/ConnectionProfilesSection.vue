@@ -209,6 +209,12 @@ const savingAux = ref(false);
 const auxManualModel = ref(false);
 const presetList = ref<PresetLibraryMeta[]>([]);
 const activePresetName = ref('');
+const presetDisplayLabel = (p: PresetLibraryMeta): string => {
+  const dupCount = presetList.value.filter((x) => x.name === p.name).length;
+  if (dupCount <= 1) return p.name;
+  const tag = p.is_active ? '当前启用' : `#${p.id.slice(0, 6)}`;
+  return `${p.name}（${tag}）`;
+};
 const auxDangling = computed(
   () =>
     !!auxConfig.value.connection_id
@@ -796,7 +802,7 @@ watch(
             </option>
             <option value="__none__">关闭（不套用预设，适合 DeepSeek 等非审核模型）</option>
             <option v-for="p in presetList" :key="`aux-p-${p.id}`" :value="p.id">
-              指定预设：{{ p.name }}
+              指定预设：{{ presetDisplayLabel(p) }}
             </option>
           </select>
           <button

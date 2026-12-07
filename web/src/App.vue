@@ -26,6 +26,7 @@ import AgentPanel from './components/AgentPanel.vue';
 import SplashScreen from './components/SplashScreen.vue';
 import SplitDataDirsHint from './components/SplitDataDirsHint.vue';
 import FeedbackHost from './components/FeedbackHost.vue';
+import GlobalSelectEnhancer from './components/GlobalSelectEnhancer.vue';
 import SafeModeBanner from './components/SafeModeBanner.vue';
 
 // 主区两模式(UIVIS-3/UI-C2):此前是静态 import,首屏 bundle 里含着任务台的整块实现;
@@ -654,6 +655,8 @@ watch(
     <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
          放在所有模态之后,保证遮罩在最上层(不可关闭,必须选择)。 -->
     <DataLocationGate />
+    <!-- 全局现代下拉选择器浮层（接管全仓原生 <select>，替代老旧系统灰黑框） -->
+    <GlobalSelectEnhancer />
     <!-- 全局非阻塞 Toast 与确认/输入弹窗 -->
     <FeedbackHost />
   </div>

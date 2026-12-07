@@ -31,7 +31,7 @@ const emit = defineEmits<{
 
 const store = useAppStore();
 const { currentSessionId, currentCharacterId, currentScriptAuthorized } = storeToRefs(store);
-const { config, visibleItems, runtimeActions, openManager } = useQuickBar();
+const { config, visibleItems, runtimeActions, openManager, setDisplayMode } = useQuickBar();
 const cardButtons = useCardScriptButtons();
 
 const activeCardButtons = computed(() =>
@@ -155,11 +155,21 @@ function onOpenManager(): void {
   if (config.value.displayMode === 'collapsible') emit('close');
   openManager();
 }
+
+function pinAsAlways(): void {
+  setDisplayMode('always');
+  emit('close');
+}
+
+function collapseToButton(): void {
+  setDisplayMode('collapsible');
+}
 </script>
 
 <template>
   <!-- 形态一：常驻单行横滑快捷条 -->
   <div v-if="isAlways" class="sv-qbar-strip" role="toolbar" aria-label="自定义快捷栏">
+    <span class="sv-qbar-tag" aria-hidden="true">快捷栏</span>
     <div class="sv-qbar-scroll">
       <button
         v-for="item in visibleItems"
@@ -193,29 +203,47 @@ function onOpenManager(): void {
       >
         <span>{{ btn.name }}</span>
       </button>
-      <span v-if="totalCount === 0" class="sv-qbar-empty">暂无显示项，点右侧管理添加</span>
+      <span v-if="totalCount === 0" class="sv-qbar-empty">暂无显示项，点右侧自定义添加</span>
     </div>
-    <button
-      type="button"
-      class="sv-qbar-cfg-btn"
-      aria-label="自定义快捷栏"
-      title="自定义快捷栏（增删/排序/显隐）"
-      @click="onOpenManager"
-    >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 20h9" />
-        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
-      </svg>
-    </button>
+    <div class="sv-qbar-strip-ops">
+      <button
+        type="button"
+        class="sv-qbar-cfg-btn"
+        aria-label="自定义快捷栏"
+        title="自定义快捷栏（增删/排序/显隐）"
+        @click="onOpenManager"
+      >
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+        </svg>
+        <span class="sv-qbar-cfg-text">自定义</span>
+      </button>
+      <button
+        type="button"
+        class="sv-qbar-collapse-btn"
+        aria-label="收起为折叠按钮"
+        title="切换为折叠按需弹出（不常驻占位）"
+        @click="collapseToButton"
+      >
+        收起
+      </button>
+    </div>
   </div>
 
   <!-- 形态二：折叠按需弹出胶囊面板 -->
   <Transition name="sv-pop">
     <div v-if="isCollapsibleOpen" class="sv-qbar-panel" role="region" aria-label="快捷栏面板">
       <div class="sv-qbar-panel-head">
-        <span class="sv-qbar-panel-title">快捷栏 <b class="sv-tnum">{{ totalCount }}</b></span>
+        <span class="sv-qbar-panel-title">自定义快捷栏 <b class="sv-tnum">{{ totalCount }}</b></span>
         <div class="sv-qbar-panel-ops">
-          <button type="button" class="sv-qbar-panel-link" @click="onOpenManager">管理…</button>
+          <button
+            type="button"
+            class="sv-qbar-panel-pin"
+            title="常驻显示在输入框上方"
+            @click="pinAsAlways"
+          >常驻条</button>
+          <button type="button" class="sv-qbar-panel-link" @click="onOpenManager">管理按钮…</button>
           <button type="button" class="sv-qbar-panel-close" aria-label="收起快捷栏" @click="emit('close')">✕</button>
         </div>
       </div>
@@ -264,8 +292,24 @@ function onOpenManager(): void {
 .sv-qbar-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.sv-qbar-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  user-select: none;
 }
 .sv-qbar-scroll {
   flex: 1;
@@ -285,9 +329,9 @@ function onOpenManager(): void {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
   border: 1px solid var(--sv-line-strong);
   border-radius: 999px;
   background: var(--sv-white);
@@ -296,7 +340,11 @@ function onOpenManager(): void {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard);
 }
 .sv-qbar-pill:hover,
 .sv-qbar-pill:active {
@@ -308,8 +356,8 @@ function onOpenManager(): void {
   border-style: dashed;
 }
 .sv-qbar-pill.is-panel {
-  height: 32px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 13px;
   border-radius: 10px;
 }
 .sv-qbar-ico {
@@ -317,72 +365,142 @@ function onOpenManager(): void {
   line-height: 1;
 }
 .sv-qbar-empty {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sv-ink-faint);
   padding: 0 4px;
+}
+.sv-qbar-strip-ops {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 .sv-qbar-cfg-btn {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  gap: 4px;
   height: 28px;
-  border: 1px solid var(--sv-line);
+  padding: 0 9px;
+  border: 1px solid var(--sv-pink-medium);
   border-radius: 999px;
-  background: var(--sv-surface);
-  color: var(--sv-ink-faint);
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: 11.5px;
+  font-weight: 700;
   cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard);
 }
 .sv-qbar-cfg-btn:hover,
 .sv-qbar-cfg-btn:active {
   border-color: var(--sv-pink-deep);
-  color: var(--sv-pink-deep);
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg, #fff);
+}
+.sv-qbar-collapse-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--sv-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sv-ink-dim);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sv-qbar-collapse-btn:hover {
+  border-color: var(--sv-line-strong);
+  color: var(--sv-ink);
+  background: var(--sv-white);
 }
 
 /* 折叠弹出式快捷胶囊面板 */
 .sv-qbar-panel {
   margin-bottom: 8px;
-  padding: 10px 12px 12px;
+  padding: 11px 13px 13px;
   border: 1px solid var(--sv-line-strong);
   border-radius: 16px;
-  background: var(--sv-white);
-  box-shadow: var(--shadow-lg);
+  background: var(--sv-surface-elevated);
+  box-shadow: var(--shadow-modal);
 }
 .sv-qbar-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 9px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--sv-line);
 }
 .sv-qbar-panel-title {
   font-size: var(--text-xs);
-  font-weight: 700;
-  color: var(--sv-ink-soft);
+  font-weight: 800;
+  color: var(--sv-ink);
 }
 .sv-qbar-panel-title b {
-  margin-left: 4px;
-  color: var(--sv-ink-faint);
-  font-weight: 600;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: 11px;
+  font-weight: 700;
 }
 .sv-qbar-panel-ops {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+.sv-qbar-panel-pin {
+  border: 1px solid var(--sv-line-strong);
+  background: var(--sv-white);
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--sv-ink-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sv-qbar-panel-pin:hover {
+  border-color: var(--sv-pink-deep);
+  color: var(--sv-pink-deep);
 }
 .sv-qbar-panel-link {
-  border: 0;
-  background: transparent;
-  padding: 2px 6px;
-  border-radius: 6px;
+  border: 1px solid var(--sv-pink-medium);
+  background: var(--sv-pink-light);
+  padding: 3px 9px;
+  border-radius: 999px;
   color: var(--sv-pink-deep);
-  font-size: var(--text-xs);
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
 }
 .sv-qbar-panel-link:hover,
 .sv-qbar-panel-link:active {
-  background: var(--sv-pink-light);
+  border-color: var(--sv-pink-deep);
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg, #fff);
+}
+@media (max-width: 767px) {
+  .sv-qbar-strip {
+    padding: 4px 6px;
+    gap: 6px;
+  }
+  .sv-qbar-tag,
+  .sv-qbar-cfg-text,
+  .sv-qbar-collapse-btn {
+    display: none;
+  }
+  .sv-qbar-cfg-btn {
+    width: 28px;
+    padding: 0;
+  }
+  .sv-qbar-pill {
+    height: 28px;
+    padding: 0 10px;
+  }
 }
 .sv-qbar-panel-close {
   display: inline-flex;

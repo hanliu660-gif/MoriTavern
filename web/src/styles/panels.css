@@ -154,13 +154,16 @@
   width: 100%;
   border: 1px solid var(--sv-line-strong);
   border-radius: 6px;
-  background: var(--sv-white);
+  background-color: var(--sv-white);
   padding: 9px var(--space-3);
   font-size: 13px;
   font-family: var(--font-body);
   color: var(--sv-ink);
   outline: none;
   transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+.sv-select {
+  padding-right: 32px;
 }
 .sv-input:focus, .sv-select:focus {
   border-color: var(--sv-pink-deep);
@@ -182,7 +185,7 @@ input.sv-input,
 /* 禁用输入/下拉(UIP-3):与按钮禁用态同套表达(落回粉灰面),不用半透明 */
 .sv-input:disabled,
 .sv-select:disabled {
-  background: var(--sv-line);
+  background-color: var(--sv-line);
   color: var(--sv-ink-dim);
   cursor: not-allowed;
 }

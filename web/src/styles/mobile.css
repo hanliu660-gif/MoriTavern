@@ -188,7 +188,7 @@
   .sv-topbar::after, .sv-topbar-sub, .sv-token-inline, .sv-topbar-agent { display: none; }
   .sv-topbar-title { font-size: var(--text-sm); }
   .sv-topbar-right { gap: var(--space-2); overflow: visible; }
-  .sv-session-select { max-width: 38vw; padding: var(--space-1-5) var(--space-2); }
+  .sv-session-select { max-width: 38vw; padding: var(--space-1-5) 26px var(--space-1-5) var(--space-2); }
 
   /* --- 聊天画布、全宽对称阅读与输入区 --- */
   .sv-canvas { padding: var(--space-3-5); }

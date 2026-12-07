@@ -100,6 +100,20 @@ const quickBarExpanded = ref(false);
 const showCollapsibleQuickBarTrigger = computed(
   () => quickBar.config.value.enabled && quickBar.config.value.displayMode === 'collapsible',
 );
+const quickBarDesktopBadge = computed(() =>
+  quickBar.config.value.enabled
+    ? quickBar.visibleItems.value.length + quickBar.runtimeActions.value.length
+    : 0,
+);
+const quickBarDesktopTitle = computed(() => {
+  if (!quickBar.config.value.enabled) {
+    return '打开自定义快捷栏（Quick Bar）：一键启用常用功能、挂件与快捷指令';
+  }
+  if (quickBar.config.value.displayMode === 'always') {
+    return '自定义快捷栏常驻显示中（点击打开按钮管理与排序）';
+  }
+  return quickBarExpanded.value ? '收起自定义快捷栏' : '展开自定义快捷栏（Quick Bar）';
+});
 const hasMobileComposerTweaks = computed(() => agentMode.value !== 'fast' || reasoningEffort.value !== 'auto');
 const modeSegRef = ref<HTMLElement | null>(null);
 const authSegRef = ref<HTMLElement | null>(null);
@@ -134,6 +148,19 @@ function toggleQuickBarPanel(): void {
   closeMobileDrawer();
   quickBarExpanded.value = true;
 }
+function onDesktopQuickBarClick(): void {
+  if (!quickBar.config.value.enabled) {
+    quickBar.setDisplayMode('collapsible');
+    quickBar.setEnabled(true);
+    quickBarExpanded.value = true;
+    return;
+  }
+  if (quickBar.config.value.displayMode === 'always') {
+    quickBar.openManager();
+    return;
+  }
+  toggleQuickBarPanel();
+}
 function onQuickBarPrompt(payload: string, autoSend: boolean): void {
   const content = payload.trim();
   if (!content) return;
@@ -164,7 +191,7 @@ function onDocPointerDown(e: PointerEvent): void {
   if (quickMenuOpen.value && target && !quickWrapRef.value?.contains(target)) quickMenuOpen.value = false;
   if ((mobileDrawerOpen.value || quickBarExpanded.value) && target && !composerRootRef.value?.contains(target)) {
     const el = target instanceof Element ? target : null;
-    if (el?.closest('.sv-mp-sheet, .sv-mp-backdrop')) return;
+    if (el?.closest('.sv-mp-sheet, .sv-mp-backdrop, .sv-gs-sheet, .sv-gs-backdrop, .sv-gs-popover')) return;
     closeMobileDrawer();
     quickBarExpanded.value = false;
   }
@@ -923,23 +950,27 @@ async function onModelSelect(value: string): Promise<void> {
           <span class="sv-btn-label">附件</span>
         </button>
 
-        <!-- 桌面端折叠式快捷栏触发键（仅开启折叠模式时出现，不影响默认 4 按钮排布） -->
+        <!-- 桌面端自定义快捷栏入口（常驻显眼胶囊：未开时点击一键启用并展开，折叠态点击展合，常驻态点击直达按钮管理） -->
         <button
-          v-if="showCollapsibleQuickBarTrigger"
           type="button"
-          class="sv-btn-attach"
-          :class="{ 'is-qbar-open': quickBarExpanded }"
-          :aria-expanded="quickBarExpanded"
-          aria-label="展开快捷栏"
-          title="展开 / 收起自定义快捷栏"
-          @click="toggleQuickBarPanel"
+          class="sv-btn-attach sv-btn-qbar-desktop"
+          :class="{
+            'is-qbar-enabled': quickBar.config.value.enabled,
+            'is-qbar-pinned': quickBar.config.value.enabled && quickBar.config.value.displayMode === 'always',
+            'is-qbar-open': quickBarExpanded,
+          }"
+          :aria-expanded="quickBar.config.value.displayMode === 'collapsible' ? quickBarExpanded : undefined"
+          aria-label="自定义快捷栏"
+          :title="quickBarDesktopTitle"
+          @click="onDesktopQuickBarClick"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="18" rx="1.8" />
             <rect x="14" y="3" width="7" height="7" rx="1.8" />
             <rect x="14" y="14" width="7" height="7" rx="1.8" />
           </svg>
           <span class="sv-btn-label">快捷栏</span>
+          <span v-if="quickBarDesktopBadge > 0" class="sv-qbar-trigger-count sv-tnum">{{ quickBarDesktopBadge }}</span>
         </button>
 
         <!-- 停止 / 发送(SENDFIX-2:「停止中」为等服务端收尾的过渡态,期间不可发送) -->
@@ -989,6 +1020,44 @@ async function onModelSelect(value: string): Promise<void> {
   .sv-mode button:not(.active), .sv-auth-toggle button:not(.active) { background: transparent; }
   .sv-mode-idx { display: none; }
   .sv-composer-actions .sv-btn-attach { height: 32px; min-height: 32px; border-color: var(--sv-line-strong); box-shadow: none; }
+  .sv-composer-actions .sv-btn-qbar-desktop {
+    gap: 5px;
+    padding: 0 10px;
+    border-color: var(--sv-pink-medium);
+    background: var(--sv-pink-light);
+    color: var(--sv-pink-deep);
+    font-weight: 700;
+  }
+  .sv-composer-actions .sv-btn-qbar-desktop:hover {
+    border-color: var(--sv-pink-deep);
+    background: var(--sv-pink-light);
+    filter: brightness(0.97);
+  }
+  .sv-composer-actions .sv-btn-qbar-desktop.is-qbar-open,
+  .sv-composer-actions .sv-btn-qbar-desktop.is-qbar-pinned {
+    border-color: var(--sv-pink-deep);
+    background: var(--sv-pink-deep);
+    color: var(--sv-accent-fg, #fff);
+  }
+  .sv-composer-actions .sv-btn-qbar-desktop.is-qbar-open .sv-qbar-trigger-count,
+  .sv-composer-actions .sv-btn-qbar-desktop.is-qbar-pinned .sv-qbar-trigger-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: var(--sv-accent-fg, #fff);
+  }
+  .sv-qbar-trigger-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--sv-white);
+    color: var(--sv-pink-deep);
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1;
+  }
   .sv-composer-actions .sv-think-pill { height: 32px; }
   .sv-input-toolbar :deep(.sv-mp-trigger) { height: 32px; min-height: 32px; }
 }
