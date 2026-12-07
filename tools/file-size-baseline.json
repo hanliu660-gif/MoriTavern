@@ -5,13 +5,10 @@
   "files": {
     "server-rs/src/api/tasks.rs": 1016,
     "server-rs/src/connectors/mock.rs": 1274,
-    "server-rs/src/mcp/mod.rs": 1114,
-    "server-rs/src/plugins/mod.rs": 1426,
     "server-rs/src/services/task_engine/runtime_check.rs": 1042,
     "server-rs/src/services/undo_service.rs": 1079,
     "server-rs/src/services/world_book_service.rs": 1013,
-    "server-rs/src/tools/screenshot.rs": 1153,
-    "web/src/stores/task.ts": 1168
+    "server-rs/src/tools/screenshot.rs": 1153
   },
   "updated": "2026-12-07"
 }

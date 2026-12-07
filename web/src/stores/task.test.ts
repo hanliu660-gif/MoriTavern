@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useTaskStore } from './task';
+import { readStoredTaskFlowIds, readStoredTaskRunMode } from './taskPrefs';
+import { RECONNECT_BASE_MS, TERMINAL_STATUSES } from './taskEvents';
 import { useUiPrefsStore } from './uiPrefs';
 import type { TaskChangeDiff, TaskChangeRollback, TaskChangesPayload, TaskDetail, TaskEvent, TaskEventsPull, TaskFileChange, TaskLlmCall, TaskRecord, TaskStatus, TaskStep, TaskUsageTotal } from '../api';
 
@@ -1733,5 +1735,13 @@ describe('P0-6 / P0-7 双模式切换与 SSE 断线兜底回归', () => {
     expect(store.taskLoadError).toBeNull();
     expect(uiPrefs.agentPanelOpen).toBe(false);
     expect(uiPrefs.agentPanelAutoSuppressed).toBe(false);
+  });
+
+  it('拆出的 taskPrefs 与 taskEvents 模块导出常量和读取逻辑一致', () => {
+    memStorage.clear();
+    expect(readStoredTaskRunMode()).toBe('legacy');
+    expect(readStoredTaskFlowIds()).toEqual([]);
+    expect(RECONNECT_BASE_MS).toBe(1000);
+    expect(TERMINAL_STATUSES.has('done')).toBe(true);
   });
 });
