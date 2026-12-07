@@ -73,12 +73,14 @@ describe('UIREFINE 视觉层级与入口', () => {
     expect(topbarSrc).toContain('sv-mobile-topbar-left');
     expect(topbarSrc).toContain('aria-label="打开角色库"');
     expect(topbarSrc).toContain('aria-label="打开酒馆工具箱"');
-    expect(topbarSrc).toContain('sv-mobile-settings-btn');
+    expect(topbarSrc).toContain('sv-mobile-theme-btn');
+    expect(topbarSrc).toContain('toggleDarkMode');
+    expect(topbarSrc).toContain("dispatchNav('kedai:nav-settings')");
     expect(topbarSrc).toContain('<SessionListSheet');
 
     const taskSrc = read('./TaskBoard.vue');
     expect(taskSrc).toContain("dispatchTaskNav('kedai:nav-sidebar')");
-    expect(taskSrc).toContain("dispatchTaskNav('kedai:nav-settings')");
+    expect(taskSrc).toContain('toggleDarkMode');
   });
 
   it('设置子导航明确所属域，切换一级时同步更新分组名', async () => {

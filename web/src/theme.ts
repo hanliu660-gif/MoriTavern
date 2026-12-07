@@ -293,6 +293,17 @@ export function setThemeMode(next: ThemeMode): void {
   applyTheme();
 }
 
+/** 一键切换浅色 / 黑夜模式（若当前配色仅支持深色，切回浅色时自动回落默认配色）。 */
+export function toggleDarkMode(): boolean {
+  clearAutoDarkMode();
+  const nextDark = !isDark.value;
+  if (!nextDark && paletteById(paletteId.value).darkOnly) {
+    setPalette(DEFAULT_PALETTE_ID);
+  }
+  setThemeMode(nextDark ? 'dark' : 'light');
+  return nextDark;
+}
+
 /**
  * 在 app.mount 之前调用一次；同时接管「跟随系统」时的系统外观切换。返回卸载函数（测试用）。
  */
