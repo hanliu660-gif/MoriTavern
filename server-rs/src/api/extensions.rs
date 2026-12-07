@@ -1,5 +1,6 @@
 //! 扩展与皮肤工坊 HTTP API 路由处理器（薄 handler，逻辑全在 `services::extension_hub`）。
 use crate::api::app_state::AppState;
+use crate::api::json_body::JsonBody;
 use crate::api::{not_found, validation};
 use crate::services::extension_hub::{self, UrlInstallOutcome};
 use axum::extract::{Path, State};
@@ -51,9 +52,10 @@ pub async fn list(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 
 pub async fn install_bytes(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<InstallBytesReq>,
+    JsonBody(req): JsonBody<InstallBytesReq>,
 ) -> Response {
-    let decoded = match base64::engine::general_purpose::STANDARD.decode(req.content_base64.trim()) {
+    let decoded = match base64::engine::general_purpose::STANDARD.decode(req.content_base64.trim())
+    {
         Ok(b) => b,
         Err(_) => return validation("文件内容 Base64 解码失败"),
     };
@@ -63,7 +65,13 @@ pub async fn install_bytes(
         .filter(|n| n.to_ascii_lowercase().ends_with(".json"))
         .map(|_| "local-json")
         .unwrap_or("local-zip");
-    match extension_hub::install_from_bytes(&state.config.data_dir, &decoded, source_type, None, None) {
+    match extension_hub::install_from_bytes(
+        &state.config.data_dir,
+        &decoded,
+        source_type,
+        None,
+        None,
+    ) {
         Ok(ext) => Json(json!({ "ok": true, "extension": ext })).into_response(),
         Err(e) => validation(e),
     }
@@ -71,7 +79,7 @@ pub async fn install_bytes(
 
 pub async fn install_url(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<InstallUrlReq>,
+    JsonBody(req): JsonBody<InstallUrlReq>,
 ) -> Response {
     match extension_hub::install_from_url(
         &state.config.data_dir,
@@ -105,7 +113,7 @@ pub async fn install_url(
 
 pub async fn install_starter(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<InstallStarterReq>,
+    JsonBody(req): JsonBody<InstallStarterReq>,
 ) -> Response {
     match extension_hub::install_starter(&state.config.data_dir, req.starter_id.trim()) {
         Ok(ext) => Json(json!({ "ok": true, "extension": ext })).into_response(),
@@ -116,7 +124,7 @@ pub async fn install_starter(
 pub async fn toggle(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Json(req): Json<ToggleReq>,
+    JsonBody(req): JsonBody<ToggleReq>,
 ) -> Response {
     match extension_hub::set_enabled(&state.config.data_dir, &id, req.enabled) {
         Ok(ext) => Json(json!({ "ok": true, "extension": ext })).into_response(),
@@ -151,10 +159,7 @@ pub async fn update_from_source(
     }
 }
 
-pub async fn remove(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Response {
+pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     match extension_hub::uninstall(&state.config.data_dir, &id) {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => not_found(e),
@@ -163,7 +168,7 @@ pub async fn remove(
 
 pub async fn set_safe_mode(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<ToggleReq>,
+    JsonBody(req): JsonBody<ToggleReq>,
 ) -> Response {
     match extension_hub::set_safe_mode(&state.config.data_dir, req.enabled) {
         Ok(snap) => Json(json!({
@@ -176,10 +181,7 @@ pub async fn set_safe_mode(
     }
 }
 
-pub async fn get_entry(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Response {
+pub async fn get_entry(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     match extension_hub::load_entry(&state.config.data_dir, &id) {
         Ok(entry) => Json(json!({ "ok": true, "entry": entry })).into_response(),
         Err(e) => not_found(e),

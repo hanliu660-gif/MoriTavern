@@ -570,7 +570,7 @@ const backendWarnings = [];
 // 此处先加 ratchet 防新增未接入点:直接写 `Json(x): Json<T>` 的 handler 数量不得超基线,
 // 接入一处请下调一处(只降不升)。
 {
-  const BASELINE_RAW_JSON_BODY = 32; // 2026-09-15 实测;只降不升
+  const BASELINE_RAW_JSON_BODY = 27; // 2026-12-08 WP-03 下调 32 → 27;只降不升
   const apiDir = join(SERVER, 'api');
   let hits = 0;
   const samples = [];

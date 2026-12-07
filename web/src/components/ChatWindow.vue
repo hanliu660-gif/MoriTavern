@@ -624,24 +624,6 @@ function bindRowRef(id: number, target: unknown): void {
 </template>
 
 <style scoped>
-/* 发送/生成失败条(SENDFIX-1):对话区内的常驻可见层;间距走 --space-* 令牌(UIP-10 纪律)。
-   仅本组件作用域覆盖 .sv-feedback 的外边距(margin-top 来自全局域,此处按对话区版式改写)。 */
-.sv-chat-error {
-  flex-wrap: wrap;
-  margin: 0 var(--space-3) var(--space-2);
-}
-.sv-chat-error-text {
-  display: flex;
-  align-items: baseline;
-  flex: 1;
-  min-width: 0;
-  gap: var(--space-1-5);
-}
-.sv-chat-error-msg { word-break: break-word; }
-.sv-chat-error-code { font-size: 11px; opacity: 0.7; }
-.sv-chat-error-hint { font-size: 11px; opacity: 0.85; }
-.sv-chat-error-close { flex: none; }
-
 /* ===== 舞台与环境层 ===== */
 .sv-stage {
   position: relative;

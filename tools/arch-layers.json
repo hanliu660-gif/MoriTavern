@@ -214,6 +214,10 @@
       "generation": "entry",
       "responsibility": "store 门面聚合"
     },
+    "bootReady.ts": {
+      "generation": "L1",
+      "responsibility": "首屏就绪协调器与原生壳首帧通知（零内部依赖）"
+    },
     "cssSanitize.ts": {
       "generation": "L1",
       "responsibility": "CSS 声明级清洗与容器作用域化(渲染安全边界;被静态渲染管道与沙箱 <style> 通道共用)"

@@ -42,7 +42,7 @@ pub struct UpdateFlowBody {
 /// config.id 为空时视为新建(后端分配 id)。校验失败 400。
 pub async fn update_agent_flows(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<UpdateFlowBody>,
+    JsonBody(body): JsonBody<UpdateFlowBody>,
 ) -> Response {
     // B-1:set 内含同步 JSON 落盘,整体(持锁 + 校验 + 写文件)挪阻塞线程池;
     // 显式持锁在闭包内一次完成(set 后直接读库),避免 std Mutex 重入死锁
@@ -68,7 +68,7 @@ pub struct SelectFlowBody {
 /// POST /api/agent-flows/select:切换当前选中流程
 pub async fn select_agent_flow(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<SelectFlowBody>,
+    JsonBody(body): JsonBody<SelectFlowBody>,
 ) -> Response {
     // B-1:select 内含同步落盘,持锁 + 写文件整体挪阻塞线程池
     let flow = state.flow.clone();

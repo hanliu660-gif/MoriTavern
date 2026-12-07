@@ -1,6 +1,7 @@
 // Agent 路由:/api/agent/plan
 use crate::agents::planner::{make_custom_plan, make_plan};
 use crate::api::app_state::AppState;
+use crate::api::json_body::JsonBody;
 use crate::api::validation;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
@@ -20,7 +21,10 @@ pub struct PlanBody {
 }
 
 /// POST /api/agent/plan:预览行动计划(不执行)
-pub async fn plan(State(state): State<Arc<AppState>>, Json(body): Json<PlanBody>) -> Response {
+pub async fn plan(
+    State(state): State<Arc<AppState>>,
+    JsonBody(body): JsonBody<PlanBody>,
+) -> Response {
     let Some(raw) = body.message else {
         return validation("缺少 message");
     };

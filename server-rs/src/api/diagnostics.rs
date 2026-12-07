@@ -3,6 +3,7 @@
 // cache 返回近 N 条请求的缓存命中率(加权 token 口径)、逐条明细、按可配置单价估算的
 // 费用与节省,以及输入 tokens 对照 max_context_tokens 的四级水位报告。
 use crate::api::app_state::AppState;
+use crate::api::json_body::JsonBody;
 use crate::config;
 use crate::services::cache_diagnostics::{summarize, watermark, CachePricing, CacheUsageRow};
 use crate::services::cache_guard::{self, CacheGuardConfig};
@@ -151,7 +152,7 @@ pub async fn get_cache_guard(State(state): State<Arc<AppState>>) -> Response {
 /// PUT /api/diagnostics/cache-guard：更新并持久化通用缓存护盾配置
 pub async fn put_cache_guard(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<CacheGuardConfig>,
+    JsonBody(payload): JsonBody<CacheGuardConfig>,
 ) -> Response {
     match cache_guard::save(&state.config.data_dir, payload) {
         Ok(saved) => Json(json!({ "ok": true, "config": saved })).into_response(),
@@ -268,7 +269,7 @@ pub async fn get_log_level() -> Response {
 /// 鉴权:本路由挂在全站 `security::guard` 之下,与其余 `/api/*` 一样要求 token
 /// (6.2 条目建议「需要 token」,此处即按该口径)。级别非法回 400(带 `code`),
 /// 热替换失败回 500——不装作成功。
-pub async fn put_log_level(Json(body): Json<LogLevelBody>) -> Response {
+pub async fn put_log_level(JsonBody(body): JsonBody<LogLevelBody>) -> Response {
     match set_level(&body.level) {
         Ok(()) => Json(json!({
             "ok": true,
