@@ -9,31 +9,9 @@
 //   - 外部插件通过 window.KedaiUI 注册/切换主题;window 上同时派发一次
 //     `kedai:ui-ready` 事件,方便插件在宿主就绪后注册。
 import { BUILTIN_THEMES } from './builtin';
+import type { ThemeDefinition, ThemeFontFace } from './types';
 
-export interface ThemeFontFace {
-  family: string;
-  /** 完整 src 值,如 `url("/fonts/x.woff2") format("woff2")` */
-  src: string;
-  weight?: string;
-  style?: string;
-  display?: string;
-}
-
-export interface ThemeDefinition {
-  id: string;
-  name: string;
-  description?: string;
-  /** CSS 自定义属性覆盖;键必须匹配 --* */
-  tokens?: Record<string, string>;
-  /** 应用到 <html> 的单个 class(可选) */
-  className?: string;
-  /** 插件自带的 @font-face 声明(可选) */
-  fonts?: ThemeFontFace[];
-  /** 插件作用域 CSS;请自行以 [data-theme="<id>"] 开头,避免污染其它主题 */
-  css?: string;
-  /** 按需加载主题资源(CSS/字体 chunk);只在首次激活时调用一次 */
-  load?: () => Promise<unknown>;
-}
+export type { ThemeDefinition, ThemeFontFace };
 
 export interface ThemeSummary {
   id: string;

@@ -36,7 +36,6 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.0.0",
-    "@types/markdown-it": "^14.1.2",
     "@types/sanitize-html": "^2.16.1",
     "@vitejs/plugin-vue": "^5.2.1",
     "@vue/test-utils": "^2.5.0",

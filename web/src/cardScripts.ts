@@ -4,7 +4,6 @@
 // 数据存于 data_raw.extensions.tavern_helper。ST/酒馆助手导出时数组常被对象化为
 // {"0":{"1":{"0":{type:"script",...}}}} 嵌套形态(舰娘卡实测如此),故收集器递归拉平
 // 对象/数组,而非只认顶层数组(后端 read_tavern_helper 只认数组,会静默丢弃该形态)。
-import type { RegexScript } from './api/types';
 
 /** 卡级脚本声明的按钮项(酒馆助手 script.button.buttons) */
 export interface CardScriptButton {
@@ -132,6 +131,3 @@ export function visibleCardScriptButtonsOf(scripts: readonly CardScript[]): Card
   }
   return out;
 }
-
-// 仅 re-export 类型,避免调用方多 import
-export type { RegexScript };

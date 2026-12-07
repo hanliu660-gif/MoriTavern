@@ -1,6 +1,6 @@
 // builtin.ts — 内置主题: 默认纸面 + 夜间暗黑模式。
 // 主题只声明令牌/类名/字体/CSS，不持有 DOM；外部插件通过 window.KedaiUI 注册同形状的主题。
-import type { ThemeDefinition } from './registry';
+import type { ThemeDefinition } from './types';
 
 export const DEFAULT_THEME: ThemeDefinition = {
   id: 'default',

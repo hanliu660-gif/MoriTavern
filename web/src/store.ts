@@ -17,8 +17,6 @@ import { useResourcesStore } from './stores/resources';
 import { useRegexScriptsStore } from './stores/regexScripts';
 
 // 类型别名:保持 store 对外的类型导出(AgentActivity / UiMessage)不变
-export type { AgentActivity, UiMessage } from './sseReducer';
-
 export const useAppStore = defineStore('app', () => {
   const chat = useChatStore();
   const character = useCharacterStore();

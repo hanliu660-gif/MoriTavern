@@ -41,6 +41,7 @@ vi.mock('../asyncModal', () => ({
 
 import { useAppStore } from '../store';
 import SettingsHub from './SettingsHub.vue';
+import { INLINE_MODAL_COMPONENTS, INLINE_PANEL_FLAG } from './settings/inlinePanels';
 import { STEP_COPY } from '../utils/tutorialCopy';
 import type { SettingsNavRequest, TutorialPanelKey, TutorialStepId } from '../onboarding';
 
@@ -52,6 +53,12 @@ function mountHub() {
 describe('SettingsHub 组件(阶段 A 补测)', () => {
   beforeEach(() => {
     memStorage.clear();
+  });
+
+  it('所有内嵌面板 flag 在 inlinePanels 均有对应异步组件映射', () => {
+    for (const flag of Object.values(INLINE_PANEL_FLAG)) {
+      expect(INLINE_MODAL_COMPONENTS[flag]).toBeDefined();
+    }
   });
 
   it('挂载渲染设置中心容器与左侧导航', () => {

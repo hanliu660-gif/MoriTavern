@@ -178,14 +178,11 @@ describe('UIPOL-3 视觉权重', () => {
   });
 
   it('UI-A4:设置页说明文案不再泄漏 Markdown 星号', () => {
-    const src = readText('settings/ApiSettingsSection.vue');
-    // 断言落在「实际渲染的 <p class="sv-note"> 段」上:该文件里有一处注释也引用了星号原文
-    // (说明改法),整文件 toContain 会被自己的注释绊倒。
-    const noteBlock = src.match(/<p class="sv-note">([\s\S]*?)<\/p>/)?.[1] ?? '';
-    expect(noteBlock).toContain('<strong>默认连接</strong>');
-    expect(noteBlock).not.toContain('**');
-    // 同段半角标点一并转全角
-    expect(noteBlock).not.toMatch(/<\/strong>;/);
-    expect(noteBlock).toContain('；');
+    const src = readText('settings/ConnectionProfilesSection.vue');
+    const noteMatches = [...src.matchAll(/<p class="sv-note">([\s\S]*?)<\/p>/g)];
+    expect(noteMatches.length).toBeGreaterThan(0);
+    for (const m of noteMatches) {
+      expect(m[1]).not.toContain('**');
+    }
   });
 });

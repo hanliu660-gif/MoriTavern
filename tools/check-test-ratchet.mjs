@@ -70,7 +70,6 @@ const BASELINE = [
   'web/src/components/settings/AboutSection.vue',
   'web/src/components/settings/AgentFlowEdge.vue',
   'web/src/components/settings/AgentFlowNodeCard.vue',
-  'web/src/components/settings/ApiSettingsSection.vue',
   'web/src/components/settings/AuthorizationSection.vue',
   'web/src/components/settings/EmbeddingSection.vue',
   'web/src/components/settings/ExecAuthSection.vue',

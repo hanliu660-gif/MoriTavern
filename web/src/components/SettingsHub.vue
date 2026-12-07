@@ -6,8 +6,8 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, type Component } from 'vue';
 import { useAppStore } from '../store';
 import { health, type HealthInfo } from '../api/health';
-// 独立面板组件与 flag 均复用弹窗注册表(web/src/modals.ts 单点定义,零重复打包)
-import { MODALS, type ModalFlag } from '../modals';
+// 内嵌子面板映射独立自 settings/inlinePanels.ts，消除 modals.ts <-> SettingsHub.vue 运行时环
+import { INLINE_MODAL_COMPONENTS, INLINE_PANEL_FLAG, type UiModalFlag } from './settings/inlinePanels';
 import type { SettingsSectionKey } from '../onboarding';
 import SettingsModal from './SettingsModal.vue';
 import { useDialogFocus } from '../composables/useDialogFocus';
@@ -58,42 +58,18 @@ interface Domain {
   items: HubItem[];
 }
 
-/** 打开面板：在综合设置内统一改为右侧原地内嵌展示，彻底消灭「关设置 → 二次弹窗 → 关窗再弹回设置」的割裂感。 */
-const INLINE_PANEL_FLAG: Record<string, ModalFlag> = {
-  imageGallery: 'imageGalleryOpen',
-  groupChat: 'groupChatOpen',
-  phoneSim: 'phoneSimOpen',
-  worldbooks: 'worldBooksOpen',
-  prompts: 'promptsOpen',
-  scripts: 'scriptsOpen',
-  quickReplies: 'quickRepliesOpen',
-  contracts: 'contractsOpen',
-  memory: 'memoryOpen',
-  records: 'chatRecordsOpen',
-  importBundle: 'importBundleOpen',
-  assets: 'assetsOpen',
-  macros: 'macrosOpen',
-  events: 'eventsOpen',
-  optimize: 'optimizeOpen',
-  repoIndex: 'repoIndexOpen',
-};
-
-const MODAL_COMPONENT_BY_FLAG: Partial<Record<ModalFlag, Component>> = Object.fromEntries(
-  MODALS.map((m) => [m.flag, m.component]),
-);
-
 const activeInlineKey = ref<string | null>(null);
 const activeInlineComponent = computed<Component | null>(() => {
   if (!activeInlineKey.value) return null;
   const flag = INLINE_PANEL_FLAG[activeInlineKey.value];
-  return flag ? (MODAL_COMPONENT_BY_FLAG[flag] ?? null) : null;
+  return flag ? (INLINE_MODAL_COMPONENTS[flag] ?? null) : null;
 });
 /** 仅保留带真实「保存」按钮的页脚（其余纯「完成/关闭」页脚在内嵌态隐藏） */
 const keepInlineFooter = computed(
   () => activeInlineKey.value === 'prompts' || activeInlineKey.value === 'scripts',
 );
 
-function openPanel(flag: ModalFlag): () => void {
+function openPanel(flag: UiModalFlag): () => void {
   return () => {
     const matched = Object.entries(INLINE_PANEL_FLAG).find(([, f]) => f === flag)?.[0] ?? null;
     if (matched) {
