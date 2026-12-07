@@ -1,6 +1,7 @@
 // OpenAI 兼容连接器单测(自 openai_compatible.rs 尾部 #[cfg(test)] 迁入)
 use super::sse_parser::{parse_usage, MAX_BAD_JSON_EVENTS};
 use super::*;
+use futures::StreamExt;
 use crate::models::llm_error::LlmErrorKind;
 use crate::models::types::{ToolCallArgs, ToolDefinition};
 use std::sync::Arc;
