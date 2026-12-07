@@ -19,8 +19,10 @@ import { inTauri, isAndroid, restartApp } from '../../platform';
 import {
   OTA_PORTAL_URL,
   checkForAppUpdate,
+  fetchLiveChangelog,
   formatFileSize,
   formatVersionLabel,
+  type LiveChangelogEntry,
   type UpdateCheckResult,
 } from '../../utils/updateChecker';
 
@@ -41,6 +43,10 @@ const updateJob = ref<AppUpdateStatus | null>(null);
 const webPatch = ref<WebPatchStatus | null>(null);
 const applyingUpdate = ref(false);
 const applyingWebPatch = ref(false);
+const loadingNotes = ref(false);
+const liveNotesSource = ref<'github' | 'ota' | null>(null);
+const liveNotes = ref<LiveChangelogEntry[]>([]);
+const liveNotesError = ref('');
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let autoApplyTriggered = false;
 
@@ -136,8 +142,28 @@ async function onCheckUpdate(): Promise<void> {
     ]);
     updateResult.value = res;
     if (job) updateJob.value = job;
+    const otaFallback = res.status === 'update-available' || res.status === 'up-to-date' ? res.recentOta : undefined;
+    void loadLiveNotes(otaFallback);
   } finally {
     checkingUpdate.value = false;
+  }
+}
+
+async function loadLiveNotes(fallbackOta?: LiveChangelogEntry[]): Promise<void> {
+  if (loadingNotes.value) return;
+  loadingNotes.value = true;
+  liveNotesError.value = '';
+  try {
+    const out = await fetchLiveChangelog({ fallbackOta });
+    liveNotesSource.value = out.source;
+    liveNotes.value = out.items;
+    if (out.items.length === 0) {
+      liveNotesError.value = '暂未获取到近期更新记录，可点右侧直接打开开源仓库查看。';
+    }
+  } catch {
+    liveNotesError.value = '获取实时更新记录失败，请检查网络或直接查看开源仓库。';
+  } finally {
+    loadingNotes.value = false;
   }
 }
 
@@ -248,19 +274,6 @@ async function copySha256(sha: string): Promise<void> {
     showToast('复制失败，请手动选中复制', 'error');
   }
 }
-
-const changelog: string[] = [
-  '双端轻量化前端热补丁引擎：界面优化与脚本垫片修复支持 ~1.1 MB 秒级热更（Windows & Android 通用，SHA-256 强校验且支持一键回滚内置界面），无需每次重装整包',
-  'MoriTavern（森屿酒馆）开箱免装「酒馆四件套」：免装 Termux、免折腾扩展，原生内置酒馆助手（TH）垫片、EJS 提示词模板、结构化记忆表格与剧情联动小手机，配合独立应用包名与数据目录，可与原版共存互不干扰',
-  '单卡专属预设绑定与后台生成完成通知：聊天顶栏可为每张角色卡单独绑定专属预设（切卡自动生效、不污染全局）；切到后台或息屏等待回复时，生成完毕自动推送系统通知',
-  '安全模式与一键整库抢救备份：连续启动异常自动进入安全模式（强制关闭 HTML/JS 渲染，不覆写原偏好），并支持随时手动切换或一键导出不含 API Key 的整库抢救备份 JSON',
-  'HTML/iframe 渲染深度限制、通用折叠与 MVU 容错抢救：默认仅渲染最近 5 楼前端状态栏并支持单楼点击展开与全卡片通用折叠；MVU 解析器支持未闭合标签抢救与单条 patch 失败隔离',
-  '多角色群聊独立舞台与单卡提取器：群聊支持独立舞台提示词、按需合并世界书、屏蔽单人 RPG 独白指令；内置单人角色卡提取器，支持直接从多角色合集卡中拆分独立角色',
-  'SillyTavern / TauriTavern（TT）备份一键迁入与原生双向导通：支持 1 GB 大体积备份 ZIP 与本机目录只读扫描，7 大类资产（角色卡、聊天、世界书、12 锚点预设、正则、快速回复、人设面具）一步迁入且绝不读取 secrets.json',
-  '结构化记忆表与可视化会话压缩：100+ 楼自动维护角色/关系/服饰/背包/地点/事件结构表并随回溯回滚；会话压缩支持副 API 摘要、直接查看编辑、大总结归档与单步撤销恢复原文',
-  '局域网直连与 WebDAV 多端同步：同 Wi-Fi 自动跳过代理虚拟网卡发现附近主机，核对 6 位配对码即可双向增量同步角色卡、聊天、世界书、面具与配图（同步前自动备份，绝不覆盖本机密钥）',
-  '全栈生图工作台、艺术画廊、多角色 TTS 与路由体检：支持 5 大生图引擎、双轨提词、画风吸收、图文书页导出、气泡按角色音色朗读、公益站 V1–V4 路由体检与可视化剧情分支树',
-];
 </script>
 
 <template>
@@ -467,12 +480,49 @@ const changelog: string[] = [
       </div>
     </div>
 
-    <div class="sv-field-label sub">更新亮点</div>
-    <div class="sv-data-row upd-block">
-      <div class="info">
-        <span v-for="(item, i) in changelog" :key="i" class="upd-line">
-          <i class="upd-num">{{ i + 1 }}.</i>{{ item }}
-        </span>
+    <div class="sv-field-label sub">近期更新记录（实时）</div>
+    <div class="sv-data-row upd-ota-panel">
+      <div class="upd-ota-top">
+        <div class="info">
+          <b>
+            {{
+              liveNotesSource === 'github'
+                ? '实时提交记录（GitHub）'
+                : liveNotesSource === 'ota'
+                  ? '近期发版时间线（OTA 镜像）'
+                  : '实时更新动态'
+            }}
+          </b>
+          <span v-if="liveNotes.length === 0 && !loadingNotes && !liveNotesError">
+            点击上方「检查更新」或右侧按钮按需拉取最新更新记录（绝不静默联网）。
+          </span>
+          <span v-else-if="liveNotesError">{{ liveNotesError }}</span>
+        </div>
+        <div class="upd-ota-btns">
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
+            :disabled="loadingNotes"
+            @click="loadLiveNotes()"
+          >
+            {{ loadingNotes ? '拉取中…' : liveNotes.length ? '刷新记录' : '拉取实时记录' }}
+          </button>
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
+            @click="openDownload('https://github.com/hanliu660-gif/MoriTavern/commits/main')"
+          >
+            完整记录 →
+          </button>
+        </div>
+      </div>
+
+      <div v-if="liveNotes.length > 0" class="upd-live-list">
+        <div v-for="item in liveNotes" :key="item.id" class="upd-live-row">
+          <span class="upd-live-tag">{{ item.tag }}</span>
+          <span class="upd-live-title">{{ item.title }}</span>
+          <span v-if="item.date" class="upd-live-date">{{ item.date }}</span>
+        </div>
       </div>
     </div>
   </div>
@@ -646,5 +696,53 @@ const changelog: string[] = [
   flex: none;
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
+}
+.upd-live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: var(--space-2);
+  border-top: var(--bw-thin) solid var(--sv-line);
+}
+.upd-live-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.upd-live-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.upd-live-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--sv-ink);
+  word-break: break-word;
+}
+.upd-live-date {
+  flex: none;
+  color: var(--sv-ink-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .upd-live-row {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+  .upd-live-date {
+    width: 100%;
+    padding-left: 2px;
+  }
 }
 </style>

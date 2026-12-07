@@ -42,9 +42,9 @@ async function renderComp(comp: object): Promise<string> {
 describe('ST 迁移与双向导出组件渲染', () => {
   it('StMigrateTab 展示只读安全承诺徽章与双来源切换', async () => {
     const html = await renderComp(StMigrateTab);
-    expect(html).toContain('本机 SillyTavern 目录');
-    expect(html).toContain('官方备份 ZIP');
-    expect(html).toContain('绝不读取 secrets.json');
+    expect(html).toContain('本机目录');
+    expect(html).toContain('备份 ZIP');
+    expect(html).toContain('只读扫描 · 跳过密钥文件');
   });
 
   it('StNativeExportPanel 展示全部 7 类 ST 原生格式导出卡片', async () => {
@@ -58,10 +58,10 @@ describe('ST 迁移与双向导出组件渲染', () => {
     expect(html).toContain('人设面具（Persona JSON）');
   });
 
-  it('ImportBundleModal 渲染现代化 3 页签结构', async () => {
+  it('ImportBundleModal 渲染现代化 4 页签结构', async () => {
     const html = await renderComp(ImportBundleModal);
-    expect(html).toContain('一键迁入 ST');
-    expect(html).toContain('文件拖拽导入');
-    expect(html).toContain('导出（Kedai + ST）');
+    expect(html).toContain('生态一键迁入');
+    expect(html).toContain('文件导入');
+    expect(html).toContain('备份导出');
   });
 });

@@ -383,6 +383,8 @@ fn is_tavern_zip_name(lower: &str) -> bool {
         || lower.starts_with("st-")
         || lower.starts_with("sd-")
         || lower.starts_with("tt-")
+        || lower.starts_with("tt_")
+        || lower.contains("导出")
 }
 
 /// 轻量只读扫描一个公共目录：收集命中的酒馆文件夹（含单层套壳解压目录）与本地酒馆备份 ZIP。
@@ -499,7 +501,7 @@ pub(crate) fn detect_st_installs_from_candidates(candidates: Vec<PathBuf>) -> Ve
 pub(crate) fn detect_st_installs_in_mobile_roots(storage_roots: &[PathBuf]) -> Vec<DetectedStInstall> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let fixed_rel_dirs = [
-        // TauriTavern (TT)
+        // TauriTavern (TT) — 兼容公共目录及部分允许访问 Android/data 的机型
         "TauriTavern",
         "Download/TauriTavern",
         "Documents/TauriTavern",
@@ -508,6 +510,10 @@ pub(crate) fn detect_st_installs_in_mobile_roots(storage_roots: &[PathBuf]) -> V
         "Documents/TT",
         "com.tauritavern.client",
         "Download/com.tauritavern.client",
+        "Android/data/com.tauritavern.client/files",
+        "Android/data/com.tauritavern.client",
+        "Android/data/com.tauritavern.app/files",
+        "Android/data/com.tauritavern.app",
         // SillyDroid (SD)
         "SillyDroid",
         "Download/SillyDroid",
@@ -535,10 +541,26 @@ pub(crate) fn detect_st_installs_in_mobile_roots(storage_roots: &[PathBuf]) -> V
         for rel in fixed_rel_dirs {
             candidates.push(root.join(rel));
         }
-        // 扫描共享存储根、Download、Documents 的一级子目录与酒馆备份 ZIP（2GB 大包只读尾部 64KB，毫秒级验证）
+        // 扫描共享存储根、Download、Documents 及常见浏览器/微信/QQ/夸克下载子目录（2GB 大包只读尾部 64KB，毫秒级验证）
         scan_public_folder_for_candidates(root, &mut candidates, &mut budget, true);
-        scan_public_folder_for_candidates(&root.join("Download"), &mut candidates, &mut budget, true);
-        scan_public_folder_for_candidates(&root.join("Documents"), &mut candidates, &mut budget, true);
+        for pub_sub in [
+            "Download",
+            "Documents",
+            "Download/WeiXin",
+            "Download/QQ",
+            "Download/Quark",
+            "Download/Browser",
+            "Download/Chrome",
+            "Download/Telegram",
+            "Download/UC",
+            "Tencent/QQfile_recv",
+            "Android/data/com.tencent.mm/MicroMsg/Download",
+        ] {
+            let dir = root.join(pub_sub);
+            if dir.is_dir() {
+                scan_public_folder_for_candidates(&dir, &mut candidates, &mut budget, true);
+            }
+        }
     }
     detect_st_installs_from_candidates(candidates)
 }

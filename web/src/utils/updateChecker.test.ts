@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   checkForAppUpdate,
   compareVersionTuples,
+  fetchLiveChangelog,
   formatFileSize,
   formatVersionLabel,
   parseVersionTuple,
@@ -173,5 +174,37 @@ describe('updateChecker', () => {
       expect(rFull.updateKind).toBe('full');
       expect(rFull.remoteVersion).toBe('0.4.7.1');
     }
+  });
+
+  it('fetches live GitHub commits and falls back cleanly to OTA timeline when GitHub is unreachable', async () => {
+    const ghFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          sha: 'abc123456789',
+          html_url: 'https://github.com/hanliu660-gif/MoriTavern/commit/abc1234',
+          commit: { message: 'feat(st-compat): 实时更新测试\n\n细节', author: { date: '2026-12-08T02:20:00Z' } },
+        },
+      ],
+    }) as unknown as typeof fetch;
+
+    const live = await fetchLiveChangelog({ fetchImpl: ghFetch });
+    expect(live.source).toBe('github');
+    expect(live.items[0]).toMatchObject({
+      tag: 'abc1234',
+      title: 'feat(st-compat): 实时更新测试',
+      date: '2026-12-08 02:20',
+    });
+
+    const failingFetch = vi.fn().mockRejectedValue(new Error('network')) as unknown as typeof fetch;
+    const fallback = await fetchLiveChangelog({
+      fetchImpl: failingFetch,
+      fallbackOta: [
+        { id: 'p1', tag: '热补丁 0.4.11.17', title: 'MoriTavern-v0.4.11.17-webpatch.zip', date: '2026-12-08 02:35', kind: 'patch' },
+      ],
+    });
+    expect(fallback.source).toBe('ota');
+    expect(fallback.items[0].tag).toBe('热补丁 0.4.11.17');
   });
 });

@@ -6,6 +6,16 @@ import { isAndroid } from '../platform';
 
 export const OTA_PORTAL_URL = 'https://ota.huyasi.top/mori/';
 export const OTA_META_BASE = 'https://ota.huyasi.top/meta/apps';
+export const GITHUB_COMMITS_API = 'https://api.github.com/repos/hanliu660-gif/MoriTavern/commits?per_page=8';
+
+export interface LiveChangelogEntry {
+  id: string;
+  tag: string;
+  title: string;
+  date: string;
+  kind: 'commit' | 'patch' | 'release';
+  url?: string;
+}
 
 export interface OtaFileEntry {
   name: string;
@@ -33,6 +43,7 @@ export type UpdateCheckResult =
       remoteVersion: string;
       file: OtaFileEntry;
       channel: string;
+      recentOta?: LiveChangelogEntry[];
     }
   | {
       status: 'empty' | 'error';
@@ -168,6 +179,115 @@ export function pickCompatibleWebPatch(
   return best;
 }
 
+function buildOtaTimeline(
+  primary: OtaChannelManifest | null,
+  patches: OtaChannelManifest | null,
+  android: boolean,
+): LiveChangelogEntry[] {
+  const out: LiveChangelogEntry[] = [];
+  const patchFiles = patches?.files?.length ? patches.files : patches?.latest ? [patches.latest] : [];
+  for (const f of patchFiles.slice(0, 6)) {
+    out.push({
+      id: `patch:${f.sha256 || f.name}`,
+      tag: `热补丁 ${formatVersionLabel(f.name)}`,
+      title: `${f.name}（${formatFileSize(f.size)}）`,
+      date: f.updated_at || '',
+      kind: 'patch',
+      url: f.url,
+    });
+  }
+  const fullFiles = (primary?.files?.length ? primary.files : primary?.latest ? [primary.latest] : []).filter((f) =>
+    matchesPlatform(f.name, android),
+  );
+  for (const f of fullFiles.slice(0, 3)) {
+    out.push({
+      id: `full:${f.sha256 || f.name}`,
+      tag: `整包 ${formatVersionLabel(f.name)}`,
+      title: `${f.name}（${formatFileSize(f.size)}）`,
+      date: f.updated_at || '',
+      kind: 'release',
+      url: f.url,
+    });
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+}
+
+/** 仅手动触发的实时更新记录拉取：优先读 GitHub 近期提交（含真实改动说明），超时/不可达自动回退 OTA 发版时间线 */
+export async function fetchLiveChangelog(opts: {
+  isAndroid?: boolean;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  fallbackOta?: LiveChangelogEntry[];
+} = {}): Promise<{ source: 'github' | 'ota'; items: LiveChangelogEntry[] }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 4500;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(GITHUB_COMMITS_API, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: ctrl.signal,
+    });
+    if (res.ok) {
+      const rows = (await res.json()) as Array<{
+        sha?: string;
+        html_url?: string;
+        commit?: { message?: string; author?: { date?: string } };
+      }>;
+      if (Array.isArray(rows) && rows.length > 0) {
+        const items: LiveChangelogEntry[] = rows
+          .map((r) => {
+            const firstLine = (r.commit?.message ?? '').split('\n')[0].trim();
+            const iso = r.commit?.author?.date ?? '';
+            const date = iso ? iso.slice(0, 16).replace('T', ' ') : '';
+            const sha = (r.sha ?? '').slice(0, 7);
+            return {
+              id: r.sha || firstLine,
+              tag: sha || '更新',
+              title: firstLine,
+              date,
+              kind: 'commit' as const,
+              url: r.html_url,
+            };
+          })
+          .filter((x) => x.title.length > 0);
+        if (items.length > 0) {
+          return { source: 'github', items };
+        }
+      }
+    }
+  } catch {
+    /* GitHub 不可达或超时时静默回退至国内高速 OTA 清单 */
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (opts.fallbackOta && opts.fallbackOta.length > 0) {
+    return { source: 'ota', items: opts.fallbackOta };
+  }
+  const android = opts.isAndroid ?? isAndroid;
+  const primaryChannel = android ? 'MoriTavern-Android' : 'MoriTavern-Windows';
+  const [primaryResp, patchResp] = await Promise.all([
+    fetchManifest(`${OTA_META_BASE}/${encodeURIComponent(primaryChannel)}.json`, fetchImpl, timeoutMs).catch(() => ({
+      ok: false as const,
+      status: 0,
+    })),
+    fetchManifest(`${OTA_META_BASE}/MoriTavern-WebPatch.json`, fetchImpl, timeoutMs).catch(() => ({
+      ok: false as const,
+      status: 0,
+    })),
+  ]);
+  const otaItems = buildOtaTimeline(
+    primaryResp.ok ? primaryResp.data : null,
+    patchResp.ok ? patchResp.data : null,
+    android,
+  );
+  return { source: 'ota', items: otaItems };
+}
+
 export async function checkForAppUpdate(
   currentVersion: string,
   opts: CheckUpdateOptions = {},
@@ -232,6 +352,8 @@ export async function checkForAppUpdate(
     const remoteTuple = parseVersionTuple(picked.name);
     const remoteVersion = formatVersionLabel(picked.name);
 
+    const recentOta = buildOtaTimeline(resp.data, webPatchResp.ok ? webPatchResp.data : null, android);
+
     // 规则 1：整包版本高于当前主程序（说明有 Rust 后端 / 原生壳升级）→ 强制走整包覆盖
     const hasFullUpdate =
       baseTuple !== null && remoteTuple !== null
@@ -245,6 +367,7 @@ export async function checkForAppUpdate(
         remoteVersion,
         file: picked,
         channel,
+        recentOta,
       };
     }
 
@@ -264,6 +387,7 @@ export async function checkForAppUpdate(
           remoteVersion: formatVersionLabel(compatiblePatch.name),
           file: compatiblePatch,
           channel: 'MoriTavern-WebPatch',
+          recentOta,
         };
       }
     }
@@ -277,6 +401,7 @@ export async function checkForAppUpdate(
         : remoteVersion,
       file: picked,
       channel,
+      recentOta,
     };
   } catch (e) {
     const err = e as Error;

@@ -348,12 +348,21 @@ watch(
           </span>
         </button>
       </div>
+      <div v-else-if="isAndroid" class="stm-perm-bar">
+        <span class="sv-note stm-zero-margin">
+          <b>安卓系统隔离说明：</b>Android 11+ 禁止应用直接读取 TauriTavern（TT）私有安装目录（即使开启所有文件权限也不允许越权访问其他 App 私有区）。<br />
+          请先在 <b>TT → 设置 → 导出数据</b>生成 <code>tauritavern-data-*.zip</code> 到手机下载目录，再点「重新探测」或直接点右侧按钮选择该备份包一键迁入。
+        </span>
+        <button
+          type="button"
+          class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
+          @click="sourceMode = 'zip'"
+        >
+          选择 TT 备份 ZIP →
+        </button>
+      </div>
       <p v-else class="sv-note stm-zero-margin">
-        {{
-          isAndroid
-            ? '未在手机共享存储（/sdcard/Download、Documents 等）发现 TT / SillyDroid / ST 目录或备份包；请先授予所有文件访问权限并将数据放在公共目录，或手动粘贴完整路径 / 切到右侧「备份 ZIP」导入。'
-            : '未自动探测到常见目录；可手动粘贴酒馆数据根目录、用户目录或本机 .zip 备份包完整路径（免拷贝零内存直读）。'
-        }}
+        未自动探测到常见目录；可手动粘贴酒馆数据根目录、用户目录或本机 .zip 备份包完整路径（免拷贝零内存直读）。
       </p>
 
       <div class="stm-path-row">
