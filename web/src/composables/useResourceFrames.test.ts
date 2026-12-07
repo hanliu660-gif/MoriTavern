@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { useResourceFrames, type UseResourceFramesOptions } from './useResourceFrames';
+import { escapeAttr, splitSlashPipeline, stripLeadingNamedArgs } from './resourceFrameUtils';
+import { createTavernFrameRpc } from './useTavernFrameRpc';
 import { buildRemoteResourceHtml, clearScriptErrorNotices, isCardOwnedByFrame } from '../render';
 import { allowResourceDomain, allowedResourceDomains } from '../resourceDomains';
 import { resetApiTokenForTest } from '../api/client';
@@ -563,5 +565,21 @@ describe('整页卡接管后的脚本失败提示口径', () => {
     expect(card.dataset.kdCollapsed).toBe('');
     expect(btn.textContent?.trim()).toBe('收起');
     expect(frame.style.display).toBe('');
+  });
+
+  it('resourceFrameUtils 与 useTavernFrameRpc 子模块纯辅助与消息读取边界正确', () => {
+    expect(escapeAttr('a"b<c>&')).toBe('a&quot;b&lt;c&gt;&amp;');
+    expect(splitSlashPipeline('/send hi \\| there | /trigger')).toEqual(['/send hi | there', '/trigger']);
+    expect(stripLeadingNamedArgs('name="A" at=1 正文内容')).toBe('正文内容');
+
+    const rpc = createTavernFrameRpc({
+      scrollArea: ref(null),
+      currentCharacter: ref(null),
+      currentCharacterId: ref(null),
+      messages: ref([{ id: 7, role: 'assistant', content: '开场白' }]),
+    });
+    const rows = rpc.readChatMessages('latest');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].content).toBe('开场白');
   });
 });

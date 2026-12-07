@@ -2,7 +2,7 @@
 // 只 mock api 层与沙箱广播函数,store 内部逻辑(消息加载/替换)走真实代码。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
 
 // node 环境无 localStorage,补内存桩(与 character.test.ts 同款)
 const memStorage = new Map<string, string>();
@@ -36,6 +36,8 @@ import * as api from '../api';
 import { broadcastCardEvent } from '../utils/sandboxBroadcast';
 import { registerCharacterIdProvider } from './storeBridge';
 import { useChatStore } from './chat';
+import { createChatMvuOps } from './chatMvu';
+import { createChatMessageOps } from './chatMessageOps';
 
 const mocked = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 const mockedBroadcast = broadcastCardEvent as unknown as ReturnType<typeof vi.fn>;
@@ -506,5 +508,35 @@ describe('RP 核心修复回归(防串台 + 重生成清缓存 + 取消不锁死
     });
     expect(store.mvuVariables.stat_data).toEqual({ hp: [75, '界面写入'] });
     expect(store.mvuVariables.display_data).toEqual({ summary: '健康' });
+  });
+
+  it('chatMvu 与 chatMessageOps 拆分子模块边界独立可用', async () => {
+    const currentSessionId = ref<string | null>(null);
+    const messages = ref([]);
+    const generating = ref(false);
+    const mvuVariables = ref({ stat_data: {}, display_data: {} });
+    const initVarEntries = ref<Record<string, string>>({});
+    let locked = false;
+
+    const mvuOps = createChatMvuOps({ currentSessionId, messages, mvuVariables, initVarEntries });
+    await mvuOps.replaceMvuVariables({ stat_data: { mp: 10 }, display_data: { mp: 10 } });
+    expect(mvuVariables.value.stat_data).toEqual({ mp: [10, '界面写入'] });
+
+    const msgOps = createChatMessageOps({
+      currentSessionId,
+      messages,
+      generating,
+      mvuVariables,
+      initVarEntries,
+      isTimelineLocked: () => locked,
+      setTimelineLocked: (v) => { locked = v; },
+      loadHistory: vi.fn().mockResolvedValue(undefined),
+      loadSessions: vi.fn().mockResolvedValue(undefined),
+      switchSession: vi.fn().mockResolvedValue(undefined),
+      updateContextTokens: vi.fn().mockResolvedValue(undefined),
+      rollbackMvuToMessages: mvuOps.rollbackMvuToMessages,
+      startStream: vi.fn().mockResolvedValue({ accepted: false }),
+    });
+    await expect(msgOps.forkFromMessage()).resolves.toBeNull();
   });
 });
