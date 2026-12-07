@@ -43,6 +43,22 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
     expect(MVU_TAVERN_SCRIPT).toContain('6ccd4bda787e');
     expect(MVU_TAVERN_SCRIPT).toContain('__kdUnwrap');
     expect(MVU_TAVERN_SCRIPT).toContain('TavernHelper');
+    // 确认模板字符串内正则反斜杠未被 JS 解析吞掉，且运行时支持带空格宏如 {{ user }}
+    expect(MVU_TAVERN_SCRIPT).toContain('/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g');
+    const fnMatch = MVU_TAVERN_SCRIPT.match(
+      /const __kdSubstituteMacros=function\(text\)\{[\s\S]*?\n\};/,
+    );
+    expect(fnMatch).toBeTruthy();
+    const runMacro = new Function(
+      '__kdStCtxCache',
+      '__kdStatView',
+      '__kdGlobals',
+      '_',
+      `${fnMatch?.[0] ?? ''} return __kdSubstituteMacros;`,
+    )({ name1: '千夏', name2: '哈基米' }, () => ({ hp: 99 }), {}, { get: (o: Record<string, unknown>, p: string) => o[p] }) as (s: string) => string;
+    expect(runMacro('你好 {{ user }}，我是 {{  char  }}，HP={{ getvar::hp }}')).toBe(
+      '你好 千夏，我是 哈基米，HP=99',
+    );
   });
 
   it('shared-bridge 导出跨 realm 共享全局桥', () => {
@@ -67,8 +83,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       display_data: {},
     });
     const hashX = crypto.createHash('sha256').update(codeX, 'utf8').digest('hex').slice(0, 16);
-    expect(codeX.length).toBe(125939);
-    expect(hashX).toBe('3dbbff90ed06b467');
+    expect(codeX.length).toBe(125945);
+    expect(hashX).toBe('4555ac9b516b14a5');
 
     // 3. 多段基准长度与 SHA-256 前 16 位锚点
     const multiCode = sandboxScript(
@@ -80,7 +96,7 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       { stat_data: {} } as MvuVariables,
     );
     const multiHash = crypto.createHash('sha256').update(multiCode, 'utf8').digest('hex').slice(0, 16);
-    expect(multiCode.length).toBe(127194);
-    expect(multiHash).toBe('b448a5c8a25fb5eb');
+    expect(multiCode.length).toBe(127200);
+    expect(multiHash).toBe('1a98908a9c22a578');
   });
 });

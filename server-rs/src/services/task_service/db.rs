@@ -270,22 +270,17 @@ impl TaskService {
     /// 读取即可——为它新增一种 SSE kind 要三处同步,收益为零。
     /// 落盘失败记 error 日志并返回 false(不阻断任务执行:快照缺失只影响徽标)。
     pub(crate) fn set_flow_snapshot(&self, id: &str, snapshot: &FlowSnapshot) -> bool {
-        let json = match serde_json::to_string(snapshot) {
-            Ok(text) => text,
-            Err(e) => {
-                tracing::error!(task_id = id, error = e.to_string(), "流程快照序列化失败");
-                return false;
-            }
+        let Ok(json) = serde_json::to_string(snapshot) else {
+            tracing::error!(task_id = id, "流程快照序列化失败");
+            return false;
         };
-        let changed = self
-            .db
-            .write()
-            .execute(
-                "UPDATE tasks SET flow_snapshot = ?1, updated_at = ?2 WHERE id = ?3",
-                params![json, now_iso(), id],
-            )
-            .map(|n| n > 0)
-            .unwrap_or(false);
+        let changed = Self::blocking(|| {
+            let sql = "UPDATE tasks SET flow_snapshot = ?1, updated_at = ?2 WHERE id = ?3";
+            self.db
+                .write()
+                .execute(sql, params![json, now_iso(), id])
+                .is_ok_and(|n| n > 0)
+        });
         if !changed {
             tracing::error!(task_id = id, "流程快照写入未命中任何任务行");
         }

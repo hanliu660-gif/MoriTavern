@@ -412,31 +412,37 @@ pub struct TaskEventsQuery {
 /// 前端可原样走同一分发,不搞第二套形状。
 /// `truncated=true` 表示请求起点早于保留窗口(每任务 2000 条),更早事件已被清理——
 /// 明确告知而不是假装「没有更多」;**`after` 超过最新 seq 返回空数组,不是 404**。
+/// 统一把同步 DB/FS 响应逻辑卸载到阻塞线程池，避免在 Tokio worker 上阻塞锁与磁盘 IO。
+async fn run_blocking_resp(
+    state: &Arc<AppState>,
+    f: impl FnOnce(Arc<AppState>) -> Response + Send + 'static,
+) -> Response {
+    let st = state.clone();
+    match state.db_call(move || f(st)).await {
+        Err(e) => db_err(&e),
+        Ok(resp) => resp,
+    }
+}
+
 pub async fn list_events(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(q): Query<TaskEventsQuery>,
 ) -> Response {
-    if state.tasks.get(&id).is_none() {
-        return not_found("任务不存在");
-    }
-    let svc = state.tasks.clone();
     let after = q.after.unwrap_or(0);
     let limit = q.limit.unwrap_or(500).clamp(1, 1000);
-    match state
-        .db_call(move || svc.list_events(&id, after, limit))
-        .await
-    {
-        Err(e) => db_err(&e),
-        // 读取/坏行失败返回 500,不得回 200 空数组让客户端把缺失当权威
-        // (2026-10-25 审计 P1)。
-        Ok(Err(e)) => db_err(&e),
-        Ok(Ok((events, truncated))) => Json(json!({
-            "events": events,
-            "truncated": truncated,
-        }))
-        .into_response(),
-    }
+    run_blocking_resp(&state, move |st| {
+        if st.tasks.get(&id).is_none() {
+            return not_found("任务不存在");
+        }
+        match st.tasks.list_events(&id, after, limit) {
+            Err(e) => db_err(&e),
+            Ok((events, truncated)) => {
+                Json(json!({ "events": events, "truncated": truncated })).into_response()
+            }
+        }
+    })
+    .await
 }
 
 /// GET /api/tasks/{id}/calls:任务 LLM 调用追踪全量列表(批次 3「调用情况」面板;
@@ -498,7 +504,7 @@ fn resolve_change_path(
     state: &Arc<AppState>,
     id: &str,
     raw: &str,
-) -> Result<std::path::PathBuf, Box<Response>> {
+) -> Result<(std::path::PathBuf, bool), Box<Response>> {
     let Some(task) = state.tasks.get(id) else {
         return Err(Box::new(not_found("任务不存在")));
     };
@@ -507,15 +513,14 @@ fn resolve_change_path(
             "本任务未绑定工作区,没有可比对的文件变更基线",
         )));
     };
+    let running = matches!(task.status, TaskStatus::Running | TaskStatus::Planning);
     let data_dir = state.config.data_dir.clone();
     match crate::tools::workspace_guard::safe_workspace_path(
         std::path::Path::new(workspace),
         raw,
         Some(&data_dir),
     ) {
-        Ok(p) => Ok(p),
-        // 闸门拒绝是**用户可纠正**的输入问题(越界/符号链接/NUL),走 400 + VALIDATION,
-        // 原文里不含本机绝对路径(闸门文案只回显相对路径与原因)
+        Ok(p) => Ok((p, running)),
         Err(e) => Err(Box::new(validation(e))),
     }
 }
@@ -532,40 +537,40 @@ pub async fn file_change_diff(
     Path(id): Path<String>,
     Query(q): Query<ChangePathQuery>,
 ) -> Response {
-    let abs = match resolve_change_path(&state, &id, &q.path) {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    use crate::services::task_change_service as tcs;
-    let baseline = tcs::baseline_state(&state.db, &id, &q.path);
-    // 当前正文:文件可能已被后续步骤删除,按空处理(于是 diff 全是删除行,仍然可读)
-    let after = std::fs::read(&abs)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    match baseline {
-        tcs::BaselineState::Unavailable(reason) => Json(json!({
-            "available": false,
-            "reason": reason,
-            "path": q.path,
-        }))
-        .into_response(),
-        tcs::BaselineState::NewFile => Json(json!({
-            "available": true,
-            "path": q.path,
-            "note": "改动前不存在该文件(本次为新建),以下按全量新增行给出",
-            "diff": tcs::unified_diff("", &after, &q.path),
-        }))
-        .into_response(),
-        tcs::BaselineState::Ready(bytes) => {
-            let before = String::from_utf8_lossy(&bytes).into_owned();
-            Json(json!({
+    let path = q.path;
+    run_blocking_resp(&state, move |st| {
+        let (abs, _) = match resolve_change_path(&st, &id, &path) {
+            Ok(v) => v,
+            Err(r) => return *r,
+        };
+        use crate::services::task_change_service as tcs;
+        let baseline = tcs::baseline_state(&st.db, &id, &path);
+        let after = std::fs::read(&abs)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        match baseline {
+            tcs::BaselineState::Unavailable(reason) => {
+                Json(json!({ "available": false, "reason": reason, "path": path })).into_response()
+            }
+            tcs::BaselineState::NewFile => Json(json!({
                 "available": true,
-                "path": q.path,
-                "diff": tcs::unified_diff(&before, &after, &q.path),
+                "path": path,
+                "note": "改动前不存在该文件(本次为新建),以下按全量新增行给出",
+                "diff": tcs::unified_diff("", &after, &path),
             }))
-            .into_response()
+            .into_response(),
+            tcs::BaselineState::Ready(bytes) => {
+                let before = String::from_utf8_lossy(&bytes).into_owned();
+                Json(json!({
+                    "available": true,
+                    "path": path,
+                    "diff": tcs::unified_diff(&before, &after, &path),
+                }))
+                .into_response()
+            }
         }
-    }
+    })
+    .await
 }
 
 /// POST /api/tasks/{id}/changes/rollback?path=:把单个文件恢复到它**本任务内最近一次改动前**
@@ -582,51 +587,39 @@ pub async fn file_change_rollback(
     Path(id): Path<String>,
     Query(q): Query<ChangePathQuery>,
 ) -> Response {
-    let abs = match resolve_change_path(&state, &id, &q.path) {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let task_running = state
-        .tasks
-        .get(&id)
-        .map(|t| {
-            matches!(
-                t.status,
-                crate::models::types::TaskStatus::Running
-                    | crate::models::types::TaskStatus::Planning
-            )
-        })
-        .unwrap_or(false);
-    if task_running {
-        return conflict("任务进行中,请先停止再回滚(避免与模型写入互相覆盖)");
-    }
-    use crate::services::task_change_service as tcs;
-    let outcome = tcs::rollback(&state.db, &id, &q.path, &abs);
-    match outcome {
-        tcs::RollbackOutcome::Restored(bytes) => Json(json!({
-            "ok": true,
-            "path": q.path,
-            "restored_bytes": bytes,
-            "note": "已恢复到改动前状态,并另记一条 rollback 变更",
-        }))
-        .into_response(),
-        tcs::RollbackOutcome::Removed => Json(json!({
-            "ok": true,
-            "path": q.path,
-            "removed": true,
-            "note": "该文件由本任务新建,回滚即删除",
-        }))
-        .into_response(),
-        tcs::RollbackOutcome::Unavailable(reason) => Json(json!({
-            "ok": false,
-            "available": false,
-            "path": q.path,
-            "reason": reason,
-        }))
-        .into_response(),
-        // 落盘失败原文只进日志(可能含本机绝对路径),响应给固定文案
-        tcs::RollbackOutcome::Failed(e) => internal(e),
-    }
+    let path = q.path;
+    run_blocking_resp(&state, move |st| {
+        let (abs, task_running) = match resolve_change_path(&st, &id, &path) {
+            Ok(v) => v,
+            Err(r) => return *r,
+        };
+        if task_running {
+            return conflict("任务进行中,请先停止再回滚(避免与模型写入互相覆盖)");
+        }
+        use crate::services::task_change_service as tcs;
+        match tcs::rollback(&st.db, &id, &path, &abs) {
+            tcs::RollbackOutcome::Restored(bytes) => Json(json!({
+                "ok": true,
+                "path": path,
+                "restored_bytes": bytes,
+                "note": "已恢复到改动前状态,并另记一条 rollback 变更",
+            }))
+            .into_response(),
+            tcs::RollbackOutcome::Removed => Json(json!({
+                "ok": true,
+                "path": path,
+                "removed": true,
+                "note": "该文件由本任务新建,回滚即删除",
+            }))
+            .into_response(),
+            tcs::RollbackOutcome::Unavailable(reason) => {
+                Json(json!({ "ok": false, "available": false, "path": path, "reason": reason }))
+                    .into_response()
+            }
+            tcs::RollbackOutcome::Failed(e) => internal(e),
+        }
+    })
+    .await
 }
 
 /// POST /api/tasks/{id}/changes/rollback-all:整任务回滚(CODE-2;计划 Q2=(a))。
@@ -642,29 +635,35 @@ pub async fn file_change_rollback_all(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(task) = state.tasks.get(&id) else {
-        return not_found("任务不存在");
-    };
-    let Some(workspace) = task.workspace.clone() else {
-        return validation("本任务未绑定工作区,没有可比对的文件变更基线");
-    };
-    if matches!(task.status, TaskStatus::Running | TaskStatus::Planning) {
-        return conflict("任务进行中,请先停止再回滚(避免与模型写入互相覆盖)");
-    }
-    let data_dir = state.config.data_dir.clone();
-    let db = state.db.clone();
-    let all_id = id.clone();
+    let st = state.clone();
     match state
         .db_call(move || {
+            let Some(task) = st.tasks.get(&id) else {
+                return Err(not_found("任务不存在"));
+            };
+            let Some(workspace) = task.workspace.clone() else {
+                return Err(validation("本任务未绑定工作区,没有可比对的文件变更基线"));
+            };
+            if matches!(task.status, TaskStatus::Running | TaskStatus::Planning) {
+                return Err(conflict(
+                    "任务进行中,请先停止再回滚(避免与模型写入互相覆盖)",
+                ));
+            }
+            let data_dir = st.config.data_dir.clone();
             let root = std::path::Path::new(&workspace);
-            crate::services::task_change_service::rollback_all(&db, &all_id, |rel| {
-                crate::tools::workspace_guard::safe_workspace_path(root, rel, Some(&data_dir))
-            })
+            Ok(crate::services::task_change_service::rollback_all(
+                &st.db,
+                &id,
+                |rel| {
+                    crate::tools::workspace_guard::safe_workspace_path(root, rel, Some(&data_dir))
+                },
+            ))
         })
         .await
     {
         Err(e) => db_err(&e),
-        Ok(items) => {
+        Ok(Err(resp)) => resp,
+        Ok(Ok(items)) => {
             use crate::services::task_change_service::BulkRollbackResult as R;
             let (mut restored, mut removed, mut skipped, mut failed) =
                 (0usize, 0usize, 0usize, 0usize);
@@ -802,23 +801,20 @@ pub async fn file_changes_patch(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(task) = state.tasks.get(&id) else {
-        return not_found("任务不存在");
-    };
-    let Some(workspace) = task.workspace.clone() else {
-        return validation("本任务未绑定工作区,没有可比对的文件变更基线");
-    };
-    let data_dir = state.config.data_dir.clone();
-    let db = state.db.clone();
-    let patch_id = id.clone();
-    match state
-        .db_call(move || {
-            build_task_patch(&db, &patch_id, std::path::Path::new(&workspace), &data_dir)
-        })
-        .await
-    {
-        Err(e) => db_err(&e),
-        Ok(body) => (
+    run_blocking_resp(&state, move |st| {
+        let Some(task) = st.tasks.get(&id) else {
+            return not_found("任务不存在");
+        };
+        let Some(workspace) = task.workspace.clone() else {
+            return validation("本任务未绑定工作区,没有可比对的文件变更基线");
+        };
+        let body = build_task_patch(
+            &st.db,
+            &id,
+            std::path::Path::new(&workspace),
+            &st.config.data_dir,
+        );
+        (
             StatusCode::OK,
             [(
                 axum::http::header::CONTENT_TYPE,
@@ -826,8 +822,9 @@ pub async fn file_changes_patch(
             )],
             body,
         )
-            .into_response(),
-    }
+            .into_response()
+    })
+    .await
 }
 
 /// 全部任务 token 累计(侧栏任务模式「全局累计」)。

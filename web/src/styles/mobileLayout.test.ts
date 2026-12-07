@@ -13,6 +13,7 @@ import chatMessageSource from '../components/ChatMessageItem.vue?raw';
 import chatInputSource from '../components/ChatInput.vue?raw';
 import modelPickerSource from '../components/ModelPicker.vue?raw';
 import chatWindowSource from '../components/ChatWindow.vue?raw';
+import chatEmptyStageSource from '../components/ChatEmptyStage.vue?raw';
 import chatTopbarSource from '../components/ChatTopbar.vue?raw';
 import taskBoardSource from '../components/TaskBoard.vue?raw';
 import taskTranscriptSource from '../components/task/TaskTranscript.vue?raw';
@@ -127,13 +128,13 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(modelPickerSource).toMatch(/\.sv-model-select \{[^}]*?height: 30px;[^}]*?min-height: 30px;/);
   });
 
-  it('2026-11-06 移动端呼吸感:元信息一行、双列主动作、工具条去框、顶栏只留一个 ⋯', () => {
-    // 空态不再用三栏表格与 2px 黑杠;两个主动作并排、低频提示收起。
-    expect(chatWindowSource).toMatch(/\.sv-start-meta \{[^}]*?display: flex;/);
-    expect(chatWindowSource).toMatch(
-      /\.sv-start-actions \{ display: grid; grid-template-columns: 1fr 1fr;/,
+  it('2026-11-06 移动端空态首屏呼吸感:Bento 窄屏单列折行、封面缩紧凑', () => {
+    // 空态已迁至独立组件 ChatEmptyStage.vue，锁定窄屏单列与紧凑封面契约。
+    expect(chatEmptyStageSource).toMatch(/@media \(max-width: 900px\) \{\s*\.mori-bento \{ grid-template-columns: 1fr; \}/);
+    expect(chatEmptyStageSource).toMatch(/\.mori-hero-actions \{[^}]*?display: flex;[^}]*?flex-wrap: wrap;/);
+    expect(chatEmptyStageSource).toMatch(
+      /@media \(max-width: 767px\) \{[\s\S]*?\.mori-cover \{ width: 72px; height: 84px;/,
     );
-    expect(chatWindowSource).toMatch(/\.sv-start-hint \{ display: none; \}/);
   });
 
   it('移动端顶栏三段整合、自定义会话抽屉与单行输入条契约', () => {

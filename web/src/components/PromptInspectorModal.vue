@@ -108,7 +108,7 @@ async function loadCompatDiag(): Promise<void> {
 
 async function copyCompatDiag(): Promise<void> {
   if (!compatDiag.value) await loadCompatDiag();
-  let localCallLog: unknown[] = [];
+  let localCallLog: unknown[];
   try {
     localCallLog = JSON.parse(localStorage.getItem('kedai.tavern-call-log') ?? '[]') as unknown[];
   } catch {

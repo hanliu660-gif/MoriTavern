@@ -140,7 +140,7 @@ globalThis.getChatMessages=function(id,opts){
 const __kdSubstituteMacros=function(text){
   const raw=typeof text==='string'?text:String(text??'');
   if(!raw||raw.indexOf('{{')===-1)return raw;
-  return raw.replace(/\{\{\s*([^}]+?)\s*\}\}/g,function(m,expr){
+  return raw.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g,function(m,expr){
     const k=String(expr||'').trim();
     const kl=k.toLowerCase();
     if(kl==='lastmessageid')return String(typeof getLastMessageId==='function'?getLastMessageId():-1);

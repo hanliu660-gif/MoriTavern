@@ -3,7 +3,6 @@
 // 保存走 API,不直写 Pinia store(check-arch 直写基线)。
 import { computed, ref } from 'vue';
 import * as api from '../api';
-import type { UserPersonaItem } from '../api';
 
 const DEFAULT_CONFIG: api.UserPersonaConfig = {
   enabled: false,
