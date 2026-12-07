@@ -33,7 +33,29 @@ pub async fn auto_assign_check(
 ) -> Json<serde_json::Value> {
     let result = state
         .world_books
-        .auto_assign_check(query.character_id.as_deref());
+        .auto_assign_check(query.character_id.as_deref(), |sample, history| {
+            let mut vars = crate::parsing::assistant::AssistantVars::default();
+            let grouped = crate::agents::engine::worldbook::collect_world_text_grouped(
+                sample, history, &mut vars,
+            );
+            let constant_role = grouped.constant.first().map(|i| i.role.as_str());
+            let triggered_role = grouped.triggered.first().map(|i| i.role.as_str());
+            if constant_role == Some("system") && triggered_role == Some("user") {
+                (
+                    true,
+                    format!(
+                        "常驻→system、激发→user(共 {} 条常态、{} 条激发)",
+                        grouped.constant.len(),
+                        grouped.triggered.len()
+                    ),
+                )
+            } else {
+                (
+                    false,
+                    format!("异常:常驻={constant_role:?},激发={triggered_role:?}"),
+                )
+            }
+        });
     Json(result)
 }
 

@@ -63,7 +63,7 @@ pub(crate) mod services {
     }
     #[cfg(test)]
     pub(crate) mod settings_service {
-        pub(crate) const TASK_DEFAULT_OUTPUT_TOKENS: u32 = 65536;
+        pub(crate) use mori_core::models::types::TASK_DEFAULT_OUTPUT_TOKENS;
     }
 }
 

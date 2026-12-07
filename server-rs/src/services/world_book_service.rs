@@ -347,7 +347,10 @@ impl WorldBookService {
     ///   4. ui_auto —— 前端「自动」选项存在性(静态声明)
     ///
     /// character_id 为 None 时仅做引擎/转换链路检查(无需数据库条目)。
-    pub fn auto_assign_check(&self, character_id: Option<&str>) -> Value {
+    pub fn auto_assign_check<F>(&self, character_id: Option<&str>, eval_auto_role: F) -> Value
+    where
+        F: FnOnce(&[WorldEntry], &[MessageRecord]) -> (bool, String),
+    {
         let mut checks: Vec<Value> = Vec::new();
 
         // 1) 解析链路:取首本有效世界书的条目,验证 constant/keys 能正确读出
@@ -383,8 +386,7 @@ impl WorldBookService {
             "detail": parse_detail,
         }));
 
-        // 2) 自动角色分配:构造 role=None 的常驻/激发条目,实测分组后的注入角色
-        let mut vars = crate::parsing::assistant::AssistantVars::default();
+        // 2) 自动角色分配:构造 role=None 的常驻/激发条目,交由上层注入的引擎求值器实测分组角色
         let history = vec![MessageRecord {
             id: 1,
             session_id: "auto-assign-check".into(),
@@ -441,27 +443,7 @@ impl WorldBookService {
                 st: Default::default(),
             },
         ];
-        let grouped = crate::agents::engine::worldbook::collect_world_text_grouped(
-            &sample, &history, &mut vars,
-        );
-        let constant_role = grouped.constant.first().map(|i| i.role.as_str());
-        let triggered_role = grouped.triggered.first().map(|i| i.role.as_str());
-        let (auto_ok, auto_detail) =
-            if constant_role == Some("system") && triggered_role == Some("user") {
-                (
-                    true,
-                    format!(
-                        "常驻→system、激发→user(共 {} 条常态、{} 条激发)",
-                        grouped.constant.len(),
-                        grouped.triggered.len()
-                    ),
-                )
-            } else {
-                (
-                    false,
-                    format!("异常:常驻={constant_role:?},激发={triggered_role:?}"),
-                )
-            };
+        let (auto_ok, auto_detail) = eval_auto_role(&sample, &history);
         checks.push(json!({
             "name": "auto_role",
             "label": "属性自动分配(role=自动)",

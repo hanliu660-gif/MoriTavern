@@ -1,6 +1,9 @@
 //! 本轮生成与工具选择的内部契约，不是设置或 HTTP 线格式。
 use super::ToolDefinition;
 
+/// 任务模式默认单次输出上限（唯一真值源，由 `settings_service::task_defaults` 与 `mori-connectors` 测试共用）。
+pub const TASK_DEFAULT_OUTPUT_TOKENS: u32 = 65536;
+
 /// 工具选择策略(function calling):决定模型是否/如何调用工具。
 /// OpenAI 兼容语义:auto = 模型自行决定;none = 禁止调用;required = 强制调用(至少一个);
 /// function(name) = 强制调用指定工具。

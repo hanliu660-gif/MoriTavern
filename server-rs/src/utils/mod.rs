@@ -12,6 +12,7 @@
 //       (2026-10-09 IMPHUB:同一路径的书写差异不得在库里裂成两份)。
 // 纪律: 保持无状态、无业务语义依赖。
 pub mod blocking;
+pub mod char_paths;
 pub mod folder_path;
 pub mod fs_atomic;
 pub mod image_sniff;

@@ -27,4 +27,4 @@ pub struct LiteraryRecommendSnapshot {
 /// 不截断,截断自愈仍保留(翻倍封顶 131072)。
 pub const TASK_DEFAULT_TEMPERATURE: f64 = 1.0;
 pub const TASK_DEFAULT_TOP_P: f64 = 1.0;
-pub const TASK_DEFAULT_OUTPUT_TOKENS: u32 = 65536;
+pub use crate::models::types::TASK_DEFAULT_OUTPUT_TOKENS;

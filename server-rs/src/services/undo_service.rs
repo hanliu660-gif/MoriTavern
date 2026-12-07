@@ -15,7 +15,7 @@ use crate::services::memory_service::MemoryService;
 use crate::services::session_service::SessionService;
 use crate::services::settings_service::RuntimeSettings;
 use crate::services::world_book_service::WorldBookService;
-use crate::tools::agent_tools::{resolve_character_file_rel, safe_rel_path};
+use crate::utils::char_paths::{resolve_character_file_rel, safe_rel_path};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};

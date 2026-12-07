@@ -7,7 +7,7 @@ mod task;
 mod tool_runtime;
 
 pub use chat::*;
-pub use generation::{GenerationParams, ResponseFormat, ToolChoice};
+pub use generation::{GenerationParams, ResponseFormat, ToolChoice, TASK_DEFAULT_OUTPUT_TOKENS};
 pub use llm::*;
 pub use sse::*;
 pub use task::*;

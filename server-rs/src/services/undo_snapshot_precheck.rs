@@ -1,7 +1,7 @@
 // restore 前的文件快照项预检:payload 是持久化数据(可能被截断/手工污染),
 // 字段与类型必须齐备——apply 侧把「old 非字符串」一律当「逆操作 = 删除」,
 // 缺字段会静默删文件。单独成模块是为了让 undo_service.rs 保持在体积基线以内。
-use crate::tools::agent_tools::safe_rel_path;
+use crate::utils::char_paths::safe_rel_path;
 use serde_json::Value;
 
 use super::MAX_SNAPSHOT_FILE_BYTES;
