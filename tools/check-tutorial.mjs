@@ -40,7 +40,7 @@ const UI_NOUNS = [
   // 综合设置两级导航(SettingsHub.vue 的 domains)
   { term: '综合设置', file: 'components/SettingsHub.vue' },
   { term: '综合导入 / 导出', file: 'components/SettingsHub.vue' },
-  { term: '扩展资产库', file: 'components/SettingsHub.vue' },
+  { term: '扩展与插件', file: 'components/SettingsHub.vue' },
   { term: '提示词注入', file: 'components/SettingsHub.vue' },
   { term: '用户设定与面具', file: 'components/SettingsHub.vue' },
   { term: '生图工作台', file: 'components/SettingsHub.vue' },

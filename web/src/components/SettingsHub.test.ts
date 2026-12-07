@@ -243,7 +243,7 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
   it('五种 panel 键都能在综合设置右侧原地内嵌展开', async () => {
     const expectedTitle: Record<TutorialPanelKey, string> = {
       importBundle: '数据与记忆 · 综合导入 / 导出',
-      assets: 'Agent 与任务 · 扩展资产库',
+      assets: '外观与体验 · 扩展与插件',
       memory: '数据与记忆 · 记忆库与压缩',
       groupChat: '酒馆与创作 · 多角色群聊',
       phoneSim: '酒馆与创作 · 剧情小手机',
@@ -335,8 +335,18 @@ describe('SettingsHub · action 型落点与教程落点穷尽校验', () => {
     await agentDomainRp?.trigger('click');
     const agentLabelsRp = wrapper.findAll('.hub-sub-item').map((it) => it.text());
     expect(agentLabelsRp.some((l) => l.includes('编码能力包'))).toBe(false);
-    expect(agentLabelsRp.some((l) => l.includes('扩展资产库'))).toBe(true);
     expect(agentLabelsRp.some((l) => l.includes('MCP 服务'))).toBe(true);
+
+    // 扩展与插件上提到「外观与体验」，角色/任务双模式一眼可见
+    const appearanceDomain = wrapper
+      .findAll('.sv-hub-nav-item')
+      .find((b) => b.text().includes('外观与体验'));
+    await appearanceDomain?.trigger('click');
+    const appearanceLabels = wrapper.findAll('.hub-sub-item').map((it) => it.text());
+    expect(appearanceLabels.some((l) => l.includes('扩展与插件'))).toBe(true);
+
+    // 切回 Agent 与任务再验任务模式
+    await agentDomainRp?.trigger('click');
 
     store.appMode = 'task';
     await nextTick();
@@ -531,6 +541,29 @@ describe('SettingsHub · 工具面板原地内嵌与返回原位兜底', () => {
     for (const devLabel of ['优化面板', '提示词管理（旧版6层）', '契约编辑', '宏调试', '事件监控']) {
       expect(expandedLabels.some((l) => l.includes(devLabel)), `展开后应包含 ${devLabel}`).toBe(true);
     }
+    wrapper.unmount();
+  });
+
+  it('手机端自定义快捷菜单默认包含「扩展与插件」，支持增减、持久化与恢复默认', async () => {
+    const { wrapper } = mountHub();
+
+    const defaultChips = wrapper.findAll('.sv-hub-mq-chip').map((b) => b.text());
+    expect(defaultChips).toContain('扩展与插件');
+    expect(defaultChips).toContain('连接配置');
+    expect(defaultChips).toContain('版本与更新');
+
+    // 点「⚙ 自定义」打开抽屉并直接进入编辑模式
+    await wrapper.get('.sv-hub-mq-edit').trigger('click');
+    expect(wrapper.find('.sv-hub-mc-editor').exists()).toBe(true);
+
+    // 在编辑模式下点击「多端同步」将其加入自定义快捷栏
+    const syncChip = wrapper.findAll('.sv-hub-mc-chip').find((b) => b.text().includes('多端同步'));
+    expect(syncChip).toBeTruthy();
+    await syncChip?.trigger('click');
+
+    const updatedChips = wrapper.findAll('.sv-hub-mq-chip').map((b) => b.text());
+    expect(updatedChips).toContain('多端同步');
+    expect(memStorage.get('kedai.settings-quick-menu.v1')).toContain('section:sync');
     wrapper.unmount();
   });
 });

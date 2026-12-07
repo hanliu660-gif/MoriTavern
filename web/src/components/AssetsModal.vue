@@ -326,7 +326,7 @@ onMounted(() => {
     <div class="sv-modal lg">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 扩展资产库
+          <span class="sv-supreme pink" /> 扩展与插件
         </h2>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>

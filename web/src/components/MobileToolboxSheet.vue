@@ -35,6 +35,10 @@ function openPromptInject(): void {
           <button type="button" class="sv-icon-btn" aria-label="关闭工具箱" @click="emit('close')">✕</button>
         </div>
         <div class="sv-tb-grid">
+          <button type="button" class="sv-tb-item" @click="openModal('assetsOpen')">
+            <b>扩展与插件</b>
+            <span>皮肤、挂件与工具工坊</span>
+          </button>
           <button type="button" class="sv-tb-item" @click="openModal('worldBooksOpen')">
             <b>世界书</b>
             <span>词条与包含组</span>
@@ -84,6 +88,10 @@ function openPromptInject(): void {
           >
             <b>剧情小手机</b>
             <span>朋友圈/日记/剧场</span>
+          </button>
+          <button type="button" class="sv-tb-item" @click="openModal('importBundleOpen')">
+            <b>综合导入 / 导出</b>
+            <span>ST/TT 搬家与备份</span>
           </button>
         </div>
       </div>
