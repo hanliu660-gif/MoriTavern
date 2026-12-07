@@ -16,8 +16,10 @@ mod build_inline_tests;
 #[cfg(test)]
 mod build_tests;
 mod context;
+mod finalize;
 mod inject;
 pub mod st_assemble;
+mod st_hoist;
 #[cfg(test)]
 mod st_assemble_tests;
 mod steps;
