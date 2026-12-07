@@ -39,6 +39,7 @@
 use super::{AssistantVars, RenderCtx};
 
 mod ast;
+mod budget;
 #[cfg(test)]
 mod compat_tests;
 mod env;

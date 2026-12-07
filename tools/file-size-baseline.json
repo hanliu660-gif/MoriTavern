@@ -9,8 +9,6 @@
     "server-rs/src/mcp/mod.rs": 1114,
     "server-rs/src/migration/mod.rs": 1156,
     "server-rs/src/models/types.rs": 1932,
-    "server-rs/src/parsing/assistant/ejs/exec.rs": 1310,
-    "server-rs/src/parsing/world_book.rs": 1694,
     "server-rs/src/plugins/mod.rs": 1426,
     "server-rs/src/services/task_engine/delivery.rs": 1281,
     "server-rs/src/services/task_engine/runtime_check.rs": 1042,
