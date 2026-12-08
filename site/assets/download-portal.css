@@ -604,6 +604,11 @@ body.dl-portal .site-header {
   background: var(--dl-row-hover);
 }
 
+.pf-row[hidden],
+.dl-copy-chip[hidden] {
+  display: none;
+}
+
 .pf-row-label {
   font-size: 15px;
   font-weight: 700;
