@@ -1,8 +1,8 @@
 ---
 title: 写卡作者兼容规范
-section: 创作者指南
-order: 4
-description: MoriTavern 沙箱内置的 MVU、TavernHelper 与 SillyTavern.getContext() 兼容 API 清单与最佳实践。
+section: 创作者与 API
+order: 8
+description: MoriTavern 沙箱内置的 MVU、TavernHelper、真 jQuery 3.7.1 + Lodash 4.17.21 与 SillyTavern.getContext() 兼容 API 清单与最佳实践。
 ---
 
 # 写卡作者兼容规范（MVU / TavernHelper / ST）
@@ -28,7 +28,7 @@ description: MoriTavern 沙箱内置的 MVU、TavernHelper 与 SillyTavern.getCo
 | **世界书** | `getCharLorebooks`、`getCharWorldbookNames`、`getCurrentCharPrimaryLorebook`、`getLorebookEntries`、`getWorldbook`、`setLorebookEntries`、`createLorebookEntries`、`updateWorldbookWith` |
 | **事件与按钮** | `eventOn`、`eventOnce`、`eventOff`、`eventEmit`、`eventEmitAndWait`、`eventClearEvent`、`eventClearAll`、`appendInexistentScriptButtons`、`replaceScriptButtons`、`getScriptButtons`、`getButtonEvent` |
 | **宏与音频** | `substitudeMacros` / `substituteMacros`（支持 `{{user}}`、`{{char}}`、`{{lastMessageId}}`、`{{getvar::...}}`、`{{getglobalvar::...}}`）、`playAudio`、`pauseAudio`、`getAudioList`、`replaceAudioList`、`appendAudioList`、`getAudioSettings`、`setAudioSettings`、`getCurrentAudio` |
-| **基础库** | `$` / `jQuery`（DOM RPC 子集）、`_`（lodash 常用子集）、`z`（zod 子集）、`toastr`、`errorCatched`、`getScriptId`、`navigator.clipboard.writeText` |
+| **基础库与渲染** | 真实内置 **jQuery 3.7.1**（`$` / `jQuery`）与 **Lodash 4.17.21**（`_`）、`z`（zod 子集）、`toastr`、`errorCatched`、`getScriptId`、`navigator.clipboard.writeText`、`[RENDER:BEFORE/AFTER]`、开局路线选择器与世界书开关交互 |
 
 ### 3. `window.SillyTavern.getContext()`
 

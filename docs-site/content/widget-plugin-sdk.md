@@ -1,7 +1,7 @@
 ---
-title: 前端挂件、开放 API 与插件开发
-section: 创作者指南
-order: 6
+title: 开放 API 与挂件/插件开发
+section: 创作者与 API
+order: 10
 description: 使用 window.MoriTavern v1 宿主 API、沙箱 Widget 挂件协议、JSON 工具插件与 Markdown Skill 扩展森屿酒馆。
 ---
 

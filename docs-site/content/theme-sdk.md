@@ -1,7 +1,7 @@
 ---
 title: 5 分钟制作森屿皮肤包
-section: 创作者指南
-order: 5
+section: 创作者与 API
+order: 9
 description: 使用声明式 manifest.json 与 --sv-* 设计令牌制作森屿酒馆皮肤包，并支持玩家拖入 .zip/.json 或贴 GitHub/Gitee 链接一键安装。
 ---
 
