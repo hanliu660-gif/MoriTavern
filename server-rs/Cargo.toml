@@ -22,7 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # reqwest 的 TLS 后端按目标平台分离(见文件末尾 target 依赖块):
-# 桌面 native-tls 保持 Windows 现有证书行为;Android 用 rustls 以消除对系统 OpenSSL 的依赖。
+# Windows 保持 Schannel(native-tls) 现有证书行为;非 Windows(Android/Linux/macOS/iOS/OHOS) 统一纯 Rust rustls-tls 以消除系统 OpenSSL 依赖。
 # 注意:两处 features 必须保持 json/stream 一致,只改 TLS 后端。
 # tiktoken-rs 0.12:get_bpe_from_model 已废弃(改名 bpe_for_model,返回 &'static 单例),
 # 故 token_service 改用直接构造器(cl100k_base/o200k_base/p50k_base),保持「失败返回 Err 降级估算」语义。
@@ -83,20 +83,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-# reqwest 按目标平台选 TLS 后端,以及 rquickjs 的绑定策略。
-# - 桌面(含 Windows):native-tls。Windows 上走 schannel,保持与既有版本一致的证书信任链
-#   (读系统证书存储),这是「移植不改桌面行为」的硬要求。
-# - Android:rustls(纯 Rust + webpki-roots)。Android 没有系统 OpenSSL 开发文件,
-#   native-tls 会因找不到 OpenSSL 而编译失败(见 docs/android-port-plan.md 硬阻塞 #1)。
-#   webpki-roots 把 Mozilla 根证书编进二进制,不依赖 Android 系统证书目录。
-#   rquickjs 无 aarch64-linux-android 预生成绑定(0.12.2 与 0.13.0 均无),
-#   必须走 bindgen;上游 build.rs 在 target==host 时复用内置绑定,
-#   故桌面构建不会真正调用 libclang,行为不变。
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# reqwest 按目标平台选 TLS 后端:
+# - Windows:native-tls(Schannel),保持与既有版本一致的系统证书信任链,零桌面回归。
+# - 非 Windows(Android/Linux/macOS/iOS/OHOS):纯 Rust rustls-tls(含 webpki-roots),
+#   彻底消除跨平台对系统 OpenSSL 开发文件的依赖。
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(not(windows))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 [dev-dependencies]

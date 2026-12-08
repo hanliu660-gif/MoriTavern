@@ -80,18 +80,34 @@ fn reset_close_request(flag: &std::sync::atomic::AtomicBool) {
     flag.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// 桌面端独立 AppData 目录(%APPDATA%\io.moritavern.client),与上游 com.kedai.app 隔离共存。
+/// 桌面端独立数据目录(Windows `%APPDATA%` / macOS `Application Support` / Linux `XDG_DATA_HOME`),与上游隔离共存。
 #[cfg(desktop)]
 fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(appdata).join("io.moritavern.client"));
+    let env_dir = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    #[cfg(windows)]
+    {
+        env_dir("APPDATA")
+            .map(|p| p.join("io.moritavern.client"))
+            .ok_or_else(|| "APPDATA 未设置".into())
     }
-    Err("APPDATA 未设置".into())
+    #[cfg(target_os = "macos")]
+    {
+        env_dir("HOME")
+            .map(|p| p.join("Library/Application Support/io.moritavern.client"))
+            .ok_or_else(|| "HOME 未设置".into())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        env_dir("XDG_DATA_HOME")
+            .or_else(|| env_dir("HOME").map(|h| h.join(".local/share")))
+            .map(|p| p.join("io.moritavern.client"))
+            .ok_or_else(|| "XDG_DATA_HOME 与 HOME 均未设置".into())
+    }
 }
 
 #[cfg(mobile)]
 fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    Err("无法解析 Android 应用数据目录(app_data_dir 调用失败)".into())
+    Err("无法解析移动端应用数据目录(app_data_dir 调用失败)".into())
 }
 
 /// JNI 入口:Android 在 `System.loadLibrary("mori_desktop_lib")` 时调用本函数,
@@ -335,11 +351,7 @@ pub fn run() {
                 });
             }
 
-            // 数据目录隔离:
-            // - 桌面:显式使用 %APPDATA%\io.moritavern.client(与上游 com.kedai.app 隔离共存;
-            //   tauri.conf.json 的 identifier 保留 com.kedai.app 仅作 Android JNI/generated 包名锚点);
-            // - Android:app_data_dir() 自动跟随 build.gradle.kts 的 applicationId (io.moritavern.client),
-            //   映射到 /data/data/io.moritavern.client/files。
+            // 数据目录隔离:桌面走独立 io.moritavern.client 目录;移动端(Android/iOS)走系统 app_data_dir()。
             #[cfg(desktop)]
             let app_data = fallback_app_data_dir().unwrap_or_else(|_| {
                 app.path()
@@ -355,15 +367,10 @@ pub fn run() {
             let log_dir = app_data.join("logs");
 
             std::fs::create_dir_all(&log_dir)?;
-            // Android 没有 %APPDATA% 且系统默认 temp_dir(/data/local/tmp) 无写权限：
-            // 1) 把数据位置指针放到应用私有目录；
-            // 2) 把 TMPDIR 指向应用私有缓存目录，确保全进程 std::env::temp_dir() 恒可写。
-            #[cfg(target_os = "android")]
+            // 移动端(Android/iOS)无 %APPDATA% 且系统默认 temp_dir 不可写:指针与 TMPDIR 均落应用私有目录。
+            #[cfg(mobile)]
             {
-                std::env::set_var(
-                    "KEDAI_DATA_LOCATION_POINTER",
-                    app_data.join("data-location.json"),
-                );
+                std::env::set_var("KEDAI_DATA_LOCATION_POINTER", app_data.join("data-location.json"));
                 let tmp_root = app
                     .path()
                     .app_cache_dir()
@@ -583,13 +590,11 @@ async fn start_and_wait_ready(
     app: tauri::AppHandle,
     log_dir: PathBuf,
 ) -> Result<(), String> {
-    // Android:MoriTavern 独立共存包 io.moritavern.client 默认使用独立端口 3002(避免与上游 com.kedai.app 的 3001 串连);
-    // 端口被非 Kedai 进程占用时改用系统分配的空闲端口。
-    // 不能让「端口冲突」变成启动失败 → 退出:Android 上退出会触发 WebView 析构
-    // (FORTIFY abort)。桌面端的接管逻辑在下方单独处理。
-    #[cfg(target_os = "android")]
+    // 移动端(Android/iOS):Android 默认端口 3002 避开上游 3001;端口冲突时统一回退系统分配空闲端口。
+    #[cfg(mobile)]
     let config = {
         let mut config = config;
+        #[cfg(target_os = "android")]
         if std::env::var_os("PORT").is_none() && config.port == 3001 {
             config.port = 3002;
         }
@@ -750,7 +755,7 @@ async fn health_ok_with_client(
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 async fn health_ok(config: &mori_server::config::AppConfig) -> bool {
     health_ok_with_client(None, config).await
 }

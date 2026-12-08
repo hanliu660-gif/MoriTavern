@@ -16,8 +16,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 serde_json = "1"
 tracing = "0.1"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# Windows 保持 Schannel(native-tls);非 Windows(Android/Linux/macOS/iOS/OHOS)统一纯 Rust rustls-tls。
+[target.'cfg(windows)'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(not(windows))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

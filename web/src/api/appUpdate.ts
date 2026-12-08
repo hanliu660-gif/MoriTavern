@@ -1,7 +1,14 @@
 // 应用内手动更新 API 客户端（Windows 便携版热替换重启 / Android 系统覆盖安装）
 import { request } from './client';
 
-export type UpdatePlatform = 'windows' | 'android' | 'unsupported';
+export type UpdatePlatform =
+  | 'windows'
+  | 'android'
+  | 'macos'
+  | 'linux'
+  | 'ios'
+  | 'harmony_os'
+  | 'unsupported';
 export type UpdatePhase =
   | 'idle'
   | 'downloading'

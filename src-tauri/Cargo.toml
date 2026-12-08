@@ -44,12 +44,15 @@ mori-assets = { path = "../crates/mori-assets" }
 # D-4:日志宏(mori-server 已迁 tracing;Tauri 2 自身也传递依赖,无新增体量)
 tracing = "0.1"
 
-# reqwest 按目标平台选 TLS 后端(与 server-rs 同策略,理由见 server-rs/Cargo.toml)
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# reqwest 按目标平台选 TLS 后端(与 server-rs 同策略):
+# Windows 保持 Schannel(native-tls);所有非 Windows 目标(Android/Linux/macOS/iOS/OHOS)统一纯 Rust rustls-tls。
+[target.'cfg(windows)'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(not(windows))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
 # Android 退出必须走 `_exit`:Tauri/tao 的 std::process::exit 会执行 C++ 静态析构,
 # 在 WebView 仍存活时触发 hwui 的 destroyed mutex(FORTIFY abort),详见 src/lib.rs 的 hard_exit。
 libc = "0.2"

@@ -26,6 +26,10 @@ const MAX_WINDOWS_EXE_BYTES: usize = 140 * 1024 * 1024;
 pub enum UpdatePlatform {
     Windows,
     Android,
+    Macos,
+    Linux,
+    Ios,
+    HarmonyOs,
     Unsupported,
 }
 
@@ -128,9 +132,44 @@ pub fn detect_platform() -> UpdatePlatform {
     {
         UpdatePlatform::Windows
     }
-    #[cfg(all(not(windows), not(target_os = "android")))]
+    #[cfg(target_os = "macos")]
+    {
+        UpdatePlatform::Macos
+    }
+    #[cfg(target_os = "ios")]
+    {
+        UpdatePlatform::Ios
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        UpdatePlatform::HarmonyOs
+    }
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    {
+        UpdatePlatform::Linux
+    }
+    #[cfg(not(any(
+        windows,
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_env = "ohos",
+    )))]
     {
         UpdatePlatform::Unsupported
+    }
+}
+
+fn manual_update_guidance(platform: UpdatePlatform) -> &'static str {
+    match platform {
+        UpdatePlatform::Macos => "macOS 请从官网下载中心获取最新 .dmg 安装包覆盖升级",
+        UpdatePlatform::Linux => "Linux 请从官网下载中心获取最新 .AppImage / .deb / .rpm",
+        UpdatePlatform::Ios => "iOS 请通过侧载工具安装新版 .ipa",
+        UpdatePlatform::HarmonyOs => "鸿蒙请通过签名工具安装新版 .hap",
+        UpdatePlatform::Windows | UpdatePlatform::Android | UpdatePlatform::Unsupported => {
+            "当前平台暂仅支持浏览器下载更新"
+        }
     }
 }
 
@@ -184,10 +223,11 @@ pub fn check_self_update_capability(
                 ),
             }
         }
-        UpdatePlatform::Unsupported => (
-            false,
-            Some("当前平台暂仅支持浏览器下载更新".into()),
-        ),
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs
+        | UpdatePlatform::Unsupported => (false, Some(manual_update_guidance(platform).into())),
     }
 }
 
@@ -207,6 +247,10 @@ pub fn validate_update_url(raw_url: &str, platform: UpdatePlatform) -> Result<St
     let expected_ext = match platform {
         UpdatePlatform::Windows => ".zip",
         UpdatePlatform::Android => ".apk",
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs => return Err(manual_update_guidance(platform).into()),
         UpdatePlatform::Unsupported => return Err("当前平台不支持应用内覆盖升级".into()),
     };
     let clean_path = lower.split('?').next().unwrap_or(&lower);
@@ -223,7 +267,11 @@ pub fn validate_update_url(raw_url: &str, platform: UpdatePlatform) -> Result<St
             "https://ota.huyasi.top/dl/apps/moritavern-android/",
             "https://github.com/hanliu660-gif/moritavern/releases/download/",
         ],
-        UpdatePlatform::Unsupported => &[],
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs
+        | UpdatePlatform::Unsupported => &[],
     };
     if !allowed_prefixes.iter().any(|p| lower.starts_with(p)) {
         return Err("拒绝非官方白名单更新地址（仅允许 ota.huyasi.top 与官方 GitHub Releases）".into());
@@ -356,6 +404,10 @@ fn resolve_download_dir(platform: UpdatePlatform) -> Result<PathBuf, String> {
             std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时更新目录失败: {e}"))?;
             Ok(dir)
         }
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs => Err(manual_update_guidance(platform).into()),
         UpdatePlatform::Unsupported => Err("当前平台不支持应用内更新".into()),
     }
 }
@@ -496,7 +548,11 @@ async fn run_download_job(
     st.message = Some(match platform {
         UpdatePlatform::Windows => "SHA-256 校验通过，新版程序已就绪，点击即可覆盖并重启".into(),
         UpdatePlatform::Android => "SHA-256 校验通过，新版 APK 已就绪，点击即可拉起系统覆盖安装".into(),
-        UpdatePlatform::Unsupported => "就绪".into(),
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs
+        | UpdatePlatform::Unsupported => "就绪".into(),
     });
     Ok(())
 }
@@ -568,6 +624,13 @@ fn stage_verified_package(platform: UpdatePlatform, part_path: &Path) -> Result<
             std::fs::rename(part_path, &final_apk)
                 .map_err(|e| format!("准备 APK 安装文件失败: {e}"))?;
             Ok(final_apk)
+        }
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs => {
+            let _ = std::fs::remove_file(part_path);
+            Err(manual_update_guidance(platform).into())
         }
         UpdatePlatform::Unsupported => {
             let _ = std::fs::remove_file(part_path);
@@ -652,6 +715,10 @@ pub fn apply_staged_update() -> Result<ApplyUpdateResponse, String> {
                 Err("非 Android 环境".into())
             }
         }
+        UpdatePlatform::Macos
+        | UpdatePlatform::Linux
+        | UpdatePlatform::Ios
+        | UpdatePlatform::HarmonyOs => Err(manual_update_guidance(platform).into()),
         UpdatePlatform::Unsupported => Err("当前平台不支持应用内覆盖升级".into()),
     }
 }
@@ -852,5 +919,34 @@ mod tests {
 
         let bad_zip = build_minimal_stored_zip(&[("MoriTavern.exe", b"NOT_A_PE_BINARY")]);
         assert!(extract_windows_exe_from_zip(&bad_zip).is_err());
+    }
+
+    #[test]
+    fn non_self_updating_platforms_report_clear_manual_guidance() {
+        let cases = [
+            (UpdatePlatform::Macos, ".dmg", "\"macos\""),
+            (UpdatePlatform::Linux, ".AppImage", "\"linux\""),
+            (UpdatePlatform::Ios, ".ipa", "\"ios\""),
+            (UpdatePlatform::HarmonyOs, ".hap", "\"harmony_os\""),
+            (UpdatePlatform::Unsupported, "浏览器", "\"unsupported\""),
+        ];
+        for (platform, expected_hint, expected_wire) in cases {
+            let (can_apply, note) = check_self_update_capability(platform, None);
+            assert!(!can_apply, "{platform:?} 不应标记为支持应用内覆盖升级");
+            let note = note.expect("应返回明确的手动升级引导文案");
+            assert!(
+                note.contains(expected_hint),
+                "{platform:?} 引导文案应包含 {expected_hint}: {note}"
+            );
+            assert!(
+                validate_update_url(
+                    "https://github.com/hanliu660-gif/MoriTavern/releases/download/v0.4.11/pkg.zip",
+                    platform
+                )
+                .is_err(),
+                "{platform:?} 应拒绝应用内直连升级 URL"
+            );
+            assert_eq!(serde_json::to_string(&platform).unwrap(), expected_wire);
+        }
     }
 }

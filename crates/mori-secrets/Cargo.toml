@@ -2,7 +2,7 @@
 name = "mori-secrets"
 version = "0.4.5+st.1"
 edition = "2021"
-description = "MoriTavern 平台凭据加密存储与 Android JNI 桥(DPAPI / AndroidKeyStore 独立编译单元)"
+description = "MoriTavern 平台凭据加密存储与 Android JNI 桥(DPAPI / AndroidKeyStore / Apple Keychain / AES-256-GCM 独立编译单元)"
 license = "MIT"
 
 [dependencies]
@@ -16,6 +16,15 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
+ring = "0.17"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+ring = "0.17"
 
 [lints.rust]
 linker_messages = "allow"
