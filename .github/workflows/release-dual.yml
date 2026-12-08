@@ -402,7 +402,7 @@ jobs:
   build-macos:
     name: Build macOS ${{ matrix.arch }} DMG
     if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop'
-    runs-on: macos-14
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
@@ -502,7 +502,7 @@ jobs:
     name: Build iOS ARM64 IPA (Beta)
     if: github.ref == 'refs/tags/canary' || (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all-with-beta' || inputs.platforms == 'mobile-beta' || inputs.platforms == 'ios-only'))
     continue-on-error: ${{ inputs.platforms == 'all-with-beta' || github.ref == 'refs/tags/canary' }}
-    runs-on: macos-14
+    runs-on: macos-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
       channel: ${{ steps.meta.outputs.channel }}
