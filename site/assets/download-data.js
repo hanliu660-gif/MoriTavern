@@ -41,7 +41,9 @@
 
   function detectPlatform() {
     var ua = navigator.userAgent || '';
-    if (/OpenHarmony/i.test(ua) && !/Android/i.test(ua)) return 'ohos';
+    var uadPlatform = (navigator.userAgentData && navigator.userAgentData.platform) ? String(navigator.userAgentData.platform) : '';
+    // 纯血鸿蒙（HarmonyOS NEXT 5.0+）浏览器/微信/ArkWeb 会携带 OpenHarmony 或 ArkWeb（有时同时带 Android 兼容串），优先识别为 ohos
+    if (/OpenHarmony|ArkWeb/i.test(ua) || /OpenHarmony/i.test(uadPlatform)) return 'ohos';
     if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
     if (/Android/i.test(ua)) return 'android';
     if (/Macintosh|Mac OS X/i.test(ua)) return 'macos';
@@ -173,7 +175,7 @@
       name: 'MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
       size: '12.41 MB',
       time: LATEST_DATE,
-      sha: '5239fa6e2bc03682718b84aee936cecad342f90b2bdc37ee87f05fa784f6a626',
+      sha: '331f97ec7a4ae9930380a86102fd6cc2637de58f47f8bd88af6a67e8fbfadb0a',
       url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'

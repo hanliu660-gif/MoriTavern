@@ -465,11 +465,63 @@ function openDataManagement(): void {
 @media (max-width: 900px) {
   .mori-bento { grid-template-columns: 1fr; }
 }
+/* 折叠屏展开态 / 矮视口平板（768–1099px 或高度 <=780px）：收紧纵向留白，避免首屏仪表卡被底部输入坞拦腰截断 */
+@media (min-width: 768px) and (max-width: 1099px), (min-width: 768px) and (max-height: 780px) {
+  .mori-stage {
+    margin-top: var(--space-1);
+    gap: var(--space-2-5);
+    padding-bottom: var(--space-2);
+  }
+  .mori-hero {
+    padding: var(--space-3);
+    gap: var(--space-3);
+  }
+  .mori-cover {
+    width: 76px;
+    height: 88px;
+  }
+  .mori-cover-logo {
+    width: 44px;
+    height: 44px;
+  }
+  .mori-hero-body {
+    gap: var(--space-1-5);
+  }
+  .mori-deck-card {
+    padding: var(--space-2-5);
+    gap: var(--space-1-5);
+  }
+  .mori-deck-well {
+    padding: var(--space-1-5) var(--space-2);
+  }
+}
 @media (max-width: 767px) {
-  .mori-stage { margin-top: var(--space-2); }
-  .mori-hero { padding: var(--space-3-5); }
+  .mori-stage {
+    margin-top: var(--space-1-5);
+    gap: var(--space-2-5);
+  }
+  .mori-hero {
+    padding: var(--space-3);
+    gap: var(--space-2-5);
+    align-items: flex-start;
+  }
   .mori-cover { width: 72px; height: 84px; padding: 4px; }
   .mori-cover-logo { width: 42px; height: 42px; }
   .mori-cover-sub { font-size: 8px; letter-spacing: 0.02em; }
+  .mori-hero-body {
+    flex: 1 1 200px;
+    gap: var(--space-1-5);
+  }
+  /* 窄屏 4 枚快捷按钮改为工整 2×2 网格，消除「3+1 孤立按钮」折行断层 */
+  .mori-hero-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    width: 100%;
+  }
+  .mori-hero-actions .sv-btn {
+    width: 100%;
+    justify-content: center;
+  }
 }
 </style>

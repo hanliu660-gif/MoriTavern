@@ -312,6 +312,10 @@
     setChannel: setChannel,
     detectOS: function () {
       const ua = navigator.userAgent || '';
+      // 纯血鸿蒙（HarmonyOS NEXT 5.0+）的浏览器/ArkWeb 含 OpenHarmony 或 ArkWeb，可能同时带 Android 兼容字段，必须优先于 Android 判定；
+      // 鸿蒙 4.x（兼容安卓）不含 OpenHarmony/ArkWeb，仍归入 android 以推荐 APK。
+      if (/OpenHarmony|ArkWeb/i.test(ua)) return 'ohos';
+      if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
       if (/Android/i.test(ua)) return 'android';
       if (/Windows/i.test(ua)) return 'windows';
       if (/Macintosh|Mac OS X/i.test(ua)) return 'macos';

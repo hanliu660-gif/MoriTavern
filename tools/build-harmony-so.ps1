@@ -232,7 +232,7 @@ $clangppExe = Join-Path $llvmBin 'clang++.exe'
 $arExe = Join-Path $llvmBin 'llvm-ar.exe'
 $ranlibExe = Join-Path $llvmBin 'llvm-ranlib.exe'
 
-$wrapperDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mori-ohos-ndk-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
+$wrapperDir = Join-Path ([System.IO.Path]::GetTempPath()) 'mori-ohos-ndk-wrappers'
 New-Item -ItemType Directory -Force -Path $wrapperDir | Out-Null
 
 $savedEnv = @{}
@@ -321,5 +321,4 @@ try {
     foreach ($kv in $savedEnv.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value, 'Process')
     }
-    Remove-Item -Path $wrapperDir -Recurse -Force -ErrorAction SilentlyContinue
 }

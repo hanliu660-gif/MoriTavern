@@ -475,6 +475,44 @@ const {
   .sv-composer-actions .sv-think-pill { height: 32px; }
   .sv-input-toolbar :deep(.sv-mp-trigger) { height: 32px; min-height: 32px; }
 }
+/* 折叠屏展开态 / 矮视口平板（768–1099px 或高度 <=780px）：
+   收紧桌面输入坞垂直占位与工具栏间距，释放正文/首屏可视空间，避免底部输入卡占满近半屏幕。 */
+@media (min-width: 768px) and (max-width: 1099px), (min-width: 768px) and (max-height: 780px) {
+  .sv-inputbar {
+    padding: 6px var(--space-3) 8px;
+  }
+  .sv-inputbox textarea {
+    min-height: 36px;
+    max-height: 112px;
+    padding: 7px 12px 4px;
+    line-height: 1.45;
+  }
+  .sv-composer-card .sv-input-toolbar {
+    padding: 4px 8px 6px;
+    gap: 6px;
+  }
+  .sv-mode button,
+  .sv-auth-toggle button {
+    padding-left: 7px;
+    padding-right: 7px;
+    font-size: 11.5px;
+  }
+  .sv-composer-actions {
+    gap: 5px;
+  }
+  .sv-composer-actions .sv-think-pill,
+  .sv-composer-actions .sv-btn-qbar-desktop,
+  .sv-input-toolbar :deep(.sv-mp-trigger) {
+    height: 28px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+  .sv-btn-send-inline {
+    width: 30px;
+    min-width: 30px;
+    height: 28px;
+  }
+}
 /* ===== 一体化输入卡：消除双层叠罗汉 + 清理旧聚焦红线与悬停纯黑残留 ===== */
 .sv-composer-card {
   border: 1px solid var(--sv-line-strong);
