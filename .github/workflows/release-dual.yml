@@ -1,16 +1,17 @@
-# MoriTavern 四端云端并行构建与双通道自动发布流水线（Windows / Android / Linux / macOS；Stable & Canary）
+# MoriTavern 全平台云端并行构建与双通道自动发布流水线（4 大核心端 Windows / Android / Linux / macOS + 2 移动 Beta 端 iOS / HarmonyOS NEXT；Stable & Canary）
 #
 # 触发方式：
-#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.12 && git push moritavern v0.4.12`）→ Stable 全平台构建并发布正式 GitHub Release
-#   2) 推送滚动标签 `canary`（如 `git tag -f canary && git push -f moritavern canary`）→ Canary 全平台构建并更新 prerelease（永不覆盖 Latest 与 Stable OTA）
-#   3) GitHub Actions 页面手动点 `Run workflow`（可选 channel=stable/canary、platforms=all/desktop/windows-android、是否发布 Release）
+#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.12 && git push moritavern v0.4.12`）→ 4 核心端并行构建并发布正式 GitHub Release
+#   2) 推送滚动标签 `canary`（如 `git tag -f canary && git push -f moritavern canary`）→ 4 核心端 + iOS Beta（非阻断）构建并更新 prerelease（永不覆盖 Latest 与 Stable OTA）
+#   3) GitHub Actions 页面手动点 `Run workflow`（可选 channel=stable/canary、platforms=all/all-with-beta/desktop/windows-android/mobile-beta/ios-only/harmony-only、是否发布 Release）
 #
-# 可选 Secrets（在 GitHub Repo → Settings → Secrets and variables → Actions 配置）：
+# 可选 Secrets / Variables（在 GitHub Repo → Settings → Secrets and variables → Actions 配置）：
 #   - ANDROID_KEYSTORE_BASE64   : Android 签名 keystore 文件的 Base64 编码
 #   - KEDAI_KEYSTORE_PASSWORD   : keystore 密码
 #   - KEDAI_KEY_ALIAS           : 签名 key alias
 #   - KEDAI_KEY_PASSWORD        : key 密码
 #   （未配置签名 Secrets 时会产出 unsigned APK，不会阻断构建验证）
+#   - OHOS_CLI_TOOLS_URL        : 可选（Secret 或 Variable），OpenHarmony / HarmonyOS Command Line Tools 自定义高速镜像包地址（.zip / .tar.gz）；未配置时自动回退至社区 Action
 #   - OTA_SSH_KEY               : 可选，Huyasi OTA 服务器 SSH 私钥（仅 Stable + Windows + 已签名 Android 时同步）
 #   - OTA_HOST                  : 可选，OTA 服务器 SSH 地址（如 root@ota.huyasi.top）
 #
@@ -32,12 +33,16 @@ on:
           - canary
         default: stable
       platforms:
-        description: '构建平台集合：all = 四端全量；desktop = Win/Linux/macOS；windows-android = Win/Android 双端'
+        description: '构建平台集合：all = 4核心端(Win/Android/Linux/macOS)；all-with-beta = 全6端(+iOS/鸿蒙Beta)；desktop = Win/Linux/macOS；windows-android = Win/Android；mobile-beta = iOS+鸿蒙Beta；ios-only = 仅iOS Beta；harmony-only = 仅鸿蒙Beta'
         type: choice
         options:
           - all
+          - all-with-beta
           - desktop
           - windows-android
+          - mobile-beta
+          - ios-only
+          - harmony-only
         default: all
       publish_release:
         description: '构建完成后自动创建/更新 GitHub Release'
@@ -51,6 +56,7 @@ concurrency:
 jobs:
   build-windows:
     name: Build Windows x64 Portable
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop' || inputs.platforms == 'windows-android'
     runs-on: windows-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -128,7 +134,7 @@ jobs:
 
   build-android:
     name: Build Android ARM64 APK
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows-android'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'windows-android'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -252,7 +258,7 @@ jobs:
 
   build-linux:
     name: Build Linux x64 (AppImage / deb / rpm)
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop'
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -383,7 +389,7 @@ jobs:
 
   build-macos:
     name: Build macOS ${{ matrix.arch }} DMG
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop'
     runs-on: macos-14
     strategy:
       fail-fast: false
@@ -474,17 +480,281 @@ jobs:
           path: dist/macos-ci/${{ steps.pkg.outputs.dmg_name }}
           retention-days: 14
 
+  build-ios:
+    name: Build iOS ARM64 IPA (Beta)
+    if: github.ref == 'refs/tags/canary' || (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all-with-beta' || inputs.platforms == 'mobile-beta' || inputs.platforms == 'ios-only'))
+    continue-on-error: ${{ inputs.platforms == 'all-with-beta' || github.ref == 'refs/tags/canary' }}
+    runs-on: macos-14
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      ipa_name: ${{ steps.build.outputs.ipa_name }}
+      ipa_sha: ${{ steps.build.outputs.ipa_sha }}
+      ipa_size: ${{ steps.build.outputs.ipa_size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version & channel
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          V="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
+            CH="canary"
+          else
+            CH="stable"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "channel=$CH" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust (锁 1.97.1,真值源 rust-toolchain.toml) + aarch64-apple-ios
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ios-arm64-v1
+
+      - name: Install frontend deps & build web/dist
+        run: |
+          npm ci
+          npm run build -w web
+
+      - name: Build unsigned iOS ARM64 IPA
+        id: build
+        env:
+          RUSTC_WRAPPER: ''
+          CI: 'true'
+          MORI_VERSION: ${{ steps.meta.outputs.version }}
+          MORI_CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: bash tools/ci/build-ios-unsigned.sh
+
+      - name: Upload iOS Beta artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-beta-ipa
+          path: dist/ios-ci/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  build-harmony:
+    name: Build HarmonyOS NEXT ARM64 HAP (Beta)
+    if: github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all-with-beta' || inputs.platforms == 'mobile-beta' || inputs.platforms == 'harmony-only')
+    continue-on-error: ${{ inputs.platforms == 'all-with-beta' }}
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      hap_name: ${{ steps.build.outputs.hap_name }}
+      hap_sha: ${{ steps.build.outputs.hap_sha }}
+      hap_size: ${{ steps.build.outputs.hap_size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free root disk space (unused Android SDK / .NET)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h / | tail -1
+
+      - name: Read version & channel
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          V="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
+            CH="canary"
+          else
+            CH="stable"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "channel=$CH" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node 22 (web/dist build)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend deps & build web/dist
+        run: |
+          npm ci
+          npm run build -w web
+
+      - name: Setup Node 18 (OpenHarmony hvigor / ohpm compatibility)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install native build dependencies (libclang / archive tools)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libclang-dev unzip file curl ca-certificates
+
+      - name: Setup Rust (锁 1.97.1,真值源 rust-toolchain.toml) + aarch64-unknown-linux-ohos
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: harmony-arm64-v1
+
+      - name: Setup OpenHarmony Command Line Tools (custom mirror if configured)
+        id: ohos-custom
+        env:
+          OHOS_CLI_TOOLS_URL: ${{ secrets.OHOS_CLI_TOOLS_URL || vars.OHOS_CLI_TOOLS_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OHOS_CLI_TOOLS_URL:-}" ]; then
+            echo "OHOS_CLI_TOOLS_URL 未配置，将回退至社区 Action (ErBWs/setup-ohos@v2)。"
+            echo "custom_ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CLI_ROOT="$HOME/ohos-cli"
+          mkdir -p "$CLI_ROOT"
+          ARCHIVE="$CLI_ROOT/ohos-cli-tools.archive"
+          echo "Downloading OpenHarmony Command Line Tools from OHOS_CLI_TOOLS_URL..."
+          curl -fSL --retry 3 --retry-delay 5 "$OHOS_CLI_TOOLS_URL" -o "$ARCHIVE"
+
+          URL_PATH="${OHOS_CLI_TOOLS_URL%%\?*}"
+          case "$URL_PATH" in
+            *.tar.gz|*.tgz) tar -xzf "$ARCHIVE" -C "$CLI_ROOT" ;;
+            *.tar.xz)       tar -xJf "$ARCHIVE" -C "$CLI_ROOT" ;;
+            *.tar)          tar -xf "$ARCHIVE" -C "$CLI_ROOT" ;;
+            *.zip)          unzip -q -o "$ARCHIVE" -d "$CLI_ROOT" ;;
+            *)
+              if file "$ARCHIVE" | grep -qi 'zip archive'; then
+                unzip -q -o "$ARCHIVE" -d "$CLI_ROOT"
+              else
+                tar -xf "$ARCHIVE" -C "$CLI_ROOT"
+              fi
+              ;;
+          esac
+          rm -f "$ARCHIVE"
+
+          while IFS= read -r bin_dir; do
+            if [ -f "$bin_dir/hvigorw" ] || [ -f "$bin_dir/ohpm" ]; then
+              chmod +x "$bin_dir"/* 2>/dev/null || true
+              echo "$bin_dir" >> "$GITHUB_PATH"
+            fi
+          done < <(find "$CLI_ROOT" -maxdepth 4 -type d -name bin)
+
+          SDK_DIR="$(find "$CLI_ROOT" -maxdepth 3 -type d -name sdk | head -1 || true)"
+          if [ -n "$SDK_DIR" ]; then
+            echo "HOS_SDK_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+            echo "DEVECO_SDK_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          fi
+
+          CLANG_BIN="$(find "$CLI_ROOT" -type f -path '*/native/llvm/bin/clang' | head -1 || true)"
+          if [ -n "$CLANG_BIN" ]; then
+            NDK_BASE="$(dirname "$(dirname "$(dirname "$(dirname "$CLANG_BIN")")")")"
+            echo "OHOS_NDK_HOME=$NDK_BASE" >> "$GITHUB_ENV"
+            echo "OHOS_BASE_SDK_HOME=$NDK_BASE" >> "$GITHUB_ENV"
+          fi
+          echo "custom_ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup OpenHarmony Command Line Tools (community fallback)
+        if: steps.ohos-custom.outputs.custom_ready != 'true'
+        continue-on-error: true
+        uses: ErBWs/setup-ohos@v2
+        with:
+          cache: true
+
+      - name: Verify & export OpenHarmony SDK / NDK environment
+        run: |
+          set -euo pipefail
+          if [ -z "${HOS_SDK_HOME:-}" ] && [ -n "${DEVECO_SDK_HOME:-}" ]; then
+            HOS_SDK_HOME="$DEVECO_SDK_HOME"
+          fi
+          if [ -z "${DEVECO_SDK_HOME:-}" ] && [ -n "${HOS_SDK_HOME:-}" ]; then
+            DEVECO_SDK_HOME="$HOS_SDK_HOME"
+          fi
+          if [ -z "${OHOS_BASE_SDK_HOME:-}" ] && [ -n "${OHOS_NDK_HOME:-}" ]; then
+            OHOS_BASE_SDK_HOME="$OHOS_NDK_HOME"
+          fi
+          if [ -z "${OHOS_BASE_SDK_HOME:-}" ] && [ -n "${HOS_SDK_HOME:-}" ] && [ -d "${HOS_SDK_HOME}/default/openharmony" ]; then
+            OHOS_BASE_SDK_HOME="${HOS_SDK_HOME}/default/openharmony"
+          fi
+          if [ -z "${OHOS_NDK_HOME:-}" ] && [ -n "${OHOS_BASE_SDK_HOME:-}" ]; then
+            OHOS_NDK_HOME="$OHOS_BASE_SDK_HOME"
+          fi
+
+          if [ -z "${OHOS_NDK_HOME:-}" ] || [ ! -d "${OHOS_NDK_HOME}" ]; then
+            echo "::error::OpenHarmony Command Line Tools / NDK 未就绪（OHOS_NDK_HOME 缺失或不存在）。请在仓库 Secrets 或 Variables 中配置 OHOS_CLI_TOOLS_URL 指向高速镜像包（.zip / .tar.gz），或检查社区 Action (ErBWs/setup-ohos@v2) 下载源状态。" >&2
+            exit 1
+          fi
+
+          if [ -n "${HOS_SDK_HOME:-}" ]; then
+            echo "HOS_SDK_HOME=${HOS_SDK_HOME}" >> "$GITHUB_ENV"
+          fi
+          if [ -n "${DEVECO_SDK_HOME:-}" ]; then
+            echo "DEVECO_SDK_HOME=${DEVECO_SDK_HOME}" >> "$GITHUB_ENV"
+          fi
+          if [ -n "${OHOS_BASE_SDK_HOME:-}" ]; then
+            echo "OHOS_BASE_SDK_HOME=${OHOS_BASE_SDK_HOME}" >> "$GITHUB_ENV"
+          fi
+          echo "OHOS_NDK_HOME=${OHOS_NDK_HOME}" >> "$GITHUB_ENV"
+
+          echo "HOS_SDK_HOME=${HOS_SDK_HOME:-<unset>}"
+          echo "OHOS_BASE_SDK_HOME=${OHOS_BASE_SDK_HOME:-<unset>}"
+          echo "OHOS_NDK_HOME=${OHOS_NDK_HOME}"
+
+      - name: Build HarmonyOS NEXT ARM64 HAP
+        id: build
+        env:
+          RUSTC_WRAPPER: ''
+          CI: 'true'
+          MORI_VERSION: ${{ steps.meta.outputs.version }}
+          MORI_CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: bash tools/ci/build-harmony-hap.sh
+
+      - name: Upload HarmonyOS Beta artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-beta-hap
+          path: dist/harmony-ci/*.hap
+          if-no-files-found: error
+          retention-days: 14
+
   publish-release:
     name: Publish Multi-Platform Release
     runs-on: ubuntu-latest
-    needs: [build-windows, build-android, build-linux, build-macos]
+    needs: [build-windows, build-android, build-linux, build-macos, build-ios, build-harmony]
     if: >-
       always() &&
       !cancelled() &&
-      needs.build-windows.result == 'success' &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
       (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
       (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') &&
-      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (
+        needs.build-windows.result == 'success' ||
+        needs.build-android.result == 'success' ||
+        needs.build-linux.result == 'success' ||
+        needs.build-macos.result == 'success' ||
+        needs.build-ios.result == 'success' ||
+        needs.build-harmony.result == 'success'
+      )
     permissions:
       contents: write
     steps:
@@ -494,7 +764,8 @@ jobs:
           INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
-          V="${{ needs.build-windows.outputs.version }}"
+          V="${{ needs.build-windows.outputs.version || needs.build-android.outputs.version || needs.build-linux.outputs.version || needs.build-macos.outputs.version || needs.build-ios.outputs.version || needs.build-harmony.outputs.version }}"
+          test -n "$V" || { echo "Missing version metadata from upstream build jobs" >&2; exit 1; }
           if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
             CHANNEL="canary"
             TAG="canary"
@@ -529,6 +800,8 @@ jobs:
 
           ROWS=""
           HAS_MACOS="false"
+          HAS_IOS="false"
+          HAS_HARMONY="false"
           add_row() {
             local label="$1"
             local file="$2"
@@ -546,6 +819,8 @@ jobs:
           for f in release-assets/*linux-x64.deb; do add_row "Linux x64 (Debian/Ubuntu .deb)" "$f"; done
           for f in release-assets/*linux-x64.rpm; do add_row "Linux x64 (Fedora/RHEL .rpm)" "$f"; done
           for f in release-assets/*android-arm64*.apk; do add_row "Android ARM64 (APK)" "$f"; done
+          for f in release-assets/*.ipa; do HAS_IOS="true"; add_row "iOS ARM64 (Beta · 需自签侧载)" "$f"; done
+          for f in release-assets/*.hap; do HAS_HARMONY="true"; add_row "HarmonyOS NEXT ARM64 (Beta · 需自签安装)" "$f"; done
 
           {
             if [ "$CHANNEL" = "canary" ]; then
@@ -570,6 +845,20 @@ jobs:
               echo '```bash'
               echo 'xattr -cr /Applications/MoriTavern.app'
               echo '```'
+            fi
+            if [ "$HAS_IOS" = "true" ]; then
+              echo ""
+              echo '### iOS Beta 侧载安装说明（未签名 `.ipa`）'
+              echo ""
+              echo '- 免费开源未签名 `.ipa`，不依赖 App Store：可使用 **AltStore / SideStore**（免费个人 Apple ID 自签，推荐 SideStore 实现机内 7 天自动续签）或 **TrollStore（巨魔永久签名）** 侧载安装。'
+              echo '- 安装后可通过 Apple「文件」App 或应用内文件选择器直接导入角色卡与世界书；本地数据格式与桌面 / Android 端完全互通。'
+            fi
+            if [ "$HAS_HARMONY" = "true" ]; then
+              echo ""
+              echo '### HarmonyOS NEXT Beta 自签安装说明（未签名 `.hap`）'
+              echo ""
+              echo '- 面向纯血鸿蒙（HarmonyOS NEXT / API 12+）的原生未签名 `.hap`，可使用个人华为账号申请免费调试证书，配合 **Auto-Installer** 或 **小白调试助手** 自签安装。'
+              echo '- 若设备仍运行支持安装 APK 的 HarmonyOS 4.x，请直接下载安装 **Android ARM64 (APK)** 正式版。'
             fi
           } > release-notes.md
 

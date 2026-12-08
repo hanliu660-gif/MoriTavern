@@ -613,7 +613,7 @@
 
         <h1 id="dl-hero-title">下载 MoriTavern（森屿酒馆）</h1>
         <p id="hero-desc" class="dl-hero-sub">
-          Windows 与 Android 提供国内 Huyasi OTA 高速直链与 GitHub Releases 双源同步（SHA-256 完全一致）；macOS / Linux 云端构建自动同步，iOS / 鸿蒙 Beta 持续推进。MIT 开源、零遥测、零付费墙。
+          Windows 与 Android 提供国内 Huyasi OTA 高速直链与 GitHub Releases 双源同步（SHA-256 完全一致）；macOS / Linux 与 iOS / 鸿蒙 Beta 云端构建流水线均已就绪，发包后自动同步直链。MIT 开源、零遥测、零付费墙。
         </p>
 
         <!-- 渠道切换器 -->
@@ -951,17 +951,17 @@
                 <article class="artifact-box">
                   <h3>
                     <span>iOS ARM64 未签名侧载包（.ipa）</span>
-                    <span id="mat-ios-ver" class="ver-pill status-pill--beta">Phase 2 筹备中</span>
+                    <span id="mat-ios-ver" class="ver-pill status-pill--beta">Beta 流水线就绪</span>
                   </h3>
-                  <p>Phase 2 筹备中 · 免费未签名侧载 IPA。基于 Tauri 2 Mobile 与 WKWebView 原生封装，零 App Store 依赖、无内购与订阅，本地完整运行角色扮演与酒馆四件套。</p>
+                  <p>Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）。基于 Tauri 2 Mobile 与 WKWebView 原生封装的免费未签名侧载 IPA，零 App Store 依赖、无内购与订阅，本地完整运行角色扮演与酒馆四件套。</p>
                   <div class="dl-well">
                     <div class="dl-well-row">
-                      <strong id="mat-ios-name">MoriTavern-ios-arm64.ipa（Phase 2 筹备中）</strong>
+                      <strong id="mat-ios-name">MoriTavern-ios-arm64.ipa（Beta 构建流水线已就绪）</strong>
                       <span id="mat-ios-size" class="dl-well-sub">免费未签名侧载 IPA</span>
                     </div>
                     <div class="dl-well-row dl-well-sub">
                       <span>iOS 15+ · arm64 · 零 App Store 依赖</span>
-                      <span id="mat-ios-time">发包后自动直链同步</span>
+                      <span id="mat-ios-time">首次云端打包发布后将自动展示直链</span>
                     </div>
                   </div>
                   <div class="artifact-actions">
@@ -990,17 +990,17 @@
                 <article class="artifact-box">
                   <h3>
                     <span>HarmonyOS NEXT 未签名原生包（.hap）</span>
-                    <span id="mat-ohos-ver" class="ver-pill status-pill--beta">Phase 3 筹备中</span>
+                    <span id="mat-ohos-ver" class="ver-pill status-pill--beta">Beta 流水线就绪</span>
                   </h3>
-                  <p>Phase 3 筹备中 · HarmonyOS NEXT 未签名 HAP。面向纯血鸿蒙的原生应用包，嵌入 Rust 本地内核与离线 SQLite 数据库，不依赖安卓兼容层。</p>
+                  <p>Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）。面向纯血鸿蒙的原生未签名 HAP，嵌入 Rust 本地内核与离线 SQLite 数据库，不依赖安卓兼容层。</p>
                   <div class="dl-well">
                     <div class="dl-well-row">
-                      <strong id="mat-ohos-name">MoriTavern-ohos-arm64-v8a.hap（Phase 3 筹备中）</strong>
+                      <strong id="mat-ohos-name">MoriTavern-ohos-arm64-v8a.hap（Beta 构建流水线已就绪）</strong>
                       <span id="mat-ohos-size" class="dl-well-sub">HarmonyOS NEXT 未签名 HAP</span>
                     </div>
                     <div class="dl-well-row dl-well-sub">
                       <span>HarmonyOS NEXT · arm64-v8a</span>
-                      <span id="mat-ohos-time">发包后自动直链同步</span>
+                      <span id="mat-ohos-time">首次云端打包发布后将自动展示直链</span>
                     </div>
                   </div>
                   <div class="artifact-actions">
@@ -1300,10 +1300,10 @@ npm run dev -w web</code></pre>
         },
         ios: {
           prefix: 'mat-ios-',
-          badge: 'Phase 2 筹备中',
-          name: 'MoriTavern-ios-arm64.ipa（Phase 2 筹备中）',
+          badge: 'Beta 流水线就绪',
+          name: 'MoriTavern-ios-arm64.ipa（Beta 构建流水线已就绪）',
           size: '免费未签名侧载 IPA',
-          time: '发包后自动直链同步',
+          time: '首次云端打包发布后将自动展示直链',
           dlLabel: '下载 iOS IPA',
           fallbackDlLabel: '关注 GitHub Releases 进度 ↗',
           fallbackDlHref: RELEASES_PAGE,
@@ -1314,10 +1314,10 @@ npm run dev -w web</code></pre>
         },
         ohos: {
           prefix: 'mat-ohos-',
-          badge: 'Phase 3 筹备中',
-          name: 'MoriTavern-ohos-arm64-v8a.hap（Phase 3 筹备中）',
+          badge: 'Beta 流水线就绪',
+          name: 'MoriTavern-ohos-arm64-v8a.hap（Beta 构建流水线已就绪）',
           size: 'HarmonyOS NEXT 未签名 HAP',
-          time: '发包后自动直链同步',
+          time: '首次云端打包发布后将自动展示直链',
           dlLabel: '下载鸿蒙 HAP',
           fallbackDlLabel: '关注 GitHub Releases 进度 ↗',
           fallbackDlHref: RELEASES_PAGE,
@@ -1576,15 +1576,15 @@ npm run dev -w web</code></pre>
               el('hero-release-meta').textContent = '发布于 ' + st.ios.time + ' · MIT 开源免费';
               if (footerRel) footerRel.href = st.ios.ghUrl;
             } else {
-              osChip.textContent = '已识别设备：iOS · Phase 2 侧载 Beta 筹备中';
+              osChip.textContent = '已识别设备：iOS · Beta 构建流水线已就绪';
               el('rec-card-title').textContent = '📱 iOS ARM64（.ipa）';
-              el('rec-card-ver').textContent = 'Phase 2 筹备中';
+              el('rec-card-ver').textContent = 'Beta 流水线就绪';
               el('rec-file-name').textContent = 'MoriTavern-ios-arm64.ipa';
               el('rec-file-size').textContent = '免费未签名侧载 IPA';
-              el('rec-file-req').textContent = 'AltStore / SideStore / TrollStore 自签 · 零 App Store 依赖';
-              el('rec-file-time').textContent = '路线图 Phase 2';
+              el('rec-file-req').textContent = 'Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）';
+              el('rec-file-time').textContent = 'AltStore / SideStore / TrollStore 自签';
               updateHeroSha('');
-              setLink(primary, '#platforms', '查看 iOS 侧载与路线图说明 ↓', false);
+              setLink(primary, '#platforms', '查看 iOS 侧载与自签安装说明 ↓', false);
               setLink(mirror, RELEASES_PAGE, 'GitHub Releases ↗', true);
               el('hero-release-meta').textContent = '当前稳定版 ' + st.win.ver + ' · MIT 开源免费';
               if (footerRel) footerRel.href = st.releaseUrl;
@@ -1604,15 +1604,15 @@ npm run dev -w web</code></pre>
               el('hero-release-meta').textContent = '发布于 ' + st.ohos.time + ' · MIT 开源免费';
               if (footerRel) footerRel.href = st.ohos.ghUrl;
             } else {
-              osChip.textContent = '已识别设备：HarmonyOS NEXT · Phase 3 筹备中';
+              osChip.textContent = '已识别设备：HarmonyOS NEXT · Beta 构建流水线已就绪';
               el('rec-card-title').textContent = '🌸 HarmonyOS NEXT（.hap）';
-              el('rec-card-ver').textContent = 'Phase 3 筹备中';
+              el('rec-card-ver').textContent = 'Beta 流水线就绪';
               el('rec-file-name').textContent = 'MoriTavern-ohos-arm64-v8a.hap';
               el('rec-file-size').textContent = 'HarmonyOS NEXT 未签名 HAP';
-              el('rec-file-req').textContent = 'Auto-Installer / 小白调试助手自签安装';
-              el('rec-file-time').textContent = '路线图 Phase 3';
+              el('rec-file-req').textContent = 'Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）';
+              el('rec-file-time').textContent = 'Auto-Installer / 小白调试助手自签';
               updateHeroSha('');
-              setLink(primary, '#platforms', '查看鸿蒙自签与路线图说明 ↓', false);
+              setLink(primary, '#platforms', '查看鸿蒙自签与安装说明 ↓', false);
               setLink(mirror, RELEASES_PAGE, 'GitHub Releases ↗', true);
               el('hero-release-meta').textContent = '当前稳定版 ' + st.win.ver + ' · MIT 开源免费';
               if (footerRel) footerRel.href = st.releaseUrl;

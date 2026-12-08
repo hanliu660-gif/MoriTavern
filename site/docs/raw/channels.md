@@ -64,7 +64,18 @@ chmod +x MoriTavern-*-linux-x64.AppImage
 
 - 首次打开建议授予 **通知权限**，并在系统电池设置中关闭对森屿酒馆的后台省电强杀，以便发完长文消息后直接息屏，等待原生系统推送回复通知。
 
-### iOS 侧载 IPA 与鸿蒙自签 HAP（Beta 路线图）
+### iOS（Beta · 未签名侧载 `.ipa`）
 
-- **iOS（Phase 2 筹备中）**：将通过 GitHub Releases 提供免费未签名 `ios-arm64.ipa`，不依赖 App Store，可使用 **AltStore / SideStore / TrollStore** 自行签名侧载安装。
-- **鸿蒙 HarmonyOS NEXT（Phase 3 筹备中）**：将提供纯血鸿蒙原生未签名 `ohos-arm64-v8a.hap`，支持通过 **Auto-Installer** 或 **小白调试助手** 自签安装；仍运行 HarmonyOS 4.x 的设备当前可直接安装 Android 正式版 `.apk`。
+森屿酒馆 iOS 端采用 Tauri 2 Mobile + WKWebView 原生封装，Beta 构建流水线已就绪，通过 GitHub Releases 提供免费开源未签名 `MoriTavern-*-ios-arm64.ipa`（零 App Store 依赖、无内购与订阅，首次云端打包发布后将在 [下载中心](../downloads.html) 自动展示直链）：
+
+- **AltStore / SideStore（免费个人 Apple ID 自签）**：使用普通个人 Apple ID 即可自行签名侧载安装；其中普通免费签名有效期为 7 天，推荐使用 **SideStore** 在手机本地 Wi-Fi 下自动续签，无需每次连接电脑。
+- **TrollStore（巨魔永久签名）**：符合系统版本的设备可直接通过 TrollStore 永久安装未签名 `.ipa`，免 7 天续签限制。
+- **Apple「文件」App 直接导入角色卡**：安装后可通过系统 **「文件」App** 或应用内文件选择器直接导入 `.png` / `.json` 角色卡、世界书与备份包；数据格式与桌面 / Android 端完全互通，支持同 Wi-Fi 局域网配对及自建 MoriSync / WebDAV 端到端加密同步。
+
+### 鸿蒙 HarmonyOS NEXT（Beta · 未签名原生 `.hap`）
+
+面向纯血鸿蒙（HarmonyOS NEXT / API 12+）的原生未签名 `MoriTavern-*-ohos-arm64-v8a.hap`（嵌入 Rust 本地内核与离线 SQLite 数据库，不依赖安卓兼容层），Beta 构建流水线已就绪：
+
+- **Auto-Installer / 小白调试助手自签安装**：在手机「设置 → 系统 → 开发者选项」开启调试后，使用个人华为账号申请免费调试证书，配合 **Auto-Installer** 或 **小白调试助手** 对未签名 `.hap` 重新签名并安装到本机。
+- **多端数据互通**：全部数据离线本地存储，可与 Windows / macOS / Linux / Android 通过局域网配对或自建 MoriSync / WebDAV 进行零知识端到端加密同步。
+- **HarmonyOS 4.x 兼容安卓设备**：如果你的设备仍运行支持安装 APK 的 HarmonyOS 4.x，无需等待或自签 `.hap`，直接前往 [下载中心](../downloads.html) 下载安装 **Android 正式版 `.apk`** 即可。
