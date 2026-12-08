@@ -122,12 +122,10 @@ jobs:
 
       # -j 4(而非本地的 -j 8):runner 是 4 vCPU,再高只增内存峰值(见经验条目 29)。
       #
-      # `KEDAI_ALLOW_INSECURE_PLAINTEXT_SECRETS=1`:Linux 没有平台安全凭据存储(Windows 走 DPAPI、
-      # Android 走 Keystore),按设计会**拒绝**持久化非空 API Key(`services/secret_store.rs`)——
-      # 那会让一批「经 API 写 Key 再断言遮蔽/往返」的集成用例在 Linux 上集体变红,把「平台无存储」
-      # 误读成移植缺陷。本档用的是合成 Key(sk-test-*),故走仓库文档化的逃生门放行明文;
-      # 断言「密文落盘」的用例已按平台门控,「无存储时拒绝明文」这条安全语义由
-      # `secret_store::non_windows_rejects_plaintext_by_default` 单独锁定(该用例自己会先删掉本变量)。
+      # `KEDAI_ALLOW_INSECURE_PLAINTEXT_SECRETS=1`:Linux 现已原生支持 `0600` 主密钥文件的
+      # AES-256-GCM 凭据加密(不再依赖无头环境缺失的系统 Keyring);保留本逃生门环境变量以兼容
+      # 不初始化主密钥目录的合成 Key(`sk-test-*`)集成用例,确保无头 CI 稳定通过。
+      # 「无存储时拒绝明文」与加密往返语义仍由 `mori-secrets` / `secret_store` 单元测试独立锁定。
       # 2026-10-31 切换:cargo test → cargo nextest(与权威档 ci.yml 同步)。
       # 实测 1781 例 108.7s vs 原生 827s(快 7.6 倍),结果完全一致。
       # **--no-fail-fast 必带**:nextest 默认 fail-fast(一失败即取消剩余测试),

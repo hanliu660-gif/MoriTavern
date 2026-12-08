@@ -1,8 +1,9 @@
-# MoriTavern 双端云端并行构建与自动发布流水线（Windows 便携版 + Android ARM64 APK）
+# MoriTavern 四端云端并行构建与双通道自动发布流水线（Windows / Android / Linux / macOS；Stable & Canary）
 #
 # 触发方式：
-#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.12 && git push moritavern v0.4.12`）自动构建并发布 GitHub Release
-#   2) GitHub Actions 页面手动点 `Run workflow`（可选仅构建产物不发 Release）
+#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.12 && git push moritavern v0.4.12`）→ Stable 全平台构建并发布正式 GitHub Release
+#   2) 推送滚动标签 `canary`（如 `git tag -f canary && git push -f moritavern canary`）→ Canary 全平台构建并更新 prerelease（永不覆盖 Latest 与 Stable OTA）
+#   3) GitHub Actions 页面手动点 `Run workflow`（可选 channel=stable/canary、platforms=all/desktop/windows-android、是否发布 Release）
 #
 # 可选 Secrets（在 GitHub Repo → Settings → Secrets and variables → Actions 配置）：
 #   - ANDROID_KEYSTORE_BASE64   : Android 签名 keystore 文件的 Base64 编码
@@ -10,7 +11,7 @@
 #   - KEDAI_KEY_ALIAS           : 签名 key alias
 #   - KEDAI_KEY_PASSWORD        : key 密码
 #   （未配置签名 Secrets 时会产出 unsigned APK，不会阻断构建验证）
-#   - OTA_SSH_KEY               : 可选，Huyasi OTA 服务器 SSH 私钥（配置后自动同步 OTA 节点）
+#   - OTA_SSH_KEY               : 可选，Huyasi OTA 服务器 SSH 私钥（仅 Stable + Windows + 已签名 Android 时同步）
 #   - OTA_HOST                  : 可选，OTA 服务器 SSH 地址（如 root@ota.huyasi.top）
 #
 # 工具链版本与仓库根 `rust-toolchain.toml` 严格一致（由 tools/check-doc-claims.mjs 校验）。
@@ -20,15 +21,31 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - 'canary'
   workflow_dispatch:
     inputs:
+      channel:
+        description: '发布通道：stable = 正式版；canary = 滚动预览版（prerelease，不覆盖 Latest/OTA）'
+        type: choice
+        options:
+          - stable
+          - canary
+        default: stable
+      platforms:
+        description: '构建平台集合：all = 四端全量；desktop = Win/Linux/macOS；windows-android = Win/Android 双端'
+        type: choice
+        options:
+          - all
+          - desktop
+          - windows-android
+        default: all
       publish_release:
         description: '构建完成后自动创建/更新 GitHub Release'
         type: boolean
         default: true
 
 concurrency:
-  group: release-dual-${{ github.ref }}
+  group: release-dual-${{ github.ref }}-${{ inputs.channel || 'tag' }}
   cancel-in-progress: false
 
 jobs:
@@ -37,18 +54,24 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
       win_name: ${{ steps.pkg.outputs.win_name }}
       win_sha: ${{ steps.pkg.outputs.win_sha }}
       win_size: ${{ steps.pkg.outputs.win_size }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read version
+      - name: Read version & channel
         id: meta
         shell: pwsh
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $isCanary = ($env:GITHUB_REF -eq "refs/tags/canary") -or ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_CHANNEL -eq "canary")
+          $ch = if ($isCanary) { "canary" } else { "stable" }
           echo "version=$v" >> $env:GITHUB_OUTPUT
+          echo "channel=$ch" >> $env:GITHUB_OUTPUT
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -80,12 +103,13 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ steps.meta.outputs.version }}"
+          $ch = "${{ steps.meta.outputs.channel }}"
           $stage = "dist\stage-win"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\dist\mori-portable.exe" "$stage\MoriTavern.exe" -Force
           . .\tools\Write-BuildStamp.ps1
           Write-KedaiBuildStamp -Root (Get-Location).Path -ExePath "$stage\MoriTavern.exe" | Out-Null
-          $zipName = "MoriTavern-v$v-win64-portable.zip"
+          $zipName = if ($ch -eq "canary") { "MoriTavern-v$v-canary-win64-portable.zip" } else { "MoriTavern-v$v-win64-portable.zip" }
           $zipPath = "dist\$zipName"
           if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
           Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
@@ -104,9 +128,11 @@ jobs:
 
   build-android:
     name: Build Android ARM64 APK
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows-android'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
       apk_name: ${{ steps.pkg.outputs.apk_name }}
       apk_sha: ${{ steps.pkg.outputs.apk_sha }}
       apk_size: ${{ steps.pkg.outputs.apk_size }}
@@ -114,11 +140,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read version
+      - name: Read version & channel
         id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           V="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
+            CH="canary"
+          else
+            CH="stable"
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "channel=$CH" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -188,13 +222,19 @@ jobs:
         run: |
           set -euo pipefail
           V="${{ steps.meta.outputs.version }}"
+          CH="${{ steps.meta.outputs.channel }}"
           SIGNED="${{ steps.keystore.outputs.signed }}"
+          PREFIX="MoriTavern-v${V}"
+          if [ "$CH" = "canary" ]; then
+            PREFIX="MoriTavern-v${V}-canary"
+          fi
           APK_SRC="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)"
+          test -n "$APK_SRC" || { echo "Missing Android APK output" >&2; exit 1; }
           mkdir -p dist/android-ci
           if [ "$SIGNED" = "true" ]; then
-            APK_NAME="MoriTavern-v${V}-android-arm64.apk"
+            APK_NAME="${PREFIX}-android-arm64.apk"
           else
-            APK_NAME="MoriTavern-v${V}-android-arm64-unsigned.apk"
+            APK_NAME="${PREFIX}-android-arm64-unsigned.apk"
           fi
           cp "$APK_SRC" "dist/android-ci/$APK_NAME"
           SHA="$(sha256sum "dist/android-ci/$APK_NAME" | awk '{print $1}')"
@@ -210,62 +250,388 @@ jobs:
           path: dist/android-ci/${{ steps.pkg.outputs.apk_name }}
           retention-days: 14
 
+  build-linux:
+    name: Build Linux x64 (AppImage / deb / rpm)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop'
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      appimage_name: ${{ steps.pkg.outputs.appimage_name }}
+      appimage_sha: ${{ steps.pkg.outputs.appimage_sha }}
+      appimage_size: ${{ steps.pkg.outputs.appimage_size }}
+      deb_name: ${{ steps.pkg.outputs.deb_name }}
+      deb_sha: ${{ steps.pkg.outputs.deb_sha }}
+      deb_size: ${{ steps.pkg.outputs.deb_size }}
+      rpm_name: ${{ steps.pkg.outputs.rpm_name }}
+      rpm_sha: ${{ steps.pkg.outputs.rpm_sha }}
+      rpm_size: ${{ steps.pkg.outputs.rpm_size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free root disk space (unused Android SDK / .NET)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h / | tail -1
+
+      - name: Read version & channel
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          V="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
+            CH="canary"
+          else
+            CH="stable"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "channel=$CH" >> "$GITHUB_OUTPUT"
+
+      - name: Install Tauri v2 Linux system dependencies
+        run: |
+          set -euo pipefail
+          # Ubuntu 22.04 上 libayatana-appindicator3-dev 与旧版 libappindicator3-dev 互斥，按 Tauri v2 官方要求使用 Ayatana
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            libssl-dev \
+            libxdo-dev \
+            pkg-config \
+            patchelf \
+            rpm \
+            file \
+            squashfs-tools
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust (锁 1.97.1,真值源 rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@1.97.1
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x64-v1
+
+      - name: Install frontend deps & build web/dist
+        run: |
+          npm ci
+          npm run build -w web
+
+      - name: Build Linux bundles (AppImage, deb, rpm)
+        env:
+          RUSTC_WRAPPER: ''
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: npx --no-install @tauri-apps/cli build --bundles appimage,deb,rpm
+
+      - name: Collect Linux packages & compute SHA-256
+        id: pkg
+        run: |
+          set -euo pipefail
+          V="${{ steps.meta.outputs.version }}"
+          CH="${{ steps.meta.outputs.channel }}"
+          PREFIX="MoriTavern-v${V}"
+          if [ "$CH" = "canary" ]; then
+            PREFIX="MoriTavern-v${V}-canary"
+          fi
+          OUT_DIR="dist/linux-ci"
+          mkdir -p "$OUT_DIR"
+
+          APPIMAGE_SRC="$(find target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -1)"
+          DEB_SRC="$(find target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -1)"
+          RPM_SRC="$(find target/release/bundle/rpm -maxdepth 1 -name '*.rpm' | head -1)"
+          test -n "$APPIMAGE_SRC" || { echo "Missing Linux AppImage bundle" >&2; exit 1; }
+          test -n "$DEB_SRC" || { echo "Missing Linux deb bundle" >&2; exit 1; }
+          test -n "$RPM_SRC" || { echo "Missing Linux rpm bundle" >&2; exit 1; }
+
+          APPIMAGE_NAME="${PREFIX}-linux-x64.AppImage"
+          DEB_NAME="${PREFIX}-linux-x64.deb"
+          RPM_NAME="${PREFIX}-linux-x64.rpm"
+
+          cp "$APPIMAGE_SRC" "$OUT_DIR/$APPIMAGE_NAME"
+          chmod +x "$OUT_DIR/$APPIMAGE_NAME"
+          cp "$DEB_SRC" "$OUT_DIR/$DEB_NAME"
+          cp "$RPM_SRC" "$OUT_DIR/$RPM_NAME"
+
+          for kind in appimage deb rpm; do
+            case "$kind" in
+              appimage) F="$APPIMAGE_NAME" ;;
+              deb)      F="$DEB_NAME" ;;
+              rpm)      F="$RPM_NAME" ;;
+            esac
+            SHA="$(sha256sum "$OUT_DIR/$F" | awk '{print $1}')"
+            SIZE_MB="$(awk -v b="$(stat -c%s "$OUT_DIR/$F")" 'BEGIN { printf "%.2f MB", b / 1048576 }')"
+            echo "${kind}_name=$F" >> "$GITHUB_OUTPUT"
+            echo "${kind}_sha=$SHA" >> "$GITHUB_OUTPUT"
+            echo "${kind}_size=$SIZE_MB" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Upload Linux packages artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/linux-ci/*
+          retention-days: 14
+
+  build-macos:
+    name: Build macOS ${{ matrix.arch }} DMG
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop'
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      dmg_name: ${{ steps.pkg.outputs.dmg_name }}
+      dmg_sha: ${{ steps.pkg.outputs.dmg_sha }}
+      dmg_size: ${{ steps.pkg.outputs.dmg_size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version & channel
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          V="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
+            CH="canary"
+          else
+            CH="stable"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "channel=$CH" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust (锁 1.97.1,真值源 rust-toolchain.toml) + ${{ matrix.target }}
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}-v1
+
+      - name: Install frontend deps & build web/dist
+        run: |
+          npm ci
+          npm run build -w web
+
+      - name: Build macOS ${{ matrix.arch }} DMG
+        env:
+          RUSTC_WRAPPER: ''
+          CI: 'true'
+        run: npx --no-install @tauri-apps/cli build --bundles dmg --target ${{ matrix.target }}
+
+      - name: Collect macOS DMG & compute SHA-256
+        id: pkg
+        run: |
+          set -euo pipefail
+          V="${{ steps.meta.outputs.version }}"
+          CH="${{ steps.meta.outputs.channel }}"
+          ARCH="${{ matrix.arch }}"
+          TARGET="${{ matrix.target }}"
+          PREFIX="MoriTavern-v${V}"
+          if [ "$CH" = "canary" ]; then
+            PREFIX="MoriTavern-v${V}-canary"
+          fi
+          DMG_SRC="$(find "target/${TARGET}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -1)"
+          test -n "$DMG_SRC" || { echo "Missing macOS DMG output for ${TARGET}" >&2; exit 1; }
+          OUT_DIR="dist/macos-ci"
+          mkdir -p "$OUT_DIR"
+          DMG_NAME="${PREFIX}-macos-${ARCH}.dmg"
+          cp "$DMG_SRC" "$OUT_DIR/$DMG_NAME"
+          SHA="$(shasum -a 256 "$OUT_DIR/$DMG_NAME" | awk '{print $1}')"
+          SIZE_MB="$(awk -v b="$(stat -f%z "$OUT_DIR/$DMG_NAME")" 'BEGIN { printf "%.2f MB", b / 1048576 }')"
+          echo "dmg_name=$DMG_NAME" >> "$GITHUB_OUTPUT"
+          echo "dmg_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "dmg_size=$SIZE_MB" >> "$GITHUB_OUTPUT"
+
+      - name: Upload macOS ${{ matrix.arch }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-dmg
+          path: dist/macos-ci/${{ steps.pkg.outputs.dmg_name }}
+          retention-days: 14
+
   publish-release:
-    name: Publish Dual-Platform Release
+    name: Publish Multi-Platform Release
     runs-on: ubuntu-latest
-    needs: [build-windows, build-android]
+    needs: [build-windows, build-android, build-linux, build-macos]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.build-windows.result == 'success' &&
+      (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
+      (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     permissions:
       contents: write
     steps:
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          V="${{ needs.build-windows.outputs.version }}"
+          if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
+            CHANNEL="canary"
+            TAG="canary"
+            TITLE="MoriTavern Canary (v${V})"
+          else
+            CHANNEL="stable"
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "$TAG" != v* ]]; then
+              TAG="v${V}"
+            fi
+            TITLE="MoriTavern ${TAG}"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Write summary
+      - name: Generate release notes & workflow summary
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          V="${{ steps.meta.outputs.version }}"
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          ROWS=""
+          HAS_MACOS="false"
+          add_row() {
+            local label="$1"
+            local file="$2"
+            local base sha size_mb
+            base="$(basename "$file")"
+            sha="$(sha256sum "$file" | awk '{print $1}')"
+            size_mb="$(awk -v b="$(stat -c%s "$file")" 'BEGIN { printf "%.2f MB", b / 1048576 }')"
+            ROWS="${ROWS}| ${label} | \`${base}\` | ${size_mb} | \`${sha}\` |"$'\n'
+          }
+
+          for f in release-assets/*win64-portable.zip; do add_row "Windows x64 (Portable)" "$f"; done
+          for f in release-assets/*macos-arm64.dmg; do HAS_MACOS="true"; add_row "macOS Apple Silicon (arm64)" "$f"; done
+          for f in release-assets/*macos-x64.dmg; do HAS_MACOS="true"; add_row "macOS Intel (x64)" "$f"; done
+          for f in release-assets/*linux-x64.AppImage; do add_row "Linux x64 (AppImage)" "$f"; done
+          for f in release-assets/*linux-x64.deb; do add_row "Linux x64 (Debian/Ubuntu .deb)" "$f"; done
+          for f in release-assets/*linux-x64.rpm; do add_row "Linux x64 (Fedora/RHEL .rpm)" "$f"; done
+          for f in release-assets/*android-arm64*.apk; do add_row "Android ARM64 (APK)" "$f"; done
+
           {
-            echo "## MoriTavern v${{ needs.build-windows.outputs.version }} 云端双端构建完成"
+            if [ "$CHANNEL" = "canary" ]; then
+              echo "## MoriTavern Canary (v${V} / \`${SHORT_SHA}\`)"
+              echo ""
+              echo "> **Canary 滚动预览版**：包含最新开发分支构建产物，仅供测试体验；正式版请下载 Latest Release。"
+            else
+              echo "## MoriTavern ${TAG}"
+            fi
+            echo ""
+            echo "### 产物与校验信息"
             echo ""
             echo "| 平台 | 文件 | 体积 | SHA-256 |"
             echo "| --- | --- | --- | --- |"
-            echo "| Windows x64 | \`${{ needs.build-windows.outputs.win_name }}\` | ${{ needs.build-windows.outputs.win_size }} | \`${{ needs.build-windows.outputs.win_sha }}\` |"
-            echo "| Android ARM64 | \`${{ needs.build-android.outputs.apk_name }}\` | ${{ needs.build-android.outputs.apk_size }} | \`${{ needs.build-android.outputs.apk_sha }}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
+            printf '%s' "$ROWS"
+            if [ "$HAS_MACOS" = "true" ]; then
+              echo ""
+              echo "### macOS 首次运行说明（未签名构建）"
+              echo ""
+              echo "当前 macOS \`.dmg\` 尚未进行 Apple 开发者签名与公证。将 \`MoriTavern.app\` 拖入「应用程序」文件夹后，如系统提示“已损坏”或“无法验证开发者”，请在终端执行一次解除隔离属性命令即可正常启动："
+              echo ""
+              echo '```bash'
+              echo 'xattr -cr /Applications/MoriTavern.app'
+              echo '```'
+            fi
+          } > release-notes.md
+
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create or update GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/tags/canary' || inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          V="${{ needs.build-windows.outputs.version }}"
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then
-            TAG="v${V}"
+          shopt -s nullglob
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          TITLE="${{ steps.meta.outputs.title }}"
+          ASSETS=(release-assets/*)
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No release assets found in release-assets/" >&2
+            exit 1
           fi
-          NOTES=$(cat <<EOF
-          ## MoriTavern ${TAG}
 
-          ### 校验信息
-          - Windows 便携版：\`${{ needs.build-windows.outputs.win_name }}\`（${{ needs.build-windows.outputs.win_size }}）
-            SHA256: \`${{ needs.build-windows.outputs.win_sha }}\`
-          - Android ARM64：\`${{ needs.build-android.outputs.apk_name }}\`（${{ needs.build-android.outputs.apk_size }}）
-            SHA256: \`${{ needs.build-android.outputs.apk_sha }}\`
-          EOF
-          )
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+          if [ "$CHANNEL" = "canary" ]; then
+            if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+                gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/${TAG}" \
+                  -f sha="${GITHUB_SHA}" -F force=true >/dev/null || true
+              fi
+              gh release edit "$TAG" \
+                --repo "${{ github.repository }}" \
+                --title "$TITLE" \
+                --notes-file release-notes.md \
+                --prerelease \
+                --latest=false
+              gh release upload "$TAG" "${ASSETS[@]}" --clobber --repo "${{ github.repository }}"
+            else
+              gh release create "$TAG" "${ASSETS[@]}" \
+                --repo "${{ github.repository }}" \
+                --target "${GITHUB_SHA}" \
+                --title "$TITLE" \
+                --notes-file release-notes.md \
+                --prerelease \
+                --latest=false
+            fi
           else
-            gh release create "$TAG" release-assets/* \
-              --repo "${{ github.repository }}" \
-              --title "MoriTavern ${TAG}" \
-              --notes "$NOTES"
+            if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$TAG" "${ASSETS[@]}" --clobber --repo "${{ github.repository }}"
+            else
+              gh release create "$TAG" "${ASSETS[@]}" \
+                --repo "${{ github.repository }}" \
+                --target "${GITHUB_SHA}" \
+                --title "$TITLE" \
+                --notes-file release-notes.md
+            fi
           fi
 
-      - name: Sync to Huyasi OTA (optional, when OTA_SSH_KEY & signed APK are configured)
-        if: needs.build-android.outputs.signed == 'true'
+      - name: Sync to Huyasi OTA (Stable only, when OTA_SSH_KEY & signed APK are configured)
+        if: >-
+          steps.meta.outputs.channel == 'stable' &&
+          (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) &&
+          needs.build-windows.result == 'success' &&
+          needs.build-android.result == 'success' &&
+          needs.build-android.outputs.signed == 'true'
         env:
           OTA_SSH_KEY: ${{ secrets.OTA_SSH_KEY }}
           OTA_HOST: ${{ secrets.OTA_HOST }}
@@ -278,6 +644,8 @@ jobs:
           V="${{ needs.build-windows.outputs.version }}"
           WIN_NAME="${{ needs.build-windows.outputs.win_name }}"
           APK_NAME="${{ needs.build-android.outputs.apk_name }}"
+          test -f "release-assets/$WIN_NAME" || { echo "Missing Windows asset: $WIN_NAME" >&2; exit 1; }
+          test -f "release-assets/$APK_NAME" || { echo "Missing Android asset: $APK_NAME" >&2; exit 1; }
           mkdir -p ~/.ssh
           printf '%s\n' "$OTA_SSH_KEY" > ~/.ssh/ota_id
           chmod 600 ~/.ssh/ota_id
