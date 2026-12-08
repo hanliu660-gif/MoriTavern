@@ -458,9 +458,9 @@ input[type="range"].sv-range::-moz-range-thumb {
   background: var(--sv-white);
   flex-wrap: wrap;
 }
-.sv-data-row .info { font-size: 12.5px; min-width: 0; }
+.sv-data-row .info { font-size: 12.5px; min-width: 0; max-width: 100%; }
 .sv-data-row .info b { display: block; font-size: 13px; }
-.sv-data-row .info span { color: var(--sv-ink-faint); font-size: 11px; }
+.sv-data-row .info span { color: var(--sv-ink-faint); font-size: 11px; overflow-wrap: anywhere; word-break: break-word; }
 /* 开场选择器行:整行按钮化 + 预览文本限高滚动(收编模板内联) */
 .sv-greet-row {
   width: 100%;

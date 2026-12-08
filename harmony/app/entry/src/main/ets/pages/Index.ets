@@ -1,6 +1,7 @@
 import { webview } from '@kit.ArkWeb';
 import { picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
@@ -11,6 +12,86 @@ const INK_PRIMARY = '#3A2F26';
 const INK_SECONDARY = '#6E5E4F';
 const ACCENT_GREEN = '#5C7A58';
 
+const THEME_SYNC_SCRIPT: string = `
+(function () {
+  if (window.__moriOhosThemeWired) {
+    if (typeof window.__moriOhosPushBar === 'function') window.__moriOhosPushBar();
+    return;
+  }
+  window.__moriOhosThemeWired = true;
+  function normalizeHex(raw) {
+    var s = String(raw || '').trim();
+    if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+    if (/^#[0-9a-f]{3}$/i.test(s)) {
+      return ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase();
+    }
+    var m = s.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?/i);
+    if (!m) return null;
+    if (m[4] !== undefined && parseFloat(m[4]) === 0) return null;
+    var r = Math.min(255, parseInt(m[1], 10));
+    var g = Math.min(255, parseInt(m[2], 10));
+    var b = Math.min(255, parseInt(m[3], 10));
+    return '#' + [r, g, b].map(function (v) { return v.toString(16).padStart(2, '0'); }).join('').toUpperCase();
+  }
+  function pushBar() {
+    try {
+      if (!window.__moriOhosBar || typeof window.__moriOhosBar.syncSystemBar !== 'function') return;
+      var root = document.documentElement;
+      var isDark = root.getAttribute('data-theme') === 'dark';
+      var cs = getComputedStyle(root);
+      var hex = normalizeHex(cs.getPropertyValue('--sv-surface'))
+        || normalizeHex(cs.getPropertyValue('--sv-surface-elevated'))
+        || (isDark ? '#1C1611' : '#F4EBD8');
+      window.__moriOhosBar.syncSystemBar(hex, isDark);
+    } catch (_) {}
+  }
+  window.__moriOhosPushBar = pushBar;
+  var obs = new MutationObserver(function () { setTimeout(pushBar, 30); });
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-palette', 'style'] });
+  if (document.body) {
+    obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-palette', 'style'] });
+  }
+  pushBar();
+  setTimeout(pushBar, 300);
+})();
+`;
+
+class MoriSystemBarBridge {
+  private hostContext: common.UIAbilityContext | null = null;
+  private lastKey: string = '';
+
+  bindContext(ctx: common.UIAbilityContext | null): void {
+    this.hostContext = ctx;
+  }
+
+  syncSystemBar(bgColor: string, isDark: boolean): void {
+    if (!this.hostContext || !/^#[0-9A-Fa-f]{6}$/.test(bgColor)) {
+      return;
+    }
+    const key: string = `${bgColor}:${isDark ? '1' : '0'}`;
+    if (key === this.lastKey) {
+      return;
+    }
+    this.lastKey = key;
+    const fgColor: string = isDark ? '#F1E6D2' : '#2B1E12';
+    window.getLastWindow(this.hostContext).then((win: window.Window) => {
+      try {
+        win.setWindowBackgroundColor(bgColor);
+      } catch (_) {}
+      win.setWindowSystemBarProperties({
+        statusBarColor: bgColor,
+        navigationBarColor: bgColor,
+        statusBarContentColor: fgColor,
+        navigationBarContentColor: fgColor
+      }).catch((err: BusinessError) => {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'setWindowSystemBarProperties failed: %{public}s', err.message);
+      });
+    }).catch((err: BusinessError) => {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'getLastWindow failed: %{public}s', err.message);
+    });
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -20,6 +101,24 @@ struct Index {
   @State loadError: string = '';
 
   private controller: webview.WebviewController = new webview.WebviewController();
+  private barBridge: MoriSystemBarBridge = new MoriSystemBarBridge();
+
+  private resolveHostContext(): common.UIAbilityContext | null {
+    try {
+      const ctx = this.getUIContext().getHostContext();
+      if (ctx) {
+        return ctx as common.UIAbilityContext;
+      }
+    } catch (err) {
+      const message: string = err instanceof Error ? err.message : String(err);
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'resolveHostContext failed: %{public}s', message);
+    }
+    return null;
+  }
+
+  aboutToAppear(): void {
+    this.barBridge.bindContext(this.resolveHostContext());
+  }
 
   onBackPress(): boolean {
     try {
@@ -56,6 +155,18 @@ struct Index {
     }
   }
 
+  private injectThemeSync(): void {
+    this.barBridge.bindContext(this.resolveHostContext());
+    try {
+      this.controller.runJavaScript(THEME_SYNC_SCRIPT).catch((err: BusinessError) => {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'injectThemeSync error: %{public}s', err.message);
+      });
+    } catch (err) {
+      const message: string = err instanceof Error ? err.message : String(err);
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'injectThemeSync exception: %{public}s', message);
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.serverUrl.length > 0 && this.serverError.length === 0) {
@@ -68,11 +179,18 @@ struct Index {
           .fileAccess(true)
           .databaseAccess(true)
           .mixedMode(MixedMode.All)
+          .javaScriptProxy({
+            object: this.barBridge,
+            name: '__moriOhosBar',
+            methodList: ['syncSystemBar'],
+            controller: this.controller
+          })
           .onPageBegin(() => {
             this.loadError = '';
           })
           .onPageEnd(() => {
             this.isPageLoaded = true;
+            this.injectThemeSync();
           })
           .onErrorReceive((event) => {
             if (!event || !event.request.isMainFrame()) {
@@ -88,7 +206,11 @@ struct Index {
               return false;
             }
             try {
-              const context = getContext(this) as common.UIAbilityContext;
+              const context = this.resolveHostContext();
+              if (!context) {
+                event.result.handleFileList([]);
+                return true;
+              }
               const options = new picker.DocumentSelectOptions();
               const isMultiple: boolean =
                 event.fileSelector.getMode() === FileSelectorMode.FileOpenMultipleMode;

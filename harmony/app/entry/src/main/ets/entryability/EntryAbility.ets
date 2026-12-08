@@ -15,6 +15,22 @@ export default class EntryAbility extends UIAbility {
     hilog.info(LOG_DOMAIN, LOG_TAG, 'EntryAbility onWindowStageCreate');
     this.bootEmbeddedServer();
 
+    try {
+      const mainWin: window.Window = windowStage.getMainWindowSync();
+      mainWin.setWindowBackgroundColor('#F4EBD8');
+      mainWin.setWindowSystemBarProperties({
+        statusBarColor: '#F4EBD8',
+        navigationBarColor: '#F4EBD8',
+        statusBarContentColor: '#2B1E12',
+        navigationBarContentColor: '#2B1E12'
+      }).catch((barErr: Error) => {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'Initial system bar styling failed: %{public}s', barErr.message);
+      });
+    } catch (err) {
+      const message: string = err instanceof Error ? err.message : String(err);
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'getMainWindowSync skipped: %{public}s', message);
+    }
+
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(
