@@ -74,6 +74,12 @@ export function renderMarkdown(text: string): string {
   return ensureMd().render(cleaned);
 }
 
+/** 安全行内 Markdown 渲染(html:false,不包裹 <p>,供非脚本 HTML 包装器内单行捕获安全渲染斜体与粗体) */
+export function renderInlineMarkdown(text: string): string {
+  if (!text) return '';
+  return ensureMd().renderInline(text);
+}
+
 /** 酒馆式消息渲染的 markdown 实例(html:true,保留消息内原始 HTML 标签)
  *  与默认实例分开构建:html:false 是默认路径的安全基线(LLM 输出一律转义),
  *  不因「HTML 渲染」开关的存在而放宽。本实例的产出**未经白名单**,

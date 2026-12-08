@@ -532,7 +532,8 @@ function bindRowRef(id: number, target: unknown): void {
         @send-message="handleCardSend"
         @switch-greeting="handleCardSwitchGreeting"
       >
-        <ChatEmptyStage v-if="messages.length === 0 && !loadingHistory" />
+        <div id="chat" class="sv-chat-host">
+          <ChatEmptyStage v-if="messages.length === 0 && !loadingHistory" />
 
         <!-- 有消息时只展示会话与条数；角色留在顶栏，模型留在输入区。 -->
         <div v-else class="sv-chat-masthead">
@@ -592,6 +593,7 @@ function bindRowRef(id: number, target: unknown): void {
               <span class="sv-thinking"><i /><i /><i /></span>
             </div>
           </div>
+        </div>
         </div>
       </RenderPanelHost>
 

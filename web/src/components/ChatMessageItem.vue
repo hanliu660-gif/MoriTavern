@@ -527,7 +527,7 @@ defineExpose({ rootEl });
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="m.role === 'user'" ref="rootEl" class="sv-msg user" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
+  <div v-if="m.role === 'user'" ref="rootEl" class="sv-msg user mes" is_user="true" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
     <!-- 编辑态 -->
     <div v-if="editing" class="sv-edit-box">
       <div class="sv-edit-label">编辑用户消息</div>
@@ -550,7 +550,7 @@ defineExpose({ rootEl });
       <!-- UIVIS-2/UI-A3:用户正文改走 markdown(与助手同一排版语言)。
            html:false 保证原始标签转义,故可直接 v-html,不经 sanitizeHtml 白名单。
            图像附件仍留在气泡内、文本之后(不能与 v-html 同元素,故文本单独一层)。 -->
-      <div class="sv-msg-bubble sv-msg-md sv-chat-reply" :class="{ 'sv-stream-cursor': m.streaming }">
+      <div class="mes_text sv-msg-bubble sv-msg-md sv-chat-reply" :class="{ 'sv-stream-cursor': m.streaming }">
         <div v-html="userHtml" />
         <!-- 图像附件(视觉能力包 D2):extra.image_refs 只存引用,渲染走 /api/images(免 Bearer)。
              放在气泡内、文本之后;模板层渲染,不进 v-html 渲染缓存(缓存键不含 extra)。 -->
@@ -605,7 +605,7 @@ defineExpose({ rootEl });
   </div>
 
   <!-- assistant 消息 -->
-  <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
+  <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant mes" is_user="false" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
     <span class="sv-avatar char">
       <img v-if="speaker.avatarUrl" :src="speaker.avatarUrl" alt="" />
       <template v-else>{{ speaker.name.charAt(0) }}</template>
@@ -638,7 +638,7 @@ defineExpose({ rootEl });
         ></div>
         <div
           v-if="!m.streaming || displayText(m).length > 0 || !thinkingText"
-          class="sv-msg-bubble sv-msg-md"
+          class="sv-msg-bubble sv-msg-md mes_text"
           :class="{
             'sv-stream-cursor': m.streaming,
             'sv-chat-prose': !renderHtml,

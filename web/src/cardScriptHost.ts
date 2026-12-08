@@ -21,6 +21,7 @@ import { getCharacterWorldEntries, saveCharacterWorldEntries } from './api/world
 import { getPromptInject, savePromptInject } from './api/settings';
 import type { WorldBookEntry } from './api/types';
 import { visibleCardScriptButtonsOf, type CardScript } from './cardScripts';
+import { cleanupHostScriptAttrs } from './sandbox/dom-rpc';
 import { clearCardScriptButtons, setStaticCardScriptButtons } from './utils/cardScriptButtons';
 import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
 
@@ -548,6 +549,7 @@ export function cleanupCardScriptSandbox(): void {
         if (root && typeof root.remove === 'function') root.remove();
       }
       if (typeof container.removeAttribute === 'function') container.removeAttribute('data-kd-scope');
+      cleanupHostScriptAttrs(container);
     } catch {
       /* 容器已被 Vue 重渲染移除:忽略 */
     }

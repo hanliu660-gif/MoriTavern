@@ -18,6 +18,14 @@ const errorCatched=(fn)=>(...args)=>{try{return fn.apply(this,args);}catch(e){wa
 // 会抛 SecurityError,环境检测类逻辑整段 reject 卡死。门面:postMessage 转发真父窗口,
 // 其余属性读一律落到沙箱自身 globalThis(Mvu/waitGlobalInitialized/toastr 已挂载,
 // 读不到返回 undefined——作者脚本的「检测」语义即判 undefined,正常降级为「未检测到」)。
+// ---- 不可见沙箱 rAF 兜底(display:none iframe 的原生 rAF 永不回调，映射至 16ms setTimeout) ----
+try{
+  const __kdRaf=function(cb){return setTimeout(function(){if(typeof cb==='function')cb(Date.now());},16);};
+  const __kdCaf=function(id){clearTimeout(id);};
+  globalThis.requestAnimationFrame=__kdRaf;
+  globalThis.cancelAnimationFrame=__kdCaf;
+  if(window){window.requestAnimationFrame=__kdRaf;window.cancelAnimationFrame=__kdCaf;}
+}catch(_e){}
 // ---- MutationObserver 微任务风暴熔断器(防脚本自激观测锁死主线程) ----
 (function __kdInstallMutationGuard(){
   const NativeMO=typeof MutationObserver==='function'?MutationObserver:null;
@@ -54,14 +62,83 @@ const errorCatched=(fn)=>(...args)=>{try{return fn.apply(this,args);}catch(e){wa
   try{globalThis.MutationObserver=GuardedMutationObserver;}catch(_e){}
   try{if(window)window.MutationObserver=GuardedMutationObserver;}catch(_e){}
 })();
-// ---- 独立虚拟宿主文档镜像(隔离 window.parent.document 与沙箱自身 document) ----
+// ---- 独立虚拟宿主文档镜像(隔离 window.parent.document 与沙箱自身 document，
+//      同时把宿主级 <style> 注入、#chat data-* 主题属性与简单选择器文本更新安全桥接到宿主 DOM RPC) ----
 let __kdVirtualHostDoc=null;
 try{
   if(typeof document!=='undefined'&&document.implementation&&typeof document.implementation.createHTMLDocument==='function'){
     const hd=document.implementation.createHTMLDocument('kedai-host-mirror');
+    const __kdVirtualStyles=new Map();
+    const __kdSyncHostStyle=function(el,css){
+      try{
+        if(el&&el.id&&css)__kdVirtualStyles.set(String(el.id),el);
+        if(typeof enqueue==='function'){
+          enqueue({ref:{kind:'selector',value:'head'},method:'upsertStyle',args:[String((el&&el.id)||''),String(css||'')]});
+        }
+      }catch(_e){}
+    };
+    const __kdPatchStyleEl=function(el){
+      if(!el||el.__kdStyleBridged)return;
+      el.__kdStyleBridged=true;
+      let cssVal='';
+      try{cssVal=String(el.textContent||'');}catch(_e){cssVal='';}
+      try{
+        Object.defineProperty(el,'textContent',{configurable:true,enumerable:true,get:function(){return cssVal;},set:function(v){cssVal=v==null?'':String(v);__kdSyncHostStyle(el,cssVal);}});
+        Object.defineProperty(el,'innerHTML',{configurable:true,enumerable:true,get:function(){return cssVal;},set:function(v){cssVal=v==null?'':String(v);__kdSyncHostStyle(el,cssVal);}});
+      }catch(_e){}
+      const origRemove=typeof el.remove==='function'?el.remove.bind(el):null;
+      try{el.remove=function(){cssVal='';if(el.id&&__kdVirtualStyles.get(String(el.id))===el)__kdVirtualStyles.delete(String(el.id));__kdSyncHostStyle(el,'');if(origRemove)return origRemove();};}catch(_e){}
+      if(el.id)__kdVirtualStyles.set(String(el.id),el);
+      if(cssVal)__kdSyncHostStyle(el,cssVal);
+    };
+    if(hd&&typeof hd.getElementById==='function'){
+      const origGetById=hd.getElementById.bind(hd);
+      hd.getElementById=function(id){
+        const k=String(id||'');
+        if(k&&__kdVirtualStyles.has(k))return __kdVirtualStyles.get(k);
+        return origGetById(id);
+      };
+    }
+    if(hd&&hd.head&&typeof hd.head.appendChild==='function'){
+      const origHeadAppend=hd.head.appendChild.bind(hd.head);
+      hd.head.appendChild=function(node){
+        if(node&&String(node.tagName||'').toUpperCase()==='STYLE'){
+          __kdPatchStyleEl(node);
+          return node;
+        }
+        return origHeadAppend(node);
+      };
+    }
     if(hd&&hd.body&&!hd.getElementById('chat')){
       const chatEl=hd.createElement('div');
       chatEl.id='chat';
+      const origChatSetAttr=chatEl.setAttribute.bind(chatEl);
+      const origChatRemAttr=chatEl.removeAttribute.bind(chatEl);
+      const origChatQsa=chatEl.querySelectorAll.bind(chatEl);
+      chatEl.setAttribute=function(name,val){
+        origChatSetAttr(name,val);
+        const k=String(name||'').trim();
+        if(/^data-[a-z0-9_-]+$/i.test(k)&&!/^data-kd-/i.test(k)&&typeof enqueue==='function'){
+          enqueue({ref:{kind:'selector',value:'#chat'},method:'attr',args:[k,String(val??'')]});
+        }
+      };
+      chatEl.removeAttribute=function(name){
+        origChatRemAttr(name);
+        const k=String(name||'').trim();
+        if(/^data-[a-z0-9_-]+$/i.test(k)&&!/^data-kd-/i.test(k)&&typeof enqueue==='function'){
+          enqueue({ref:{kind:'selector',value:'#chat'},method:'removeAttr',args:[k]});
+        }
+      };
+      chatEl.querySelectorAll=function(sel){
+        const res=origChatQsa(sel);
+        if(res&&res.length>0)return res;
+        const s=typeof sel==='string'?sel.trim():'';
+        if(/^\\.[a-zA-Z_][\\w-]*(?:\\s*,\\s*\\.[a-zA-Z_][\\w-]*)*$/.test(s)&&typeof enqueue==='function'){
+          const scoped=s.split(',').map(function(p){return '#chat '+p.trim();}).join(', ');
+          return [{get textContent(){return '';},set textContent(v){enqueue({ref:{kind:'selector',value:scoped},method:'text',args:[String(v??'')]});}}];
+        }
+        return res;
+      };
       hd.body.appendChild(chatEl);
     }
     __kdVirtualHostDoc=hd;

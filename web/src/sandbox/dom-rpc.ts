@@ -456,6 +456,38 @@ const SAFE_ATTR_WHITELIST = new Set(
   'id class title role alt width height type name value placeholder checked disabled selected multiple readonly min max step maxlength size rows cols for colspan rowspan scope target rel tabindex open dir lang align valign border cellpadding cellspacing viewbox preserveaspectratio d fill stroke stroke-width stroke-linecap stroke-linejoin opacity fill-opacity stroke-opacity fill-rule clip-rule transform cx cy r rx ry x y x1 y1 x2 y2 points offset stop-color stop-opacity gradientunits gradienttransform spreadmethod'.split(' '),
 );
 
+/** 记录沙箱脚本通过 #chat attr 桥写入容器内元素的安全 data-* 属性，切换角色卡时统一清理 */
+const scriptInjectedAttrs = new WeakMap<HTMLElement, Set<string>>();
+
+function trackScriptAttr(el: HTMLElement, name: string): void {
+  let set = scriptInjectedAttrs.get(el);
+  if (!set) {
+    set = new Set<string>();
+    scriptInjectedAttrs.set(el, set);
+  }
+  set.add(name);
+}
+
+/** 清理卡级脚本通过 hostDoc #chat 桥写入宿主元素的 data-* 属性，防止切卡残留主题 */
+export function cleanupHostScriptAttrs(container: HTMLElement): void {
+  if (!container || typeof container.querySelector !== 'function') return;
+  const targets: HTMLElement[] = [container];
+  const chat = container.querySelector<HTMLElement>('#chat');
+  if (chat) targets.push(chat);
+  for (const el of targets) {
+    const attrs = scriptInjectedAttrs.get(el);
+    if (!attrs) continue;
+    for (const name of attrs) {
+      try {
+        el.removeAttribute(name);
+      } catch {
+        /* 忽略 */
+      }
+    }
+    attrs.clear();
+  }
+}
+
 function safeSetAttribute(el: HTMLElement, rawName: string, rawValue: unknown): void {
   const name = rawName.trim();
   const lower = name.toLowerCase();
@@ -496,6 +528,9 @@ function safeSetAttribute(el: HTMLElement, rawName: string, rawValue: unknown): 
     (/^data-[a-z0-9_-]+$/.test(lower) && !lower.startsWith('data-kd-'));
   if (!allowed) return;
   el.setAttribute(name, val);
+  if (/^data-[a-z0-9_-]+$/.test(lower) && !lower.startsWith('data-kd-')) {
+    trackScriptAttr(el, name);
+  }
   if (tag === 'a' && lower === 'target' && val.trim() === '_blank' && !el.getAttribute('rel')) {
     el.setAttribute('rel', 'noopener noreferrer');
   }
@@ -631,6 +666,37 @@ export function applyJq(
       if (args.length === 1) return first ? first.getAttribute(String(args[0])) ?? '' : '';
       for (const el of els) safeSetAttribute(el, String(args[0] ?? ''), args[1]);
       return true;
+    case 'removeAttr': {
+      const rawName = String(args[0] ?? '').trim();
+      const lower = rawName.toLowerCase();
+      if (/^data-[a-z0-9_-]+$/.test(lower) && !lower.startsWith('data-kd-')) {
+        for (const el of els) el.removeAttribute(rawName);
+      }
+      return true;
+    }
+    case 'upsertStyle': {
+      // 宿主文档 <style> 安全热更新通道(如 tavern_helper 多风格卷轴美化脚本通过 parent.document.head.appendChild 注入):
+      // 复用 sanitizeForContainer(sanitizeScopedCss + scopeCss + keyframe 重命名)，隔离到当前角色卡作用域。
+      const rawId = String(args[0] ?? '').replace(/[^A-Za-z0-9_-]/g, '') || 'kd-host-style';
+      const rawCss = safeText(args[1] ?? '');
+      const root = overlayRootOf(container);
+      const doc = container.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+      if (typeof root.querySelectorAll === 'function') {
+        for (const old of Array.from(root.querySelectorAll('style[data-kd-host-style-id]'))) {
+          if ((old as HTMLElement).getAttribute('data-kd-host-style-id') === rawId) old.remove();
+        }
+      }
+      if (!rawCss.trim() || !doc || typeof doc.createElement !== 'function') return true;
+      const sanitized = sanitizeForContainer(container, `<style>${rawCss}</style>`);
+      const m = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/i.exec(sanitized);
+      if (!m || !m[1].trim()) return true;
+      const styleEl = doc.createElement('style');
+      styleEl.setAttribute('data-kd-host-style-id', rawId);
+      styleEl.setAttribute('data-kd-injected', '1');
+      styleEl.textContent = m[1];
+      root.appendChild(styleEl);
+      return true;
+    }
     case 'trigger': {
       // 触发事件(change 等);宿主已注册的监听器(经 on RPC)会收到 dispatchEvent
       const eventName = String(args[0] ?? '');

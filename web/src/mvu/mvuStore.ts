@@ -2,7 +2,7 @@
 import { applyCommands } from './variables';
 import { emptyVariables } from './variables';
 import type { MvuVariables } from './variables';
-import { parseUpdateVariable } from './parser';
+import { hasUpdateVariable, parseUpdateVariable } from './parser';
 import type { UpdateCommand } from './parser';
 import { applyInitVarContent, collectInitVars } from './initvar';
 import type { MvuSnapshot } from '../api';
@@ -39,12 +39,18 @@ export function replayMvuVariables(
     if (m.role !== 'assistant') continue;
     const snap = (m.extra as { mvu?: MvuSnapshot } | undefined)?.mvu;
     if (!snap?.stat_data) {
-      // 无快照的 assistant 消息(开场白):携带 <initvar> 且尚未见任何快照时,
-      // 作为初始变量播种(开场白是种子消息,不经 applyMvuUpdate,快照里不会有它)。
+      // 无快照的 assistant 消息(开场白):携带 <initvar> 或 <UpdateVariable>(如 JSONPatch
+      // 初始化路线风格/NPC 档案)且尚未见任何快照时,作为初始变量播种与初始化补丁回放。
       // 一旦快照开始出现则以快照为准(快照生成时已含播种结果),避免复活已删除的键。
-      if (!snapshotSeen && Object.keys(vars.stat_data).length === 0 && m.content?.includes('<initvar>')) {
+      if (
+        !snapshotSeen &&
+        Object.keys(vars.stat_data).length === 0 &&
+        m.content &&
+        (m.content.includes('<initvar>') || hasUpdateVariable(m.content))
+      ) {
         const parsed = parseUpdateVariable(m.content);
         if (parsed.initvar) applyInitVarContent(vars, parsed.initvar);
+        if (parsed.commands.length > 0) applyCommands(vars, parsed.commands);
       }
       continue;
     }

@@ -85,10 +85,16 @@ export function splitJsRegex(input: string): { pattern: string; flags: string } 
  * 会原样输出 $1——这里补上标准展开。args 为回调原始参数(match, ...groups, offset, input)。
  */
 import {
-  applyTrimStrings,
   expandReplaceRefs,
   substituteFindMacros,
 } from './utils/regexReplace';
+import {
+  enhanceProseScrollAnchors,
+  isolateReplaceRefs,
+  makeRenderNonce,
+  restoreCapturesSmart,
+  restoreIsolatedCaptures,
+} from './utils/regexRenderHelpers';
 export { expandReplaceRefs };
 
 /** 显示层身份宏上下文:charName 当前角色名,userName 用户名,placement(1=用户输入,2=AI输出) */
@@ -266,6 +272,7 @@ export function sanitizeVisibleHtml(html: string): string {
       optgroup: ['label', 'disabled', 'class', 'id', 'style'],
       textarea: ['name', 'rows', 'cols', 'placeholder', 'disabled', 'maxlength', 'class', 'id', 'style'],
       fieldset: ['disabled', 'class', 'id', 'style'],
+      details: ['open', 'class', 'id', 'style'],
       svg: [...SVG_COMMON_ATTRS, 'viewBox', 'viewbox', 'xmlns', 'width', 'height', 'preserveAspectRatio', 'preserveaspectratio', 'x', 'y'],
       g: SVG_COMMON_ATTRS,
       path: [...SVG_COMMON_ATTRS, 'd', 'fill-rule', 'clip-rule'],
@@ -292,7 +299,7 @@ export function sanitizeVisibleHtml(html: string): string {
     // sanitize-html 会把「值为空且属 nonBooleanAttributes」的属性删掉,而 hidden
     // 就在该名单里(它是真布尔属性,清单口径偏保守) → 显式放行空值,否则
     // `<section hidden>` 会被还原成可见。checked/disabled/selected 已在原生布尔名单内。
-    allowedEmptyAttributes: ['hidden'],
+    allowedEmptyAttributes: ['hidden', 'open'],
     allowedSchemesByTag: { img: ['data', 'https', 'http'] },
     allowProtocolRelative: false,
     transformTags: {
@@ -460,68 +467,6 @@ export function buildScopedScriptHtml(replaceString: string, seed?: string): Sco
   return { html, scripts, scopeId };
 }
 
-/** 生成每次渲染独立的不可预测占位符 nonce(消除 KDAI_PH_1/KDAI_PH_10 前缀碰撞与 LLM 字面伪造) */
-function makeRenderNonce(): string {
-  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/**
- * F-P0-4 两阶段捕获组隔离:
- * 将静态模板中的 `{{match}}`/`$0`/`$1..$n`/`$<name>` 替换为不可伪造私有区占位符,
- * 先对纯静态模板提取 <script>/<style> 与降级 onclick,最后再把安全转义后的捕获值还原回 HTML。
- * 这样 LLM 输出中的 `<script>`/`onclick`/`data-kd-onclick` 永远不可能被提权为作者脚本或事件!
- */
-function isolateReplaceRefs(
-  replaceString: string,
-  args: unknown[],
-  nonce: string,
-  trimStrings?: string[],
-  macros?: DisplayMacroCtx,
-): { template: string; captures: Array<{ token: string; raw: string }> } {
-  const withMatch = replaceString.replace(/{{match}}/gi, '$0');
-  const match = args[0] as string;
-  const maybeGroups = args[args.length - 1];
-  const namedGroups =
-    maybeGroups !== null && typeof maybeGroups === 'object'
-      ? (maybeGroups as Record<string, string | undefined>)
-      : undefined;
-  const offsetIndex = namedGroups ? args.length - 3 : args.length - 2;
-  const groupCount = offsetIndex - 1;
-  const captures: Array<{ token: string; raw: string }> = [];
-  const template = withMatch.replaceAll(
-    /\$(\d+)|\$<([^>]+)>/g,
-    (_m, num: string | undefined, name: string | undefined) => {
-      let raw: string;
-      if (name !== undefined) {
-        raw = namedGroups?.[name] ?? '';
-      } else {
-        const i = Number(num);
-        raw = i === 0 ? match : i <= groupCount ? ((args[i] as string | undefined) ?? '') : '';
-      }
-      raw = applyTrimStrings(raw, trimStrings, macros);
-      // 空捕获直接内联为空串,不生成不透明 token:既保证非空 LLM 文本 100% 隔离(F-P0-4),
-      // 又让成对清理正则(如 Atelier/Nemo 的 data-outcome="" / <em></em>)能精准识别空哨兵
-      if (!raw) return '';
-      const token = `\uE002KDAI_CAP_${captures.length}_${nonce}\uE003`;
-      captures.push({ token, raw });
-      return token;
-    },
-  );
-  return { template, captures };
-}
-
-/** 将隔离的捕获组占位符以 HTML 转义后的纯文本安全还原到已清洗 HTML 中 */
-function restoreIsolatedCaptures(
-  html: string,
-  captures: Array<{ token: string; raw: string }>,
-): string {
-  let out = html;
-  for (const { token, raw } of captures) {
-    if (out.includes(token)) out = out.split(token).join(escapeHtml(raw));
-  }
-  return out;
-}
-
 /**
  * 对消息文本应用角色卡正则脚本,返回可渲染 HTML。
  * 兼容旧签名(纯 HTML,不含脚本执行)——ChatWindow 改用 buildScopedScriptHtml 以获得脚本。
@@ -597,7 +542,7 @@ export function renderScriptedHtml(text: string, scripts: RegexScript[], depth?:
       );
       let tpl = template;
       if (macros) tpl = expandDisplayMacros(tpl, macros);
-      const cleaned = restoreIsolatedCaptures(cleanScriptHtml(tpl), captures);
+      const cleaned = restoreIsolatedCaptures(cleanScriptHtml(tpl), captures, escapeHtml);
       placeholders.push({ ph, value: cleaned });
       return ph;
     });
@@ -694,6 +639,7 @@ export function renderScopedScripts(
     captures: Array<{ token: string; raw: string }>;
     plainExpanded: string;
     isPlainTextTemplate: boolean;
+    isNested: boolean;
     cancelled: boolean;
   }> = [];
   const sourceAfterHide = source;
@@ -738,25 +684,46 @@ export function renderScopedScripts(
       }
       continue;
     }
-    source = source.replace(re, (...args: unknown[]) => {
-      const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
-      const { template: rawTpl, captures } = isolateReplaceRefs(
-        script.replace_string,
-        args,
-        nonce,
-        script.trim_strings,
-        macros,
-      );
-      const template = macros ? expandDisplayMacros(rawTpl, macros) : rawTpl;
-      const isPlainTextTemplate = isInlineReplacement(template) && !/<[a-zA-Z!/]/.test(template);
-      let plainExpanded = '';
-      if (isPlainTextTemplate) {
-        plainExpanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
-        if (macros) plainExpanded = expandDisplayMacros(plainExpanded, macros);
+    const prevCount = placeholders.length;
+    const replaceIntoPlaceholder = (input: string, isNested: boolean): string =>
+      input.replace(re, (...args: unknown[]) => {
+        const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
+        const { template: rawTpl, captures } = isolateReplaceRefs(
+          script.replace_string,
+          args,
+          nonce,
+          script.trim_strings,
+          macros,
+        );
+        const template = macros ? expandDisplayMacros(rawTpl, macros) : rawTpl;
+        const isPlainTextTemplate = isInlineReplacement(template) && !/<[a-zA-Z!/]/.test(template);
+        let plainExpanded = '';
+        if (isPlainTextTemplate) {
+          plainExpanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
+          if (macros) plainExpanded = expandDisplayMacros(plainExpanded, macros);
+        }
+        placeholders.push({
+          ph,
+          template,
+          captures,
+          plainExpanded,
+          isPlainTextTemplate,
+          isNested,
+          cancelled: false,
+        });
+        return ph;
+      });
+    source = replaceIntoPlaceholder(source, false);
+    // 嵌套正则链支持(如 <choices> 容器正则先于 <choice> 条目正则命中):
+    // 允许后续正则继续匹配前序非脚本 HTML 包装器捕获组中的内层标签,仍严格走 F-P0-4 独立隔离占位符
+    for (let pi = 0; pi < prevCount; pi++) {
+      const prev = placeholders[pi];
+      if (prev.cancelled || prev.captures.length === 0) continue;
+      if (/<script\b/i.test(prev.template) || isScriptedPageDocument(prev.template)) continue;
+      for (const cap of prev.captures) {
+        if (cap.raw) cap.raw = replaceIntoPlaceholder(cap.raw, true);
       }
-      placeholders.push({ ph, template, captures, plainExpanded, isPlainTextTemplate, cancelled: false });
-      return ph;
-    });
+    }
   }
   const activeCount = placeholders.filter((p) => !p.cancelled).length;
   if (activeCount === 0) {
@@ -807,13 +774,27 @@ export function renderScopedScripts(
     }
     if (isInlineReplacement(p.template)) {
       const token = `\uE000KDAIINL_${i}_${nonce}\uE001`;
-      const cleanInline = restoreIsolatedCaptures(
+      const cleanInline = restoreCapturesSmart(
         sanitizeVisibleHtml(demoteInlineHandlers(p.template)),
         p.captures,
+        escapeHtml,
+        true,
       );
       inlineHtmlMap.set(token, cleanInline);
       resolvedHtmlByIndex.set(i, cleanInline);
       source = source.split(p.ph).join(token);
+      continue;
+    }
+    // 嵌套在外层 HTML 包装器内的纯无脚本/无样式子块(如 <choices> 里的 <choice> → .ag-opt):
+    // 直接清洗为子元素 HTML,不再包一层冗余 <div data-kd-scope>,保住父容器的直接子代/flex 布局
+    if (p.isNested && !/<(?:script|style)\b/i.test(p.template)) {
+      const cleanNested = restoreCapturesSmart(
+        injectFontAwesomeFallbackIcons(sanitizeVisibleHtml(demoteInlineHandlers(extractBody(p.template)))),
+        p.captures,
+        escapeHtml,
+        true,
+      );
+      resolvedHtmlByIndex.set(i, cleanNested);
       continue;
     }
     const scoped = buildScopedScriptHtml(p.template, seed ? `${seed}-${i}` : undefined);
@@ -825,7 +806,12 @@ export function renderScopedScripts(
       }
       return cleanCode;
     });
-    const finalScopedHtml = restoreIsolatedCaptures(scoped.html, p.captures);
+    const finalScopedHtml = restoreCapturesSmart(
+      scoped.html,
+      p.captures,
+      escapeHtml,
+      safeScripts.length === 0 && !/<style\b/i.test(p.template),
+    );
     resolvedHtmlByIndex.set(i, finalScopedHtml);
     built.push({
       index: i,
@@ -873,7 +859,13 @@ export function renderScopedScripts(
       html += rendered;
     }
   }
-  // 最终逆序兜底还原:确保任何被外层 HTML 脚本捕获的嵌套 KDAI_PH / KDAIINL 占位符绝不裸露到页面
+  // 最终双向兜底还原:先正向(外层→内层嵌套如 <choices>→<choice>)再逆序(后层捕获前层),杜绝占位符裸露
+  for (let i = 0; i < placeholders.length; i++) {
+    const p = placeholders[i];
+    if (html.includes(p.ph)) {
+      html = html.split(p.ph).join(resolvedHtmlByIndex.get(i) ?? '');
+    }
+  }
   for (let i = placeholders.length - 1; i >= 0; i--) {
     const p = placeholders[i];
     if (html.includes(p.ph)) {
@@ -885,6 +877,7 @@ export function renderScopedScripts(
     const [token, inlineHtml] = inlineEntries[i];
     if (html.includes(token)) html = html.split(token).join(inlineHtml);
   }
+  html = enhanceProseScrollAnchors(html);
   return { html, blocks };
 }
 

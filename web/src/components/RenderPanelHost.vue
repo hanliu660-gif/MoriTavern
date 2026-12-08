@@ -163,9 +163,40 @@ async function hydrate(): Promise<void> {
   }
 }
 
-/** 渲染面板折叠切换:绑定在画布根元素上(面板由 v-html 注入,closest 委托命中按钮) */
+/** 渲染面板折叠切换 + 角色卡正文行动选项委托点击(.ag-opt / .ag-opt-edit) */
 function onToggle(e: MouseEvent): void {
-  const btn = (e.target as HTMLElement).closest<HTMLElement>('.sv-render-panel-toggle');
+  const target = e.target as HTMLElement | null;
+  if (!target || typeof target.closest !== 'function') return;
+
+  // 行动抉择卡：点 [✎] 回填输入框自由编辑；点选项行直接发送推进
+  const editBtn = target.closest<HTMLElement>('.ag-opt-edit, .custom-ag-opt-edit');
+  if (editBtn) {
+    const optBox = editBtn.closest<HTMLElement>('.ag-opt, .custom-ag-opt');
+    const raw = optBox?.querySelector<HTMLElement>('.ag-opt-txt, .custom-ag-opt-txt')?.textContent ?? '';
+    const clean = raw.replace(/^\s*\d+[.、\s]*/, '').replace(/\|/g, '｜').trim();
+    if (clean) {
+      e.preventDefault();
+      e.stopPropagation();
+      emit('fill-input', clean);
+      showToast('已填入输入框，可自由编辑后发送', 'info');
+    }
+    return;
+  }
+  const optRow = target.closest<HTMLElement>('.ag-opt, .custom-ag-opt');
+  if (optRow) {
+    const raw = optRow.querySelector<HTMLElement>('.ag-opt-txt, .custom-ag-opt-txt')?.textContent ?? '';
+    const clean = raw.replace(/^\s*\d+[.、\s]*/, '').replace(/\|/g, '｜').trim();
+    if (clean) {
+      e.preventDefault();
+      e.stopPropagation();
+      optRow.classList.add('ag-sending');
+      emit('send-message', clean);
+      setTimeout(() => optRow.classList.remove('ag-sending'), 2000);
+    }
+    return;
+  }
+
+  const btn = target.closest<HTMLElement>('.sv-render-panel-toggle');
   if (!btn) return;
   const panel = btn.closest<HTMLElement>('[data-kd-render-panel="1"]');
   const code = panel?.dataset.kdRenderCode;

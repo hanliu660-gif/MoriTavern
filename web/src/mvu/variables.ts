@@ -3,7 +3,7 @@
 // MIT),支持嵌套点路径与 _.set 更新。Kedai 为独立兼容实现。
 import type { JsonValue, UpdateCommand } from './parser';
 import { parseSetStatement } from './parser';
-import { displayChange, unwrapStatLeaf } from './unwrap';
+import { displayChange, unwrapStatLeaf, wrapStatTree } from './unwrap';
 
 export interface MvuVariables {
   stat_data: Record<string, unknown>;
@@ -89,15 +89,23 @@ export function pathDelete(obj: Record<string, unknown>, path: string): void {
 /** 应用一条更新命令到变量树(容错:old 不匹配仍按 new 生效) */
 export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
   if (cmd.op === 'delta') {
-    // 数值加:当前值 + delta
-    const oldActual = pathGet(vars.stat_data, cmd.path);
-    const oldVal = statValue(oldActual);
-    const base = typeof oldVal === 'number' ? oldVal : Number(oldVal ?? 0);
-    const delta = typeof cmd.newValue === 'number' ? cmd.newValue : Number(cmd.newValue ?? 0);
-    const newVal = base + delta;
-    pathSet(vars.stat_data, cmd.path, statPair(newVal, cmd.reason));
-    pathSet(vars.display_data, cmd.path, displayChange(base, newVal, cmd.reason));
-    return;
+    // 数值加:当前值 + delta；若新值并非有限数值（如 RFC 6902 op:"add" 写入对象/字符串档案），
+    // 则降级按 set 语义写入，避免 Number({...}) 算出 NaN 覆盖整棵角色档案。
+    const isNumericDelta =
+      typeof cmd.newValue === 'number' ||
+      (typeof cmd.newValue === 'string' && cmd.newValue.trim() !== '' && Number.isFinite(Number(cmd.newValue)));
+    if (isNumericDelta) {
+      const oldActual = pathGet(vars.stat_data, cmd.path);
+      const oldVal = statValue(oldActual);
+      const base = typeof oldVal === 'number' ? oldVal : Number(oldVal ?? 0);
+      const delta = typeof cmd.newValue === 'number' ? cmd.newValue : Number(cmd.newValue);
+      if (Number.isFinite(base) && Number.isFinite(delta)) {
+        const newVal = base + delta;
+        pathSet(vars.stat_data, cmd.path, statPair(newVal, cmd.reason));
+        pathSet(vars.display_data, cmd.path, displayChange(base, newVal, cmd.reason));
+        return;
+      }
+    }
   }
   if (cmd.op === 'remove') {
     // 与后端 remove_path 一致:stat_data 删键(逻辑值消失);
@@ -118,6 +126,14 @@ export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
   }
   const oldActual = pathGet(vars.stat_data, cmd.path);
   const oldVal = statValue(oldActual) ?? cmd.oldValue;
+
+  if (cmd.newValue !== null && typeof cmd.newValue === 'object' && !Array.isArray(cmd.newValue)) {
+    // 对象补丁(如 JSONPatch replace /NPC状态 {...})按子树递归包装叶子对,
+    // 既让 unwrapStatTree 还原完整对象,又保证后续深层路径(/NPC状态/某人/信仰值)可继续寻址。
+    pathSet(vars.stat_data, cmd.path, wrapStatTree(cmd.newValue, oldActual));
+    pathSet(vars.display_data, cmd.path, JSON.parse(JSON.stringify(cmd.newValue)));
+    return;
+  }
 
   pathSet(vars.stat_data, cmd.path, statPair(cmd.newValue, cmd.reason));
   pathSet(vars.display_data, cmd.path, displayChange(oldVal ?? '', cmd.newValue, cmd.reason));
