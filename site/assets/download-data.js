@@ -95,7 +95,8 @@
 
   function createInitialState() {
     var stable = createEmptyBundle();
-    stable.releaseUrl = RELEASES_PAGE + '/latest';
+    var relDlBase = 'https://github.com/' + REPO + '/releases/download/' + LATEST_VER + '/';
+    stable.releaseUrl = RELEASES_PAGE + '/tag/' + LATEST_VER;
     stable.publishedAt = LATEST_DATE;
     stable.winPortable = {
       ver: LATEST_VER,
@@ -104,8 +105,58 @@
       time: LATEST_DATE,
       sha: '4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436',
       url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip',
-      ghUrl: RELEASES_PAGE + '/latest',
+      ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
+    };
+    stable.macArm = {
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.4.12-macos-arm64.dmg',
+      size: '26.99 MB',
+      time: LATEST_DATE,
+      sha: '6365de931ec9ba37cac4d32ee0d788a62625437c1a5be3ff41a9bae5097807bb',
+      url: relDlBase + 'MoriTavern-v0.4.12-macos-arm64.dmg',
+      ghUrl: stable.releaseUrl,
+      source: 'GitHub Releases'
+    };
+    stable.macX64 = {
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.4.12-macos-x64.dmg',
+      size: '28.30 MB',
+      time: LATEST_DATE,
+      sha: '346adc8d6d7149870899f8deff0970d062569678ac9a88d888016a74bdf891b6',
+      url: relDlBase + 'MoriTavern-v0.4.12-macos-x64.dmg',
+      ghUrl: stable.releaseUrl,
+      source: 'GitHub Releases'
+    };
+    stable.linuxAppImage = {
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.4.12-linux-x64.AppImage',
+      size: '99.43 MB',
+      time: LATEST_DATE,
+      sha: 'ee73ebb93563154927046ebbfc074e74c4981f7ad42a662820dfe63e50b31d0d',
+      url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.AppImage',
+      ghUrl: stable.releaseUrl,
+      source: 'GitHub Releases'
+    };
+    stable.linuxDeb = {
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.4.12-linux-x64.deb',
+      size: '27.05 MB',
+      time: LATEST_DATE,
+      sha: 'e614c469dbff558b4f21024957152a990b8bf14bbcbacf13740f87c986ffe124',
+      url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.deb',
+      ghUrl: stable.releaseUrl,
+      source: 'GitHub Releases'
+    };
+    stable.linuxRpm = {
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.4.12-linux-x64.rpm',
+      size: '27.05 MB',
+      time: LATEST_DATE,
+      sha: 'ae1facd4e4b41aa4918c935cc7ed68f2ece305abc35acb6fc9e7ac297e9ad531',
+      url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.rpm',
+      ghUrl: stable.releaseUrl,
+      source: 'GitHub Releases'
     };
     stable.apk = {
       ver: LATEST_VER,
@@ -114,7 +165,17 @@
       time: LATEST_DATE,
       sha: '1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610',
       url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk',
-      ghUrl: RELEASES_PAGE + '/latest',
+      ghUrl: stable.releaseUrl,
+      source: 'Huyasi OTA'
+    };
+    stable.ohos = {
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
+      size: '12.41 MB',
+      time: LATEST_DATE,
+      sha: '5239fa6e2bc03682718b84aee936cecad342f90b2bdc37ee87f05fa784f6a626',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
+      ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
 
@@ -206,12 +267,15 @@
       if (typeof onUpdate === 'function') onUpdate(state);
     };
 
-    // 1. Huyasi OTA（Windows / Android 国内高速直链 + SHA256，免限流）
+    // 1. Huyasi OTA（Windows / Android / 鸿蒙 国内高速直链 + SHA256，免限流）
     Promise.all([
       fetch(META_ORIGIN + '/meta/apps/MoriTavern-Windows.json', { cache: 'no-cache' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; }),
       fetch(META_ORIGIN + '/meta/apps/MoriTavern-Android.json', { cache: 'no-cache' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; }),
+      fetch(META_ORIGIN + '/meta/apps/MoriTavern-HarmonyOS.json', { cache: 'no-cache' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
     ]).then(function (res) {
@@ -244,11 +308,24 @@
         };
         synced++;
       }
+      if (res[2] && res[2].latest) {
+        var h = res[2].latest;
+        state.stable.ohos = {
+          ver: parseVer(h.name, state.stable.ohos ? state.stable.ohos.ver : LATEST_VER),
+          name: h.name || (state.stable.ohos && state.stable.ohos.name) || 'MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
+          size: fmtBytes(h.size) || (state.stable.ohos && state.stable.ohos.size) || '12.41 MB',
+          time: (h.updated_at || LATEST_DATE).slice(0, 10),
+          sha: h.sha256 || (state.stable.ohos && state.stable.ohos.sha) || '',
+          url: h.url || (state.stable.ohos && state.stable.ohos.url) || '',
+          ghUrl: state.stable.releaseUrl,
+          source: 'Huyasi OTA'
+        };
+      }
       state.otaSynced = synced;
       notify();
     });
 
-    // 2. 单次 GitHub Releases API 请求水合全 6 平台 + 金丝雀通道
+    // 2. 单次 GitHub Releases API 请求水合全 6 平台 + 金丝雀通道（仅用非空产物覆盖，不冲掉 OTA 直链）
     fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=10', {
       headers: { Accept: 'application/vnd.github+json' }
     })
@@ -265,15 +342,18 @@
             state.stable.publishedAt = stableAssets.publishedAt || state.stable.publishedAt;
             if (state.stable.winPortable) state.stable.winPortable.ghUrl = stableAssets.releaseUrl;
             if (state.stable.apk) state.stable.apk.ghUrl = stableAssets.releaseUrl;
-            state.stable.winSetup = stableAssets.winSetup;
-            state.stable.winMsi = stableAssets.winMsi;
-            state.stable.macArm = stableAssets.macArm;
-            state.stable.macX64 = stableAssets.macX64;
-            state.stable.linuxAppImage = stableAssets.linuxAppImage;
-            state.stable.linuxDeb = stableAssets.linuxDeb;
-            state.stable.linuxRpm = stableAssets.linuxRpm;
-            state.stable.ios = stableAssets.ios;
-            state.stable.ohos = stableAssets.ohos;
+            if (state.stable.ohos) state.stable.ohos.ghUrl = stableAssets.releaseUrl;
+            if (stableAssets.winSetup) state.stable.winSetup = stableAssets.winSetup;
+            if (stableAssets.winMsi) state.stable.winMsi = stableAssets.winMsi;
+            if (stableAssets.macArm) state.stable.macArm = stableAssets.macArm;
+            if (stableAssets.macX64) state.stable.macX64 = stableAssets.macX64;
+            if (stableAssets.linuxAppImage) state.stable.linuxAppImage = stableAssets.linuxAppImage;
+            if (stableAssets.linuxDeb) state.stable.linuxDeb = stableAssets.linuxDeb;
+            if (stableAssets.linuxRpm) state.stable.linuxRpm = stableAssets.linuxRpm;
+            if (stableAssets.ios) state.stable.ios = stableAssets.ios;
+            if (stableAssets.ohos && (!state.stable.ohos || state.stable.ohos.source !== 'Huyasi OTA')) {
+              state.stable.ohos = stableAssets.ohos;
+            }
           }
 
           var canaryRel = releases.find(function (rel) {
