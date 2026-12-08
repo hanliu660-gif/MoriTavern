@@ -267,10 +267,34 @@
     );
   }
 
+  var sharedState = null;
+  var hydrateSubscribers = [];
+  var hydrateStarted = false;
+
+  function getSharedState() {
+    if (!sharedState) sharedState = createInitialState();
+    return sharedState;
+  }
+
   function hydrate(state, onUpdate) {
     var notify = function () {
       if (typeof onUpdate === 'function') onUpdate(state);
     };
+    if (state === sharedState) {
+      if (typeof onUpdate === 'function' && hydrateSubscribers.indexOf(onUpdate) === -1) {
+        hydrateSubscribers.push(onUpdate);
+      }
+      if (hydrateStarted) {
+        notify();
+        return;
+      }
+      hydrateStarted = true;
+      notify = function () {
+        hydrateSubscribers.slice().forEach(function (fn) {
+          try { fn(state); } catch (_) {}
+        });
+      };
+    }
 
     // 1. Huyasi OTA（Windows / Android / 鸿蒙 国内高速直链 + SHA256，免限流）
     Promise.all([
@@ -503,6 +527,7 @@
     getChannel: getChannelFromUrlOrStorage,
     setChannel: setChannelState,
     createInitialState: createInitialState,
+    getSharedState: getSharedState,
     hydrate: hydrate,
     getRecommendedForOS: getRecommendedForOS
   };

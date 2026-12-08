@@ -371,10 +371,18 @@ html[data-palette="glass"][data-theme="dark"] {
   --warn-soft: rgba(251, 191, 36, 0.16);
 }
 
-/* 跨文档视图过渡（渐进增强，遵守减少动效偏好） */
+/* 跨文档/同文档视图过渡（顶栏钉死不闪烁，正文 110ms 轻过渡，遵守减少动效偏好） */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition {
     navigation: auto;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 110ms;
+  }
+  ::view-transition-old(site-header),
+  ::view-transition-new(site-header) {
+    animation: none;
   }
 }
 
@@ -406,6 +414,7 @@ code { font-family: var(--font-mono); }
   position: sticky;
   inset-block-start: 0;
   z-index: 50;
+  view-transition-name: site-header;
   border-block-end: 1px solid var(--line-strong);
   background: var(--paper-grad);
   backdrop-filter: blur(16px);
@@ -600,11 +609,40 @@ code { font-family: var(--font-mono); }
   white-space: nowrap;
 }
 
-.site-header:not(.is-wide) .site-brand {
+/* 宽屏首帧零闪烁默认：>=960px 且未标记溢出时直接行内渲染，无需等 JS 测量才展开 */
+@media (min-width: 960px) {
+  .site-header:not(.is-compact) .site-menu-btn,
+  .site-header:not(.is-compact) .menu-mobile-only {
+    display: none;
+  }
+  .site-header:not(.is-compact) .site-menu {
+    position: static;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    inline-size: auto;
+    max-inline-size: none;
+    block-size: auto;
+    max-block-size: none;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .site-header:not(.is-compact) .site-menu a {
+    padding: 6px 11px;
+    font-size: 13.5px;
+  }
+}
+
+.site-header.is-compact .site-brand {
   flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
 }
+
 .site-header.is-wide .menu-mobile-only {
   display: none;
 }

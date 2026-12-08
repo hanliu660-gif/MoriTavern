@@ -4,46 +4,34 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <title>下载 MoriTavern（森屿酒馆）— 正式版与金丝雀测试渠道</title>
-  <meta name="description" content="下载 MoriTavern（森屿酒馆）：自动识别当前设备推荐安装包，支持正式版与金丝雀渠道一键切换、Huyasi OTA 国内高速直链与 SHA-256 校验。" />
+  <title>下载 MoriTavern（森屿酒馆）— 正式版与 Canary 渠道</title>
+  <meta name="description" content="下载 MoriTavern（森屿酒馆）：自动识别当前设备推荐安装包，支持正式版与 Canary 渠道一键切换、Huyasi OTA 国内高速直链与 SHA-256 校验。" />
   <link rel="icon" type="image/x-icon" href="./favicon.ico" />
   <link rel="apple-touch-icon" href="./logo.png" />
   <script>
     (function () {
       try {
         var p = localStorage.getItem('mori_site_palette') || 'mori';
-        var s = localStorage.getItem('mori_site_scheme') || (localStorage.getItem('mori_site_dark') === '1' ? 'dark' : 'system');
-        var dark = s === 'dark' || (s === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var s = localStorage.getItem('mori_site_color_scheme') || localStorage.getItem('mori_site_scheme') || (localStorage.getItem('mori_site_dark') === '1' ? 'dark' : 'system');
+        var dark = s === 'dark' || (s !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.setAttribute('data-palette', p);
-        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+        else document.documentElement.removeAttribute('data-theme');
         var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.setAttribute('content', dark ? 'dark' : 'light');
+        if (m) m.setAttribute('content', s === 'dark' || s === 'light' ? s : 'light dark');
       } catch (_) {}
     })();
   </script>
   <link rel="stylesheet" href="./assets/site-common.css" />
-  <link rel="stylesheet" href="./assets/download-portal.css" />
+  <link rel="stylesheet" href="./assets/download-portal.css" data-page-css="portal" />
 </head>
-<body class="dl-portal">
-  <!-- 极简同心圆轨背景层 -->
-  <div class="dl-ambient" aria-hidden="true">
-    <svg class="dl-orbit-svg" viewBox="0 0 800 800" fill="none">
-      <circle cx="460" cy="400" r="170" />
-      <circle cx="460" cy="400" r="275" />
-      <circle cx="460" cy="400" r="380" />
-      <circle class="orbit-dot" cx="290" cy="400" r="3.5" />
-      <circle class="orbit-dot" cx="460" cy="125" r="3" />
-      <circle class="orbit-dot" cx="195" cy="590" r="2.5" />
-    </svg>
-  </div>
-
-  <!-- 全站统一顶栏 -->
+<body class="dl-portal" data-mori-page="downloads">
   <header class="site-header">
     <div class="site-header-inner">
       <a class="site-brand" href="./index.html">
-        <img src="./logo.png" alt="MoriTavern 图标" />
+        <img src="./logo.png" alt="MoriTavern 图标" width="32" height="32" />
         <span class="site-brand-name">
-          <span>MoriTavern</span>
+          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
           <span id="nav-ver" class="ver-pill">v0.4.13</span>
         </span>
       </a>
@@ -61,7 +49,7 @@
           <li><a href="./docs/sync-server.html">多端同步</a></li>
           <li><a href="./docs/widget-plugin-sdk.html">API</a></li>
           <li><a href="./docs/changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub 源码 ↗</a></li>
+          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
         </ul>
       </nav>
 
@@ -79,7 +67,17 @@
     </div>
   </header>
 
-  <!-- 推荐下载极简主舞台 -->
+  <div class="dl-ambient" aria-hidden="true">
+    <svg class="dl-orbit-svg" viewBox="0 0 800 800" fill="none">
+      <circle cx="460" cy="400" r="170" />
+      <circle cx="460" cy="400" r="275" />
+      <circle cx="460" cy="400" r="380" />
+      <circle class="orbit-dot" cx="290" cy="400" r="3.5" />
+      <circle class="orbit-dot" cx="460" cy="125" r="3" />
+      <circle class="orbit-dot" cx="195" cy="590" r="2.5" />
+    </svg>
+  </div>
+
   <main class="dl-stage">
     <section class="dl-hero-minimal" aria-labelledby="dl-title">
       <div class="dl-brand-lockup">
@@ -92,7 +90,6 @@
 
       <p class="dl-tagline">原生多端 AI 角色扮演客户端</p>
 
-      <!-- 主下载按钮 + 一键切换渠道 -->
       <div class="dl-cta-line">
         <a id="dl-main-btn" class="dl-main-btn" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip">
           <span id="dl-main-title" class="dl-main-btn-title">下载 v0.4.13</span>
@@ -104,7 +101,6 @@
         </button>
       </div>
 
-      <!-- 构建日期 + 渠道标签 + 版本说明 + SHA256 -->
       <div class="dl-meta-line">
         <span id="dl-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版</span>
         <span id="dl-build-date">发布于 2026.12.09</span>
@@ -114,12 +110,10 @@
         <code id="dl-sha-value" hidden>dff6327c5e5c24feeaf58a963eb2e1caec52723c3c93b97609b91229b647bd9d</code>
       </div>
 
-      <!-- 金丝雀提示条（仅切换金丝雀渠道时显示） -->
       <div id="dl-canary-alert" class="dl-inline-alert" role="status">
         当前暂无更新的测试版，最新改动已合入正式版 <code id="dl-canary-stable-ver">v0.4.13</code>。
       </div>
 
-      <!-- 设备识别 + 跳转其他平台版本页 -->
       <div class="dl-device-line">
         <div class="dl-device-detect">
           <span>当前设备：</span>
@@ -134,7 +128,6 @@
     </section>
   </main>
 
-  <!-- 克制底部状态与导航条 -->
   <footer class="dl-portal-footer">
     <span id="dl-sync-note">
       <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 与 GitHub Releases 校验一致 · MIT 开源
@@ -147,141 +140,8 @@
     </span>
   </footer>
 
+  <script src="./assets/download-data.js" data-mori-dl-data="1"></script>
+  <script src="./assets/site-pages.js"></script>
   <script src="./assets/site-shell.js"></script>
-  <script src="./assets/download-data.js"></script>
-  <script>
-    (function () {
-      'use strict';
-
-      var MD = window.MoriDownloads;
-      var state = MD.createInitialState();
-      var el = function (id) { return document.getElementById(id); };
-
-      function setLinkAttrs(a, href, external) {
-        if (!a) return;
-        a.href = href;
-        if (external) {
-          a.setAttribute('target', '_blank');
-          a.setAttribute('rel', 'noopener');
-        } else {
-          a.removeAttribute('target');
-          a.removeAttribute('rel');
-        }
-      }
-
-      function render() {
-        var isCanary = state.channel === 'canary';
-        var rec = MD.getRecommendedForOS(state);
-        var mainBtn = el('dl-main-btn');
-        var mainTitle = el('dl-main-title');
-        var mainSub = el('dl-main-sub');
-        var switchTarget = el('dl-switch-target');
-        var pill = el('dl-channel-pill');
-        var buildDate = el('dl-build-date');
-        var ghLink = el('dl-gh-link');
-        var shaBtn = el('dl-copy-sha');
-        var shaVal = el('dl-sha-value');
-        var canaryAlert = el('dl-canary-alert');
-        var platformsLink = el('dl-platforms-link');
-
-        el('nav-ver').textContent = state.stable.winPortable.ver;
-        el('dl-os-tag').textContent = rec.osLabel;
-        el('dl-fmt-tag').textContent = rec.ready ? rec.formatLabel : (rec.fallbackFormat || rec.formatLabel);
-        el('dl-canary-stable-ver').textContent = state.stable.winPortable.ver;
-
-        // 保持频道参数传递到 platforms.html
-        platformsLink.href = isCanary ? './platforms.html?channel=canary' : './platforms.html';
-
-        if (!isCanary) {
-          mainBtn.classList.remove('dl-main-btn--canary');
-          switchTarget.textContent = 'Canary 版本';
-          pill.className = 'dl-meta-pill dl-meta-pill--stable';
-          pill.textContent = '正式版';
-          canaryAlert.classList.remove('is-visible');
-
-          if (rec.ready && rec.asset) {
-            mainTitle.textContent = '下载 ' + rec.asset.ver;
-            mainSub.textContent = rec.osLabel + ' ' + rec.formatLabel + ' · ' + rec.asset.size;
-            setLinkAttrs(mainBtn, rec.asset.url, false);
-            buildDate.textContent = '发布于 ' + MD.fmtDateDot(rec.asset.time);
-            setLinkAttrs(ghLink, rec.asset.ghUrl || state.stable.releaseUrl, true);
-            if (MD.isHexSha(rec.asset.sha)) {
-              shaVal.textContent = rec.asset.sha;
-              shaBtn.hidden = false;
-            } else {
-              shaBtn.hidden = true;
-            }
-          } else {
-            mainTitle.textContent = '查看 ' + rec.osLabel + ' 版本';
-            mainSub.textContent = (state.os === 'ios' || state.os === 'ohos')
-              ? '前往查看自签与安装包'
-              : '前往选择对应格式';
-            setLinkAttrs(mainBtn, './platforms.html?os=' + encodeURIComponent(state.os), false);
-            buildDate.textContent = '最新版本 ' + state.stable.winPortable.ver + ' · ' + MD.fmtDateDot(state.stable.winPortable.time);
-            setLinkAttrs(ghLink, state.stable.releaseUrl, true);
-            shaBtn.hidden = true;
-          }
-        } else {
-          mainBtn.classList.add('dl-main-btn--canary');
-          switchTarget.textContent = '正式版';
-          pill.className = 'dl-meta-pill dl-meta-pill--canary';
-          pill.textContent = '测试版';
-
-          if (state.canary.available && rec.ready && rec.asset) {
-            canaryAlert.classList.remove('is-visible');
-            mainTitle.textContent = '下载 Canary';
-            mainSub.textContent = rec.osLabel + ' ' + rec.formatLabel + ' · ' + rec.asset.size;
-            setLinkAttrs(mainBtn, rec.asset.url, false);
-            buildDate.textContent = '构建于 ' + MD.fmtDateDot(rec.asset.time) + ' · 可能不稳定';
-            setLinkAttrs(ghLink, state.canary.releaseUrl, true);
-            if (MD.isHexSha(rec.asset.sha)) {
-              shaVal.textContent = rec.asset.sha;
-              shaBtn.hidden = false;
-            } else {
-              shaBtn.hidden = true;
-            }
-          } else {
-            canaryAlert.classList.add('is-visible');
-            mainTitle.textContent = '查看 GitHub Releases';
-            mainSub.textContent = '当前暂无更新的测试包';
-            setLinkAttrs(mainBtn, MD.RELEASES_PAGE, true);
-            buildDate.textContent = '最新正式版 ' + state.stable.winPortable.ver + ' · ' + MD.fmtDateDot(state.stable.winPortable.time);
-            setLinkAttrs(ghLink, MD.RELEASES_PAGE, true);
-            shaBtn.hidden = true;
-          }
-        }
-
-        // 底部同步状态
-        var syncEl = el('dl-sync-note');
-        if (state.otaSynced === 2) {
-          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已同步 Huyasi OTA（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源';
-        }
-      }
-
-      el('dl-switch-btn').addEventListener('click', function () {
-        state.channel = MD.setChannel(state.channel === 'canary' ? 'stable' : 'canary');
-        render();
-      });
-
-      el('dl-copy-sha').addEventListener('click', function () {
-        var btn = this;
-        var text = (el('dl-sha-value').textContent || '').trim();
-        if (!text) return;
-        var done = function () {
-          var prev = btn.textContent;
-          btn.textContent = '✔ 已复制 SHA-256';
-          setTimeout(function () { btn.textContent = prev; }, 1800);
-        };
-        if (window.MoriSite && typeof window.MoriSite.copyText === 'function') {
-          window.MoriSite.copyText(text, btn);
-        } else if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(done);
-        }
-      });
-
-      render();
-      MD.hydrate(state, render);
-    })();
-  </script>
 </body>
 </html>
