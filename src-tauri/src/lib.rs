@@ -351,18 +351,22 @@ pub fn run() {
                 });
             }
 
-            // 数据目录隔离:桌面走独立 io.moritavern.client 目录;移动端(Android/iOS)走系统 app_data_dir()。
+            // 数据目录隔离:桌面走独立 io.moritavern.client;iOS 优先 Documents(Files App 可见);Android 走 app_data_dir()。
             #[cfg(desktop)]
             let app_data = fallback_app_data_dir().unwrap_or_else(|_| {
                 app.path()
                     .app_data_dir()
                     .unwrap_or_else(|_| PathBuf::from(".").join("io.moritavern.client"))
             });
-            #[cfg(mobile)]
-            let app_data = match app.path().app_data_dir() {
-                Ok(dir) => dir,
-                Err(_) => fallback_app_data_dir()?,
-            };
+            #[cfg(target_os = "ios")]
+            let app_data = app
+                .path()
+                .document_dir()
+                .map(|d| d.join("io.moritavern.client"))
+                .or_else(|_| app.path().app_data_dir())
+                .or_else(|_| fallback_app_data_dir())?;
+            #[cfg(all(mobile, not(target_os = "ios")))]
+            let app_data = app.path().app_data_dir().or_else(|_| fallback_app_data_dir())?;
             let data_dir = app_data.join("data");
             let log_dir = app_data.join("logs");
 
