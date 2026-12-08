@@ -2,7 +2,7 @@
 title: 版本更新日志
 section: 版本与更新
 order: 11
-description: MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.4.13 回溯至早期基础版本。
+description: MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.4.14 回溯至早期基础版本。
 ---
 
 # 版本更新日志（Changelog）
@@ -10,6 +10,13 @@ description: MoriTavern（森屿酒馆）各正式版本核心更新记录，从
 本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases) 为准。
 
 ---
+
+## v0.4.14（2026-12-09）
+
+- **根治复杂角色卡状态栏触发整窗卡死（沙箱双层加固）**：
+  - **独立离屏虚拟宿主文档**：在 `resource-frame`、`render-panel` 与 `sandbox` 三个隔离运行环境中，将 `window.parent.document` 切换为独立离屏 `HTMLDocument`（内置 `#chat` 容器），彻底切断 `parent.document.documentElement` 与 iframe 自身 DOM 的混同；既修复了监听宿主皮肤属性并回调改自身 `<html>` 的状态栏（如多风格主题终端卡）无限自激微任务死循环的问题，又完整保留宽屏 `<style>` 注入与虚拟输入框 `#send_textarea` / `#send_but` 桥接兼容。
+  - **`MutationObserver` 微任务风暴熔断器**：纵深兜底截断单个事件循环周期内连续自激超限的观察者回调并让出主线程绘制，连续多轮异常自激自动断开监听，防止任意异常角色卡脚本锁死应用界面。
+- **官网与文档站极速软路由体验升级**：精简官网核心文案结构，上线零重载软路由与按需样式切换，顶栏菜单与文档页签切换无刷新秒开。
 
 ## v0.4.13（2026-12-09）
 

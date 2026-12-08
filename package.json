@@ -1,6 +1,6 @@
 {
   "name": "moritavern",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "private": true,
   "license": "MIT",
   "description": "MoriTavern（森屿酒馆）— 本地双端角色扮演客户端与智能体工作台（基于 MIT 项目 Sata1949/kedai 深度二次开发）",
