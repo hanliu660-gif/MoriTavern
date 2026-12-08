@@ -611,27 +611,30 @@ code { font-family: var(--font-mono); }
 
 @media (max-width: 640px) {
   .site-header-inner {
-    padding: 8px 12px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
   }
   .site-brand-extra,
   .site-header .ver-pill,
   .site-header .nav-gh-desktop {
     display: none;
   }
+  .site-brand {
+    gap: 7px;
+  }
   .site-brand img {
-    inline-size: 28px;
-    block-size: 28px;
+    inline-size: 26px;
+    block-size: 26px;
   }
   .site-brand-name {
-    font-size: 14.5px;
+    font-size: 14px;
   }
   .site-tools {
-    gap: 6px;
+    gap: 5px;
   }
   .site-menu-btn,
   .site-tools .t-pill {
-    padding: 5px 9px;
+    padding: 5px 8px;
     font-size: 12px;
   }
 }
@@ -697,6 +700,16 @@ code { font-family: var(--font-mono); }
 .palette-dot.active {
   border-color: var(--ink);
   box-shadow: 0 0 0 1px var(--paper);
+}
+@media (max-width: 640px) {
+  .palette-dots {
+    gap: 3px;
+    padding: 3px 5px;
+  }
+  .palette-dot {
+    inline-size: 12px;
+    block-size: 12px;
+  }
 }
 
 /* 通用按钮与实体面板 */

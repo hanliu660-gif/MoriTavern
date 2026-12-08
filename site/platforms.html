@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-palette="mori" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>其他平台版本 — MoriTavern（森屿酒馆）</title>
+  <meta name="description" content="选择 MoriTavern（森屿酒馆）的目标平台和安装格式：Windows、macOS、Linux、Android、iOS 与鸿蒙 HarmonyOS NEXT，支持正式版与金丝雀渠道。" />
+  <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+  <link rel="apple-touch-icon" href="./logo.png" />
+  <script>
+    (function () {
+      try {
+        var p = localStorage.getItem('mori_site_palette') || 'mori';
+        var s = localStorage.getItem('mori_site_scheme') || (localStorage.getItem('mori_site_dark') === '1' ? 'dark' : 'system');
+        var dark = s === 'dark' || (s === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-palette', p);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var m = document.querySelector('meta[name="color-scheme"]');
+        if (m) m.setAttribute('content', dark ? 'dark' : 'light');
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./assets/site-common.css" />
+  <link rel="stylesheet" href="./assets/download-portal.css" />
+</head>
+<body class="dl-portal">
+  <!-- 极简同心圆轨背景层 -->
+  <div class="dl-ambient" aria-hidden="true">
+    <svg class="dl-orbit-svg" viewBox="0 0 800 800" fill="none">
+      <circle cx="460" cy="400" r="170" />
+      <circle cx="460" cy="400" r="275" />
+      <circle cx="460" cy="400" r="380" />
+      <circle class="orbit-dot" cx="290" cy="400" r="3.5" />
+      <circle class="orbit-dot" cx="460" cy="125" r="3" />
+    </svg>
+  </div>
+
+  <!-- 全站统一顶栏 -->
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="./index.html">
+        <img src="./logo.png" alt="MoriTavern 图标" />
+        <span class="site-brand-name">
+          <span>MoriTavern</span>
+          <span id="nav-ver" class="ver-pill">v0.4.12</span>
+        </span>
+      </a>
+
+      <nav class="site-nav" aria-label="主导航">
+        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+          <span aria-hidden="true">☰</span>
+          <span>菜单</span>
+        </button>
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="./index.html">首页</a></li>
+          <li><a href="./downloads.html" aria-current="page">下载</a></li>
+          <li><a href="./docs/index.html">文档</a></li>
+          <li><a href="./docs/agent-workspace.html">Agent</a></li>
+          <li><a href="./docs/sync-server.html">多端同步</a></li>
+          <li><a href="./docs/widget-plugin-sdk.html">API</a></li>
+          <li><a href="./docs/changelog.html">更新日志</a></li>
+          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub 源码 ↗</a></li>
+        </ul>
+      </nav>
+
+      <div class="site-tools">
+        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
+          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
+          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
+          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
+          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
+          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
+        </div>
+        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
+        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="pf-wrap">
+    <a id="pf-back-link" class="pf-back" href="./downloads.html">← 返回推荐下载</a>
+
+    <header class="pf-head">
+      <h1>其他平台版本</h1>
+      <p class="pf-head-sub">选择你的平台和安装格式。</p>
+      <div class="pf-channel-row">
+        <button type="button" id="pf-switch-btn" class="dl-switch-inline">
+          切换到<span id="pf-switch-target">金丝雀测试版</span>
+        </button>
+        <span id="pf-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版 · v0.4.12</span>
+      </div>
+    </header>
+
+    <div id="pf-canary-alert" class="dl-inline-alert" role="status">
+      当前暂无高于正式版 <code id="pf-canary-stable-ver">v0.4.12</code> 的金丝雀测试包；下方保留正式版校验文件以便随时获取，推送 <code>canary</code> 预发布标签后自动切换。
+    </div>
+
+    <!-- 极简 6 平台下划线标签栏 -->
+    <div id="pf-tabs-root">
+      <div class="pf-tablist" role="tablist" aria-label="选择目标平台">
+        <button type="button" role="tab" class="pf-tab" id="pf-tab-windows" data-os="windows" aria-selected="true" tabindex="0">Windows</button>
+        <button type="button" role="tab" class="pf-tab" id="pf-tab-macos" data-os="macos" aria-selected="false" tabindex="-1">macOS</button>
+        <button type="button" role="tab" class="pf-tab" id="pf-tab-linux" data-os="linux" aria-selected="false" tabindex="-1">Linux</button>
+        <button type="button" role="tab" class="pf-tab" id="pf-tab-android" data-os="android" aria-selected="false" tabindex="-1">Android</button>
+        <button type="button" role="tab" class="pf-tab" id="pf-tab-ios" data-os="ios" aria-selected="false" tabindex="-1">iOS <span class="pf-tab-beta">Beta</span></button>
+        <button type="button" role="tab" class="pf-tab" id="pf-tab-ohos" data-os="ohos" aria-selected="false" tabindex="-1">鸿蒙 <span class="pf-tab-beta">Beta</span></button>
+      </div>
+
+      <div class="pf-panels">
+        <!-- 1. Windows -->
+        <section role="tabpanel" aria-labelledby="pf-tab-windows">
+          <div class="pf-panel-inner">
+            <div class="pf-sec-head">
+              <h2>Windows</h2>
+              <p class="pf-sec-hint">便携版解压即用，不写注册表；安装版适合桌面常规安装。</p>
+            </div>
+            <ul class="pf-list">
+              <li class="pf-row">
+                <div class="pf-row-label">便携版 <span class="pf-row-tag">推荐</span></div>
+                <div class="pf-row-file">
+                  <span id="row-win-portable-name" class="pf-filename">MoriTavern-v0.4.12-win64-portable.zip</span>
+                  <button type="button" id="row-win-portable-sha" class="dl-copy-chip" data-sha="4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436">SHA256</button>
+                </div>
+                <span id="row-win-portable-size" class="pf-size">12.51 MB</span>
+                <a id="row-win-portable-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip">下载</a>
+              </li>
+              <li class="pf-row">
+                <div class="pf-row-label">安装版（NSIS）</div>
+                <div class="pf-row-file">
+                  <span id="row-win-setup-name" class="pf-filename">MoriTavern-v0.4.12-win64-setup.exe</span>
+                  <button type="button" id="row-win-setup-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-win-setup-size" class="pf-size">即将发布</span>
+                <a id="row-win-setup-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+              <li class="pf-row" id="row-win-msi" hidden>
+                <div class="pf-row-label">MSI 安装包</div>
+                <div class="pf-row-file">
+                  <span id="row-win-msi-name" class="pf-filename">MoriTavern-v0.4.12-win64.msi</span>
+                  <button type="button" id="row-win-msi-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-win-msi-size" class="pf-size">—</span>
+                <a id="row-win-msi-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">下载</a>
+              </li>
+            </ul>
+            <p class="pf-note">
+              <strong>首次运行提示：</strong>个人 MIT 开源项目未购买商业代码签名证书。若 Windows 弹出蓝色 SmartScreen 窗口，点击「更多信息 → 仍要运行」即可；API Key 经系统 DPAPI 加密，升级时直接覆盖程序文件不会影响本地数据。
+            </p>
+          </div>
+        </section>
+
+        <!-- 2. macOS -->
+        <section role="tabpanel" aria-labelledby="pf-tab-macos" hidden="until-found">
+          <div class="pf-panel-inner">
+            <div class="pf-sec-head">
+              <h2>macOS</h2>
+              <p class="pf-sec-hint">支持 macOS 12+ · Apple Silicon 优先选 ARM64，老款机型选 Intel。</p>
+            </div>
+            <ul class="pf-list">
+              <li class="pf-row">
+                <div class="pf-row-label">Apple Silicon <span class="pf-row-tag">M1–M4</span></div>
+                <div class="pf-row-file">
+                  <span id="row-mac-arm-name" class="pf-filename">MoriTavern-v0.4.12-macos-arm64.dmg</span>
+                  <button type="button" id="row-mac-arm-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-mac-arm-size" class="pf-size">云端构建中</span>
+                <a id="row-mac-arm-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+              <li class="pf-row">
+                <div class="pf-row-label">Intel Mac</div>
+                <div class="pf-row-file">
+                  <span id="row-mac-x64-name" class="pf-filename">MoriTavern-v0.4.12-macos-x64.dmg</span>
+                  <button type="button" id="row-mac-x64-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-mac-x64-size" class="pf-size">云端构建中</span>
+                <a id="row-mac-x64-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+            </ul>
+            <div class="pf-note">
+              <strong>未公证社区版首次打开放行：</strong>将 <code>MoriTavern.app</code> 拖入「应用程序」后，如提示「已损坏」或「无法验证开发者」，在终端执行一行命令即可：
+              <div class="pf-cmd">
+                <code id="cmd-mac-xattr">xattr -cr /Applications/MoriTavern.app</code>
+                <button type="button" class="dl-copy-chip" data-copy-target="cmd-mac-xattr">复制</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Linux -->
+        <section role="tabpanel" aria-labelledby="pf-tab-linux" hidden="until-found">
+          <div class="pf-panel-inner">
+            <div class="pf-sec-head">
+              <h2>Linux</h2>
+              <p class="pf-sec-hint">x86_64 架构 · AppImage 免安装通用，Debian / Fedora 可选原生包。</p>
+            </div>
+            <ul class="pf-list">
+              <li class="pf-row">
+                <div class="pf-row-label">AppImage <span class="pf-row-tag">通用</span></div>
+                <div class="pf-row-file">
+                  <span id="row-lin-appimage-name" class="pf-filename">MoriTavern-v0.4.12-linux-x64.AppImage</span>
+                  <button type="button" id="row-lin-appimage-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-lin-appimage-size" class="pf-size">云端构建中</span>
+                <a id="row-lin-appimage-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+              <li class="pf-row">
+                <div class="pf-row-label">Debian / Ubuntu</div>
+                <div class="pf-row-file">
+                  <span id="row-lin-deb-name" class="pf-filename">MoriTavern-v0.4.12-linux-x64.deb</span>
+                  <button type="button" id="row-lin-deb-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-lin-deb-size" class="pf-size">云端构建中</span>
+                <a id="row-lin-deb-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+              <li class="pf-row">
+                <div class="pf-row-label">Fedora / RHEL</div>
+                <div class="pf-row-file">
+                  <span id="row-lin-rpm-name" class="pf-filename">MoriTavern-v0.4.12-linux-x64.rpm</span>
+                  <button type="button" id="row-lin-rpm-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-lin-rpm-size" class="pf-size">云端构建中</span>
+                <a id="row-lin-rpm-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+            </ul>
+            <div class="pf-note">
+              <strong>AppImage 运行方式：</strong>赋权后直接启动（Ubuntu 22.04+ 若未预装 FUSE 2 可直接改用 <code>.deb</code> 包）：
+              <div class="pf-cmd">
+                <code id="cmd-linux-appimage">chmod +x MoriTavern-*-linux-x64.AppImage &amp;&amp; ./MoriTavern-*-linux-x64.AppImage</code>
+                <button type="button" class="dl-copy-chip" data-copy-target="cmd-linux-appimage">复制</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Android -->
+        <section role="tabpanel" aria-labelledby="pf-tab-android" hidden="until-found">
+          <div class="pf-panel-inner">
+            <div class="pf-sec-head">
+              <h2>Android</h2>
+              <p class="pf-sec-hint">Android 11+（arm64-v8a）· 原生内嵌 Rust 内核，免装 Termux。</p>
+            </div>
+            <ul class="pf-list">
+              <li class="pf-row">
+                <div class="pf-row-label">ARM64 签名版 <span class="pf-row-tag">推荐</span></div>
+                <div class="pf-row-file">
+                  <span id="row-apk-name" class="pf-filename">MoriTavern-v0.4.12-android-arm64.apk</span>
+                  <button type="button" id="row-apk-sha" class="dl-copy-chip" data-sha="1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610">SHA256</button>
+                </div>
+                <span id="row-apk-size" class="pf-size">15.61 MB</span>
+                <a id="row-apk-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk">下载</a>
+              </li>
+            </ul>
+            <p class="pf-note">
+              <strong>使用建议：</strong>首次打开建议授予通知权限并关闭省电强杀，支持息屏等待回复系统通知；兼容 2GB+ SillyDroid / ST / TT 大包流式无损导入，支持与电脑端同 Wi-Fi 配对或 <a href="./docs/sync-server.html">MoriSync 端到端加密同步</a>。
+            </p>
+          </div>
+        </section>
+
+        <!-- 5. iOS (Beta) -->
+        <section role="tabpanel" aria-labelledby="pf-tab-ios" hidden="until-found">
+          <div class="pf-panel-inner">
+            <div class="pf-sec-head">
+              <h2>iOS <span class="pf-tab-beta">Beta</span></h2>
+              <p class="pf-sec-hint">iOS 14+ · 开源未签名 IPA，支持 AltStore / SideStore / TrollStore 自签侧载。</p>
+            </div>
+            <ul class="pf-list">
+              <li class="pf-row">
+                <div class="pf-row-label">ARM64 侧载版</div>
+                <div class="pf-row-file">
+                  <span id="row-ios-name" class="pf-filename">MoriTavern-v0.4.12-ios-arm64.ipa</span>
+                  <button type="button" id="row-ios-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-ios-size" class="pf-size">Beta 流水线就绪</span>
+                <a id="row-ios-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+            </ul>
+            <p class="pf-note">
+              <strong>侧载说明：</strong>无需付费开发者账号，普通 Apple ID 即可通过 <strong>SideStore</strong>（支持手机 Wi-Fi 本地自动续签）或 <strong>AltStore</strong> 免费自签；符合版本设备亦可通过 <strong>TrollStore</strong> 永久安装。支持从 Apple「文件」App 直接导入角色卡与备份包，详见 <a href="./docs/channels.html">多平台安装说明</a>。
+            </p>
+          </div>
+        </section>
+
+        <!-- 6. 鸿蒙 (Beta) -->
+        <section role="tabpanel" aria-labelledby="pf-tab-ohos" hidden="until-found">
+          <div class="pf-panel-inner">
+            <div class="pf-sec-head">
+              <h2>鸿蒙 HarmonyOS NEXT <span class="pf-tab-beta">Beta</span></h2>
+              <p class="pf-sec-hint">API 12+ 纯血鸿蒙原生未签名 HAP（嵌入 Rust 本地内核与离线 SQLite）。</p>
+            </div>
+            <ul class="pf-list">
+              <li class="pf-row">
+                <div class="pf-row-label">ARM64 原生包</div>
+                <div class="pf-row-file">
+                  <span id="row-ohos-name" class="pf-filename">MoriTavern-v0.4.12-ohos-arm64-v8a.hap</span>
+                  <button type="button" id="row-ohos-sha" class="dl-copy-chip" hidden>SHA256</button>
+                </div>
+                <span id="row-ohos-size" class="pf-size">Beta 流水线就绪</span>
+                <a id="row-ohos-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+              </li>
+            </ul>
+            <p class="pf-note">
+              <strong>安装说明：</strong>纯血鸿蒙（HarmonyOS NEXT）请开启开发者选项并使用个人华为免费调试证书，通过 <strong>Auto-Installer</strong> 或 <strong>小白调试助手</strong> 自签安装。如果你使用的是支持 APK 的 <strong>HarmonyOS 4.x</strong> 设备，可直接 <button type="button" id="pf-jump-android" class="pf-inline-jump">切换到 Android 下载正式版 APK</button>。
+            </p>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- 底部安静折叠工具区 -->
+    <section class="pf-extras" aria-label="更多部署与校验说明">
+      <details class="pf-extra">
+        <summary>☁️ 自建零知识多端同步服务端（MoriSync Docker）</summary>
+        <div class="pf-extra-body">
+          MoriSync 是开源零知识端到端加密同步服务端，强制校验 <code>MORIENC1</code> 密文头，服务端绝不接触明文与 API Key。1 分钟启动：
+          <pre><code>git clone https://github.com/hanliu660-gif/MoriTavern.git
+cd MoriTavern/sync-server
+docker compose up -d</code></pre>
+          完整反向代理与多端配对步骤请见 <a href="./docs/sync-server.html">多端同步与自建指南 →</a>。
+        </div>
+      </details>
+
+      <details class="pf-extra" id="source-build-details">
+        <summary>🛠 从源码本地构建（Windows / macOS / Linux / Android）</summary>
+        <div class="pf-extra-body">
+          MIT 协议 100% 开放源码，随时可自行编译核验：
+          <pre><code>git clone https://github.com/hanliu660-gif/MoriTavern.git
+cd MoriTavern
+npm ci &amp;&amp; npm run build -w web
+cargo build --profile dist --bin mori-portable</code></pre>
+          各端打包脚本（含 macOS DMG、Linux AppImage/deb/rpm、iOS 侧载 IPA、鸿蒙 HAP）详见仓库 <code>tools/ci/</code> 与 <a href="./docs/channels.html">发版与校验说明 →</a>。
+        </div>
+      </details>
+
+      <details class="pf-extra">
+        <summary>📋 正式版（Stable）与金丝雀（Canary）区别</summary>
+        <div class="pf-extra-body">
+          <strong>正式版（Stable）</strong>通过全量自动化测试与实机回归后发布，应用内「检查更新」默认只跟踪正式版，可直接覆盖升级。<br />
+          <strong>金丝雀（Canary）</strong>按主干阶段性成果滚动发布 Pre-release，适合尝鲜与创作者提前适配；升级尝鲜前建议先在应用内导出零密钥整库备份。详见 <a href="./docs/channels.html">渠道说明文档 →</a>。
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="dl-portal-footer">
+    <span id="pf-sync-note">
+      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 国内直链与 GitHub Releases 校验一致 · MIT 开源免费
+    </span>
+    <span style="display:inline-flex;gap:16px;flex-wrap:wrap;">
+      <a href="./downloads.html">推荐下载</a>
+      <a href="./docs/changelog.html">更新日志</a>
+      <a href="./docs/index.html">官方文档</a>
+      <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases ↗</a>
+    </span>
+  </footer>
+
+  <script src="./assets/site-shell.js"></script>
+  <script src="./assets/download-data.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var MD = window.MoriDownloads;
+      var state = MD.createInitialState();
+      var el = function (id) { return document.getElementById(id); };
+
+      // ---------------- 无障碍 6 平台下划线标签页 ----------------
+      var tablist = document.querySelector('#pf-tabs-root [role="tablist"]');
+      var tabs = Array.prototype.slice.call(tablist.querySelectorAll('[role="tab"]'));
+      var panels = Array.prototype.slice.call(document.querySelectorAll('#pf-tabs-root [role="tabpanel"]'));
+
+      function activateTab(tab, focusTab, syncUrl) {
+        if (!tab) return;
+        tabs.forEach(function (t) {
+          var on = t === tab;
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+          t.tabIndex = on ? 0 : -1;
+        });
+        panels.forEach(function (p) {
+          var on = p.getAttribute('aria-labelledby') === tab.id;
+          if (on) {
+            p.removeAttribute('hidden');
+          } else {
+            p.setAttribute('hidden', 'until-found');
+          }
+        });
+        if (typeof tab.scrollIntoView === 'function') {
+          try {
+            tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          } catch (_) {}
+        }
+        if (focusTab) tab.focus();
+        if (syncUrl) {
+          try {
+            var u = new URL(location.href);
+            var osVal = tab.getAttribute('data-os');
+            if (osVal) u.searchParams.set('os', osVal);
+            history.replaceState(null, '', u.toString());
+          } catch (_) {}
+        }
+      }
+
+      tabs.forEach(function (tab, idx) {
+        tab.addEventListener('click', function () { activateTab(tab, false, true); });
+        tab.addEventListener('keydown', function (e) {
+          var next = -1;
+          if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+          else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = tabs.length - 1;
+          if (next >= 0) {
+            e.preventDefault();
+            activateTab(tabs[next], true, true);
+          }
+        });
+      });
+
+      // 支持浏览器页内查找（Ctrl+F）命中的隐藏面板自动切中对应标签页
+      panels.forEach(function (p) {
+        p.addEventListener('beforematch', function () {
+          var id = p.getAttribute('aria-labelledby');
+          var t = id ? document.getElementById(id) : null;
+          if (t) activateTab(t, false, false);
+        });
+      });
+
+      function selectInitialTab() {
+        var requested = '';
+        try {
+          requested = (new URLSearchParams(location.search).get('os') || location.hash.replace(/^#/, '')).toLowerCase();
+        } catch (_) {}
+        var targetOs = ['windows', 'macos', 'linux', 'android', 'ios', 'ohos'].indexOf(requested) >= 0 ? requested : state.os;
+        var tab = document.getElementById('pf-tab-' + targetOs) || tabs[0];
+        activateTab(tab, false, false);
+      }
+
+      // ---------------- 行渲染 ----------------
+      function applyRow(prefix, asset, fallback) {
+        var nameEl = el(prefix + '-name');
+        var shaEl = el(prefix + '-sha');
+        var sizeEl = el(prefix + '-size');
+        var dlEl = el(prefix + '-dl');
+        if (!nameEl || !sizeEl || !dlEl) return;
+
+        if (asset && asset.url) {
+          nameEl.textContent = asset.name;
+          sizeEl.textContent = asset.size || '在线获取';
+          dlEl.textContent = '下载';
+          dlEl.className = 'pf-action';
+          dlEl.href = asset.url;
+          dlEl.removeAttribute('target');
+          dlEl.removeAttribute('rel');
+          if (shaEl) {
+            if (MD.isHexSha(asset.sha)) {
+              shaEl.setAttribute('data-sha', asset.sha);
+              shaEl.hidden = false;
+            } else {
+              shaEl.hidden = true;
+            }
+          }
+        } else {
+          nameEl.textContent = fallback.name;
+          sizeEl.textContent = fallback.size;
+          dlEl.textContent = fallback.action || 'Releases ↗';
+          dlEl.className = 'pf-action pf-action--muted';
+          dlEl.href = fallback.href || MD.RELEASES_PAGE;
+          dlEl.setAttribute('target', '_blank');
+          dlEl.setAttribute('rel', 'noopener');
+          if (shaEl) shaEl.hidden = true;
+        }
+      }
+
+      function render() {
+        var isCanary = state.channel === 'canary';
+        var ver = state.stable.winPortable.ver;
+        var src = (isCanary && state.canary.available) ? state.canary : state.stable;
+
+        el('nav-ver').textContent = ver;
+        el('pf-back-link').href = isCanary ? './downloads.html?channel=canary' : './downloads.html';
+        el('pf-canary-stable-ver').textContent = ver;
+
+        var pill = el('pf-channel-pill');
+        var switchTarget = el('pf-switch-target');
+        var canaryAlert = el('pf-canary-alert');
+
+        if (!isCanary) {
+          switchTarget.textContent = '金丝雀测试版';
+          pill.className = 'dl-meta-pill dl-meta-pill--stable';
+          pill.textContent = '正式版 · ' + ver;
+          canaryAlert.classList.remove('is-visible');
+        } else {
+          switchTarget.textContent = '稳定版';
+          pill.className = 'dl-meta-pill dl-meta-pill--canary';
+          if (state.canary.available) {
+            pill.textContent = '金丝雀测试版 · ' + MD.fmtDateDot(state.canary.publishedAt || ver);
+            canaryAlert.classList.remove('is-visible');
+          } else {
+            pill.textContent = '金丝雀测试版 · 待发布';
+            canaryAlert.classList.add('is-visible');
+          }
+        }
+
+        applyRow('row-win-portable', src.winPortable || state.stable.winPortable, {
+          name: 'MoriTavern-' + ver + '-win64-portable.zip',
+          size: '12.51 MB'
+        });
+        applyRow('row-win-setup', src.winSetup, {
+          name: 'MoriTavern-' + ver + '-win64-setup.exe',
+          size: '即将发布'
+        });
+        var msiRow = el('row-win-msi');
+        if (msiRow) {
+          if (src.winMsi) {
+            msiRow.hidden = false;
+            applyRow('row-win-msi', src.winMsi, { name: 'MoriTavern-' + ver + '-win64.msi', size: '—' });
+          } else {
+            msiRow.hidden = true;
+          }
+        }
+
+        applyRow('row-mac-arm', src.macArm, {
+          name: 'MoriTavern-' + ver + '-macos-arm64.dmg',
+          size: '云端构建中'
+        });
+        applyRow('row-mac-x64', src.macX64, {
+          name: 'MoriTavern-' + ver + '-macos-x64.dmg',
+          size: '云端构建中'
+        });
+        applyRow('row-lin-appimage', src.linuxAppImage, {
+          name: 'MoriTavern-' + ver + '-linux-x64.AppImage',
+          size: '云端构建中'
+        });
+        applyRow('row-lin-deb', src.linuxDeb, {
+          name: 'MoriTavern-' + ver + '-linux-x64.deb',
+          size: '云端构建中'
+        });
+        applyRow('row-lin-rpm', src.linuxRpm, {
+          name: 'MoriTavern-' + ver + '-linux-x64.rpm',
+          size: '云端构建中'
+        });
+        applyRow('row-apk', src.apk || state.stable.apk, {
+          name: 'MoriTavern-' + ver + '-android-arm64.apk',
+          size: '15.61 MB'
+        });
+        applyRow('row-ios', src.ios, {
+          name: 'MoriTavern-' + ver + '-ios-arm64.ipa',
+          size: 'Beta 流水线就绪'
+        });
+        applyRow('row-ohos', src.ohos, {
+          name: 'MoriTavern-' + ver + '-ohos-arm64-v8a.hap',
+          size: 'Beta 流水线就绪'
+        });
+
+        var syncEl = el('pf-sync-note');
+        if (state.otaSynced === 2) {
+          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已实时同步 Huyasi OTA 清单（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源免费';
+        }
+      }
+
+      // 事件委托：复制 SHA256 或命令行
+      document.addEventListener('click', function (e) {
+        var shaBtn = e.target && e.target.closest ? e.target.closest('[data-sha]') : null;
+        if (shaBtn) {
+          var sha = shaBtn.getAttribute('data-sha') || '';
+          if (sha && window.MoriSite && window.MoriSite.copyText) {
+            window.MoriSite.copyText(sha, shaBtn);
+          }
+          return;
+        }
+        var copyBtn = e.target && e.target.closest ? e.target.closest('[data-copy-target]') : null;
+        if (copyBtn) {
+          var targetId = copyBtn.getAttribute('data-copy-target');
+          var node = targetId ? document.getElementById(targetId) : null;
+          if (node && window.MoriSite && window.MoriSite.copyText) {
+            window.MoriSite.copyText((node.textContent || '').trim(), copyBtn);
+          }
+        }
+      });
+
+      el('pf-switch-btn').addEventListener('click', function () {
+        state.channel = MD.setChannel(state.channel === 'canary' ? 'stable' : 'canary');
+        render();
+      });
+
+      var jumpAndroid = el('pf-jump-android');
+      if (jumpAndroid) {
+        jumpAndroid.addEventListener('click', function () {
+          activateTab(el('pf-tab-android'), true, true);
+        });
+      }
+
+      selectInitialTab();
+      render();
+      MD.hydrate(state, render);
+    })();
+  </script>
+</body>
+</html>

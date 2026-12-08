@@ -1,566 +1,43 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN" data-palette="mori" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
+  <title>下载 MoriTavern（森屿酒馆）— 正式版与金丝雀测试渠道</title>
+  <meta name="description" content="下载 MoriTavern（森屿酒馆）：自动识别当前设备推荐安装包，支持正式版与金丝雀渠道一键切换、Huyasi OTA 国内高速直链与 SHA-256 校验。" />
+  <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+  <link rel="apple-touch-icon" href="./logo.png" />
   <script>
     (function () {
       try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
+        var p = localStorage.getItem('mori_site_palette') || 'mori';
+        var s = localStorage.getItem('mori_site_scheme') || (localStorage.getItem('mori_site_dark') === '1' ? 'dark' : 'system');
+        var dark = s === 'dark' || (s === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-palette', p);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
         var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
+        if (m) m.setAttribute('content', dark ? 'dark' : 'light');
       } catch (_) {}
     })();
   </script>
-  <title>下载中心 — MoriTavern（森屿酒馆）全平台正式版 &amp; 金丝雀渠道</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）全平台下载中心：覆盖 Windows、macOS、Linux、Android，以及 iOS / 鸿蒙 Beta 与 MoriSync 零知识自建同步；支持正式版与金丝雀渠道切换及 SHA-256 核验。" />
-  <link rel="icon" href="./favicon.ico" />
   <link rel="stylesheet" href="./assets/site-common.css" />
-  <style>
-    @property --fade-start {
-      syntax: "<length>";
-      inherits: false;
-      initial-value: 0px;
-    }
-    @property --fade-end {
-      syntax: "<length>";
-      inherits: false;
-      initial-value: 0px;
-    }
-
-    .dl-wrap {
-      max-inline-size: 1120px;
-      margin-inline: auto;
-      padding: 24px 18px 72px;
-    }
-
-    /* 推荐下载主舞台 */
-    .dl-hero {
-      position: relative;
-      overflow: hidden;
-      padding: 36px 32px;
-      display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-      gap: 28px;
-      align-items: center;
-    }
-    .dl-hero::before {
-      content: "";
-      position: absolute;
-      inset: -40% -20% auto auto;
-      inline-size: 460px;
-      block-size: 460px;
-      background: radial-gradient(circle, var(--accent-soft) 0%, transparent 70%);
-      pointer-events: none;
-    }
-    .dl-hero-eyebrow {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-      margin-block-end: 14px;
-    }
-    .detect-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12.5px;
-      font-weight: 700;
-      padding: 3px 11px;
-      border-radius: 999px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      color: var(--ink-soft);
-    }
-    .dl-hero h1 {
-      margin: 0 0 10px;
-      font-family: var(--font-serif);
-      font-size: clamp(26px, 3.8vw, 38px);
-      line-height: 1.22;
-    }
-    .dl-hero-sub {
-      margin: 0 0 20px;
-      font-size: 14.5px;
-      color: var(--ink-soft);
-    }
-
-    /* 正式版 / 金丝雀渠道切换栏 */
-    .channel-bar {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px;
-      border-radius: 999px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface-well);
-      box-shadow: var(--well-shadow);
-      margin-block-end: 20px;
-      max-inline-size: 100%;
-    }
-    .channel-btn {
-      border: 0;
-      background: transparent;
-      color: var(--ink-soft);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 800;
-      padding: 7px 15px;
-      border-radius: 999px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      white-space: nowrap;
-      transition: background-color 0.15s ease, color 0.15s ease;
-    }
-    .channel-btn[aria-pressed="true"] {
-      background: var(--btn-primary-bg);
-      color: var(--accent-fg);
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-    }
-    .channel-btn--canary[aria-pressed="true"] {
-      background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
-      color: #1c1002;
-    }
-    .channel-dot {
-      inline-size: 8px;
-      block-size: 8px;
-      border-radius: 50%;
-      background: currentColor;
-      opacity: 0.85;
-    }
-
-    .hero-cta-group {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-block-end: 14px;
-    }
-    .hero-cta-main {
-      min-inline-size: 230px;
-      padding: 13px 22px;
-      font-size: 15px;
-    }
-    .hero-links-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 14px;
-      font-size: 13px;
-      color: var(--ink-muted);
-    }
-    .hero-links-row a {
-      color: var(--accent);
-      font-weight: 700;
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
-    /* 右侧实时包详情井 */
-    .pkg-card {
-      position: relative;
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper);
-      padding: 18px;
-      box-shadow: var(--card-shadow);
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      min-inline-size: 0;
-    }
-    .pkg-card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .pkg-card-title {
-      font-size: 15.5px;
-      font-weight: 800;
-    }
-    .dl-well {
-      border-radius: calc(var(--radius) * 0.8);
-      padding: 13px 14px;
-      background: var(--oled-bg);
-      color: var(--oled-ink);
-      box-shadow: var(--well-shadow);
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      overflow: hidden;
-      min-inline-size: 0;
-    }
-    .dl-well-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 6px 10px;
-      font-size: 12.5px;
-    }
-    .dl-well-row strong {
-      overflow-wrap: anywhere;
-      word-break: normal;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      min-inline-size: 0;
-    }
-    .dl-well-sub {
-      color: var(--oled-sub);
-      font-size: 11.5px;
-    }
-    .sha-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding-block-start: 7px;
-      border-block-start: 1px dashed rgba(255, 255, 255, 0.18);
-      border-block-start-color: color-mix(in srgb, currentColor 22%, transparent);
-    }
-    .sha-code {
-      flex: 1;
-      min-inline-size: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-size: 11px;
-      opacity: 0.92;
-    }
-    .copy-btn {
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-color: color-mix(in srgb, currentColor 28%, transparent);
-      background: rgba(255, 255, 255, 0.1);
-      background: color-mix(in srgb, currentColor 10%, transparent);
-      color: inherit;
-      border-radius: 7px;
-      padding: 3px 9px;
-      font-size: 11px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-
-    .status-pill--ready {
-      background: var(--ok-soft);
-      color: var(--ok);
-      border-color: var(--ok);
-    }
-    .status-pill--beta {
-      background: var(--warn-soft);
-      color: var(--warn);
-      border-color: var(--warn-border);
-    }
-
-    .canary-notice {
-      border-radius: calc(var(--radius) * 0.8);
-      border: 1px solid var(--warn-border);
-      background: var(--warn-soft);
-      color: var(--ink);
-      padding: 12px 14px;
-      font-size: 13px;
-      line-height: 1.65;
-      display: none;
-    }
-    .canary-notice.visible {
-      display: block;
-    }
-    .canary-notice strong { color: var(--warn); }
-    .canary-notice a {
-      color: var(--accent);
-      font-weight: 700;
-      text-decoration: underline;
-    }
-
-    /* 平台矩阵区 */
-    .sec-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-      margin-block-end: 16px;
-    }
-    .sec-head h2 {
-      margin: 0;
-      font-family: var(--font-serif);
-      font-size: 22px;
-    }
-    .sec-head p {
-      margin: 0;
-      font-size: 13px;
-      color: var(--ink-muted);
-    }
-
-    /* 单行横向滚动标签栏边缘渐变提示（渐进增强） */
-    @media (prefers-reduced-motion: no-preference) {
-      @supports (animation-timeline: scroll(self inline)) {
-        .mori-tablist {
-          --fade-size: 2.25rem;
-          scroll-padding-inline: var(--fade-size);
-          mask:
-            linear-gradient(black, black) no-clip subtract,
-            linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
-            linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
-          animation: tab-reveal-fade-start linear both, tab-hide-fade-end linear both;
-          animation-timeline: scroll(self inline);
-          animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
-        }
-      }
-    }
-    @keyframes tab-reveal-fade-start {
-      to { --fade-start: var(--fade-size); }
-    }
-    @keyframes tab-hide-fade-end {
-      from { --fade-end: var(--fade-size); }
-    }
-
-    .platform-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-    }
-    .platform-grid--3 {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-    .platform-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    .artifact-box {
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper-grad);
-      box-shadow: var(--card-shadow);
-      padding: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      min-inline-size: 0;
-    }
-    .artifact-box h3 {
-      margin: 0;
-      font-size: 16.5px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .artifact-box p {
-      margin: 0;
-      font-size: 13px;
-      color: var(--ink-soft);
-    }
-    .artifact-box a:not(.btn) {
-      color: var(--accent);
-      font-weight: 700;
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-    .artifact-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-block-start: auto;
-    }
-    .artifact-actions .btn { min-inline-size: 0; }
-    .artifact-actions .btn-primary { flex: 1 1 160px; }
-
-    .code-snippet {
-      border-radius: 12px;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      min-inline-size: 0;
-      max-inline-size: 100%;
-    }
-    .code-snippet-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 6px 12px;
-      background: var(--code-bar);
-      color: #cbbca3;
-      font-size: 12px;
-      font-family: var(--font-mono);
-    }
-    .code-snippet pre {
-      margin: 0;
-      padding: 13px 15px;
-      background: var(--code-bg);
-      color: var(--code-ink);
-      overflow-x: auto;
-      font-size: 12.5px;
-      line-height: 1.6;
-    }
-
-    /* 原生可折叠源码构建区（支持页面内查找 + 渐进展开动效） */
-    .source-details {
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper-grad);
-      box-shadow: var(--card-shadow);
-      min-inline-size: 0;
-      max-inline-size: 100%;
-    }
-    .source-summary {
-      list-style: none;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 15px 18px;
-      cursor: pointer;
-      font-size: 15px;
-      font-weight: 800;
-      color: var(--ink);
-      user-select: none;
-    }
-    .source-summary::-webkit-details-marker {
-      display: none;
-    }
-    .source-summary:hover {
-      color: var(--accent);
-    }
-    .source-chevron {
-      inline-size: 16px;
-      block-size: 16px;
-      flex-shrink: 0;
-      color: var(--accent);
-      rotate: -90deg;
-    }
-    .source-details[open] > .source-summary .source-chevron {
-      rotate: 0deg;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .source-chevron {
-        transition: rotate 0.2s ease;
-      }
-    }
-    .source-summary-label {
-      display: inline-flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-      min-inline-size: 0;
-    }
-    .source-details::details-content {
-      interpolate-size: allow-keywords;
-      overflow: clip;
-      contain: layout;
-    }
-    .source-details:not([open])::details-content {
-      block-size: 0;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .source-details::details-content {
-        transition: block-size 0.28s ease-in-out, content-visibility 0.28s ease-in-out, display 0.28s ease-in-out;
-        transition-behavior: allow-discrete;
-      }
-    }
-    .source-details-body {
-      padding: 0 18px 18px;
-      border-block-start: 1px dashed var(--line);
-      padding-block-start: 16px;
-    }
-
-    /* 渠道对比表 */
-    .compare-table th, .compare-table td {
-      padding: 11px 13px;
-      border-block-end: 1px solid var(--line);
-      text-align: left;
-      vertical-align: top;
-      font-size: 13.5px;
-    }
-    .compare-table th {
-      background: var(--accent-soft);
-      color: var(--ink);
-      font-weight: 800;
-    }
-    .compare-table td { color: var(--ink-soft); }
-
-    .status-strip {
-      margin-block-start: 16px;
-      padding: 11px 14px;
-      border-radius: var(--radius);
-      border: 1px dashed var(--line-strong);
-      background: var(--accent-soft);
-      font-size: 12.5px;
-      color: var(--ink-soft);
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .live-dot {
-      display: inline-block;
-      inline-size: 8px;
-      block-size: 8px;
-      border-radius: 50%;
-      background: var(--ok);
-      margin-inline-end: 6px;
-    }
-
-    .dl-footer {
-      text-align: center;
-      font-size: 12.5px;
-      color: rgba(255, 245, 230, 0.74);
-      padding-block-start: 10px;
-    }
-    .dl-footer a {
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-    html[data-palette="synth"]:not([data-theme="dark"]) .dl-footer,
-    html[data-palette="clay"]:not([data-theme="dark"]) .dl-footer,
-    html[data-palette="aqua"]:not([data-theme="dark"]) .dl-footer,
-    html[data-palette="glass"]:not([data-theme="dark"]) .dl-footer {
-      color: var(--ink-soft);
-    }
-
-    @media (max-width: 1024px) {
-      .platform-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (max-width: 900px) {
-      .dl-hero { grid-template-columns: minmax(0, 1fr); padding: 24px 20px; }
-      .platform-grid { grid-template-columns: minmax(0, 1fr); }
-    }
-    @media (max-width: 680px) {
-      .platform-grid--3 { grid-template-columns: minmax(0, 1fr); }
-    }
-    @media (max-width: 640px) {
-      .dl-wrap { padding: 14px 10px 48px; }
-      .panel { padding: 18px 14px; }
-      .dl-hero { padding: 20px 14px; gap: 18px; }
-      .channel-btn { padding: 7px 11px; font-size: 12.5px; }
-      .hero-cta-group { flex-direction: column; }
-      .hero-cta-main { min-inline-size: 0; }
-      .hero-cta-group .btn { width: 100%; }
-      .mori-tab { padding: 9px 11px; font-size: 13px; }
-      .artifact-box { padding: 15px 13px; }
-      .source-summary { padding: 13px 14px; font-size: 14px; }
-      .source-details-body { padding: 14px 13px 15px; }
-      .palette-dots { display: none; }
-    }
-  </style>
+  <link rel="stylesheet" href="./assets/download-portal.css" />
 </head>
-<body>
+<body class="dl-portal">
+  <!-- 极简同心圆轨背景层 -->
+  <div class="dl-ambient" aria-hidden="true">
+    <svg class="dl-orbit-svg" viewBox="0 0 800 800" fill="none">
+      <circle cx="460" cy="400" r="170" />
+      <circle cx="460" cy="400" r="275" />
+      <circle cx="460" cy="400" r="380" />
+      <circle class="orbit-dot" cx="290" cy="400" r="3.5" />
+      <circle class="orbit-dot" cx="460" cy="125" r="3" />
+      <circle class="orbit-dot" cx="195" cy="590" r="2.5" />
+    </svg>
+  </div>
+
+  <!-- 全站统一顶栏 -->
   <header class="site-header">
     <div class="site-header-inner">
       <a class="site-brand" href="./index.html">
@@ -602,748 +79,87 @@
     </div>
   </header>
 
-  <main class="dl-wrap">
-    <!-- 推荐下载 Hero（自动识别设备 + 稳定版 / 金丝雀实时切换） -->
-    <section class="panel dl-hero" aria-labelledby="dl-hero-title">
-      <div>
-        <div class="dl-hero-eyebrow">
-          <span id="hero-channel-badge" class="ch-badge ch-badge--stable">正式版 · 稳定推荐</span>
-          <span id="hero-os-chip" class="detect-chip">正在识别你的设备…</span>
-        </div>
-
-        <h1 id="dl-hero-title">下载 MoriTavern（森屿酒馆）</h1>
-        <p id="hero-desc" class="dl-hero-sub">
-          Windows 与 Android 提供国内 Huyasi OTA 高速直链与 GitHub Releases 双源同步（SHA-256 完全一致）；macOS / Linux 与 iOS / 鸿蒙 Beta 云端构建流水线均已就绪，发包后自动同步直链。MIT 开源、零遥测、零付费墙。
-        </p>
-
-        <!-- 渠道切换器 -->
-        <div class="channel-bar" role="group" aria-label="切换发布渠道">
-          <button type="button" id="btn-ch-stable" class="channel-btn" aria-pressed="true">
-            <span class="channel-dot" aria-hidden="true"></span>
-            正式版（Stable）
-          </button>
-          <button type="button" id="btn-ch-canary" class="channel-btn channel-btn--canary" aria-pressed="false">
-            <span class="channel-dot" aria-hidden="true"></span>
-            金丝雀（Canary）
-          </button>
-        </div>
-
-        <div class="hero-cta-group">
-          <a id="rec-primary-btn" class="btn btn-primary hero-cta-main" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip">
-            下载 Windows 便携版 v0.4.12
-          </a>
-          <a id="rec-mirror-btn" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">
-            GitHub Releases ↗
-          </a>
-        </div>
-
-        <div class="hero-links-row">
-          <span id="hero-release-meta">发布日期：2026-12-08 · MIT 开源免费</span>
-          <a href="#platforms">查看全部 6 平台与自建同步 ↓</a>
-          <a href="./docs/changelog.html">版本更新日志</a>
-          <a href="./docs/channels.html">正式版与金丝雀区别</a>
+  <!-- 推荐下载极简主舞台 -->
+  <main class="dl-stage">
+    <section class="dl-hero-minimal" aria-labelledby="dl-title">
+      <div class="dl-brand-lockup">
+        <img class="dl-brand-logo" src="./logo.png" alt="MoriTavern Logo" />
+        <div class="dl-brand-titles">
+          <h1 id="dl-title" class="dl-brand-wordmark">MoriTavern</h1>
+          <span class="dl-brand-cn">森屿酒馆 · 开源多端酒馆客户端</span>
         </div>
       </div>
 
-      <!-- 右侧当前推荐包校验卡 -->
-      <aside class="pkg-card" aria-label="当前推荐安装包详情">
-        <div class="pkg-card-head">
-          <div id="rec-card-title" class="pkg-card-title">🪟 Windows 64 位便携版</div>
-          <span id="rec-card-ver" class="ver-pill">v0.4.12</span>
-        </div>
+      <p class="dl-tagline">开箱即用的原生多端 AI 角色扮演客户端与智能体工作台</p>
 
-        <div id="canary-notice" class="canary-notice" role="status">
-          <strong>⚠️ 金丝雀测试渠道提示：</strong>
-          <span id="canary-notice-text">测试构建用于提前体验主干新功能与架构改进，可能存在未收敛问题。尝鲜前请先在应用内导出一键零密钥备份，避免跨大版本回退冲突。</span>
-        </div>
+      <!-- 主下载按钮 + 一键切换渠道 -->
+      <div class="dl-cta-line">
+        <a id="dl-main-btn" class="dl-main-btn" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip">
+          <span id="dl-main-title" class="dl-main-btn-title">下载 MoriTavern v0.4.12</span>
+          <span id="dl-main-sub" class="dl-main-btn-sub">Windows 便携版 · 12.51 MB</span>
+        </a>
 
-        <div id="rec-well" class="dl-well">
-          <div class="dl-well-row">
-            <strong id="rec-file-name">MoriTavern-v0.4.12-win64-portable.zip</strong>
-            <span id="rec-file-size" class="dl-well-sub">12.51 MB</span>
-          </div>
-          <div class="dl-well-row dl-well-sub">
-            <span id="rec-file-req">解压即用 MoriTavern.exe · 需系统内置 WebView2</span>
-            <span id="rec-file-time">2026-12-08</span>
-          </div>
-          <div id="rec-sha-row" class="sha-row">
-            <code id="rec-file-sha" class="sha-code">4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436</code>
-            <button type="button" id="rec-sha-copy" class="copy-btn" data-copy-target="rec-file-sha">复制 SHA256</button>
-          </div>
-        </div>
-
-        <p id="ota-sync-status" style="margin:0;font-size:12px;color:var(--ink-muted);">
-          正在同步 Huyasi OTA 与 GitHub Releases 最新元数据…
-        </p>
-      </aside>
-    </section>
-
-    <!-- 全部平台与部署矩阵（7 页签单行滚动无障碍标签页） -->
-    <section id="platforms" class="panel" aria-labelledby="platforms-title">
-      <div class="sec-head">
-        <h2 id="platforms-title">全部平台与自建同步矩阵</h2>
-        <p id="platforms-channel-hint">当前显示：正式版（Stable）安装包，可通过上方渠道开关随时切换</p>
+        <button type="button" id="dl-switch-btn" class="dl-switch-inline">
+          切换到<span id="dl-switch-target">金丝雀测试版</span>
+        </button>
       </div>
 
-      <div data-mori-tabs>
-        <div class="mori-tablist" role="tablist" aria-label="选择目标平台或自建同步方式">
-          <button type="button" role="tab" class="mori-tab" id="tab-win" aria-selected="true" tabindex="0">🪟 Windows</button>
-          <button type="button" role="tab" class="mori-tab" id="tab-macos" aria-selected="false" tabindex="-1">🍎 macOS</button>
-          <button type="button" role="tab" class="mori-tab" id="tab-linux" aria-selected="false" tabindex="-1">🐧 Linux</button>
-          <button type="button" role="tab" class="mori-tab" id="tab-android" aria-selected="false" tabindex="-1">🤖 Android</button>
-          <button type="button" role="tab" class="mori-tab" id="tab-ios" aria-selected="false" tabindex="-1">📱 iOS (Beta)</button>
-          <button type="button" role="tab" class="mori-tab" id="tab-ohos" aria-selected="false" tabindex="-1">🌸 鸿蒙 (Beta)</button>
-          <button type="button" role="tab" class="mori-tab" id="tab-sync" aria-selected="false" tabindex="-1">☁️ MoriSync 自建</button>
-        </div>
-
-        <div class="mori-tabpanels">
-          <!-- 1. Windows Panel -->
-          <div role="tabpanel" aria-labelledby="tab-win">
-            <div class="mori-tabpanel-body">
-              <div class="platform-grid">
-                <article class="artifact-box">
-                  <h3>
-                    <span>Windows 64 位便携版（.zip）</span>
-                    <span id="mat-win-ver" class="ver-pill">v0.4.12</span>
-                  </h3>
-                  <p>绿色解压即用，不写注册表，全部角色卡、世界书、对话与图片保存在同目录本地数据区；API Key 经 Windows DPAPI 加密。</p>
-                  <div class="dl-well">
-                    <div class="dl-well-row">
-                      <strong id="mat-win-name">MoriTavern-v0.4.12-win64-portable.zip</strong>
-                      <span id="mat-win-size" class="dl-well-sub">12.51 MB</span>
-                    </div>
-                    <div class="dl-well-row dl-well-sub">
-                      <span>Windows 10 / 11 x64 · 需 WebView2</span>
-                      <span id="mat-win-time">2026-12-08</span>
-                    </div>
-                    <div class="sha-row">
-                      <code id="mat-win-sha" class="sha-code">4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436</code>
-                      <button type="button" class="copy-btn" data-copy-target="mat-win-sha">复制 SHA256</button>
-                    </div>
-                  </div>
-                  <div class="artifact-actions">
-                    <a id="mat-win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip">OTA 高速直链</a>
-                    <a id="mat-win-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
-                  </div>
-                </article>
-
-                <article class="artifact-box">
-                  <h3><span>安装与排障提示</span></h3>
-                  <p><strong>SmartScreen 提示：</strong>个人 MIT 开源项目未购买商业代码签名证书。首次运行如弹出蓝色拦截窗，点「更多信息 → 仍要运行」即可，也可用上方 SHA-256 校验完整性。</p>
-                  <p><strong>升级方式：</strong>直接将新版便携包解压覆盖旧目录中的程序文件（不会影响你的本地数据库与密钥）；或先导出一键零密钥备份再升级。</p>
-                  <p><strong>重卡救砖：</strong>连续 3 次异常退出自动进入安全模式（暂停全部 HTML/JS 渲染且绝不改动原设置）。</p>
-                  <div class="artifact-actions">
-                    <a class="btn btn-ghost btn-sm" href="./docs/quickstart.html">阅读 30 秒上手指南 →</a>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </div>
-
-          <!-- 2. macOS Panel -->
-          <div role="tabpanel" aria-labelledby="tab-macos" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="platform-stack">
-                <div class="platform-grid">
-                  <article class="artifact-box">
-                    <h3>
-                      <span>Apple Silicon（M1 / M2 / M3 / M4）</span>
-                      <span id="mat-mac-arm-ver" class="ver-pill status-pill--beta">即将发布</span>
-                    </h3>
-                    <p>原生 ARM64 Tauri 2 桌面应用（<code>.dmg</code>），专为 Apple Silicon 芯片优化；本地 SQLite 存储角色卡与世界书，API Key 经系统钥匙串保护。</p>
-                    <div class="dl-well">
-                      <div class="dl-well-row">
-                        <strong id="mat-mac-arm-name">MoriTavern-macos-arm64.dmg（即将发布）</strong>
-                        <span id="mat-mac-arm-size" class="dl-well-sub">云端构建就绪</span>
-                      </div>
-                      <div class="dl-well-row dl-well-sub">
-                        <span>macOS 12+ · Apple Silicon (arm64)</span>
-                        <span id="mat-mac-arm-time">待首版发包 / 可源码构建</span>
-                      </div>
-                    </div>
-                    <div class="artifact-actions">
-                      <a id="mat-mac-arm-dl" class="btn btn-ghost" href="#source-build-details" data-open-source-build="1">源码构建体验 →</a>
-                      <a id="mat-mac-arm-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases ↗</a>
-                    </div>
-                  </article>
-
-                  <article class="artifact-box">
-                    <h3>
-                      <span>Intel Mac（x86_64）</span>
-                      <span id="mat-mac-x64-ver" class="ver-pill status-pill--beta">即将发布</span>
-                    </h3>
-                    <p>原生 x86_64 桌面应用（<code>.dmg</code>），适配传统 Intel 处理器 Mac 机型，拖入「应用程序」即可离线运行，无需额外配置 Node 环境。</p>
-                    <div class="dl-well">
-                      <div class="dl-well-row">
-                        <strong id="mat-mac-x64-name">MoriTavern-macos-x64.dmg（即将发布）</strong>
-                        <span id="mat-mac-x64-size" class="dl-well-sub">云端构建就绪</span>
-                      </div>
-                      <div class="dl-well-row dl-well-sub">
-                        <span>macOS 12+ · Intel Mac (x64)</span>
-                        <span id="mat-mac-x64-time">待首版发包 / 可源码构建</span>
-                      </div>
-                    </div>
-                    <div class="artifact-actions">
-                      <a id="mat-mac-x64-dl" class="btn btn-ghost" href="#source-build-details" data-open-source-build="1">源码构建体验 →</a>
-                      <a id="mat-mac-x64-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases ↗</a>
-                    </div>
-                  </article>
-                </div>
-
-                <article class="artifact-box">
-                  <h3>
-                    <span>macOS 首次启动放行说明（未公证社区版）</span>
-                    <span class="ver-pill">复制一行命令放行</span>
-                  </h3>
-                  <p>个人 MIT 开源项目未购买 Apple 商业公证（Notarization），将 <code>MoriTavern.app</code> 拖入「应用程序」后首次打开若提示「已损坏，无法打开」或「无法验证开发者」，在「终端（Terminal）」执行下方命令清除系统隔离标记即可：</p>
-                  <div class="code-snippet">
-                    <div class="code-snippet-bar">
-                      <span>zsh / bash</span>
-                      <button type="button" class="copy-btn" data-copy-target="cmd-macos-xattr">复制命令</button>
-                    </div>
-                    <pre><code id="cmd-macos-xattr">xattr -cr /Applications/MoriTavern.app</code></pre>
-                  </div>
-                  <p>你也可以在「系统设置 → 隐私与安全性」底部点击「仍要打开」，或前往 <a href="./docs/channels.html">多平台安装与校验说明</a> 查看完整指引。</p>
-                </article>
-              </div>
-            </div>
-          </div>
-
-          <!-- 3. Linux Panel -->
-          <div role="tabpanel" aria-labelledby="tab-linux" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="platform-stack">
-                <div class="platform-grid--3">
-                  <article class="artifact-box">
-                    <h3>
-                      <span>通用便携包（.AppImage）</span>
-                      <span id="mat-linux-appimage-ver" class="ver-pill status-pill--beta">即将发布</span>
-                    </h3>
-                    <p>单文件免安装，适配 Ubuntu、Arch、Fedora、openSUSE 等主流 x86_64 发行版；下载赋权后直接运行。</p>
-                    <div class="dl-well">
-                      <div class="dl-well-row">
-                        <strong id="mat-linux-appimage-name">MoriTavern-linux-x64.AppImage（即将发布）</strong>
-                        <span id="mat-linux-appimage-size" class="dl-well-sub">云端构建就绪</span>
-                      </div>
-                      <div class="dl-well-row dl-well-sub">
-                        <span>Linux x86_64 · 通用单文件</span>
-                        <span id="mat-linux-appimage-time">待首版发包 / 可源码构建</span>
-                      </div>
-                    </div>
-                    <div class="artifact-actions">
-                      <a id="mat-linux-appimage-dl" class="btn btn-ghost" href="#source-build-details" data-open-source-build="1">源码构建体验 →</a>
-                      <a id="mat-linux-appimage-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
-                    </div>
-                  </article>
-
-                  <article class="artifact-box">
-                    <h3>
-                      <span>Debian / Ubuntu（.deb）</span>
-                      <span id="mat-linux-deb-ver" class="ver-pill status-pill--beta">即将发布</span>
-                    </h3>
-                    <p>适用于 Debian、Ubuntu、Linux Mint、Pop!_OS 等 APT 发行版，自动集成桌面菜单并补齐 WebKitGTK 依赖。</p>
-                    <div class="dl-well">
-                      <div class="dl-well-row">
-                        <strong id="mat-linux-deb-name">MoriTavern-linux-x64.deb（即将发布）</strong>
-                        <span id="mat-linux-deb-size" class="dl-well-sub">云端构建就绪</span>
-                      </div>
-                      <div class="dl-well-row dl-well-sub">
-                        <span>Debian / Ubuntu · amd64</span>
-                        <span id="mat-linux-deb-time">待首版发包 / 可源码构建</span>
-                      </div>
-                    </div>
-                    <div class="artifact-actions">
-                      <a id="mat-linux-deb-dl" class="btn btn-ghost" href="#source-build-details" data-open-source-build="1">源码构建体验 →</a>
-                      <a id="mat-linux-deb-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
-                    </div>
-                  </article>
-
-                  <article class="artifact-box">
-                    <h3>
-                      <span>Fedora / RHEL（.rpm）</span>
-                      <span id="mat-linux-rpm-ver" class="ver-pill status-pill--beta">即将发布</span>
-                    </h3>
-                    <p>适用于 Fedora、RHEL、AlmaLinux、openSUSE 等 RPM 系发行版，支持 <code>dnf</code> / <code>zypper</code> 原生安装与升级。</p>
-                    <div class="dl-well">
-                      <div class="dl-well-row">
-                        <strong id="mat-linux-rpm-name">MoriTavern-linux-x64.rpm（即将发布）</strong>
-                        <span id="mat-linux-rpm-size" class="dl-well-sub">云端构建就绪</span>
-                      </div>
-                      <div class="dl-well-row dl-well-sub">
-                        <span>Fedora / RHEL · x86_64</span>
-                        <span id="mat-linux-rpm-time">待首版发包 / 可源码构建</span>
-                      </div>
-                    </div>
-                    <div class="artifact-actions">
-                      <a id="mat-linux-rpm-dl" class="btn btn-ghost" href="#source-build-details" data-open-source-build="1">源码构建体验 →</a>
-                      <a id="mat-linux-rpm-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
-                    </div>
-                  </article>
-                </div>
-
-                <article class="artifact-box">
-                  <h3>
-                    <span>Linux 运行与安装提示</span>
-                    <span class="ver-pill">AppImage / deb / rpm</span>
-                  </h3>
-                  <p>下载 <code>.AppImage</code> 后，请先赋予可执行权限再运行（Ubuntu 22.04+ 若未预装 FUSE 2，可安装 <code>libfuse2</code> 或优先选用上方 <code>.deb</code> 包）：</p>
-                  <div class="code-snippet">
-                    <div class="code-snippet-bar">
-                      <span>bash</span>
-                      <button type="button" class="copy-btn" data-copy-target="cmd-linux-run">复制命令</button>
-                    </div>
-                    <pre><code id="cmd-linux-run">chmod +x MoriTavern-*-linux-x64.AppImage
-./MoriTavern-*-linux-x64.AppImage</code></pre>
-                  </div>
-                  <p><strong>原生包管理安装：</strong>Debian / Ubuntu 可执行 <code>sudo apt install ./MoriTavern-*-linux-x64.deb</code>；Fedora 可执行 <code>sudo dnf install ./MoriTavern-*-linux-x64.rpm</code>。</p>
-                </article>
-              </div>
-            </div>
-          </div>
-
-          <!-- 4. Android Panel -->
-          <div role="tabpanel" aria-labelledby="tab-android" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="platform-grid">
-                <article class="artifact-box">
-                  <h3>
-                    <span>Android ARM64 签名版（.apk）</span>
-                    <span id="mat-apk-ver" class="ver-pill">v0.4.12</span>
-                  </h3>
-                  <p>原生 Tauri 2 + Rust 嵌入内核，免装 Termux、免折腾 Node 环境；内置四栏精简底导、息屏回复系统通知与 Android Keystore 密钥保护。</p>
-                  <div class="dl-well">
-                    <div class="dl-well-row">
-                      <strong id="mat-apk-name">MoriTavern-v0.4.12-android-arm64.apk</strong>
-                      <span id="mat-apk-size" class="dl-well-sub">15.61 MB</span>
-                    </div>
-                    <div class="dl-well-row dl-well-sub">
-                      <span>Android 11 (API 30+) · arm64-v8a</span>
-                      <span id="mat-apk-time">2026-12-08</span>
-                    </div>
-                    <div class="sha-row">
-                      <code id="mat-apk-sha" class="sha-code">1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610</code>
-                      <button type="button" class="copy-btn" data-copy-target="mat-apk-sha">复制 SHA256</button>
-                    </div>
-                  </div>
-                  <div class="artifact-actions">
-                    <a id="mat-apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk">OTA 高速直链</a>
-                    <a id="mat-apk-gh" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
-                  </div>
-                </article>
-
-                <article class="artifact-box">
-                  <h3><span>安卓使用建议</span></h3>
-                  <p><strong>息屏等回复：</strong>首次打开建议授予通知权限并关闭对应省电强杀，发完长文消息可直接锁屏，生成完成后会推送原生系统通知。</p>
-                  <p><strong>大包无损搬家：</strong>支持 2GB+ SillyDroid / ST / TT 备份 ZIP 流式导入（ZIP64 + 分片落盘，不爆内存），且跳过密钥文件。</p>
-                  <p><strong>多端同步：</strong>可在同 Wi-Fi 下与电脑端通过配对码高速局域网同步，或接入自建 MoriSync / WebDAV 端到端加密云同步。</p>
-                  <div class="artifact-actions">
-                    <a class="btn btn-ghost btn-sm" href="./docs/sync-server.html">查看多端同步指南 →</a>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </div>
-
-          <!-- 5. iOS (Beta) Panel -->
-          <div role="tabpanel" aria-labelledby="tab-ios" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="platform-grid">
-                <article class="artifact-box">
-                  <h3>
-                    <span>iOS ARM64 未签名侧载包（.ipa）</span>
-                    <span id="mat-ios-ver" class="ver-pill status-pill--beta">Beta 流水线就绪</span>
-                  </h3>
-                  <p>Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）。基于 Tauri 2 Mobile 与 WKWebView 原生封装的免费未签名侧载 IPA，零 App Store 依赖、无内购与订阅，本地完整运行角色扮演与酒馆四件套。</p>
-                  <div class="dl-well">
-                    <div class="dl-well-row">
-                      <strong id="mat-ios-name">MoriTavern-ios-arm64.ipa（Beta 构建流水线已就绪）</strong>
-                      <span id="mat-ios-size" class="dl-well-sub">免费未签名侧载 IPA</span>
-                    </div>
-                    <div class="dl-well-row dl-well-sub">
-                      <span>iOS 15+ · arm64 · 零 App Store 依赖</span>
-                      <span id="mat-ios-time">首次云端打包发布后将自动展示直链</span>
-                    </div>
-                  </div>
-                  <div class="artifact-actions">
-                    <a id="mat-ios-dl" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">关注 GitHub Releases 进度 ↗</a>
-                    <a id="mat-ios-gh" class="btn btn-ghost" href="./docs/channels.html">多平台安装说明 →</a>
-                  </div>
-                </article>
-
-                <article class="artifact-box">
-                  <h3><span>自签侧载说明（零 App Store 依赖）</span></h3>
-                  <p><strong>AltStore / SideStore（免费 Apple ID 自签）：</strong>使用普通个人 Apple ID 即可直接侧载安装；搭配 SideStore 可在手机本地完成 7 天自动续签，无需每次连接电脑。</p>
-                  <p><strong>TrollStore（巨魔永久签名）：</strong>符合系统版本的设备可直接通过 TrollStore 永久安装未签名 <code>.ipa</code>，免 7 天续签。</p>
-                  <p><strong>全平台数据互通：</strong>iOS 端数据格式与 Windows / macOS / Linux / Android 完全兼容，支持局域网配对与 MoriSync / WebDAV 零知识端到端加密同步。</p>
-                  <div class="artifact-actions">
-                    <a class="btn btn-ghost btn-sm" href="./docs/sync-server.html">查看多端 E2EE 同步方案 →</a>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </div>
-
-          <!-- 6. 鸿蒙 (Beta) Panel -->
-          <div role="tabpanel" aria-labelledby="tab-ohos" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="platform-grid">
-                <article class="artifact-box">
-                  <h3>
-                    <span>HarmonyOS NEXT 未签名原生包（.hap）</span>
-                    <span id="mat-ohos-ver" class="ver-pill status-pill--beta">Beta 流水线就绪</span>
-                  </h3>
-                  <p>Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）。面向纯血鸿蒙的原生未签名 HAP，嵌入 Rust 本地内核与离线 SQLite 数据库，不依赖安卓兼容层。</p>
-                  <div class="dl-well">
-                    <div class="dl-well-row">
-                      <strong id="mat-ohos-name">MoriTavern-ohos-arm64-v8a.hap（Beta 构建流水线已就绪）</strong>
-                      <span id="mat-ohos-size" class="dl-well-sub">HarmonyOS NEXT 未签名 HAP</span>
-                    </div>
-                    <div class="dl-well-row dl-well-sub">
-                      <span>HarmonyOS NEXT · arm64-v8a</span>
-                      <span id="mat-ohos-time">首次云端打包发布后将自动展示直链</span>
-                    </div>
-                  </div>
-                  <div class="artifact-actions">
-                    <a id="mat-ohos-dl" class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">关注 GitHub Releases 进度 ↗</a>
-                    <a id="mat-ohos-gh" class="btn btn-ghost" href="./docs/channels.html">多平台安装说明 →</a>
-                  </div>
-                </article>
-
-                <article class="artifact-box">
-                  <h3><span>HarmonyOS NEXT 自签安装说明</span></h3>
-                  <p><strong>Auto-Installer / 小白调试助手自签：</strong>使用个人华为账号申请免费调试证书，借助 Auto-Installer 或「小白调试助手」等工具即可将未签名 <code>.hap</code> 自签并安装到本机。</p>
-                  <p><strong>零云依赖与多端互通：</strong>全部数据本地存储，可与桌面端、安卓端通过同 Wi-Fi 局域网或自建 MoriSync / WebDAV 零知识加密同步。</p>
-                  <p><strong>HarmonyOS 4.x 用户提示：</strong>如果你的设备仍运行支持安装 APK 的 HarmonyOS 4.x，现在即可直接使用正式版 Android APK。</p>
-                  <div class="artifact-actions">
-                    <button type="button" id="btn-jump-android" class="btn btn-ghost btn-sm">切换到 Android 正式版 APK →</button>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </div>
-
-          <!-- 7. MoriSync 自建 + 源码构建折叠区 Panel -->
-          <div role="tabpanel" aria-labelledby="tab-sync" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="platform-stack">
-                <div class="platform-grid">
-                  <article class="artifact-box">
-                    <h3>
-                      <span>MoriSync Server（Docker 1 分钟自建）</span>
-                      <span class="ver-pill">零知识 E2EE</span>
-                    </h3>
-                    <p>官方开源自建多端云同步服务端（MIT），强制校验 <code>MORIENC1</code> 端到端密文头，拒绝明文上传、不收邮箱/手机号、不记录 IP，并永久排除 API Key。</p>
-                    <div class="code-snippet">
-                      <div class="code-snippet-bar">
-                        <span>bash</span>
-                        <button type="button" class="copy-btn" data-copy-target="cmd-sync">复制命令</button>
-                      </div>
-                      <pre><code id="cmd-sync">git clone https://github.com/hanliu660-gif/MoriTavern.git
-cd MoriTavern/sync-server
-docker compose up -d --build
-# 生成亲友邀请码（支持单账号配额）
-docker exec mori-sync mori-sync-server invite --quota 200M --uses 5</code></pre>
-                    </div>
-                    <div class="artifact-actions">
-                      <a class="btn btn-primary" href="./docs/sync-server.html">完整 Nginx 反代与换机文档 →</a>
-                    </div>
-                  </article>
-
-                  <article class="artifact-box">
-                    <h3><span>不想搭服务器？也有 2 种零成本方案</span></h3>
-                    <p><strong>① 同 Wi-Fi 局域网直连：</strong>电脑和手机连在同一个路由器下，打开「设置 → 数据与记忆 → 多端同步」输入配对码即可直接增量合并或单向镜像对齐。</p>
-                    <p><strong>② WebDAV 端到端加密：</strong>复用坚果云、Alist 或 NAS 的 WebDAV 地址，客户端先本地加密为 <code>MORIENC1</code> 密文再上传。</p>
-                    <p><strong>安全护栏：</strong>执行「单向镜像（含删减项）」覆盖前会自动落盘带时间戳本地快照。</p>
-                  </article>
-                </div>
-
-                <!-- 原生可折叠源码构建命令区 -->
-                <details id="source-build-details" class="source-details">
-                  <summary class="source-summary">
-                    <svg class="source-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M4 6l4 4 4-4"></path>
-                    </svg>
-                    <span class="source-summary-label">
-                      <span>🛠️ 开发者与进阶用户：从源码本地构建（Windows / macOS / Linux）</span>
-                      <span class="ver-pill">MIT 开源</span>
-                    </span>
-                  </summary>
-                  <div class="source-details-body">
-                    <div class="platform-grid">
-                      <article class="artifact-box">
-                        <h3><span>本地运行与构建命令</span></h3>
-                        <p>后端采用纯 Rust（<code>axum</code> + <code>rusqlite</code>）并通过 Linux 可移植性 CI，前端为 Vue 3 + Vite。本地仅需 Node.js ≥ 20 与 Rust 工具链即可运行与构建。</p>
-                        <div class="code-snippet">
-                          <div class="code-snippet-bar">
-                            <span>bash</span>
-                            <button type="button" class="copy-btn" data-copy-target="cmd-build">复制命令</button>
-                          </div>
-                          <pre><code id="cmd-build">git clone https://github.com/hanliu660-gif/MoriTavern.git
-cd MoriTavern
-npm ci
-# 启动本地后端与前端开发模式
-cargo run -p kedai-server
-npm run dev -w web</code></pre>
-                        </div>
-                        <div class="artifact-actions">
-                          <a class="btn btn-ghost btn-sm" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">打开 GitHub 源码仓库 ↗</a>
-                          <a class="btn btn-ghost btn-sm" href="./docs/architecture.html">查看工程架构文档 →</a>
-                        </div>
-                      </article>
-
-                      <article class="artifact-box">
-                        <h3><span>可复现核验与安全承诺</span></h3>
-                        <p>所有预编译安装包均由公开源码与 GitHub Actions 工作流构建；你也可以直接使用仓库内 <code>npm run build:portable</code> 或自建 CI 流程产出专属签名包。</p>
-                        <p>全部 22 项静态契约门禁与 5,000+ 自动化单测/集成测试均随仓库开源，欢迎提 PR 或 Issue。</p>
-                      </article>
-                    </div>
-                  </div>
-                </details>
-              </div>
-            </div>
-          </div>
-        </div>
+      <!-- 构建日期 + 渠道标签 + 版本说明 + SHA256 -->
+      <div class="dl-meta-line">
+        <span id="dl-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版</span>
+        <span id="dl-build-date">构建于 2026.12.08 · 稳定推荐</span>
+        <a id="dl-notes-link" class="dl-meta-link" href="./docs/changelog.html">版本说明</a>
+        <a id="dl-gh-link" class="dl-meta-link" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases ↗</a>
+        <button type="button" id="dl-copy-sha" class="dl-copy-chip" title="复制当前安装包 SHA-256 校验值">复制 SHA-256</button>
+        <code id="dl-sha-value" hidden>4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436</code>
       </div>
 
-      <div class="status-strip">
-        <span><span class="live-dot"></span>Windows / Android 与 Huyasi OTA 洛杉矶高带宽节点 SHA-256 一致；macOS / Linux / Beta 包自动同步自 GitHub Releases</span>
-        <a href="https://ota.huyasi.top/" target="_blank" rel="noopener" style="font-weight:700;text-decoration:underline;">查看全站 OTA 索引 ↗</a>
+      <!-- 金丝雀提示条（仅切换金丝雀渠道时显示） -->
+      <div id="dl-canary-alert" class="dl-inline-alert" role="status">
+        当前暂无高于正式版 <code id="dl-canary-stable-ver">v0.4.12</code> 的金丝雀构建（最新改动已合并进正式版）。一旦推送 <code>canary</code> 预发布标签，此处将自动切换为测试版直链。
+      </div>
+
+      <!-- 设备识别 + 跳转其他平台版本页 -->
+      <div class="dl-device-line">
+        <div class="dl-device-detect">
+          <span>这台设备看起来是：</span>
+          <span id="dl-os-tag" class="dl-kbd-tag">Windows</span>
+          <span id="dl-fmt-tag" class="dl-kbd-tag">便携版</span>
+        </div>
+        <a id="dl-platforms-link" class="dl-other-link" href="./platforms.html">
+          <span>下载其他平台版本</span>
+          <span aria-hidden="true">→</span>
+        </a>
       </div>
     </section>
-
-    <!-- 正式版 vs 金丝雀 渠道对照表 -->
-    <section class="panel" aria-labelledby="channel-compare-title">
-      <div class="sec-head">
-        <h2 id="channel-compare-title">正式版（Stable）vs 金丝雀（Canary）怎么选？</h2>
-        <p>一句话：日常游玩选正式版；帮测新特性、写卡提前适配选金丝雀 · <a href="./docs/channels.html" style="color:var(--accent);font-weight:700;text-decoration:underline;">查看完整渠道规范 ↗</a></p>
-      </div>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="channel-compare-title">
-        <table class="compare-table">
-          <thead>
-            <tr>
-              <th style="width:18%">对比项</th>
-              <th style="width:41%">正式版（Stable）</th>
-              <th style="width:41%">金丝雀（Canary / Pre-release）</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>适合人群</strong></td>
-              <td>绝大多数日常玩家与长剧情用户（强烈推荐默认选择）</td>
-              <td>喜欢抢先体验新功能的核心玩家、写卡/皮肤/挂件创作者</td>
-            </tr>
-            <tr>
-              <td><strong>发版节奏</strong></td>
-              <td>完成全量回归测试与真机验收后按语义化版本发布（如 <code>v0.4.12</code>）</td>
-              <td>按主干阶段性成果滚动发布 Pre-release，节奏更快但可能含未打磨细节</td>
-            </tr>
-            <tr>
-              <td><strong>应用内更新检查</strong></td>
-              <td>默认仅检查正式版清单，绝不把普通用户静默推向测试版</td>
-              <td>需手动前往本页或 GitHub Pre-releases 下载尝鲜包</td>
-            </tr>
-            <tr>
-              <td><strong>数据安全建议</strong></td>
-              <td>SQLite 升级前自动触发 <code>DB-2</code> 备份，可直接覆盖升级</td>
-              <td>尝鲜前请先「导出零密钥整库备份」，跨版本降回正式版不保证数据结构向下兼容</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <footer class="dl-footer">
-      MoriTavern（森屿酒馆） · 作者：千飞夏 · MIT License ·
-      <a href="./index.html">返回首页</a> ·
-      <a href="./docs/index.html">官方文档</a> ·
-      <a id="footer-release-link" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">版本说明</a>
-    </footer>
   </main>
 
+  <!-- 克制底部状态与导航条 -->
+  <footer class="dl-portal-footer">
+    <span id="dl-sync-note">
+      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 国内直链与 GitHub Releases 校验一致 · MIT 开源免费
+    </span>
+    <span style="display:inline-flex;gap:16px;flex-wrap:wrap;">
+      <a href="./platforms.html">全部 6 平台</a>
+      <a href="./docs/channels.html">渠道区别</a>
+      <a href="./docs/sync-server.html">MoriSync 自建</a>
+      <a href="./docs/index.html">官方文档</a>
+    </span>
+  </footer>
+
   <script src="./assets/site-shell.js"></script>
+  <script src="./assets/download-data.js"></script>
   <script>
     (function () {
       'use strict';
 
-      const REPO = 'hanliu660-gif/MoriTavern';
-      const RELEASES_PAGE = 'https://github.com/' + REPO + '/releases';
-      const metaOrigin = (location.hostname === 'ota.huyasi.top') ? '' : 'https://ota.huyasi.top';
+      var MD = window.MoriDownloads;
+      var state = MD.createInitialState();
+      var el = function (id) { return document.getElementById(id); };
 
-      function detectPlatform() {
-        const ua = navigator.userAgent || '';
-        if (/OpenHarmony/i.test(ua) && !/Android/i.test(ua)) return 'ohos';
-        if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
-        return window.MoriSite ? window.MoriSite.detectOS() : 'windows';
-      }
-
-      // 默认本地快照（断网或跨域受限时 Windows / Android 依然完全可用）
-      const state = {
-        channel: window.MoriSite ? window.MoriSite.getChannel() : 'stable',
-        os: detectPlatform(),
-        otaSynced: 0,
-        ghChecked: false,
-        stable: {
-          loaded: false,
-          releaseUrl: RELEASES_PAGE + '/latest',
-          win: {
-            ver: 'v0.4.12',
-            name: 'MoriTavern-v0.4.12-win64-portable.zip',
-            size: '12.51 MB',
-            time: '2026-12-08',
-            sha: '4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436',
-            url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip',
-            ghUrl: RELEASES_PAGE + '/latest'
-          },
-          apk: {
-            ver: 'v0.4.12',
-            name: 'MoriTavern-v0.4.12-android-arm64.apk',
-            size: '15.61 MB',
-            time: '2026-12-08',
-            sha: '1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610',
-            url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk',
-            ghUrl: RELEASES_PAGE + '/latest'
-          },
-          macArm: null,
-          macX64: null,
-          linuxAppImage: null,
-          linuxDeb: null,
-          linuxRpm: null,
-          ios: null,
-          ohos: null
-        },
-        canary: {
-          checked: false,
-          available: false,
-          releaseUrl: RELEASES_PAGE,
-          win: null,
-          apk: null,
-          macArm: null,
-          macX64: null,
-          linuxAppImage: null,
-          linuxDeb: null,
-          linuxRpm: null,
-          ios: null,
-          ohos: null
-        }
-      };
-
-      const OPTIONAL_FALLBACKS = {
-        macArm: {
-          prefix: 'mat-mac-arm-',
-          badge: '即将发布',
-          name: 'MoriTavern-macos-arm64.dmg（即将发布）',
-          size: '云端构建就绪',
-          time: '待首版发包 / 可源码构建',
-          dlLabel: '下载 Apple Silicon (.dmg)',
-          fallbackDlLabel: '源码构建体验 →',
-          fallbackDlHref: '#source-build-details',
-          fallbackSourceBuild: true,
-          fallbackGhLabel: 'GitHub Releases ↗',
-          fallbackGhHref: RELEASES_PAGE,
-          fallbackGhExternal: true
-        },
-        macX64: {
-          prefix: 'mat-mac-x64-',
-          badge: '即将发布',
-          name: 'MoriTavern-macos-x64.dmg（即将发布）',
-          size: '云端构建就绪',
-          time: '待首版发包 / 可源码构建',
-          dlLabel: '下载 Intel (.dmg)',
-          fallbackDlLabel: '源码构建体验 →',
-          fallbackDlHref: '#source-build-details',
-          fallbackSourceBuild: true,
-          fallbackGhLabel: 'GitHub Releases ↗',
-          fallbackGhHref: RELEASES_PAGE,
-          fallbackGhExternal: true
-        },
-        linuxAppImage: {
-          prefix: 'mat-linux-appimage-',
-          badge: '即将发布',
-          name: 'MoriTavern-linux-x64.AppImage（即将发布）',
-          size: '云端构建就绪',
-          time: '待首版发包 / 可源码构建',
-          dlLabel: '下载 AppImage',
-          fallbackDlLabel: '源码构建体验 →',
-          fallbackDlHref: '#source-build-details',
-          fallbackSourceBuild: true,
-          fallbackGhLabel: 'Releases ↗',
-          fallbackGhHref: RELEASES_PAGE,
-          fallbackGhExternal: true
-        },
-        linuxDeb: {
-          prefix: 'mat-linux-deb-',
-          badge: '即将发布',
-          name: 'MoriTavern-linux-x64.deb（即将发布）',
-          size: '云端构建就绪',
-          time: '待首版发包 / 可源码构建',
-          dlLabel: '下载 .deb',
-          fallbackDlLabel: '源码构建体验 →',
-          fallbackDlHref: '#source-build-details',
-          fallbackSourceBuild: true,
-          fallbackGhLabel: 'Releases ↗',
-          fallbackGhHref: RELEASES_PAGE,
-          fallbackGhExternal: true
-        },
-        linuxRpm: {
-          prefix: 'mat-linux-rpm-',
-          badge: '即将发布',
-          name: 'MoriTavern-linux-x64.rpm（即将发布）',
-          size: '云端构建就绪',
-          time: '待首版发包 / 可源码构建',
-          dlLabel: '下载 .rpm',
-          fallbackDlLabel: '源码构建体验 →',
-          fallbackDlHref: '#source-build-details',
-          fallbackSourceBuild: true,
-          fallbackGhLabel: 'Releases ↗',
-          fallbackGhHref: RELEASES_PAGE,
-          fallbackGhExternal: true
-        },
-        ios: {
-          prefix: 'mat-ios-',
-          badge: 'Beta 流水线就绪',
-          name: 'MoriTavern-ios-arm64.ipa（Beta 构建流水线已就绪）',
-          size: '免费未签名侧载 IPA',
-          time: '首次云端打包发布后将自动展示直链',
-          dlLabel: '下载 iOS IPA',
-          fallbackDlLabel: '关注 GitHub Releases 进度 ↗',
-          fallbackDlHref: RELEASES_PAGE,
-          fallbackDlExternal: true,
-          fallbackGhLabel: '多平台安装说明 →',
-          fallbackGhHref: './docs/channels.html',
-          fallbackGhExternal: false
-        },
-        ohos: {
-          prefix: 'mat-ohos-',
-          badge: 'Beta 流水线就绪',
-          name: 'MoriTavern-ohos-arm64-v8a.hap（Beta 构建流水线已就绪）',
-          size: 'HarmonyOS NEXT 未签名 HAP',
-          time: '首次云端打包发布后将自动展示直链',
-          dlLabel: '下载鸿蒙 HAP',
-          fallbackDlLabel: '关注 GitHub Releases 进度 ↗',
-          fallbackDlHref: RELEASES_PAGE,
-          fallbackDlExternal: true,
-          fallbackGhLabel: '多平台安装说明 →',
-          fallbackGhHref: './docs/channels.html',
-          fallbackGhExternal: false
-        }
-      };
-
-      const el = function (id) { return document.getElementById(id); };
-
-      function fmtBytes(n) {
-        return window.MoriSite ? window.MoriSite.fmtBytes(n) : '';
-      }
-      function parseVer(name, fb) {
-        return window.MoriSite ? window.MoriSite.parseVersion(name, fb) : (fb || 'v0.4.12');
-      }
-      function isHexSha(s) {
-        return /^[0-9a-f]{64}$/i.test(String(s || '').trim());
-      }
-
-      function setLink(a, href, text, external) {
+      function setLinkAttrs(a, href, external) {
         if (!a) return;
         a.href = href;
-        a.textContent = text;
         if (external) {
           a.setAttribute('target', '_blank');
           a.setAttribute('rel', 'noopener');
@@ -1353,558 +169,119 @@ npm run dev -w web</code></pre>
         }
       }
 
-      // 根据设备自动切中默认平台 Tab
-      function selectInitialPlatformTab() {
-        const map = {
-          windows: 'tab-win',
-          macos: 'tab-macos',
-          linux: 'tab-linux',
-          android: 'tab-android',
-          ios: 'tab-ios',
-          ohos: 'tab-ohos'
-        };
-        const tabId = map[state.os] || 'tab-win';
-        const tabBtn = el(tabId);
-        if (tabBtn && tabBtn.getAttribute('aria-selected') !== 'true') {
-          tabBtn.click();
-        }
-      }
-
-      function applyCoreMatrix(kind, info) {
-        if (!info) return;
-        const p = kind === 'apk' ? 'mat-apk-' : 'mat-win-';
-        el(p + 'ver').textContent = info.ver;
-        el(p + 'name').textContent = info.name;
-        if (info.size) el(p + 'size').textContent = info.size;
-        if (info.time) el(p + 'time').textContent = info.time;
-        if (info.sha) el(p + 'sha').textContent = info.sha;
-        if (info.url) el(p + 'dl').href = info.url;
-        if (info.ghUrl) el(p + 'gh').href = info.ghUrl;
-      }
-
-      function applyOptionalCard(key, asset) {
-        const cfg = OPTIONAL_FALLBACKS[key];
-        if (!cfg) return;
-        const p = cfg.prefix;
-        const verEl = el(p + 'ver');
-        const nameEl = el(p + 'name');
-        const sizeEl = el(p + 'size');
-        const timeEl = el(p + 'time');
-        const dlEl = el(p + 'dl');
-        const ghEl = el(p + 'gh');
-        if (!verEl || !dlEl || !ghEl) return;
-
-        if (asset && asset.url) {
-          verEl.textContent = asset.ver;
-          verEl.className = 'ver-pill status-pill--ready';
-          nameEl.textContent = asset.name;
-          sizeEl.textContent = asset.size || '在线获取';
-          timeEl.textContent = asset.time || 'GitHub Releases';
-          dlEl.className = 'btn btn-primary';
-          dlEl.removeAttribute('data-open-source-build');
-          setLink(dlEl, asset.url, cfg.dlLabel, false);
-          setLink(ghEl, asset.ghUrl || RELEASES_PAGE, 'GitHub Releases ↗', true);
-        } else {
-          verEl.textContent = cfg.badge;
-          verEl.className = 'ver-pill status-pill--beta';
-          nameEl.textContent = cfg.name;
-          sizeEl.textContent = cfg.size;
-          timeEl.textContent = cfg.time;
-          dlEl.className = 'btn btn-ghost';
-          if (cfg.fallbackSourceBuild) dlEl.setAttribute('data-open-source-build', '1');
-          else dlEl.removeAttribute('data-open-source-build');
-          setLink(dlEl, cfg.fallbackDlHref, cfg.fallbackDlLabel, Boolean(cfg.fallbackDlExternal));
-          setLink(ghEl, cfg.fallbackGhHref, cfg.fallbackGhLabel, Boolean(cfg.fallbackGhExternal));
-        }
-      }
-
-      function updateHeroSha(shaText) {
-        const row = el('rec-sha-row');
-        const code = el('rec-file-sha');
-        const copyBtn = el('rec-sha-copy');
-        if (!row || !code || !copyBtn) return;
-        if (!shaText) {
-          row.style.display = 'none';
-          return;
-        }
-        row.style.display = 'flex';
-        code.textContent = shaText;
-        copyBtn.style.display = isHexSha(shaText) ? '' : 'none';
-      }
-
-      function syncStatusMessage() {
-        const statusEl = el('ota-sync-status');
-        if (!statusEl) return;
-        const hasExtraStable = Boolean(
-          state.stable.macArm || state.stable.macX64 ||
-          state.stable.linuxAppImage || state.stable.linuxDeb || state.stable.linuxRpm ||
-          state.stable.ios || state.stable.ohos
-        );
-        if (state.otaSynced === 2) {
-          statusEl.textContent = hasExtraStable
-            ? '✔ 已实时同步 Huyasi OTA 与 GitHub Releases 多平台产物（更新于 ' + (state.stable.win.time || state.stable.apk.time) + '）'
-            : '✔ 已实时同步 Huyasi OTA 最新清单（更新于 ' + (state.stable.win.time || state.stable.apk.time) + '）';
-        } else if (state.ghChecked) {
-          statusEl.textContent = hasExtraStable
-            ? '✔ 已同步 GitHub Releases 多平台产物（Windows / Android 内嵌校验快照可用）'
-            : '已载入内嵌最新校验快照（v0.4.12，离线同样可直链下载）';
-        }
-      }
-
-      function renderAllMatrices(source) {
-        applyCoreMatrix('win', source.win || state.stable.win);
-        applyCoreMatrix('apk', source.apk || state.stable.apk);
-        applyOptionalCard('macArm', source.macArm);
-        applyOptionalCard('macX64', source.macX64);
-        applyOptionalCard('linuxAppImage', source.linuxAppImage);
-        applyOptionalCard('linuxDeb', source.linuxDeb);
-        applyOptionalCard('linuxRpm', source.linuxRpm);
-        applyOptionalCard('ios', source.ios);
-        applyOptionalCard('ohos', source.ohos);
-      }
-
       function render() {
-        const isCanary = state.channel === 'canary';
-        const os = state.os;
+        var isCanary = state.channel === 'canary';
+        var rec = MD.getRecommendedForOS(state);
+        var mainBtn = el('dl-main-btn');
+        var mainTitle = el('dl-main-title');
+        var mainSub = el('dl-main-sub');
+        var switchTarget = el('dl-switch-target');
+        var pill = el('dl-channel-pill');
+        var buildDate = el('dl-build-date');
+        var ghLink = el('dl-gh-link');
+        var shaBtn = el('dl-copy-sha');
+        var shaVal = el('dl-sha-value');
+        var canaryAlert = el('dl-canary-alert');
+        var platformsLink = el('dl-platforms-link');
 
-        el('btn-ch-stable').setAttribute('aria-pressed', String(!isCanary));
-        el('btn-ch-canary').setAttribute('aria-pressed', String(isCanary));
+        el('nav-ver').textContent = state.stable.winPortable.ver;
+        el('dl-os-tag').textContent = rec.osLabel;
+        el('dl-fmt-tag').textContent = rec.ready ? rec.formatLabel : (rec.fallbackFormat || rec.formatLabel);
+        el('dl-canary-stable-ver').textContent = state.stable.winPortable.ver;
 
-        const badge = el('hero-channel-badge');
-        const osChip = el('hero-os-chip');
-        const notice = el('canary-notice');
-        const noticeText = el('canary-notice-text');
-        const platformsHint = el('platforms-channel-hint');
-        const footerRel = el('footer-release-link');
-        const primary = el('rec-primary-btn');
-        const mirror = el('rec-mirror-btn');
-
-        el('nav-ver').textContent = state.stable.win.ver;
+        // 保持频道参数传递到 platforms.html
+        platformsLink.href = isCanary ? './platforms.html?channel=canary' : './platforms.html';
 
         if (!isCanary) {
-          badge.className = 'ch-badge ch-badge--stable';
-          badge.textContent = '正式版 · 稳定推荐';
-          notice.classList.remove('visible');
-          platformsHint.textContent = '当前显示：正式版（Stable）全平台安装包，可通过上方渠道开关随时切换';
+          mainBtn.classList.remove('dl-main-btn--canary');
+          switchTarget.textContent = '金丝雀测试版';
+          pill.className = 'dl-meta-pill dl-meta-pill--stable';
+          pill.textContent = '正式版';
+          canaryAlert.classList.remove('is-visible');
 
-          const st = state.stable;
-          el('rec-well').style.display = 'flex';
-
-          if (os === 'android') {
-            osChip.textContent = '已识别设备：Android 手机 · ARM64 APK';
-            el('rec-card-title').textContent = '🤖 Android ARM64 签名版';
-            el('rec-card-ver').textContent = st.apk.ver;
-            el('rec-file-name').textContent = st.apk.name;
-            el('rec-file-size').textContent = st.apk.size;
-            el('rec-file-req').textContent = 'Android 11 (API 30+) · arm64-v8a · 免装 Termux';
-            el('rec-file-time').textContent = st.apk.time;
-            updateHeroSha(st.apk.sha);
-            setLink(primary, st.apk.url, '下载 Android APK ' + st.apk.ver, false);
-            setLink(mirror, st.apk.ghUrl, 'GitHub Releases ↗', true);
-            el('hero-release-meta').textContent = '正式版发布于 ' + st.apk.time + ' · MIT 开源免费';
-            if (footerRel) footerRel.href = st.apk.ghUrl;
-          } else if (os === 'macos') {
-            const macAsset = st.macArm || st.macX64;
-            if (macAsset) {
-              osChip.textContent = '已识别设备：macOS · 桌面安装包（.dmg）';
-              el('rec-card-title').textContent = st.macArm ? '🍎 macOS（Apple Silicon .dmg）' : '🍎 macOS（Intel .dmg）';
-              el('rec-card-ver').textContent = macAsset.ver;
-              el('rec-file-name').textContent = macAsset.name;
-              el('rec-file-size').textContent = macAsset.size;
-              el('rec-file-req').textContent = 'macOS 12+ · 首次运行需 xattr -cr 放行 · 下方可选 Intel / Apple Silicon';
-              el('rec-file-time').textContent = macAsset.time;
-              updateHeroSha(macAsset.sha || '详见 GitHub Release 正文校验值');
-              setLink(primary, macAsset.url, '下载 macOS 安装包 ' + macAsset.ver, false);
-              setLink(mirror, macAsset.ghUrl, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '正式版发布于 ' + macAsset.time + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = macAsset.ghUrl;
+          if (rec.ready && rec.asset) {
+            mainTitle.textContent = '下载 MoriTavern ' + rec.asset.ver;
+            mainSub.textContent = rec.osLabel + ' ' + rec.formatLabel + ' · ' + rec.asset.size;
+            setLinkAttrs(mainBtn, rec.asset.url, false);
+            buildDate.textContent = '构建于 ' + MD.fmtDateDot(rec.asset.time) + ' · 稳定推荐';
+            setLinkAttrs(ghLink, rec.asset.ghUrl || state.stable.releaseUrl, true);
+            if (MD.isHexSha(rec.asset.sha)) {
+              shaVal.textContent = rec.asset.sha;
+              shaBtn.hidden = false;
             } else {
-              osChip.textContent = '已识别设备：macOS · 云端构建即将发布';
-              el('rec-card-title').textContent = '🍎 macOS（Apple Silicon / Intel）';
-              el('rec-card-ver').textContent = '即将发布';
-              el('rec-file-name').textContent = 'MoriTavern-macos-arm64.dmg / x64.dmg';
-              el('rec-file-size').textContent = '云端构建就绪';
-              el('rec-file-req').textContent = '发包后自动启用直链 · 暂可从源码本地构建';
-              el('rec-file-time').textContent = st.win.time;
-              updateHeroSha('首次运行放行：xattr -cr /Applications/MoriTavern.app');
-              setLink(primary, '#platforms', '查看 macOS 安装包与构建指南 ↓', false);
-              setLink(mirror, st.releaseUrl, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '最新版本 ' + st.win.ver + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = st.releaseUrl;
-            }
-          } else if (os === 'linux') {
-            const linuxAsset = st.linuxAppImage;
-            if (linuxAsset) {
-              osChip.textContent = '已识别设备：Linux x64 · AppImage / .deb / .rpm';
-              el('rec-card-title').textContent = '🐧 Linux x64（.AppImage）';
-              el('rec-card-ver').textContent = linuxAsset.ver;
-              el('rec-file-name').textContent = linuxAsset.name;
-              el('rec-file-size').textContent = linuxAsset.size;
-              el('rec-file-req').textContent = 'Linux x86_64 · chmod +x 后直接运行 · 另含 .deb / .rpm';
-              el('rec-file-time').textContent = linuxAsset.time;
-              updateHeroSha(linuxAsset.sha || '详见 GitHub Release 正文校验值');
-              setLink(primary, linuxAsset.url, '下载 Linux AppImage ' + linuxAsset.ver, false);
-              setLink(mirror, linuxAsset.ghUrl, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '正式版发布于 ' + linuxAsset.time + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = linuxAsset.ghUrl;
-            } else {
-              osChip.textContent = '已识别设备：Linux x64 · 云端构建即将发布';
-              el('rec-card-title').textContent = '🐧 Linux x64（AppImage / .deb / .rpm）';
-              el('rec-card-ver').textContent = '即将发布';
-              el('rec-file-name').textContent = 'MoriTavern-linux-x64.AppImage';
-              el('rec-file-size').textContent = '云端构建就绪';
-              el('rec-file-req').textContent = '发包后自动启用直链 · 暂可从源码本地构建';
-              el('rec-file-time').textContent = st.win.time;
-              updateHeroSha('运行前执行：chmod +x MoriTavern-*-linux-x64.AppImage');
-              setLink(primary, '#platforms', '查看 Linux 安装包与构建指南 ↓', false);
-              setLink(mirror, st.releaseUrl, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '最新版本 ' + st.win.ver + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = st.releaseUrl;
-            }
-          } else if (os === 'ios') {
-            if (st.ios) {
-              osChip.textContent = '已识别设备：iOS · 侧载安装包（.ipa）';
-              el('rec-card-title').textContent = '📱 iOS ARM64 侧载版（.ipa）';
-              el('rec-card-ver').textContent = st.ios.ver;
-              el('rec-file-name').textContent = st.ios.name;
-              el('rec-file-size').textContent = st.ios.size;
-              el('rec-file-req').textContent = '支持 AltStore / SideStore / TrollStore 自签安装';
-              el('rec-file-time').textContent = st.ios.time;
-              updateHeroSha(st.ios.sha || '详见 GitHub Release 正文校验值');
-              setLink(primary, st.ios.url, '下载 iOS IPA ' + st.ios.ver, false);
-              setLink(mirror, st.ios.ghUrl, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '发布于 ' + st.ios.time + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = st.ios.ghUrl;
-            } else {
-              osChip.textContent = '已识别设备：iOS · Beta 构建流水线已就绪';
-              el('rec-card-title').textContent = '📱 iOS ARM64（.ipa）';
-              el('rec-card-ver').textContent = 'Beta 流水线就绪';
-              el('rec-file-name').textContent = 'MoriTavern-ios-arm64.ipa';
-              el('rec-file-size').textContent = '免费未签名侧载 IPA';
-              el('rec-file-req').textContent = 'Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）';
-              el('rec-file-time').textContent = 'AltStore / SideStore / TrollStore 自签';
-              updateHeroSha('');
-              setLink(primary, '#platforms', '查看 iOS 侧载与自签安装说明 ↓', false);
-              setLink(mirror, RELEASES_PAGE, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '当前稳定版 ' + st.win.ver + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = st.releaseUrl;
-            }
-          } else if (os === 'ohos') {
-            if (st.ohos) {
-              osChip.textContent = '已识别设备：HarmonyOS NEXT · 原生包（.hap）';
-              el('rec-card-title').textContent = '🌸 HarmonyOS NEXT（.hap）';
-              el('rec-card-ver').textContent = st.ohos.ver;
-              el('rec-file-name').textContent = st.ohos.name;
-              el('rec-file-size').textContent = st.ohos.size;
-              el('rec-file-req').textContent = '支持 Auto-Installer / 小白调试助手自签安装';
-              el('rec-file-time').textContent = st.ohos.time;
-              updateHeroSha(st.ohos.sha || '详见 GitHub Release 正文校验值');
-              setLink(primary, st.ohos.url, '下载鸿蒙 HAP ' + st.ohos.ver, false);
-              setLink(mirror, st.ohos.ghUrl, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '发布于 ' + st.ohos.time + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = st.ohos.ghUrl;
-            } else {
-              osChip.textContent = '已识别设备：HarmonyOS NEXT · Beta 构建流水线已就绪';
-              el('rec-card-title').textContent = '🌸 HarmonyOS NEXT（.hap）';
-              el('rec-card-ver').textContent = 'Beta 流水线就绪';
-              el('rec-file-name').textContent = 'MoriTavern-ohos-arm64-v8a.hap';
-              el('rec-file-size').textContent = 'HarmonyOS NEXT 未签名 HAP';
-              el('rec-file-req').textContent = 'Beta 构建流水线已就绪（首次云端打包发布后将自动展示直链）';
-              el('rec-file-time').textContent = 'Auto-Installer / 小白调试助手自签';
-              updateHeroSha('');
-              setLink(primary, '#platforms', '查看鸿蒙自签与安装说明 ↓', false);
-              setLink(mirror, RELEASES_PAGE, 'GitHub Releases ↗', true);
-              el('hero-release-meta').textContent = '当前稳定版 ' + st.win.ver + ' · MIT 开源免费';
-              if (footerRel) footerRel.href = st.releaseUrl;
+              shaBtn.hidden = true;
             }
           } else {
-            // Windows 默认
-            osChip.textContent = '已识别设备：Windows 64 位 · 便携版';
-            el('rec-card-title').textContent = '🪟 Windows 64 位便携版';
-            el('rec-card-ver').textContent = st.win.ver;
-            el('rec-file-name').textContent = st.win.name;
-            el('rec-file-size').textContent = st.win.size;
-            el('rec-file-req').textContent = '解压即用 MoriTavern.exe · 需系统内置 WebView2';
-            el('rec-file-time').textContent = st.win.time;
-            updateHeroSha(st.win.sha);
-            setLink(primary, st.win.url, '下载 Windows 便携版 ' + st.win.ver, false);
-            setLink(mirror, st.win.ghUrl, 'GitHub Releases ↗', true);
-            el('hero-release-meta').textContent = '正式版发布于 ' + st.win.time + ' · MIT 开源免费';
-            if (footerRel) footerRel.href = st.win.ghUrl;
+            // macOS / Linux / iOS / 鸿蒙 尚在云端构建或 Beta 就绪时：清晰直达其他平台页
+            mainTitle.textContent = '查看 ' + rec.osLabel + ' 安装包';
+            mainSub.textContent = (state.os === 'ios' || state.os === 'ohos')
+              ? 'Beta 构建流水线已就绪 · 点击查看侧载指南'
+              : '云端构建就绪 · 前往选择格式或源码构建';
+            setLinkAttrs(mainBtn, './platforms.html?os=' + encodeURIComponent(state.os), false);
+            buildDate.textContent = '最新版本 ' + state.stable.winPortable.ver + ' · 构建于 ' + MD.fmtDateDot(state.stable.winPortable.time);
+            setLinkAttrs(ghLink, state.stable.releaseUrl, true);
+            shaBtn.hidden = true;
           }
-
-          renderAllMatrices(st);
         } else {
-          badge.className = 'ch-badge ch-badge--canary';
-          badge.textContent = '金丝雀（Canary）· 测试渠道';
-          notice.classList.add('visible');
+          mainBtn.classList.add('dl-main-btn--canary');
+          switchTarget.textContent = '稳定版';
+          pill.className = 'dl-meta-pill dl-meta-pill--canary';
+          pill.textContent = '测试版';
 
-          const osChipMap = {
-            windows: '已识别设备：Windows 64 位 · 金丝雀渠道',
-            macos: '已识别设备：macOS · 金丝雀渠道',
-            linux: '已识别设备：Linux x64 · 金丝雀渠道',
-            android: '已识别设备：Android 手机 · 金丝雀渠道',
-            ios: '已识别设备：iOS · 金丝雀渠道',
-            ohos: '已识别设备：HarmonyOS NEXT · 金丝雀渠道'
-          };
-          osChip.textContent = osChipMap[os] || osChipMap.windows;
-
-          const ca = state.canary;
-          if (ca.available) {
-            platformsHint.textContent = '当前显示：金丝雀（Canary）滚动测试包，升级前请先导出零密钥备份';
-            noticeText.textContent = '当前已检出最新金丝雀测试构建，用于抢先体验主干新功能。尝鲜前请先在应用内导出一键零密钥备份。';
-
-            const osMatch = (function () {
-              if (os === 'android' && ca.apk) return { asset: ca.apk, title: '🤖 Android 金丝雀测试版', cta: '下载 Android 金丝雀版 ' };
-              if (os === 'macos' && (ca.macArm || ca.macX64)) {
-                const m = ca.macArm || ca.macX64;
-                return { asset: m, title: '🍎 macOS 金丝雀测试版', cta: '下载 macOS 安装包 ' };
-              }
-              if (os === 'linux' && (ca.linuxAppImage || ca.linuxDeb || ca.linuxRpm)) {
-                const l = ca.linuxAppImage || ca.linuxDeb || ca.linuxRpm;
-                return { asset: l, title: '🐧 Linux 金丝雀测试版', cta: ca.linuxAppImage ? '下载 Linux AppImage ' : '下载 Linux 金丝雀版 ' };
-              }
-              if (os === 'ios' && ca.ios) return { asset: ca.ios, title: '📱 iOS 金丝雀侧载版', cta: '下载 iOS 金丝雀 IPA ' };
-              if (os === 'ohos' && ca.ohos) return { asset: ca.ohos, title: '🌸 鸿蒙金丝雀测试版', cta: '下载鸿蒙金丝雀 HAP ' };
-              if (ca.win) return { asset: ca.win, title: '🪟 Windows 金丝雀测试版', cta: '下载金丝雀测试版 ' };
-              if (ca.apk) return { asset: ca.apk, title: '🤖 Android 金丝雀测试版', cta: '下载金丝雀测试版 ' };
-              const any = ca.macArm || ca.macX64 || ca.linuxAppImage || ca.linuxDeb || ca.linuxRpm || ca.ios || ca.ohos;
-              return any ? { asset: any, title: '🧪 金丝雀多平台测试版', cta: '下载金丝雀测试版 ' } : null;
-            })();
-
-            if (osMatch && osMatch.asset) {
-              const rec = osMatch.asset;
-              el('rec-card-title').textContent = osMatch.title;
-              el('rec-card-ver').textContent = rec.ver;
-              el('rec-file-name').textContent = rec.name;
-              el('rec-file-size').textContent = rec.size || '在线获取';
-              el('rec-file-req').textContent = '金丝雀滚动测试构建 · 可能存在未收敛改动';
-              el('rec-file-time').textContent = rec.time || '近期构建';
-              updateHeroSha(rec.sha || '详见 GitHub Release 正文校验值');
-              el('rec-well').style.display = 'flex';
-              setLink(primary, rec.url, osMatch.cta + rec.ver, false);
-              setLink(mirror, ca.releaseUrl, '查看测试版说明 ↗', true);
-              el('hero-release-meta').textContent = '测试构建于 ' + (rec.time || '近期') + ' · 仅供尝鲜测试';
-              if (footerRel) footerRel.href = ca.releaseUrl;
+          if (state.canary.available && rec.ready && rec.asset) {
+            canaryAlert.classList.remove('is-visible');
+            mainTitle.textContent = '下载 Canary';
+            mainSub.textContent = rec.osLabel + ' ' + rec.formatLabel + ' · ' + rec.asset.size;
+            setLinkAttrs(mainBtn, rec.asset.url, false);
+            buildDate.textContent = '构建于 ' + MD.fmtDateDot(rec.asset.time) + ' · 可能不稳定';
+            setLinkAttrs(ghLink, state.canary.releaseUrl, true);
+            if (MD.isHexSha(rec.asset.sha)) {
+              shaVal.textContent = rec.asset.sha;
+              shaBtn.hidden = false;
+            } else {
+              shaBtn.hidden = true;
             }
-
-            renderAllMatrices({
-              win: ca.win || state.stable.win,
-              apk: ca.apk || state.stable.apk,
-              macArm: ca.macArm,
-              macX64: ca.macX64,
-              linuxAppImage: ca.linuxAppImage,
-              linuxDeb: ca.linuxDeb,
-              linuxRpm: ca.linuxRpm,
-              ios: ca.ios,
-              ohos: ca.ohos
-            });
           } else {
-            // 诚实优雅空态：绝不给出 404 死链
-            platformsHint.textContent = '当前尚未发布高于正式版的金丝雀测试构建（下方平台矩阵保留最新正式版校验包）';
-            noticeText.innerHTML = '当前暂无待发布的金丝雀测试包（最近改动已收录在正式版 <code>' + state.stable.win.ver + '</code> 中或正在主干集成验证）。一旦推送 <code>canary</code> 预发布标签，本页会自动切换为实时直链。';
-            el('rec-card-title').textContent = '🧪 金丝雀渠道待命中';
-            el('rec-card-ver').textContent = '暂无新测试包';
-            el('rec-well').style.display = 'none';
-
-            setLink(primary, RELEASES_PAGE, '前往 GitHub Releases 查看全部版本 ↗', true);
-            setLink(mirror, 'https://github.com/' + REPO + '/commits/main', '查看最新源码提交 ↗', true);
-            el('hero-release-meta').textContent = '日常使用建议点击上方切回「正式版（Stable）」';
-            if (footerRel) footerRel.href = RELEASES_PAGE;
-
-            renderAllMatrices(state.stable);
+            canaryAlert.classList.add('is-visible');
+            mainTitle.textContent = '查看 GitHub Releases';
+            mainSub.textContent = '当前暂无更新的金丝雀测试包';
+            setLinkAttrs(mainBtn, MD.RELEASES_PAGE, true);
+            buildDate.textContent = '最新正式版 ' + state.stable.winPortable.ver + ' · 构建于 ' + MD.fmtDateDot(state.stable.winPortable.time);
+            setLinkAttrs(ghLink, MD.RELEASES_PAGE, true);
+            shaBtn.hidden = true;
           }
         }
-      }
 
-      function makeAssetInfo(rel, asset) {
-        if (!asset || !asset.browser_download_url) return null;
-        const dateStr = (rel.published_at || rel.created_at || '').slice(0, 10);
-        let sha = '';
-        if (typeof asset.digest === 'string' && asset.digest.indexOf('sha256:') === 0) {
-          sha = asset.digest.slice(7);
+        // 底部同步状态
+        var syncEl = el('dl-sync-note');
+        if (state.otaSynced === 2) {
+          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已实时同步 Huyasi OTA 清单（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源免费';
         }
-        return {
-          ver: rel.tag_name || 'latest',
-          name: asset.name,
-          size: fmtBytes(asset.size) || '在线获取',
-          time: dateStr || '近期发布',
-          sha: sha,
-          url: asset.browser_download_url,
-          ghUrl: rel.html_url || RELEASES_PAGE
-        };
       }
 
-      function extractReleaseAssets(rel) {
-        if (!rel || !Array.isArray(rel.assets) || !rel.assets.length) return null;
-        const assets = rel.assets;
-        const find = function (re) {
-          return assets.find(function (a) { return a && typeof a.name === 'string' && re.test(a.name); });
-        };
-        const winAsset = find(/win.*\.zip$/i);
-        const apkAsset = assets.find(function (a) {
-          return a && typeof a.name === 'string' && /\.apk$/i.test(a.name) && !/unsigned/i.test(a.name);
-        }) || find(/\.apk$/i);
-        const macArmAsset = find(/(?:macos|darwin|osx).*(?:arm64|aarch64).*\.dmg$/i) || find(/(?:arm64|aarch64).*\.dmg$/i);
-        const macX64Asset = find(/(?:macos|darwin|osx).*(?:x64|x86_64|intel).*\.dmg$/i) || find(/(?:x64|x86_64|intel).*\.dmg$/i);
-        const linuxAppImageAsset = find(/linux.*(?:x64|x86_64|amd64)?.*\.AppImage$/i) || find(/\.AppImage$/i);
-        const linuxDebAsset = find(/linux.*\.deb$/i) || find(/\.deb$/i);
-        const linuxRpmAsset = find(/linux.*\.rpm$/i) || find(/\.rpm$/i);
-        const iosAsset = find(/ios.*arm64.*\.ipa$/i) || find(/\.ipa$/i);
-        const ohosAsset = find(/ohos.*arm64.*\.hap$/i) || find(/\.hap$/i);
-
-        return {
-          htmlUrl: rel.html_url || RELEASES_PAGE,
-          win: makeAssetInfo(rel, winAsset),
-          apk: makeAssetInfo(rel, apkAsset),
-          macArm: makeAssetInfo(rel, macArmAsset),
-          macX64: makeAssetInfo(rel, macX64Asset),
-          linuxAppImage: makeAssetInfo(rel, linuxAppImageAsset),
-          linuxDeb: makeAssetInfo(rel, linuxDebAsset),
-          linuxRpm: makeAssetInfo(rel, linuxRpmAsset),
-          ios: makeAssetInfo(rel, iosAsset),
-          ohos: makeAssetInfo(rel, ohosAsset)
-        };
-      }
-
-      function switchChannel(ch) {
-        state.channel = window.MoriSite ? window.MoriSite.setChannel(ch) : ch;
-        try {
-          const u = new URL(location.href);
-          if (state.channel === 'canary') u.searchParams.set('channel', 'canary');
-          else u.searchParams.delete('channel');
-          history.replaceState(null, '', u.toString());
-        } catch (_) {}
+      el('dl-switch-btn').addEventListener('click', function () {
+        state.channel = MD.setChannel(state.channel === 'canary' ? 'stable' : 'canary');
         render();
-      }
+      });
 
-      el('btn-ch-stable').addEventListener('click', function () { switchChannel('stable'); });
-      el('btn-ch-canary').addEventListener('click', function () { switchChannel('canary'); });
-
-      el('rec-primary-btn').addEventListener('click', function () {
-        if (this.getAttribute('href') === '#platforms') {
-          selectInitialPlatformTab();
+      el('dl-copy-sha').addEventListener('click', function () {
+        var btn = this;
+        var text = (el('dl-sha-value').textContent || '').trim();
+        if (!text) return;
+        var done = function () {
+          var prev = btn.textContent;
+          btn.textContent = '✔ 已复制 SHA-256';
+          setTimeout(function () { btn.textContent = prev; }, 1800);
+        };
+        if (window.MoriSite && typeof window.MoriSite.copyText === 'function') {
+          window.MoriSite.copyText(text, btn);
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done);
         }
       });
 
-      document.addEventListener('click', function (e) {
-        const trigger = e.target && e.target.closest ? e.target.closest('[data-open-source-build]') : null;
-        if (!trigger) return;
-        e.preventDefault();
-        const syncTab = el('tab-sync');
-        if (syncTab) syncTab.click();
-        const details = el('source-build-details');
-        if (details) {
-          details.open = true;
-          details.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      });
-
-      const jumpAndroid = el('btn-jump-android');
-      if (jumpAndroid) {
-        jumpAndroid.addEventListener('click', function () {
-          const tab = el('tab-android');
-          if (tab) tab.click();
-          const sec = el('platforms');
-          if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      }
-
-      // 首次渲染 + 自动定位平台 Tab
       render();
-      selectInitialPlatformTab();
-
-      // 实时拉取 Huyasi OTA 正式版元数据（Windows / Android 双端高速直链 + SHA256）
-      Promise.all([
-        fetch(metaOrigin + '/meta/apps/MoriTavern-Windows.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-        fetch(metaOrigin + '/meta/apps/MoriTavern-Android.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
-      ]).then(function (res) {
-        let synced = 0;
-        if (res[0] && res[0].latest) {
-          const w = res[0].latest;
-          state.stable.win = {
-            ver: parseVer(w.name, state.stable.win.ver),
-            name: w.name || state.stable.win.name,
-            size: fmtBytes(w.size) || state.stable.win.size,
-            time: w.updated_at || state.stable.win.time,
-            sha: w.sha256 || state.stable.win.sha,
-            url: w.url || state.stable.win.url,
-            ghUrl: state.stable.win.ghUrl
-          };
-          synced++;
-        }
-        if (res[1] && res[1].latest) {
-          const a = res[1].latest;
-          state.stable.apk = {
-            ver: parseVer(a.name, state.stable.apk.ver),
-            name: a.name || state.stable.apk.name,
-            size: fmtBytes(a.size) || state.stable.apk.size,
-            time: a.updated_at || state.stable.apk.time,
-            sha: a.sha256 || state.stable.apk.sha,
-            url: a.url || state.stable.apk.url,
-            ghUrl: state.stable.apk.ghUrl
-          };
-          synced++;
-        }
-        state.otaSynced = synced;
-        state.stable.loaded = synced > 0;
-        syncStatusMessage();
-        render();
-      });
-
-      // 单次 GitHub Releases API 请求：同时水合正式版多平台资产（macOS / Linux / iOS / 鸿蒙）与金丝雀测试版资产（零 404 噪声）
-      fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=8', { headers: { Accept: 'application/vnd.github+json' } })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; })
-        .then(function (releases) {
-          if (Array.isArray(releases)) {
-            const stableRel = releases.find(function (rel) {
-              return rel && !rel.draft && !rel.prerelease && !/canary/i.test(rel.tag_name || '');
-            });
-            const stableAssets = extractReleaseAssets(stableRel);
-            if (stableAssets) {
-              state.stable.releaseUrl = stableAssets.htmlUrl;
-              state.stable.win.ghUrl = stableAssets.htmlUrl;
-              state.stable.apk.ghUrl = stableAssets.htmlUrl;
-              state.stable.macArm = stableAssets.macArm;
-              state.stable.macX64 = stableAssets.macX64;
-              state.stable.linuxAppImage = stableAssets.linuxAppImage;
-              state.stable.linuxDeb = stableAssets.linuxDeb;
-              state.stable.linuxRpm = stableAssets.linuxRpm;
-              state.stable.ios = stableAssets.ios;
-              state.stable.ohos = stableAssets.ohos;
-            }
-
-            const canaryRel = releases.find(function (rel) {
-              return rel && !rel.draft && (rel.prerelease || /canary/i.test(rel.tag_name || ''));
-            });
-            const canaryAssets = extractReleaseAssets(canaryRel);
-            if (canaryAssets) {
-              state.canary.win = canaryAssets.win;
-              state.canary.apk = canaryAssets.apk;
-              state.canary.macArm = canaryAssets.macArm;
-              state.canary.macX64 = canaryAssets.macX64;
-              state.canary.linuxAppImage = canaryAssets.linuxAppImage;
-              state.canary.linuxDeb = canaryAssets.linuxDeb;
-              state.canary.linuxRpm = canaryAssets.linuxRpm;
-              state.canary.ios = canaryAssets.ios;
-              state.canary.ohos = canaryAssets.ohos;
-              if (
-                canaryAssets.win || canaryAssets.apk ||
-                canaryAssets.macArm || canaryAssets.macX64 ||
-                canaryAssets.linuxAppImage || canaryAssets.linuxDeb || canaryAssets.linuxRpm ||
-                canaryAssets.ios || canaryAssets.ohos
-              ) {
-                state.canary.available = true;
-                state.canary.releaseUrl = canaryAssets.htmlUrl;
-              }
-            }
-          }
-          state.ghChecked = true;
-          state.canary.checked = true;
-          syncStatusMessage();
-          render();
-        });
+      MD.hydrate(state, render);
     })();
   </script>
 </body>
