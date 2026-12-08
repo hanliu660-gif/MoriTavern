@@ -25,7 +25,7 @@
     })();
   </script>
   <title>版本更新日志 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.4.13 回溯至早期基础版本。" />
+  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.4.14 回溯至早期基础版本。" />
   <link rel="icon" href="../favicon.ico" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
@@ -37,7 +37,7 @@
         <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
         <span class="site-brand-name">
           <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.4.13</span>
+          <span id="nav-ver" class="ver-pill">v0.4.14</span>
         </span>
       </a>
 
@@ -94,6 +94,8 @@
       <h1 id="版本更新日志（changelog）">版本更新日志（Changelog）</h1>
 <p>本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a> 为准。</p>
 <hr />
+<h2 id="v0414（2026-12-09）">v0.4.14（2026-12-09）<a class="heading-anchor" href="#v0414（2026-12-09）" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>根治复杂角色卡状态栏触发整窗卡死（沙箱双层加固）</strong>：</li><li><strong>独立离屏虚拟宿主文档</strong>：在 <code>resource-frame</code>、<code>render-panel</code> 与 <code>sandbox</code> 三个隔离运行环境中，将 <code>window.parent.document</code> 切换为独立离屏 <code>HTMLDocument</code>（内置 <code>#chat</code> 容器），彻底切断 <code>parent.document.documentElement</code> 与 iframe 自身 DOM 的混同；既修复了监听宿主皮肤属性并回调改自身 <code>&lt;html&gt;</code> 的状态栏（如多风格主题终端卡）无限自激微任务死循环的问题，又完整保留宽屏 <code>&lt;style&gt;</code> 注入与虚拟输入框 <code>#send_textarea</code> / <code>#send_but</code> 桥接兼容。</li><li><strong><code>MutationObserver</code> 微任务风暴熔断器</strong>：纵深兜底截断单个事件循环周期内连续自激超限的观察者回调并让出主线程绘制，连续多轮异常自激自动断开监听，防止任意异常角色卡脚本锁死应用界面。</li><li><strong>官网与文档站极速软路由体验升级</strong>：精简官网核心文案结构，上线零重载软路由与按需样式切换，顶栏菜单与文档页签切换无刷新秒开。</li></ul>
 <h2 id="v0413（2026-12-09）">v0.4.13（2026-12-09）<a class="heading-anchor" href="#v0413（2026-12-09）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>全新「角色档案与存档统计中心」（Character Hub）</strong>：点击聊天顶栏角色名、角色书架或右键菜单「角色档案」即可一键唤出单卡独立工作台，涵盖 <strong>存档与统计 / 世界书与绑定 / 用户设定 / 概览</strong> 四个视图：</li><li><strong>双轨游玩时长 &amp; 净字数统计</strong>：零数据库变更独立持久化，支持历史对话自动估算 + 活跃会话心跳累计（不重复计费），自动剥离 <code>&lt;think&gt;</code> / <code>&lt;UpdateVariable&gt;</code> / 图片标签后统计角色与用户净字数、占比条与会话体积。</li><li><strong>全部聊天记录与分支管理</strong>：同屏展示角色所有会话的 2 行净文本摘要、消息数、字数、体积与相对时间，支持一键切换、删除与新开对话。</li><li><strong>单卡快捷操作闭环</strong>：内置标签增删（同步写入 V2/V3 卡片）、星标收藏（联动书架筛选）、PNG/JSON 导出、复制角色卡副本、世界书/人设快捷跳转，且全组件按需懒加载、零首屏体积负担。</li><li><strong>鸿蒙 NEXT 设备识别与折叠屏/手机端布局优化</strong>：修复官网在鸿蒙 NEXT（OpenHarmony / ArkWeb）浏览器中的设备识别优先级，并微调小屏空状态 2×2 快捷网格与折叠屏展开态输入栏紧凑排版。</li><li><strong>双端极速发版与跨平台兜底机制</strong>：日常正式发版默认优先构建 <strong>Windows 便携版 + Android 签名 APK</strong>（大幅缩短发版等待），官网下载中心自动跨版本回填 macOS / Linux / 鸿蒙最新可用包，确保各平台链接始终有效。</li></ul>
 <h2 id="v0412（2026-12-08）">v0.4.12（2026-12-08）<a class="heading-anchor" href="#v0412（2026-12-08）" aria-label="链接到此节">#</a></h2>
@@ -124,7 +126,7 @@
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
+      <a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
     </aside>
   </div>
 
@@ -133,6 +135,13 @@
 本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases) 为准。
 
 ---
+
+## v0.4.14（2026-12-09）
+
+- **根治复杂角色卡状态栏触发整窗卡死（沙箱双层加固）**：
+  - **独立离屏虚拟宿主文档**：在 `resource-frame`、`render-panel` 与 `sandbox` 三个隔离运行环境中，将 `window.parent.document` 切换为独立离屏 `HTMLDocument`（内置 `#chat` 容器），彻底切断 `parent.document.documentElement` 与 iframe 自身 DOM 的混同；既修复了监听宿主皮肤属性并回调改自身 `<html>` 的状态栏（如多风格主题终端卡）无限自激微任务死循环的问题，又完整保留宽屏 `<style>` 注入与虚拟输入框 `#send_textarea` / `#send_but` 桥接兼容。
+  - **`MutationObserver` 微任务风暴熔断器**：纵深兜底截断单个事件循环周期内连续自激超限的观察者回调并让出主线程绘制，连续多轮异常自激自动断开监听，防止任意异常角色卡脚本锁死应用界面。
+- **官网与文档站极速软路由体验升级**：精简官网核心文案结构，上线零重载软路由与按需样式切换，顶栏菜单与文档页签切换无刷新秒开。
 
 ## v0.4.13（2026-12-09）
 

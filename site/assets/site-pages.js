@@ -61,7 +61,7 @@
         dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap';
       } else if (os === 'android') {
         dlBtn.textContent = '下载 Android APK';
-        dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.13-android-arm64.apk';
+        dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.14-android-arm64.apk';
       } else if (os === 'macos') {
         dlBtn.textContent = '下载 macOS 版';
         dlBtn.href = './platforms.html?os=macos';
@@ -80,8 +80,8 @@
       if (!alive || !data) return;
       var win = data.win;
       var apk = data.apk;
-      var ver = win ? window.MoriSite.parseVersion(win.name, 'v0.4.13') : 'v0.4.13';
-      var winSize = win ? window.MoriSite.fmtBytes(win.size) : '12.51 MB';
+      var ver = win ? window.MoriSite.parseVersion(win.name, 'v0.4.14') : 'v0.4.14';
+      var winSize = win ? window.MoriSite.fmtBytes(win.size) : '12.52 MB';
       var apkSize = apk ? window.MoriSite.fmtBytes(apk.size) : '15.65 MB';
       var navVer = document.getElementById('nav-ver');
       if (navVer && win) navVer.textContent = ver;
