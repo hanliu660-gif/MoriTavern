@@ -18,9 +18,59 @@ const errorCatched=(fn)=>(...args)=>{try{return fn.apply(this,args);}catch(e){wa
 // 会抛 SecurityError,环境检测类逻辑整段 reject 卡死。门面:postMessage 转发真父窗口,
 // 其余属性读一律落到沙箱自身 globalThis(Mvu/waitGlobalInitialized/toastr 已挂载,
 // 读不到返回 undefined——作者脚本的「检测」语义即判 undefined,正常降级为「未检测到」)。
+// ---- MutationObserver 微任务风暴熔断器(防脚本自激观测锁死主线程) ----
+(function __kdInstallMutationGuard(){
+  const NativeMO=typeof MutationObserver==='function'?MutationObserver:null;
+  if(!NativeMO||NativeMO.__kdGuarded)return;
+  const nativeSetTimeout=setTimeout;
+  const MAX_BURST_PER_TURN=32;
+  const MAX_STORM_TRIPS=3;
+  function GuardedMutationObserver(cb){
+    if(typeof cb!=='function')return new NativeMO(cb);
+    let burstCount=0,resetScheduled=false,trippedThisTurn=false,tripCount=0,disconnected=false;
+    return new NativeMO(function(records,observer){
+      if(disconnected)return;
+      if(!resetScheduled){
+        resetScheduled=true;
+        nativeSetTimeout(function(){resetScheduled=false;burstCount=0;trippedThisTurn=false;},0);
+      }
+      burstCount+=1;
+      if(burstCount>MAX_BURST_PER_TURN){
+        try{observer.takeRecords();}catch(_e){}
+        if(!trippedThisTurn){
+          trippedThisTurn=true;
+          tripCount+=1;
+          if(tripCount===1)warn('检测到角色卡 MutationObserver 自激微任务风暴，已自动拦截防卡死');
+          if(tripCount>=MAX_STORM_TRIPS){disconnected=true;try{observer.disconnect();}catch(_e){}}
+        }
+        return;
+      }
+      return cb.call(this,records,observer);
+    });
+  }
+  GuardedMutationObserver.prototype=NativeMO.prototype;
+  GuardedMutationObserver.__kdGuarded=true;
+  try{Object.setPrototypeOf(GuardedMutationObserver,NativeMO);}catch(_e){}
+  try{globalThis.MutationObserver=GuardedMutationObserver;}catch(_e){}
+  try{if(window)window.MutationObserver=GuardedMutationObserver;}catch(_e){}
+})();
+// ---- 独立虚拟宿主文档镜像(隔离 window.parent.document 与沙箱自身 document) ----
+let __kdVirtualHostDoc=null;
+try{
+  if(typeof document!=='undefined'&&document.implementation&&typeof document.implementation.createHTMLDocument==='function'){
+    const hd=document.implementation.createHTMLDocument('kedai-host-mirror');
+    if(hd&&hd.body&&!hd.getElementById('chat')){
+      const chatEl=hd.createElement('div');
+      chatEl.id='chat';
+      hd.body.appendChild(chatEl);
+    }
+    __kdVirtualHostDoc=hd;
+  }
+}catch(_e){__kdVirtualHostDoc=null;}
 const __kdRealParent=parent;
 const __kdParentFacade=new Proxy({},{
   get:function(_t,k){
+    if(k==='document'&&__kdVirtualHostDoc)return __kdVirtualHostDoc;
     if(k==='postMessage')return function(){return __kdRealParent.postMessage.apply(__kdRealParent,arguments);};
     // 父视口尺寸:作者定位代码(parentWin.innerHeight)要的是宿主窗口,不是容器高度
     if(k==='innerHeight')return __kdGeo.hostH;

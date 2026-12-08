@@ -22,6 +22,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
     expect(script).toContain('__kdGeo');
     expect(script).toContain('__kdSetGeo');
     expect(script).toContain('__kdMakeStorage');
+    expect(script).toContain('__kdInstallMutationGuard');
+    expect(script).toContain('__kdVirtualHostDoc');
   });
 
   it('jquery-core 导出状态镜像与选择器队列', () => {
@@ -83,8 +85,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       display_data: {},
     });
     const hashX = crypto.createHash('sha256').update(codeX, 'utf8').digest('hex').slice(0, 16);
-    expect(codeX.length).toBe(125945);
-    expect(hashX).toBe('4555ac9b516b14a5');
+    expect(codeX.length).toBe(128079);
+    expect(hashX).toBe('7696b20445308568');
 
     // 3. 多段基准长度与 SHA-256 前 16 位锚点
     const multiCode = sandboxScript(
@@ -96,7 +98,7 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       { stat_data: {} } as MvuVariables,
     );
     const multiHash = crypto.createHash('sha256').update(multiCode, 'utf8').digest('hex').slice(0, 16);
-    expect(multiCode.length).toBe(127200);
-    expect(multiHash).toBe('1a98908a9c22a578');
+    expect(multiCode.length).toBe(129334);
+    expect(multiHash).toBe('cdc87cc7f91b8cea');
   });
 });

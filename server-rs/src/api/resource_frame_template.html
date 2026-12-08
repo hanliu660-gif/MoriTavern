@@ -24,6 +24,66 @@
 // 所有对宿主的 postMessage 与 message 来源校验一律走它,不依赖可被替换的 parent。
 var REAL_PARENT = window.parent;
 
+// ---- MutationObserver 微任务风暴熔断器(防自激死循环锁死渲染进程) ----
+// 部分酒馆状态栏在 MutationObserver 回调内无条件调用 setAttribute/DOM 写入；
+// 按 WHATWG DOM 规范，即使新旧属性值相同，setAttribute 仍会排入微任务队列，
+// 一旦观测目标与写入目标落到同一节点，就会在单个事件循环 turn 内无限微任务自激，
+// 导致主线程永不让出绘制/输入（整窗卡死）。
+// 这里在单个宏任务 turn 内限制同一观察者最多连续回调 32 次；超限立刻 takeRecords()
+// 斩断微任务链并让出渲染，连续触发 3 轮风暴则自动 disconnect() 并告警。
+(function __kdInstallMutationGuard() {
+  var NativeMO = window.MutationObserver;
+  if (typeof NativeMO !== 'function' || NativeMO.__kdGuarded) return;
+  var nativeSetTimeout = window.setTimeout.bind(window);
+  var MAX_BURST_PER_TURN = 32;
+  var MAX_STORM_TRIPS = 3;
+  function GuardedMutationObserver(cb) {
+    if (typeof cb !== 'function') return new NativeMO(cb);
+    var burstCount = 0;
+    var resetScheduled = false;
+    var trippedThisTurn = false;
+    var tripCount = 0;
+    var disconnected = false;
+    var wrapped = function (records, observer) {
+      if (disconnected) return;
+      if (!resetScheduled) {
+        resetScheduled = true;
+        nativeSetTimeout(function () {
+          resetScheduled = false;
+          burstCount = 0;
+          trippedThisTurn = false;
+        }, 0);
+      }
+      burstCount += 1;
+      if (burstCount > MAX_BURST_PER_TURN) {
+        try { observer.takeRecords(); } catch (e) { /* 忽略 */ }
+        if (!trippedThisTurn) {
+          trippedThisTurn = true;
+          tripCount += 1;
+          if (tripCount === 1) {
+            try { console.warn('[kedai-sandbox] 检测到角色卡 MutationObserver 自激微任务风暴，已自动拦截防卡死'); } catch (e) {}
+          }
+          if (tripCount >= MAX_STORM_TRIPS) {
+            disconnected = true;
+            try { observer.disconnect(); } catch (e) {}
+            try { console.warn('[kedai-sandbox] 角色卡 MutationObserver 反复触发微任务风暴，已自动断开'); } catch (e) {}
+          }
+        }
+        return;
+      }
+      return cb.call(this, records, observer);
+    };
+    return new NativeMO(wrapped);
+  }
+  GuardedMutationObserver.prototype = NativeMO.prototype;
+  GuardedMutationObserver.__kdGuarded = true;
+  try { Object.setPrototypeOf(GuardedMutationObserver, NativeMO); } catch (e) {}
+  window.MutationObserver = GuardedMutationObserver;
+  if (window.WebKitMutationObserver === NativeMO) {
+    window.WebKitMutationObserver = GuardedMutationObserver;
+  }
+})();
+
 // ---- rAF 兜底:沙箱 iframe(无 allow-same-origin)在站点隔离下是独立进程,
 // 宿主窗口被遮挡/最小化或宿主 WebView 面板不可见时,rAF 会被无限期停发
 // (实测窗口前台但 WebView 面板非激活时 23 秒才触发一次)。作者页面的下载进度、
@@ -1839,9 +1899,40 @@ function installVirtualComposerBridge() {
   }
 }
 
-function __kdMakeParentDocumentProxy() {
-  return new Proxy(document, {
+// ---- 独立虚拟宿主文档镜像（供 window.parent.document 代理使用） ----
+// 切勿把 window.parent.document 直接代理回 iframe 自身的 document！
+// 否则 window.parent.document.documentElement === document.documentElement，
+// 角色卡（如多风格主题终端）用 MutationObserver 监听宿主 <html>/#chat 属性变化，
+// 并在回调里给自身 <html> setAttribute 同步主题时，会直接自激成无限微任务死循环锁死整个应用。
+// 使用独立的离屏 HTMLDocument（内含 #chat 容器）：
+//   - 吸血鬼卡等往 parent.document.head 注入 <style> 并按 id 查删，互不污染 iframe 自身样式；
+//   - 多主题卡监听 parent.document.documentElement / #chat，与 iframe 自身 DOM 彻底隔离；
+//   - 选项面板仍通过代理命中虚拟 #send_textarea / #send_but / #send_form 桥接输入框。
+var __kdVirtualHostDoc = null;
+function __kdEnsureVirtualHostDoc() {
+  if (__kdVirtualHostDoc) return __kdVirtualHostDoc;
+  try {
+    if (document.implementation && typeof document.implementation.createHTMLDocument === 'function') {
+      var hd = document.implementation.createHTMLDocument('kedai-host-mirror');
+      if (hd && hd.body && !hd.getElementById('chat')) {
+        var chatEl = hd.createElement('div');
+        chatEl.id = 'chat';
+        hd.body.appendChild(chatEl);
+      }
+      __kdVirtualHostDoc = hd;
+    }
+  } catch (e) { __kdVirtualHostDoc = null; }
+  return __kdVirtualHostDoc;
+}
+
+function __kdMakeParentDocumentProxy(getParentProxy) {
+  var hostDoc = __kdEnsureVirtualHostDoc() || document;
+  return new Proxy(hostDoc, {
     get: function (target, prop) {
+      if (prop === 'defaultView') {
+        var pv = typeof getParentProxy === 'function' ? getParentProxy() : null;
+        return pv || window.__kdParentProxy || window;
+      }
       if (prop === 'getElementById') {
         return function (id) {
           __kdEnsureVirtualComposerNodes();
@@ -1860,23 +1951,19 @@ function __kdMakeParentDocumentProxy() {
           }
           if (s === '#send_but' || s === '#send_form #send_but') return __kdVirtualBtn;
           if (s === '#send_form') return __kdVirtualForm;
-          var found = target.querySelector(sel);
-          if (!found && s === '#chat') return target.body;
-          return found;
+          return target.querySelector(sel);
         };
       }
       if (prop === 'querySelectorAll') {
         return function (sel) {
           __kdEnsureVirtualComposerNodes();
-          var res = target.querySelectorAll(sel);
-          if (res && res.length > 0) return res;
           var s = typeof sel === 'string' ? sel.trim() : '';
           if (s === '#send_textarea' || s === 'textarea#send_textarea' || s === '#send_form textarea' || s === '#chat_form textarea' || s === 'textarea.text_pole') {
             return [__kdVirtualTa];
           }
-          if (s === '#send_but') return [__kdVirtualBtn];
+          if (s === '#send_but' || s === '#send_form #send_but') return [__kdVirtualBtn];
           if (s === '#send_form') return [__kdVirtualForm];
-          return res;
+          return target.querySelectorAll(sel);
         };
       }
       var v = target[prop];
@@ -1891,8 +1978,9 @@ function __kdMakeParentDocumentProxy() {
 
 function installParentShim() {
   var real = REAL_PARENT;
-  var parentDoc = __kdMakeParentDocumentProxy();
-  var proxy = new Proxy({}, {
+  var proxy = null;
+  var parentDoc = __kdMakeParentDocumentProxy(function () { return proxy; });
+  proxy = new Proxy({}, {
     get: function (t, p) {
       if (p === 'document') return parentDoc;
       if (p === 'top' || p === 'parent' || p === 'self' || p === 'window') return proxy;

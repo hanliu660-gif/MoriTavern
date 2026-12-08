@@ -543,6 +543,34 @@ mod resource_frame_tests {
             "宿主文档应捕获 <details> toggle 事件以便展开/收起立即回弹高度"
         );
     }
+
+    #[test]
+    fn templates_isolate_parent_document_and_guard_mutation_observer_storms() {
+        // 实卡回归(V1.0.png「大淫淫于世」):状态栏脚本监听 window.parent.document.documentElement
+        // 的 data-ag-style 属性并在回调中无条件对自身 document.documentElement.setAttribute。
+        // 若 parent.document 直接代理回 iframe 自身 document,两者指向同一 <html> 节点,
+        // WHATWG 规范下每次 setAttribute 都会排入微任务导致无限自激死循环、拖死整窗。
+        const RENDER_TEMPLATE: &str = include_str!("render_frame_template.html");
+        for (name, html) in [
+            ("resource_frame_template.html", TEMPLATE),
+            ("render_frame_template.html", RENDER_TEMPLATE),
+        ] {
+            assert!(
+                html.contains("createHTMLDocument('kedai-host-mirror')"),
+                "{name} 必须使用独立离屏 HTMLDocument 作为 window.parent.document 镜像"
+            );
+            assert!(
+                !html.contains("new Proxy(document,"),
+                "{name} 不得再把 window.parent.document 直接代理回 iframe 自身的 document"
+            );
+            assert!(
+                html.contains("__kdInstallMutationGuard")
+                    && html.contains("observer.takeRecords()")
+                    && html.contains("observer.disconnect()"),
+                "{name} 必须内置 MutationObserver 微任务风暴熔断器防角色卡自激卡死"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

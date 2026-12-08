@@ -18,6 +18,58 @@
 // 注意:不要在此顶层声明 const/let 与注入脚本同名的标识符(如 CHANNEL)。
 'use strict';
 var REAL_PARENT = window.parent;
+// MutationObserver 微任务风暴熔断器：防止面板脚本自激观测自身节点引发无限微任务死循环
+(function __kdInstallMutationGuard() {
+  var NativeMO = window.MutationObserver;
+  if (typeof NativeMO !== 'function' || NativeMO.__kdGuarded) return;
+  var nativeSetTimeout = window.setTimeout.bind(window);
+  var MAX_BURST_PER_TURN = 32;
+  var MAX_STORM_TRIPS = 3;
+  function GuardedMutationObserver(cb) {
+    if (typeof cb !== 'function') return new NativeMO(cb);
+    var burstCount = 0;
+    var resetScheduled = false;
+    var trippedThisTurn = false;
+    var tripCount = 0;
+    var disconnected = false;
+    var wrapped = function (records, observer) {
+      if (disconnected) return;
+      if (!resetScheduled) {
+        resetScheduled = true;
+        nativeSetTimeout(function () {
+          resetScheduled = false;
+          burstCount = 0;
+          trippedThisTurn = false;
+        }, 0);
+      }
+      burstCount += 1;
+      if (burstCount > MAX_BURST_PER_TURN) {
+        try { observer.takeRecords(); } catch (_e) {}
+        if (!trippedThisTurn) {
+          trippedThisTurn = true;
+          tripCount += 1;
+          if (tripCount === 1) {
+            try { console.warn('[kedai-render-panel] 检测到 MutationObserver 自激微任务风暴，已自动拦截防卡死'); } catch (_e) {}
+          }
+          if (tripCount >= MAX_STORM_TRIPS) {
+            disconnected = true;
+            try { observer.disconnect(); } catch (_e) {}
+          }
+        }
+        return;
+      }
+      return cb.call(this, records, observer);
+    };
+    return new NativeMO(wrapped);
+  }
+  GuardedMutationObserver.prototype = NativeMO.prototype;
+  GuardedMutationObserver.__kdGuarded = true;
+  try { Object.setPrototypeOf(GuardedMutationObserver, NativeMO); } catch (_e) {}
+  window.MutationObserver = GuardedMutationObserver;
+  if (window.WebKitMutationObserver === NativeMO) {
+    window.WebKitMutationObserver = GuardedMutationObserver;
+  }
+})();
 let booted = false;
 const bootNonce = decodeURIComponent(location.hash.slice(1));
 location.hash = '';
@@ -201,8 +253,23 @@ function installPanelCompat() {
     };
     window.toastr = { info: toast('info'), success: toast('success'), warning: toast('info'), error: toast('error'), clear: function () {}, remove: function () {} };
   }
-  var parentDoc = new Proxy(document, {
+  // 独立虚拟宿主文档镜像：避免 window.parent.document.documentElement === document.documentElement 引发自激循环
+  var hostDoc = document;
+  try {
+    if (document.implementation && typeof document.implementation.createHTMLDocument === 'function') {
+      var hd = document.implementation.createHTMLDocument('kedai-host-mirror');
+      if (hd && hd.body && !hd.getElementById('chat')) {
+        var chatEl = hd.createElement('div');
+        chatEl.id = 'chat';
+        hd.body.appendChild(chatEl);
+      }
+      hostDoc = hd;
+    }
+  } catch (_e) { hostDoc = document; }
+  var proxy = null;
+  var parentDoc = new Proxy(hostDoc, {
     get: function (target, prop) {
+      if (prop === 'defaultView') return proxy || window.__kdParentProxy || window;
       if (prop === 'getElementById') {
         return function (id) {
           __kdEnsureComposer();
@@ -225,13 +292,11 @@ function installPanelCompat() {
       if (prop === 'querySelectorAll') {
         return function (sel) {
           __kdEnsureComposer();
-          var res = target.querySelectorAll(sel);
-          if (res && res.length > 0) return res;
           var s = typeof sel === 'string' ? sel.trim() : '';
           if (s === '#send_textarea' || s === 'textarea#send_textarea' || s === '#send_form textarea' || s === '#chat_form textarea' || s === 'textarea.text_pole') return [__kdVirtualTa];
-          if (s === '#send_but') return [__kdVirtualBtn];
+          if (s === '#send_but' || s === '#send_form #send_but') return [__kdVirtualBtn];
           if (s === '#send_form') return [__kdVirtualForm];
-          return res;
+          return target.querySelectorAll(sel);
         };
       }
       var v = target[prop];
@@ -239,7 +304,7 @@ function installPanelCompat() {
     },
     set: function (target, prop, value) { try { target[prop] = value; } catch (_e) {} return true; }
   });
-  var proxy = new Proxy({}, {
+  proxy = new Proxy({}, {
     get: function (_t, p) {
       if (p === 'document') return parentDoc;
       if (p === 'top' || p === 'parent' || p === 'self' || p === 'window') return proxy;
