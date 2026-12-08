@@ -607,7 +607,7 @@
         <img src="./logo.png" alt="MoriTavern 图标" />
         <span class="site-brand-name">
           <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.4.11</span>
+          <span id="nav-ver" class="ver-pill">v0.4.12</span>
         </span>
       </a>
 
@@ -795,24 +795,24 @@
         <article class="dl-card">
           <div class="dl-top">
             <div class="dl-title">🪟 Windows 64 位便携版</div>
-            <span id="win-ver" class="dl-badge">v0.4.11</span>
+            <span id="win-ver" class="dl-badge">v0.4.12</span>
           </div>
           <div class="dl-well">
             <div class="dl-well-row">
-              <strong id="win-name">MoriTavern-v0.4.11-win64-portable.zip</strong>
-              <span id="win-size" class="dl-well-sub">19.26 MB</span>
+              <strong id="win-name">MoriTavern-v0.4.12-win64-portable.zip</strong>
+              <span id="win-size" class="dl-well-sub">12.51 MB</span>
             </div>
             <div class="dl-well-row dl-well-sub">
               <span>解压即用 MoriTavern.exe · 需内置 WebView2</span>
-              <span id="win-time">2026-12-07</span>
+              <span id="win-time">2026-12-08</span>
             </div>
             <div class="sha-row">
-              <code id="win-sha" class="sha-code">ffaf482e33ab0bc245ef1dc852474f9999f08bcf4516bc36f37f19e7d6d0214e</code>
+              <code id="win-sha" class="sha-code">4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436</code>
               <button type="button" class="copy-btn" data-copy-target="win-sha">复制 SHA256</button>
             </div>
           </div>
           <div class="dl-actions">
-            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.11-win64-portable.zip">高速直链下载</a>
+            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip">高速直链下载</a>
             <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
           </div>
           <p class="dl-note">个人开源项目未购商业代码签名，首次运行若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」即可。解压即用，所有数据仅保存在本机。</p>
@@ -822,24 +822,24 @@
         <article class="dl-card">
           <div class="dl-top">
             <div class="dl-title">🤖 Android 签名安装版</div>
-            <span id="apk-ver" class="dl-badge">v0.4.11</span>
+            <span id="apk-ver" class="dl-badge">v0.4.12</span>
           </div>
           <div class="dl-well">
             <div class="dl-well-row">
-              <strong id="apk-name">MoriTavern-v0.4.11-android-arm64.apk</strong>
-              <span id="apk-size" class="dl-well-sub">47.85 MB</span>
+              <strong id="apk-name">MoriTavern-v0.4.12-android-arm64.apk</strong>
+              <span id="apk-size" class="dl-well-sub">15.61 MB</span>
             </div>
             <div class="dl-well-row dl-well-sub">
               <span>Android 11 (API 30+) · arm64-v8a</span>
-              <span id="apk-time">2026-12-07</span>
+              <span id="apk-time">2026-12-08</span>
             </div>
             <div class="sha-row">
-              <code id="apk-sha" class="sha-code">56a2749de0cc38e1cb2f4d7d2c9f40aa170f348259d5f25d7f180e9faf464b37</code>
+              <code id="apk-sha" class="sha-code">1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610</code>
               <button type="button" class="copy-btn" data-copy-target="apk-sha">复制 SHA256</button>
             </div>
           </div>
           <div class="dl-actions">
-            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.11-android-arm64.apk">高速直链下载</a>
+            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk">高速直链下载</a>
             <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
           </div>
           <p class="dl-note">免装 Termux，安装即用；内置 30 秒极速起飞引导，开启系统通知权限即可息屏等待回复。</p>
@@ -1070,7 +1070,7 @@
         if (pill) { pill.textContent = '已自动识别：Android 手机'; pill.style.display = 'inline-flex'; }
         if (note) note.textContent = '✔ 已自动识别为 Android 设备';
       } else if (os === 'windows' && winBtn) {
-        winBtn.textContent = '推荐下载：Windows 便携版（19.26 MB）';
+        winBtn.textContent = '推荐下载：Windows 便携版（12.51 MB）';
         if (pill) { pill.textContent = '已自动识别：Windows 64 位'; pill.style.display = 'inline-flex'; }
       }
 
@@ -1084,7 +1084,7 @@
         const apk = res[1] && res[1].latest;
         let synced = 0;
         if (win) {
-          const ver = window.MoriSite.parseVersion(win.name, 'v0.4.11');
+          const ver = window.MoriSite.parseVersion(win.name, 'v0.4.12');
           const sizeStr = window.MoriSite.fmtBytes(win.size);
           document.getElementById('nav-ver').textContent = ver;
           document.getElementById('win-ver').textContent = ver;
@@ -1104,7 +1104,7 @@
           synced++;
         }
         if (apk) {
-          const ver = window.MoriSite.parseVersion(apk.name, 'v0.4.11');
+          const ver = window.MoriSite.parseVersion(apk.name, 'v0.4.12');
           const sizeStr = window.MoriSite.fmtBytes(apk.size);
           document.getElementById('apk-ver').textContent = ver;
           document.getElementById('apk-name').textContent = apk.name;

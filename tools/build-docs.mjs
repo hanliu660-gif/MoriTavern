@@ -667,7 +667,7 @@ function buildHtml(page, pages, searchIndexJson) {
         <img src="../logo.png" alt="MoriTavern 图标" />
         <span class="site-brand-name">
           <span>MoriTavern 文档</span>
-          <span class="ver-pill">v0.4.11</span>
+          <span class="ver-pill">v0.4.12</span>
         </span>
       </a>
 

@@ -959,6 +959,4 @@ jobs:
           SSH_OPTS="-i ~/.ssh/ota_id -o StrictHostKeyChecking=no"
           scp $SSH_OPTS "release-assets/$WIN_NAME" "${OTA_HOST}:/data/ota/files/Apps/MoriTavern-Windows/"
           scp $SSH_OPTS "release-assets/$APK_NAME" "${OTA_HOST}:/data/ota/files/Apps/MoriTavern-Android/"
-          ssh $SSH_OPTS "$OTA_HOST" \
-            "/usr/local/bin/ota-publish 'MoriTavern-Windows' '$V' '/data/ota/files/Apps/MoriTavern-Windows/$WIN_NAME' 'MoriTavern v$V 自动云端构建发布' && \
-             /usr/local/bin/ota-publish 'MoriTavern-Android' '$V' '/data/ota/files/Apps/MoriTavern-Android/$APK_NAME' 'MoriTavern v$V 自动云端构建发布'"
+          ssh $SSH_OPTS "$OTA_HOST" "/usr/local/bin/ota-publish"

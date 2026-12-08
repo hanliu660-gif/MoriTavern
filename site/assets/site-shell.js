@@ -324,7 +324,7 @@
     },
     parseVersion: function (name, fallback) {
       const m = String(name || '').match(/v?(\d+\.\d+\.\d+(?:\.\d+)?)(?:-(st\.\d+|beta\.\d+|rc\.\d+|canary[.\w-]*))?/i);
-      if (!m) return fallback || 'v0.4.11';
+      if (!m) return fallback || 'v0.4.12';
       return m[2] ? ('v' + m[1] + '-' + m[2]) : ('v' + m[1]);
     }
   };
