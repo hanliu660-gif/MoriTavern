@@ -94,6 +94,7 @@ exec "${OHOS_LLVM_BIN}/clang" \\
   --target=aarch64-linux-ohos \\
   --sysroot="${OHOS_SYSROOT}" \\
   -D__MUSL__ \\
+  -D_GNU_SOURCE \\
   "\$@"
 EOF
 
@@ -103,20 +104,31 @@ exec "${OHOS_LLVM_BIN}/clang++" \\
   --target=aarch64-linux-ohos \\
   --sysroot="${OHOS_SYSROOT}" \\
   -D__MUSL__ \\
+  -D_GNU_SOURCE \\
   "\$@"
 EOF
 
 chmod +x "${CC_WRAPPER}" "${CXX_WRAPPER}"
 
 CLANG_RESOURCE_INC="$(ls -d "${OHOS_NDK_NATIVE}/llvm/lib/clang"/*/include 2>/dev/null | sort -V | tail -1 || true)"
-BINDGEN_ARGS="--target=aarch64-linux-ohos --sysroot=${OHOS_SYSROOT} -D__MUSL__ -isystem ${OHOS_SYSROOT}/usr/include/aarch64-linux-ohos -isystem ${OHOS_SYSROOT}/usr/include"
+BINDGEN_ARGS="--target=aarch64-linux-ohos --sysroot=${OHOS_SYSROOT} -D__MUSL__ -D_GNU_SOURCE -isystem ${OHOS_SYSROOT}/usr/include/aarch64-linux-ohos -isystem ${OHOS_SYSROOT}/usr/include"
 if [ -n "${CLANG_RESOURCE_INC}" ]; then
   BINDGEN_ARGS="${BINDGEN_ARGS} -isystem ${CLANG_RESOURCE_INC}"
 fi
 
+COMPAT_HEADER="${WRAPPER_DIR}/ohos-c-compat.h"
+cat > "${COMPAT_HEADER}" <<'EOF'
+#ifndef __ASSEMBLER__
+#include <sys/types.h>
+#endif
+EOF
+
 export OHOS_NDK_HOME="${OHOS_NDK_NATIVE}"
 export CC_aarch64_unknown_linux_ohos="${CC_WRAPPER}"
 export CXX_aarch64_unknown_linux_ohos="${CXX_WRAPPER}"
+# OHOS musl <stdlib.h> does not transitively include <sys/types.h>, which sqlite-vec.c expects for u_int*_t;
+# guard with #ifndef __ASSEMBLER__ so assembly files (e.g. ring .S) stay untouched.
+export CFLAGS_aarch64_unknown_linux_ohos="-D_GNU_SOURCE -include ${COMPAT_HEADER}"
 export AR_aarch64_unknown_linux_ohos="${OHOS_LLVM_BIN}/llvm-ar"
 if [ -x "${OHOS_LLVM_BIN}/llvm-ranlib" ]; then
   export RANLIB_aarch64_unknown_linux_ohos="${OHOS_LLVM_BIN}/llvm-ranlib"

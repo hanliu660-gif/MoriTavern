@@ -70,7 +70,7 @@ function Resolve-OhosNdk([string]$ExplicitPath) {
         $candidates.Add($env:DEVECO_SDK_HOME)
     }
 
-    $driveRoots = @('C:\Program Files\Huawei\DevEco Studio', 'D:\Program Files\Huawei\DevEco Studio', 'E:\Program Files\Huawei\DevEco Studio', 'C:\DevEco Studio', 'D:\DevEco Studio', 'E:\DevEco Studio')
+    $driveRoots = @('C:\Huawei\DevEcoStudio', 'C:\Program Files\Huawei\DevEco Studio', 'D:\Program Files\Huawei\DevEco Studio', 'E:\Program Files\Huawei\DevEco Studio', 'C:\DevEco Studio', 'D:\DevEco Studio', 'E:\DevEco Studio')
     foreach ($root in $driveRoots) {
         $candidates.Add((Combine-Path $root 'sdk\default\openharmony\native'))
     }
@@ -248,12 +248,20 @@ try {
     if ($libclangDir) {
         Set-TempEnv 'LIBCLANG_PATH' $libclangDir
     }
-    if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
-        Set-TempEnv 'RUSTC_WRAPPER' ''
-    }
+    # 交叉编译场景下始终清空 RUSTC_WRAPPER，避免本机 sccache 包装临时 .cmd 脚本导致异常
+    Set-TempEnv 'RUSTC_WRAPPER' ''
 
     $sysrootPosix = $sysroot.Replace('\', '/')
     $profileName = if ($DebugBuild) { 'debug' } else { 'release' }
+    # OHOS musl 的 <stdlib.h> 不隐式拉取 <sys/types.h>，而 sqlite-vec.c 需要 BSD u_int*_t；
+    # 用 #ifndef __ASSEMBLER__ 守卫，确保 ring 的 .S 汇编文件不受影响。
+    $compatHeader = Join-Path $wrapperDir 'ohos-c-compat.h'
+    @"
+#ifndef __ASSEMBLER__
+#include <sys/types.h>
+#endif
+"@ | Set-Content -Path $compatHeader -Encoding Ascii
+    $compatHeaderPosix = $compatHeader.Replace('\', '/')
 
     foreach ($t in $targets) {
         $ccCmd = Join-Path $wrapperDir "$($t.RustTriple)-clang.cmd"
@@ -261,18 +269,19 @@ try {
 
         @"
 @echo off
-"$clangExe" --target=$($t.ClangTriple) --sysroot="$sysroot" -D__MUSL__ %*
+"$clangExe" --target=$($t.ClangTriple) --sysroot="$sysroot" -D__MUSL__ -D_GNU_SOURCE %*
 "@ | Set-Content -Path $ccCmd -Encoding Ascii
 
         @"
 @echo off
-"$clangppExe" --target=$($t.ClangTriple) --sysroot="$sysroot" -D__MUSL__ %*
+"$clangppExe" --target=$($t.ClangTriple) --sysroot="$sysroot" -D__MUSL__ -D_GNU_SOURCE %*
 "@ | Set-Content -Path $cxxCmd -Encoding Ascii
 
-        $bindgenArgs = "--target=$($t.ClangTriple) --sysroot=$sysrootPosix -D__MUSL__ -isystem $sysrootPosix/usr/include/$($t.ClangTriple) -isystem $sysrootPosix/usr/include"
+        $bindgenArgs = "--target=$($t.ClangTriple) --sysroot=$sysrootPosix -D__MUSL__ -D_GNU_SOURCE -isystem $sysrootPosix/usr/include/$($t.ClangTriple) -isystem $sysrootPosix/usr/include"
 
         Set-TempEnv "CC_$($t.EnvSuffix)" $ccCmd
         Set-TempEnv "CXX_$($t.EnvSuffix)" $cxxCmd
+        Set-TempEnv "CFLAGS_$($t.EnvSuffix)" "-D_GNU_SOURCE -include $compatHeaderPosix"
         Set-TempEnv "AR_$($t.EnvSuffix)" $arExe
         if (Test-Path $ranlibExe) {
             Set-TempEnv "RANLIB_$($t.EnvSuffix)" $ranlibExe
