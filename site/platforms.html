@@ -86,14 +86,14 @@
       <p class="pf-head-sub">选择你的平台和安装格式。</p>
       <div class="pf-channel-row">
         <button type="button" id="pf-switch-btn" class="dl-switch-inline">
-          切换到<span id="pf-switch-target">金丝雀测试版</span>
+          切换到<span id="pf-switch-target">Canary 版本</span>
         </button>
         <span id="pf-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版 · v0.4.13</span>
       </div>
     </header>
 
     <div id="pf-canary-alert" class="dl-inline-alert" role="status">
-      当前暂无高于正式版 <code id="pf-canary-stable-ver">v0.4.13</code> 的金丝雀测试包；下方保留正式版校验文件以便随时获取，推送 <code>canary</code> 预发布标签后自动切换。
+      当前暂无高于正式版 <code id="pf-canary-stable-ver">v0.4.13</code> 的测试包，下方展示最新正式版。
     </div>
 
     <!-- 极简 6 平台下划线标签栏 -->
@@ -113,7 +113,7 @@
           <div class="pf-panel-inner">
             <div class="pf-sec-head">
               <h2>Windows</h2>
-              <p class="pf-sec-hint">便携版解压即用，不写注册表；安装版适合桌面常规安装。</p>
+              <p class="pf-sec-hint">便携版解压即用，不写注册表。</p>
             </div>
             <ul class="pf-list">
               <li class="pf-row">
@@ -125,19 +125,19 @@
                 <span id="row-win-portable-size" class="pf-size">12.51 MB</span>
                 <a id="row-win-portable-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip">下载</a>
               </li>
-              <li class="pf-row">
+              <li class="pf-row" id="row-win-setup" hidden>
                 <div class="pf-row-label">安装版（NSIS）</div>
                 <div class="pf-row-file">
-                  <span id="row-win-setup-name" class="pf-filename">MoriTavern-v0.4.12-win64-setup.exe</span>
+                  <span id="row-win-setup-name" class="pf-filename">MoriTavern-v0.4.13-win64-setup.exe</span>
                   <button type="button" id="row-win-setup-sha" class="dl-copy-chip" hidden>SHA256</button>
                 </div>
-                <span id="row-win-setup-size" class="pf-size">即将发布</span>
-                <a id="row-win-setup-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
+                <span id="row-win-setup-size" class="pf-size">—</span>
+                <a id="row-win-setup-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">下载</a>
               </li>
               <li class="pf-row" id="row-win-msi" hidden>
                 <div class="pf-row-label">MSI 安装包</div>
                 <div class="pf-row-file">
-                  <span id="row-win-msi-name" class="pf-filename">MoriTavern-v0.4.12-win64.msi</span>
+                  <span id="row-win-msi-name" class="pf-filename">MoriTavern-v0.4.13-win64.msi</span>
                   <button type="button" id="row-win-msi-sha" class="dl-copy-chip" hidden>SHA256</button>
                 </div>
                 <span id="row-win-msi-size" class="pf-size">—</span>
@@ -145,7 +145,7 @@
               </li>
             </ul>
             <p class="pf-note">
-              <strong>首次运行提示：</strong>个人 MIT 开源项目未购买商业代码签名证书。若 Windows 弹出蓝色 SmartScreen 窗口，点击「更多信息 → 仍要运行」即可；API Key 经系统 DPAPI 加密，升级时直接覆盖程序文件不会影响本地数据。
+              未购商业签名，若弹出 SmartScreen 点「更多信息 → 仍要运行」；覆盖程序文件升级不会影响本地数据。
             </p>
           </div>
         </section>
@@ -178,7 +178,7 @@
               </li>
             </ul>
             <div class="pf-note">
-              <strong>未公证社区版首次打开放行：</strong>将 <code>MoriTavern.app</code> 拖入「应用程序」后，如提示「已损坏」或「无法验证开发者」，在终端执行一行命令即可：
+              未公证社区版首次打开如提示无法验证开发者，执行：
               <div class="pf-cmd">
                 <code id="cmd-mac-xattr">xattr -cr /Applications/MoriTavern.app</code>
                 <button type="button" class="dl-copy-chip" data-copy-target="cmd-mac-xattr">复制</button>
@@ -224,7 +224,7 @@
               </li>
             </ul>
             <div class="pf-note">
-              <strong>AppImage 运行方式：</strong>赋权后直接启动（Ubuntu 22.04+ 若未预装 FUSE 2 可直接改用 <code>.deb</code> 包）：
+              AppImage 赋权后启动（Ubuntu 22.04+ 建议直接用 <code>.deb</code>）：
               <div class="pf-cmd">
                 <code id="cmd-linux-appimage">chmod +x MoriTavern-*-linux-x64.AppImage &amp;&amp; ./MoriTavern-*-linux-x64.AppImage</code>
                 <button type="button" class="dl-copy-chip" data-copy-target="cmd-linux-appimage">复制</button>
@@ -252,7 +252,7 @@
               </li>
             </ul>
             <p class="pf-note">
-              <strong>使用建议：</strong>首次打开建议授予通知权限并关闭省电强杀，支持息屏等待回复系统通知；兼容 2GB+ SillyDroid / ST / TT 大包流式无损导入，支持与电脑端同 Wi-Fi 配对或 <a href="./docs/sync-server.html">MoriSync 端到端加密同步</a>。
+              建议授予通知权限并关闭省电限制，支持息屏等待回复系统通知。
             </p>
           </div>
         </section>
@@ -276,7 +276,7 @@
               </li>
             </ul>
             <p class="pf-note">
-              <strong>侧载说明：</strong>无需付费开发者账号，普通 Apple ID 即可通过 <strong>SideStore</strong>（支持手机 Wi-Fi 本地自动续签）或 <strong>AltStore</strong> 免费自签；符合版本设备亦可通过 <strong>TrollStore</strong> 永久安装。支持从 Apple「文件」App 直接导入角色卡与备份包，详见 <a href="./docs/channels.html">多平台安装说明</a>。
+              可用普通 Apple ID 通过 <strong>SideStore</strong> / <strong>AltStore</strong> 或 <strong>TrollStore</strong> 自签安装，详见 <a href="./docs/channels.html">安装说明</a>。
             </p>
           </div>
         </section>
@@ -300,57 +300,24 @@
               </li>
             </ul>
             <p class="pf-note">
-              <strong>安装说明：</strong>纯血鸿蒙（HarmonyOS NEXT）请开启开发者选项并使用个人华为免费调试证书，通过 <strong>Auto-Installer</strong> 或 <strong>小白调试助手</strong> 自签安装。如果你使用的是支持 APK 的 <strong>HarmonyOS 4.x</strong> 设备，可直接 <button type="button" id="pf-jump-android" class="pf-inline-jump">切换到 Android 下载正式版 APK</button>。
+              开启开发者选项后可通过 <strong>Auto-Installer</strong> 或 <strong>小白调试助手</strong> 自签安装；HarmonyOS 4.x 设备请直接 <button type="button" id="pf-jump-android" class="pf-inline-jump">下载 Android APK</button>。
             </p>
           </div>
         </section>
       </div>
     </div>
-
-    <!-- 底部安静折叠工具区 -->
-    <section class="pf-extras" aria-label="更多部署与校验说明">
-      <details class="pf-extra">
-        <summary>☁️ 自建零知识多端同步服务端（MoriSync Docker）</summary>
-        <div class="pf-extra-body">
-          MoriSync 是开源零知识端到端加密同步服务端，强制校验 <code>MORIENC1</code> 密文头，服务端绝不接触明文与 API Key。1 分钟启动：
-          <pre><code>git clone https://github.com/hanliu660-gif/MoriTavern.git
-cd MoriTavern/sync-server
-docker compose up -d</code></pre>
-          完整反向代理与多端配对步骤请见 <a href="./docs/sync-server.html">多端同步与自建指南 →</a>。
-        </div>
-      </details>
-
-      <details class="pf-extra" id="source-build-details">
-        <summary>🛠 从源码本地构建（Windows / macOS / Linux / Android）</summary>
-        <div class="pf-extra-body">
-          MIT 协议 100% 开放源码，随时可自行编译核验：
-          <pre><code>git clone https://github.com/hanliu660-gif/MoriTavern.git
-cd MoriTavern
-npm ci &amp;&amp; npm run build -w web
-cargo build --profile dist --bin mori-portable</code></pre>
-          各端打包脚本（含 macOS DMG、Linux AppImage/deb/rpm、iOS 侧载 IPA、鸿蒙 HAP）详见仓库 <code>tools/ci/</code> 与 <a href="./docs/channels.html">发版与校验说明 →</a>。
-        </div>
-      </details>
-
-      <details class="pf-extra">
-        <summary>📋 正式版（Stable）与金丝雀（Canary）区别</summary>
-        <div class="pf-extra-body">
-          <strong>正式版（Stable）</strong>通过全量自动化测试与实机回归后发布，应用内「检查更新」默认只跟踪正式版，可直接覆盖升级。<br />
-          <strong>金丝雀（Canary）</strong>按主干阶段性成果滚动发布 Pre-release，适合尝鲜与创作者提前适配；升级尝鲜前建议先在应用内导出零密钥整库备份。详见 <a href="./docs/channels.html">渠道说明文档 →</a>。
-        </div>
-      </details>
-    </section>
   </main>
 
   <footer class="dl-portal-footer">
     <span id="pf-sync-note">
-      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 国内直链与 GitHub Releases 校验一致 · MIT 开源免费
+      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 与 GitHub Releases 校验一致 · MIT 开源
     </span>
     <span style="display:inline-flex;gap:16px;flex-wrap:wrap;">
       <a href="./downloads.html">推荐下载</a>
+      <a href="./docs/channels.html">渠道说明</a>
+      <a href="./docs/sync-server.html">MoriSync</a>
       <a href="./docs/changelog.html">更新日志</a>
       <a href="./docs/index.html">官方文档</a>
-      <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases ↗</a>
     </span>
   </footer>
 
@@ -484,18 +451,18 @@ cargo build --profile dist --bin mori-portable</code></pre>
         var canaryAlert = el('pf-canary-alert');
 
         if (!isCanary) {
-          switchTarget.textContent = '金丝雀测试版';
+          switchTarget.textContent = 'Canary 版本';
           pill.className = 'dl-meta-pill dl-meta-pill--stable';
           pill.textContent = '正式版 · ' + ver;
           canaryAlert.classList.remove('is-visible');
         } else {
-          switchTarget.textContent = '稳定版';
+          switchTarget.textContent = '正式版';
           pill.className = 'dl-meta-pill dl-meta-pill--canary';
           if (state.canary.available) {
-            pill.textContent = '金丝雀测试版 · ' + MD.fmtDateDot(state.canary.publishedAt || ver);
+            pill.textContent = '测试版 · ' + MD.fmtDateDot(state.canary.publishedAt || ver);
             canaryAlert.classList.remove('is-visible');
           } else {
-            pill.textContent = '金丝雀测试版 · 待发布';
+            pill.textContent = '测试版 · 暂无更新';
             canaryAlert.classList.add('is-visible');
           }
         }
@@ -504,10 +471,15 @@ cargo build --profile dist --bin mori-portable</code></pre>
           name: 'MoriTavern-' + ver + '-win64-portable.zip',
           size: '12.51 MB'
         });
-        applyRow('row-win-setup', src.winSetup, {
-          name: 'MoriTavern-' + ver + '-win64-setup.exe',
-          size: '即将发布'
-        });
+        var setupRow = el('row-win-setup');
+        if (setupRow) {
+          if (src.winSetup) {
+            setupRow.hidden = false;
+            applyRow('row-win-setup', src.winSetup, { name: 'MoriTavern-' + ver + '-win64-setup.exe', size: '—' });
+          } else {
+            setupRow.hidden = true;
+          }
+        }
         var msiRow = el('row-win-msi');
         if (msiRow) {
           if (src.winMsi) {
@@ -553,7 +525,7 @@ cargo build --profile dist --bin mori-portable</code></pre>
 
         var syncEl = el('pf-sync-note');
         if (state.otaSynced === 2) {
-          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已实时同步 Huyasi OTA 清单（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源免费';
+          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已同步 Huyasi OTA（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源';
         }
       }
 

@@ -83,46 +83,46 @@
   <main class="dl-stage">
     <section class="dl-hero-minimal" aria-labelledby="dl-title">
       <div class="dl-brand-lockup">
-        <img class="dl-brand-logo" src="./logo.png" alt="MoriTavern Logo" />
+        <img class="dl-brand-logo" src="./logo.png" alt="MoriTavern Logo" width="72" height="72" />
         <div class="dl-brand-titles">
           <h1 id="dl-title" class="dl-brand-wordmark">MoriTavern</h1>
-          <span class="dl-brand-cn">森屿酒馆 · 开源多端酒馆客户端</span>
+          <span class="dl-brand-cn">森屿酒馆</span>
         </div>
       </div>
 
-      <p class="dl-tagline">开箱即用的原生多端 AI 角色扮演客户端与智能体工作台</p>
+      <p class="dl-tagline">原生多端 AI 角色扮演客户端</p>
 
       <!-- 主下载按钮 + 一键切换渠道 -->
       <div class="dl-cta-line">
         <a id="dl-main-btn" class="dl-main-btn" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip">
-          <span id="dl-main-title" class="dl-main-btn-title">下载 MoriTavern v0.4.13</span>
+          <span id="dl-main-title" class="dl-main-btn-title">下载 v0.4.13</span>
           <span id="dl-main-sub" class="dl-main-btn-sub">Windows 便携版 · 12.51 MB</span>
         </a>
 
         <button type="button" id="dl-switch-btn" class="dl-switch-inline">
-          切换到<span id="dl-switch-target">金丝雀测试版</span>
+          切换到<span id="dl-switch-target">Canary 版本</span>
         </button>
       </div>
 
       <!-- 构建日期 + 渠道标签 + 版本说明 + SHA256 -->
       <div class="dl-meta-line">
         <span id="dl-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版</span>
-        <span id="dl-build-date">构建于 2026.12.09 · 稳定推荐</span>
+        <span id="dl-build-date">发布于 2026.12.09</span>
         <a id="dl-notes-link" class="dl-meta-link" href="./docs/changelog.html">版本说明</a>
         <a id="dl-gh-link" class="dl-meta-link" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases ↗</a>
-        <button type="button" id="dl-copy-sha" class="dl-copy-chip" title="复制当前安装包 SHA-256 校验值">复制 SHA-256</button>
+        <button type="button" id="dl-copy-sha" class="dl-copy-chip" title="复制 SHA-256">复制 SHA-256</button>
         <code id="dl-sha-value" hidden>dff6327c5e5c24feeaf58a963eb2e1caec52723c3c93b97609b91229b647bd9d</code>
       </div>
 
       <!-- 金丝雀提示条（仅切换金丝雀渠道时显示） -->
       <div id="dl-canary-alert" class="dl-inline-alert" role="status">
-        当前暂无高于正式版 <code id="dl-canary-stable-ver">v0.4.13</code> 的金丝雀构建（最新改动已合并进正式版）。一旦推送 <code>canary</code> 预发布标签，此处将自动切换为测试版直链。
+        当前暂无更新的测试版，最新改动已合入正式版 <code id="dl-canary-stable-ver">v0.4.13</code>。
       </div>
 
       <!-- 设备识别 + 跳转其他平台版本页 -->
       <div class="dl-device-line">
         <div class="dl-device-detect">
-          <span>这台设备看起来是：</span>
+          <span>当前设备：</span>
           <span id="dl-os-tag" class="dl-kbd-tag">Windows</span>
           <span id="dl-fmt-tag" class="dl-kbd-tag">便携版</span>
         </div>
@@ -137,12 +137,12 @@
   <!-- 克制底部状态与导航条 -->
   <footer class="dl-portal-footer">
     <span id="dl-sync-note">
-      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 国内直链与 GitHub Releases 校验一致 · MIT 开源免费
+      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 与 GitHub Releases 校验一致 · MIT 开源
     </span>
     <span style="display:inline-flex;gap:16px;flex-wrap:wrap;">
-      <a href="./platforms.html">全部 6 平台</a>
-      <a href="./docs/channels.html">渠道区别</a>
-      <a href="./docs/sync-server.html">MoriSync 自建</a>
+      <a href="./platforms.html">全部平台</a>
+      <a href="./docs/channels.html">渠道说明</a>
+      <a href="./docs/sync-server.html">MoriSync</a>
       <a href="./docs/index.html">官方文档</a>
     </span>
   </footer>
@@ -194,16 +194,16 @@
 
         if (!isCanary) {
           mainBtn.classList.remove('dl-main-btn--canary');
-          switchTarget.textContent = '金丝雀测试版';
+          switchTarget.textContent = 'Canary 版本';
           pill.className = 'dl-meta-pill dl-meta-pill--stable';
           pill.textContent = '正式版';
           canaryAlert.classList.remove('is-visible');
 
           if (rec.ready && rec.asset) {
-            mainTitle.textContent = '下载 MoriTavern ' + rec.asset.ver;
+            mainTitle.textContent = '下载 ' + rec.asset.ver;
             mainSub.textContent = rec.osLabel + ' ' + rec.formatLabel + ' · ' + rec.asset.size;
             setLinkAttrs(mainBtn, rec.asset.url, false);
-            buildDate.textContent = '构建于 ' + MD.fmtDateDot(rec.asset.time) + ' · 稳定推荐';
+            buildDate.textContent = '发布于 ' + MD.fmtDateDot(rec.asset.time);
             setLinkAttrs(ghLink, rec.asset.ghUrl || state.stable.releaseUrl, true);
             if (MD.isHexSha(rec.asset.sha)) {
               shaVal.textContent = rec.asset.sha;
@@ -212,19 +212,18 @@
               shaBtn.hidden = true;
             }
           } else {
-            // macOS / Linux / iOS / 鸿蒙 尚在云端构建或 Beta 就绪时：清晰直达其他平台页
-            mainTitle.textContent = '查看 ' + rec.osLabel + ' 安装包';
+            mainTitle.textContent = '查看 ' + rec.osLabel + ' 版本';
             mainSub.textContent = (state.os === 'ios' || state.os === 'ohos')
-              ? 'Beta 构建流水线已就绪 · 点击查看侧载指南'
-              : '云端构建就绪 · 前往选择格式或源码构建';
+              ? '前往查看自签与安装包'
+              : '前往选择对应格式';
             setLinkAttrs(mainBtn, './platforms.html?os=' + encodeURIComponent(state.os), false);
-            buildDate.textContent = '最新版本 ' + state.stable.winPortable.ver + ' · 构建于 ' + MD.fmtDateDot(state.stable.winPortable.time);
+            buildDate.textContent = '最新版本 ' + state.stable.winPortable.ver + ' · ' + MD.fmtDateDot(state.stable.winPortable.time);
             setLinkAttrs(ghLink, state.stable.releaseUrl, true);
             shaBtn.hidden = true;
           }
         } else {
           mainBtn.classList.add('dl-main-btn--canary');
-          switchTarget.textContent = '稳定版';
+          switchTarget.textContent = '正式版';
           pill.className = 'dl-meta-pill dl-meta-pill--canary';
           pill.textContent = '测试版';
 
@@ -244,9 +243,9 @@
           } else {
             canaryAlert.classList.add('is-visible');
             mainTitle.textContent = '查看 GitHub Releases';
-            mainSub.textContent = '当前暂无更新的金丝雀测试包';
+            mainSub.textContent = '当前暂无更新的测试包';
             setLinkAttrs(mainBtn, MD.RELEASES_PAGE, true);
-            buildDate.textContent = '最新正式版 ' + state.stable.winPortable.ver + ' · 构建于 ' + MD.fmtDateDot(state.stable.winPortable.time);
+            buildDate.textContent = '最新正式版 ' + state.stable.winPortable.ver + ' · ' + MD.fmtDateDot(state.stable.winPortable.time);
             setLinkAttrs(ghLink, MD.RELEASES_PAGE, true);
             shaBtn.hidden = true;
           }
@@ -255,7 +254,7 @@
         // 底部同步状态
         var syncEl = el('dl-sync-note');
         if (state.otaSynced === 2) {
-          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已实时同步 Huyasi OTA 清单（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源免费';
+          syncEl.innerHTML = '<span class="dl-sync-dot" aria-hidden="true"></span>已同步 Huyasi OTA（' + MD.fmtDateDot(state.stable.winPortable.time) + '）· MIT 开源';
         }
       }
 

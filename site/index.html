@@ -24,29 +24,27 @@
       } catch (_) {}
     })();
   </script>
-  <title>MoriTavern（森屿酒馆）— 开源免费双端原生 AI 角色扮演客户端</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）：免装 Termux，开箱即用酒馆四件套、后台回复通知、安全模式抢救、单卡专属预设与零知识端到端加密多端同步。Windows / Android 双端原生，MIT 开源免费。" />
+  <title>MoriTavern（森屿酒馆）— 原生多端 AI 角色扮演客户端</title>
+  <meta name="description" content="MoriTavern（森屿酒馆）：基于 Rust + Vue 3 + Tauri 2 构建的开源本地 AI 角色扮演客户端与智能体工作台，Windows 与 Android 原生直装，免装 Termux，MIT 开源免费。" />
   <link rel="icon" href="./favicon.ico" />
   <link rel="stylesheet" href="./assets/site-common.css" />
   <style>
     .wrap {
-      max-inline-size: 1140px;
+      max-inline-size: 1120px;
       margin-inline: auto;
-      padding: 20px 18px 64px;
+      padding: 24px 18px 56px;
     }
 
     /* Hero 双栏 */
     .hero {
       display: grid;
-      grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
-      gap: 28px;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      gap: 32px;
       align-items: center;
     }
     .kicker {
       display: inline-flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
       font-size: 12px;
       font-weight: 700;
       padding: 4px 12px;
@@ -54,35 +52,36 @@
       background: var(--accent-soft);
       color: var(--accent);
       border: 1px solid var(--line);
-      margin-block-end: 14px;
+      margin-block-end: 16px;
     }
     .hero h1 {
       margin: 0 0 14px;
       font-family: var(--font-serif);
-      font-size: clamp(28px, 4vw, 42px);
-      line-height: 1.2;
+      font-size: clamp(1.75rem, 1rem + 2.3vw, 2.65rem);
+      line-height: 1.22;
       letter-spacing: -0.01em;
     }
     .hero-desc {
-      margin: 0 0 22px;
-      font-size: 15px;
+      margin: 0 0 24px;
+      font-size: 15.5px;
+      line-height: 1.7;
       color: var(--ink-soft);
+      max-inline-size: 46ch;
     }
     .cta-row {
       display: flex;
       flex-wrap: wrap;
-      gap: 11px;
+      gap: 10px;
       margin-block-end: 16px;
     }
-    .hero-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
+    .hero-sub {
+      margin: 0;
       font-size: 12.5px;
+      font-family: var(--font-mono);
       color: var(--ink-muted);
     }
 
-    /* 右侧实时皮肤微缩客户端预览窗 + 皮肤快切条 */
+    /* 右侧实时皮肤微缩客户端预览 */
     .hero-right {
       display: flex;
       flex-direction: column;
@@ -100,9 +99,9 @@
       border: 1px solid var(--line-strong);
       overflow: hidden;
       display: grid;
-      grid-template-columns: 148px 1fr;
-      min-block-size: 310px;
-      box-shadow: 0 18px 36px rgba(0, 0, 0, 0.26);
+      grid-template-columns: 146px 1fr;
+      min-block-size: 296px;
+      box-shadow: 0 18px 36px rgba(0, 0, 0, 0.24);
       background: var(--paper);
     }
     .mock-side {
@@ -213,72 +212,14 @@
       color: var(--accent-fg);
     }
 
-    /* Section header */
-    .sec-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
+    /* 6 张核心能力短卡 */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
       margin-block-end: 18px;
     }
-    .sec-head h2 {
-      margin: 0;
-      font-family: var(--font-serif);
-      font-size: 23px;
-      letter-spacing: 0.01em;
-    }
-    .sec-head p {
-      margin: 0;
-      font-size: 13px;
-      color: var(--ink-muted);
-    }
-
-    /* 专题文档分流入口（借鉴文档门户清晰导向） */
-    .portal-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-    }
-    .portal-card {
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper-grad);
-      box-shadow: var(--card-shadow);
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      transition: transform 0.14s ease, border-color 0.15s ease;
-    }
-    .portal-card:hover {
-      transform: translateY(-2px);
-      border-color: var(--accent);
-      text-decoration: none;
-    }
-    .portal-tag {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 800;
-      color: var(--accent);
-    }
-    .portal-card strong {
-      font-size: 15px;
-      color: var(--ink);
-    }
-    .portal-card small {
-      font-size: 12.5px;
-      color: var(--ink-soft);
-      line-height: 1.55;
-    }
-
-    /* 双端实时下载卡 */
-    .dl-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 18px;
-    }
-    .dl-card {
+    .feat {
       border-radius: var(--radius);
       border: 1px solid var(--line);
       background: var(--paper-grad);
@@ -286,171 +227,42 @@
       padding: 20px;
       display: flex;
       flex-direction: column;
-      gap: 13px;
-      min-inline-size: 0;
+      gap: 8px;
     }
-    .dl-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .dl-title {
-      font-size: 18px;
+    .feat h2 {
+      margin: 0;
+      font-size: 16px;
       font-weight: 800;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .dl-badge {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 700;
-      padding: 3px 9px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
-    .dl-well {
-      border-radius: calc(var(--radius) * 0.85);
-      padding: 12px 14px;
-      background: var(--oled-bg);
-      color: var(--oled-ink);
-      box-shadow: var(--well-shadow);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      min-inline-size: 0;
-      overflow: hidden;
-    }
-    .dl-well-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 6px 8px;
-      font-size: 12.5px;
-      min-inline-size: 0;
-    }
-    .dl-well-row strong { overflow-wrap: anywhere; word-break: normal; min-inline-size: 0; }
-    .dl-well-sub { color: var(--oled-sub); font-size: 11.5px; }
-    .sha-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding-block-start: 6px;
-      border-block-start: 1px dashed rgba(255, 255, 255, 0.16);
-    }
-    .sha-code {
-      flex: 1;
-      min-inline-size: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-size: 11px;
-      opacity: 0.92;
-    }
-    .copy-btn {
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      background: rgba(255, 255, 255, 0.1);
-      color: inherit;
-      border-radius: 7px;
-      padding: 3px 9px;
-      font-size: 11px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .dl-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-    .dl-actions .btn-primary { flex: 1; }
-    .dl-note { font-size: 12px; color: var(--ink-muted); margin: 0; }
-    .status-strip {
-      margin-block-start: 14px;
-      padding: 11px 14px;
-      border-radius: var(--radius);
-      border: 1px dashed var(--line-strong);
-      background: var(--accent-soft);
-      font-size: 12.5px;
-      color: var(--ink-soft);
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-    .live-dot {
-      display: inline-block;
-      inline-size: 8px;
-      block-size: 8px;
-      border-radius: 50%;
-      background: var(--ok);
-      margin-inline-end: 6px;
-    }
-
-    /* 功能 Bento 网格 */
-    .bento {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-    .feat {
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper-grad);
-      box-shadow: var(--card-shadow);
-      padding: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .feat-num {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 800;
-      color: var(--accent);
-      letter-spacing: 0.08em;
-    }
-    .feat h3 { margin: 0; font-size: 16px; font-weight: 800; }
-    .feat p { margin: 0; font-size: 13px; color: var(--ink-soft); }
-
-    /* 5 套皮肤互动展架 */
-    .worlds-grid {
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 12px;
-    }
-    .world-card {
-      text-align: left;
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper-grad);
       color: var(--ink);
-      padding: 14px;
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      box-shadow: var(--btn-ghost-shadow);
-      transition: transform 0.14s ease, border-color 0.15s ease;
-      font-family: inherit;
     }
-    .world-card:hover { transform: translateY(-2px); border-color: var(--accent); }
-    .world-card.active {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 2px var(--accent-soft), var(--card-shadow);
+    .feat p {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--ink-soft);
     }
-    .world-dots { display: flex; gap: 5px; }
-    .world-dots i { inline-size: 14px; block-size: 14px; border-radius: 50%; display: block; border: 1px solid rgba(0, 0, 0, 0.18); }
-    .world-card strong { font-size: 14px; }
-    .world-card small { font-size: 11.5px; color: var(--ink-muted); line-height: 1.45; }
 
-    /* 实机截图展厅 */
+    /* 实机界面 */
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-block-end: 14px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 21px;
+      letter-spacing: 0.01em;
+    }
     .showcase-stage {
       border-radius: var(--radius);
       border: 1px solid var(--line);
       background: var(--surface-well);
       box-shadow: var(--well-shadow);
-      padding: 18px;
+      padding: 16px;
       text-align: center;
     }
     .showcase-stage img {
@@ -460,110 +272,23 @@
       display: block;
       margin-inline: auto;
     }
-    .showcase-stage img.is-mobile { max-block-size: 560px; }
-    .showcase-caption {
-      margin-block-start: 10px;
-      font-size: 12.5px;
-      color: var(--ink-muted);
-    }
-    .os-detect-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      font-weight: 700;
-      padding: 3px 10px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      border: 1px solid var(--line);
-      margin-inline-start: 8px;
-    }
+    .showcase-stage img.is-mobile { max-block-size: 540px; inline-size: auto; }
 
-    /* 兼容矩阵 & FAQ & 致谢 */
-    .compat-table { width: 100%; font-size: 13.5px; }
-    .compat-table th, .compat-table td {
-      text-align: left;
-      padding: 11px 12px;
-      border-block-end: 1px solid var(--line);
-      vertical-align: top;
-    }
-    .compat-table th {
-      font-weight: 800;
-      color: var(--ink);
-      background: var(--accent-soft);
-    }
-    .compat-table td { color: var(--ink-soft); }
-
-    .faq-list { display: flex; flex-direction: column; gap: 10px; }
-    .faq-item {
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--paper-grad);
-      box-shadow: var(--card-shadow);
-      padding: 14px 16px;
-    }
-    .faq-item summary {
-      cursor: pointer;
-      font-weight: 800;
-      font-size: 14.5px;
-      color: var(--ink);
-      list-style: none;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-    }
-    .faq-item summary::after {
-      content: "＋";
-      font-weight: 900;
-      color: var(--accent);
-      flex-shrink: 0;
-    }
-    .faq-item[open] summary::after { content: "－"; }
-    .faq-item p {
-      margin: 10px 0 0;
-      font-size: 13.5px;
-      line-height: 1.7;
-      color: var(--ink-soft);
-    }
-
-    .trust-grid {
-      display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
-      gap: 18px;
-    }
-    .trust-list {
-      margin: 0;
-      padding-inline-start: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      font-size: 13.5px;
-      color: var(--ink-soft);
-    }
-    .credit-box {
-      border-radius: var(--radius);
-      padding: 18px;
-      border: 1px solid var(--line);
-      background: var(--accent-soft);
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      font-size: 13px;
-    }
-    .credit-box a {
-      color: var(--accent);
-      font-weight: 700;
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
+    /* 克制页脚 */
     footer {
       text-align: center;
       font-size: 12.5px;
-      color: rgba(255, 245, 230, 0.72);
-      padding-block-start: 8px;
+      line-height: 1.9;
+      color: rgba(255, 245, 230, 0.74);
+      padding-block-start: 10px;
+    }
+    footer p { margin: 0; }
+    footer nav {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px 14px;
+      margin-block-start: 4px;
     }
     footer a { text-decoration: underline; text-underline-offset: 3px; }
     html[data-palette="synth"]:not([data-theme="dark"]) footer,
@@ -574,39 +299,30 @@
     }
 
     @media (max-width: 960px) {
-      .hero, .dl-grid, .trust-grid { grid-template-columns: minmax(0, 1fr); }
-      .bento, .portal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .worlds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hero { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+      .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 640px) {
-      .wrap { padding: 12px 10px calc(56px + env(safe-area-inset-bottom, 0px)); }
-      .panel { padding: 16px 14px; margin-block-end: 14px; border-radius: var(--radius); }
-      .sec-head h2 { font-size: 19px; line-height: 1.3; }
-      .os-detect-pill { margin-inline-start: 0; margin-block-start: 6px; }
-      .hero h1 { font-size: 25px; }
-      .hero-desc { font-size: 13.5px; }
-      .cta-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-      .cta-row .btn { inline-size: 100%; padding: 10px 10px; font-size: 13px; text-align: center; }
+      .wrap { padding: 14px 10px calc(48px + env(safe-area-inset-bottom, 0px)); }
+      .panel { padding: 18px 14px; margin-block-end: 14px; border-radius: var(--radius); }
+      .hero-desc { font-size: 14px; margin-block-end: 18px; }
+      .cta-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .cta-row .btn { inline-size: 100%; padding: 9px 6px; font-size: 13px; text-align: center; }
       .cta-row .btn-primary { grid-column: 1 / -1; padding: 12px 16px; font-size: 14.5px; }
-      .cta-row > a:last-child:nth-child(even) { grid-column: 1 / -1; }
-      .dl-card { padding: 14px; gap: 11px; }
-      .dl-actions { flex-direction: column; gap: 8px; }
-      .dl-actions .btn { inline-size: 100%; flex: none; }
-      .bento, .worlds-grid, .portal-grid { grid-template-columns: minmax(0, 1fr); }
+      .bento { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block-end: 14px; }
+      .feat { padding: 16px; }
       .mockup { grid-template-columns: minmax(0, 1fr); }
       .mock-side { border-inline-end: 0; border-block-end: 1px solid var(--line); }
       .palette-dots { display: none; }
-      .quick-skins { flex-wrap: wrap; gap: 6px; }
       .quick-skins .t-pill { padding: 4px 10px; font-size: 11.5px; }
     }
   </style>
 </head>
 <body>
-  <!-- 全站统一响应式顶栏 -->
   <header class="site-header">
     <div class="site-header-inner">
       <a class="site-brand" href="./index.html">
-        <img src="./logo.png" alt="MoriTavern 图标" />
+        <img src="./logo.png" alt="MoriTavern 图标" width="32" height="32" />
         <span class="site-brand-name">
           <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
           <span id="nav-ver" class="ver-pill">v0.4.13</span>
@@ -626,12 +342,12 @@
           <li><a href="./docs/sync-server.html">多端同步</a></li>
           <li><a href="./docs/widget-plugin-sdk.html">API</a></li>
           <li><a href="./docs/changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub 源码 ↗</a></li>
+          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
         </ul>
       </nav>
 
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换 5 套实体皮肤">
+        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
           <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
           <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
           <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
@@ -645,31 +361,25 @@
   </header>
 
   <main class="wrap">
-    <!-- Hero 主舞台 -->
+    <!-- Hero -->
     <section class="panel hero">
       <div>
-        <div class="kicker">开箱免装酒馆四件套 · Win / macOS / Linux / Android / 鸿蒙多端原生 · 免装 Termux</div>
-        <h1>把完整的酒馆生态，<br />装进一座温润的实体书屋。</h1>
+        <div class="kicker">开源免费 · Windows / Android 原生直装</div>
+        <h1>把酒馆生态，<br />装进一座温润的书屋。</h1>
         <p class="hero-desc">
-          以 Rust + Vue 3 + Tauri 2 构建的双端本地 AI 角色扮演客户端与智能体工作台。原生内置酒馆助手（TH）垫片、真 V8 EJS 与 MVU 容错抢救、百楼结构化记忆表格、剧情小手机与 30 秒极速起飞引导；支持 SillyTavern / TauriTavern（TT）/ SillyDroid 2GB+ 流式无损搬家、后台回复系统通知、安全模式与零知识端到端加密多端同步。
+          基于 Rust + Vue 3 + Tauri 2 构建的本地 AI 角色扮演客户端与智能体工作台，免装 Termux，开箱即用。
         </p>
         <div class="cta-row">
-          <a id="hero-win-btn" class="btn btn-primary" href="#download">立即下载 Windows 便携版</a>
-          <a id="hero-apk-btn" class="btn btn-ghost" href="#download">下载 Android APK</a>
-          <a class="btn btn-ghost" href="./downloads.html">下载中心 · 正式版 / 金丝雀</a>
-          <a class="btn btn-ghost" href="./docs/index.html">📚 文档与创作者指南</a>
+          <a id="hero-dl-btn" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip">下载 Windows 版</a>
+          <a class="btn btn-ghost" href="./downloads.html">全部平台</a>
+          <a class="btn btn-ghost" href="./docs/quickstart.html">开始阅读</a>
+          <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub</a>
         </div>
-        <div class="hero-meta">
-          <span>✔ 100% 开源免费（MIT）</span>
-          <span>✔ 零遥测 · 密钥本机加密</span>
-          <span>✔ 公益站路由体检 &amp; 保缓存微扰</span>
-          <span id="hero-os-note">✔ 点击右侧标签实时试玩 5 套实体皮肤</span>
-        </div>
+        <p id="hero-sub" class="hero-sub">v0.4.13 · Windows 12.51 MB · Android 15.65 MB · MIT</p>
       </div>
 
-      <!-- 右侧：实时皮肤快切 + 微缩客户端预览 -->
       <div class="hero-right">
-        <div class="quick-skins" role="group" aria-label="实时预览五套主题皮肤">
+        <div class="quick-skins" role="group" aria-label="实时预览皮肤">
           <button type="button" class="t-pill active" data-set-palette="mori"><span class="swatch" style="background:#c69638"></span>森屿木屋</button>
           <button type="button" class="t-pill" data-set-palette="synth"><span class="swatch" style="background:#ef5a08"></span>合成器</button>
           <button type="button" class="t-pill" data-set-palette="clay"><span class="swatch" style="background:#24614b"></span>白陶</button>
@@ -677,36 +387,36 @@
           <button type="button" class="t-pill" data-set-palette="glass"><span class="swatch" style="background:#38bdf8"></span>液态玻璃</button>
         </div>
 
-        <div class="mockup" aria-label="MoriTavern 实体界面质感预览">
+        <div class="mockup" aria-label="MoriTavern 界面皮肤预览">
           <div class="mock-side">
             <div class="mock-brand">
-              <img src="./logo.png" alt="" />
+              <img src="./logo.png" alt="" width="22" height="22" />
               <span>MORITAVERN</span>
             </div>
             <div class="mock-oled">
               <b>12.4万</b>
-              <span>本会话累计 Token</span>
+              <span>累计对话字数</span>
             </div>
             <div class="mock-char">
               <strong>林间守夜人</strong>
-              <small>已绑定：古风长文预设</small>
+              <small>专属预设 · 4 个存档</small>
             </div>
             <div class="mock-char" style="opacity:0.78">
               <strong>雨夜书屋群聊</strong>
-              <small>3 位角色 · 自然接话</small>
+              <small>3 位角色</small>
             </div>
           </div>
           <div class="mock-main">
             <div class="mock-top">
-              <span>剧场阅读模式</span>
-              <span class="mock-tag">HTML 近 5 楼 · MVU 容错</span>
+              <span>林间守夜人</span>
+              <span class="mock-tag">剧场模式</span>
             </div>
             <div class="mock-story">
-              <em>林间守夜人 · 刚刚（后台完成已推送系统通知）</em>
+              <em>林间守夜人 · 刚刚</em>
               窗外雨丝敲打在胡桃木窗棂上，壁炉里的松木发出细碎爆裂声。他把温好的热可可推到羊皮纸笔记旁，抬头望向刚推门进来的你。
             </div>
             <div class="mock-composer">
-              <span>输入消息… / 触发斜杠命令</span>
+              <span>输入消息…</span>
               <span class="mock-send">发送 ↵</span>
             </div>
           </div>
@@ -714,70 +424,64 @@
       </div>
     </section>
 
-    <!-- 专题文档快捷分流卡 -->
-    <section class="panel" aria-labelledby="portal-title">
-      <div class="sec-head">
-        <h2 id="portal-title">按你的目的直达专题页</h2>
-        <p>每篇文档均支持一键「复制 Markdown」，方便直接贴给 AI 辅助写卡、写皮肤与写插件</p>
-      </div>
-      <div class="portal-grid">
-        <a class="portal-card" href="./docs/quickstart.html">
-          <span class="portal-tag">01 · 玩家上手</span>
-          <strong>30 秒起飞 &amp; 无损搬家 →</strong>
-          <small>导卡、配公益站与四协议直连，以及 ST / TT / SillyDroid 2GB+ 大包一键迁入。</small>
-        </a>
-        <a class="portal-card" href="./docs/agent-workspace.html">
-          <span class="portal-tag">02 · Agent 工作台</span>
-          <strong>任务模式、画布流与安全审计 →</strong>
-          <small>多步自动规划、自定义可视化流程图、工作区 Diff 回滚与三档命令权限审批。</small>
-        </a>
-        <a class="portal-card" href="./docs/sync-server.html">
-          <span class="portal-tag">03 · 零知识同步</span>
-          <strong>多端同步 &amp; 1 分钟自建 MoriSync →</strong>
-          <small>局域网配对码、WebDAV 加密与 Docker 自建 <code>MORIENC1</code> 端到端密文服务端。</small>
-        </a>
-        <a class="portal-card" href="./docs/card-compat.html">
-          <span class="portal-tag">04 · 创作者与 API</span>
-          <strong>写卡规范、Theme SDK 与开放 API →</strong>
-          <small>MVU / TavernHelper 垫片清单、5 分钟皮肤包与 <code>window.MoriTavern</code> 挂件协议。</small>
-        </a>
-      </div>
+    <!-- 核心能力（6 张短卡） -->
+    <section class="bento" aria-label="核心特性">
+      <article class="feat">
+        <h2>轻巧原生</h2>
+        <p>Rust + Vue 3 + Tauri 2 构建，Windows 12.5 MB / Android 15.6 MB，免装 Termux，安装即用。</p>
+      </article>
+      <article class="feat">
+        <h2>完整酒馆生态</h2>
+        <p>内置酒馆助手（TH）垫片、V8 EJS、MVU 容错、记忆表格与剧情小手机，支持 ST / TT / SillyDroid 大包直迁。</p>
+      </article>
+      <article class="feat">
+        <h2>剧场与角色档案</h2>
+        <p>去气泡长文排版、单卡专属预设与正则、游玩时长与字数存档统计，内置 5 套双色实体皮肤。</p>
+      </article>
+      <article class="feat">
+        <h2>多协议与后台通知</h2>
+        <p>原生直连 OpenAI / Responses / Claude / Gemini，支持请求透视镜与后台回复通知。</p>
+      </article>
+      <article class="feat">
+        <h2>零知识多端同步</h2>
+        <p>支持局域网配对、WebDAV 加密与自建 MoriSync；纯本地存储、零遥测，API 密钥本机加密不离手。</p>
+      </article>
+      <article class="feat">
+        <h2>Agent 与开放扩展</h2>
+        <p>内置任务模式、画布流、MCP 与免 Git 皮肤/挂件工坊，工作区与命令权限默认关闭、按需授权。</p>
+      </article>
     </section>
 
-    <!-- 实机多端界面截图展厅（无障碍标签页） -->
+    <!-- 实机界面 -->
     <section id="showcase" class="panel" aria-labelledby="showcase-title">
-      <div class="sec-head">
-        <h2 id="showcase-title">真实界面实拍（Windows 桌面端 × Android 手机端）</h2>
-        <p>左右方向键或点击下方标签随时切换桌面浅色、壁炉深夜与 Android 实机画面</p>
-      </div>
       <div data-mori-tabs>
-        <div class="mori-tablist" role="tablist" aria-label="切换实机截图视图">
-          <button type="button" role="tab" class="mori-tab" id="shot-tab-hero" aria-selected="true" tabindex="0">双端同框（浅色）</button>
-          <button type="button" role="tab" class="mori-tab" id="shot-tab-dark" aria-selected="false" tabindex="-1">壁炉深夜（黑夜）</button>
-          <button type="button" role="tab" class="mori-tab" id="shot-tab-mobile" aria-selected="false" tabindex="-1">Android 竖屏实拍</button>
+        <div class="sec-head">
+          <h2 id="showcase-title">实机界面</h2>
+          <div class="mori-tablist" role="tablist" aria-label="切换实机截图" style="margin-block-end:0">
+            <button type="button" role="tab" class="mori-tab" id="shot-tab-hero" aria-selected="true" tabindex="0">双端浅色</button>
+            <button type="button" role="tab" class="mori-tab" id="shot-tab-dark" aria-selected="false" tabindex="-1">壁炉深夜</button>
+            <button type="button" role="tab" class="mori-tab" id="shot-tab-mobile" aria-selected="false" tabindex="-1">Android 实拍</button>
+          </div>
         </div>
         <div class="mori-tabpanels">
           <div role="tabpanel" aria-labelledby="shot-tab-hero">
             <div class="mori-tabpanel-body">
               <div class="showcase-stage">
-                <img src="./assets/hero-showcase.png" alt="MoriTavern Windows 桌面端与 Android 手机端双端实机同框截图" loading="eager" />
-                <div class="showcase-caption">Windows 便携版与 Android 原生端真实渲染 · 默认「森屿木屋」剧场阅读模式，手机端全新四栏底导更清爽</div>
+                <img src="./assets/hero-showcase.png" alt="MoriTavern Windows 与 Android 双端实机截图" width="1440" height="920" fetchpriority="high" decoding="async" />
               </div>
             </div>
           </div>
           <div role="tabpanel" aria-labelledby="shot-tab-dark" hidden="until-found">
             <div class="mori-tabpanel-body">
               <div class="showcase-stage">
-                <img src="./assets/desktop-dark.png" alt="MoriTavern 壁炉深夜黑夜模式桌面实机截图" loading="lazy" />
-                <div class="showcase-caption">壁炉深夜黑夜模式实拍 · 护眼暖炭底色配黄铜压铸高亮，深夜长读不刺眼</div>
+                <img src="./assets/desktop-dark.png" alt="MoriTavern 壁炉深夜模式桌面截图" width="1024" height="840" fetchpriority="low" loading="lazy" decoding="async" />
               </div>
             </div>
           </div>
           <div role="tabpanel" aria-labelledby="shot-tab-mobile" hidden="until-found">
             <div class="mori-tabpanel-body">
               <div class="showcase-stage">
-                <img class="is-mobile" src="./assets/mobile-light.png" alt="MoriTavern Android 竖屏原生客户端实机截图" loading="lazy" />
-                <div class="showcase-caption">Android 竖屏实机界面 · 免装 Termux，原生手势抽屉 + 精简四栏底部导航</div>
+                <img class="is-mobile" src="./assets/mobile-light.png" alt="MoriTavern Android 竖屏实机截图" width="473" height="1024" fetchpriority="low" loading="lazy" decoding="async" />
               </div>
             </div>
           </div>
@@ -785,268 +489,17 @@
       </div>
     </section>
 
-    <!-- 双端实时下载区（同源自动同步胡雅斯 OTA 清单 + 跳转全平台与金丝雀下载中心） -->
-    <section id="download" class="panel" aria-labelledby="download-title">
-      <div class="sec-head">
-        <h2 id="download-title">双端直链下载<span id="os-detect-pill" class="os-detect-pill" style="display:none"></span></h2>
-        <p id="ota-sync-note">正在核对最新版本号与 SHA256…</p>
-      </div>
-
-      <div class="dl-grid">
-        <!-- Windows Card -->
-        <article class="dl-card">
-          <div class="dl-top">
-            <div class="dl-title">🪟 Windows 64 位便携版</div>
-            <span id="win-ver" class="dl-badge">v0.4.13</span>
-          </div>
-          <div class="dl-well">
-            <div class="dl-well-row">
-              <strong id="win-name">MoriTavern-v0.4.13-win64-portable.zip</strong>
-              <span id="win-size" class="dl-well-sub">12.51 MB</span>
-            </div>
-            <div class="dl-well-row dl-well-sub">
-              <span>解压即用 MoriTavern.exe · 需内置 WebView2</span>
-              <span id="win-time">2026-12-09</span>
-            </div>
-            <div class="sha-row">
-              <code id="win-sha" class="sha-code">dff6327c5e5c24feeaf58a963eb2e1caec52723c3c93b97609b91229b647bd9d</code>
-              <button type="button" class="copy-btn" data-copy-target="win-sha">复制 SHA256</button>
-            </div>
-          </div>
-          <div class="dl-actions">
-            <a id="win-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip">高速直链下载</a>
-            <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
-          </div>
-          <p class="dl-note">个人开源项目未购商业代码签名，首次运行若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」即可。解压即用，所有数据仅保存在本机。</p>
-        </article>
-
-        <!-- Android Card -->
-        <article class="dl-card">
-          <div class="dl-top">
-            <div class="dl-title">🤖 Android 签名安装版</div>
-            <span id="apk-ver" class="dl-badge">v0.4.13</span>
-          </div>
-          <div class="dl-well">
-            <div class="dl-well-row">
-              <strong id="apk-name">MoriTavern-v0.4.13-android-arm64.apk</strong>
-              <span id="apk-size" class="dl-well-sub">15.65 MB</span>
-            </div>
-            <div class="dl-well-row dl-well-sub">
-              <span>Android 11 (API 30+) · arm64-v8a</span>
-              <span id="apk-time">2026-12-09</span>
-            </div>
-            <div class="sha-row">
-              <code id="apk-sha" class="sha-code">69e0e3b30041454bb489c0845acbe202546043adf77d156f249eb449f58d038f</code>
-              <button type="button" class="copy-btn" data-copy-target="apk-sha">复制 SHA256</button>
-            </div>
-          </div>
-          <div class="dl-actions">
-            <a id="apk-dl" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.13-android-arm64.apk">高速直链下载</a>
-            <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
-          </div>
-          <p class="dl-note">免装 Termux，安装即用；内置 30 秒极速起飞引导，开启系统通知权限即可息屏等待回复。</p>
-        </article>
-      </div>
-
-      <div class="status-strip">
-        <span><span class="live-dot"></span>Huyasi OTA 洛杉矶高带宽节点与 GitHub Releases 安装包 SHA256 完全一致</span>
-        <span style="display:inline-flex;gap:14px;flex-wrap:wrap;">
-          <a href="./downloads.html" style="font-weight:800;color:var(--accent);text-decoration:underline;">下载中心（正式版 / 金丝雀）→</a>
-          <a href="./platforms.html" style="font-weight:700;text-decoration:underline;">其他平台版本（6 平台）→</a>
-          <a href="https://ota.huyasi.top/" target="_blank" rel="noopener" style="font-weight:700;text-decoration:underline;">全站 OTA 索引 ↗</a>
-        </span>
-      </div>
-    </section>
-
-    <!-- 核心亮点 Bento 网格 -->
-    <section id="features" class="panel" aria-labelledby="features-title">
-      <div class="sec-head">
-        <h2 id="features-title">为什么选择 MoriTavern？</h2>
-        <p>不用装 Termux / Node / 一堆散装插件，下载打开直接玩转核心酒馆生态</p>
-      </div>
-
-      <div class="bento">
-        <div class="feat">
-          <span class="feat-num">01 · 开箱四件套</span>
-          <h3>免折腾原生内置酒馆生态</h3>
-          <p>内置酒馆助手（TH）垫片、真 jQuery 3.7.1 + Lodash 4.17.21 沙盒状态栏（默认只渲近 5 楼防卡死）、真 V8 EJS 模板与 MVU 截断抢救、百楼结构化记忆表格及剧情小手机。</p>
-        </div>
-        <div class="feat">
-          <span class="feat-num">02 · 息屏等回复</span>
-          <h3>后台生成完成系统通知</h3>
-          <p>发完消息直接锁屏或切去刷别的应用；生成完毕自动推送 Android 原生通知或 Windows 任务栏闪烁提示，再也不用干盯加载圈。</p>
-        </div>
-        <div class="feat">
-          <span class="feat-num">03 · 零丢档护航</span>
-          <h3>安全模式 + 零密钥抢救备份</h3>
-          <p>遇重型魔改卡连续 3 次启动异常自动进入安全模式（暂停全部 HTML/JS 渲染且绝不覆写原设置），一键导出不含 API Key 的整库抢救 JSON。</p>
-        </div>
-        <div class="feat">
-          <span class="feat-num">04 · 剧场沉浸感</span>
-          <h3>单卡专属预设 &amp; 去气泡长文</h3>
-          <p>聊天顶栏即可给单张角色卡绑定专属 ST 预设与专属正则，切现代日常 / 重型 RPG 自动生效不污染全局；默认剧场去气泡长文排版，随时可切回气泡。</p>
-        </div>
-        <div class="feat">
-          <span class="feat-num">05 · 零知识多端同步</span>
-          <h3>局域网直连 + E2EE 云同步</h3>
-          <p>支持同 Wi-Fi 配对码局域网直连、WebDAV 端到端加密与 1 分钟自建 MoriSync 服务端（强制 <code>MORIENC1</code> 纯密文，绝不上传密钥与明文）。</p>
-        </div>
-        <div class="feat">
-          <span class="feat-num">06 · ST / TT / SillyDroid 互通</span>
-          <h3>2GB+ 大包流式搬家 &amp; 公益站友好</h3>
-          <p>ZIP64 流式分片导入 2GB+ 备份不闪退，一步迁入 7 类资产（绝不碰 <code>secrets.json</code>）；内置 5 大引擎生图（含 NovelAI V4.5）、多角色群聊与公益站路由体检。</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 5 套高辨识度主题互动体验区 -->
-    <section id="themes" class="panel" aria-labelledby="themes-title">
-      <div class="sec-head">
-        <h2 id="themes-title">5 套高辨识度实体皮肤（点击即可预览）</h2>
-        <p>选中的皮肤与深浅模式会在全站（首页、下载中心、所有文档页）自动保持一致</p>
-      </div>
-
-      <div class="worlds-grid">
-        <button type="button" class="world-card active" data-set-palette="mori">
-          <span class="world-dots"><i style="background:#f4ebd8"></i><i style="background:#233a2d"></i><i style="background:#c69638"></i></span>
-          <strong>森屿木屋（默认）</strong>
-          <small>胡桃木 × 缝线森绿皮革 × 装订羊皮纸黄铜；黑夜切为壁炉深夜酒馆。</small>
-        </button>
-        <button type="button" class="world-card" data-set-palette="synth">
-          <span class="world-dots"><i style="background:#e6e8e2"></i><i style="background:#101513"></i><i style="background:#ef5a08"></i></span>
-          <strong>实体合成器</strong>
-          <small>TE / Braun 拉丝铝机身 + 荧光绿 OLED 仪表屏 + 4px 机械键帽；黑夜切 OP-XY 黑曜石。</small>
-        </button>
-        <button type="button" class="world-card" data-set-palette="clay">
-          <span class="world-dots"><i style="background:#dde5dc"></i><i style="background:#19211d"></i><i style="background:#24614b"></i></span>
-          <strong>重浮雕陶瓷</strong>
-          <small>双光源 3D 凹凸白陶与深凹陶井；黑夜采用墨玉绿灰黑陶，暗处依旧立体通透。</small>
-        </button>
-        <button type="button" class="world-card" data-set-palette="aqua">
-          <span class="world-dots"><i style="background:#d7efe5"></i><i style="background:#081412"></i><i style="background:#2ea072"></i></span>
-          <strong>晨露晶透</strong>
-          <small>经典 Aqua / Frutiger 果冻高光胶囊；黑夜切为深海荧光水母暗翡翠晶透。</small>
-        </button>
-        <button type="button" class="world-card" data-set-palette="glass">
-          <span class="world-dots"><i style="background:#0b1120"></i><i style="background:#0f172a"></i><i style="background:#38bdf8"></i></span>
-          <strong>深海液态玻璃</strong>
-          <small>冰川浅蓝与深海蓝夜通透磨砂玻璃，沉静利落，长读不累眼。</small>
-        </button>
-      </div>
-    </section>
-
-    <!-- 兼容能力矩阵与当前边界 -->
-    <section id="compat" class="panel" aria-labelledby="compat-title">
-      <div class="sec-head">
-        <h2 id="compat-title">兼容能力与当前边界</h2>
-        <p>坦诚列出原生已支持与当前边界，写卡与开发扩展前一目了然 · <a href="./docs/card-compat.html" style="color:var(--accent);font-weight:700;text-decoration:underline;">查看创作者规范 ↗</a></p>
-      </div>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compat-title">
-        <table class="compat-table">
-          <thead>
-            <tr>
-              <th style="width:22%">能力模块</th>
-              <th style="width:18%">当前状态</th>
-              <th>详细说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>角色卡与世界书</strong></td>
-              <td>✅ 原生支持</td>
-              <td>PNG V2/V3、CHARX、JSON 角色卡；嵌套世界书、条目递归与触发规则、单卡独立预设、预设作用域正则与主角面具绑定。</td>
-            </tr>
-            <tr>
-              <td><strong>MVU / EJS / 正则</strong></td>
-              <td>✅ 原生内置</td>
-              <td>内置 <code>&lt;UpdateVariable&gt;&lt;JSONPatch&gt;</code>（含小模型截断抢救）、真 V8 EJS 提示词模板引擎、<code>[RENDER:BEFORE/AFTER]</code>、全局与单卡正则脚本。</td>
-            </tr>
-            <tr>
-              <td><strong>酒馆助手前端卡</strong></td>
-              <td>🟡 沙盒兼容</td>
-              <td>内置真实 jQuery 3.7.1 + Lodash 4.17.21，支持主流状态栏、动态脚本按钮、开局路线选择器、<code>window.Mvu</code>、<code>TavernHelper</code> 与 <code>SillyTavern.getContext()</code>；极少数直接侵入旧版 ST 全局 DOM 的魔改卡可能受限，欢迎反馈样本卡持续补齐。</td>
-            </tr>
-            <tr>
-              <td><strong>多协议 LLM 直连</strong></td>
-              <td>✅ 四协议直连</td>
-              <td>支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages（Claude 原生）与 Google Gemini 原生直连。</td>
-            </tr>
-            <tr>
-              <td><strong>第三方扩展与皮肤</strong></td>
-              <td>✅ 轻量开放生态</td>
-              <td>采用 Vue 3 现代前端架构（不直接加载老 jQuery ST 插件）；开放 <code>window.MoriTavern</code> 宿主 API、扩展与皮肤工坊（支持 <code>.zip</code> 与免 Git 仓库链接直装）、MCP 客户端、JSON 工具插件与 Skills。</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 常见问题 FAQ -->
-    <section id="faq" class="panel" aria-labelledby="faq-title">
-      <div class="sec-head">
-        <h2 id="faq-title">常见问题 FAQ</h2>
-        <p>第一次用森屿酒馆最常问的几个问题</p>
-      </div>
-      <div class="faq-list">
-        <details class="faq-item" open>
-          <summary>公益站 / 第三方 API 怎么填？</summary>
-          <p>打开「设置 → 连接与模型 → 连接配置」，按接口类型选方言（大多数公益站选 <strong>OpenAI Chat Completions</strong>，Claude 原生选 <strong>Anthropic Messages</strong>，Gemini 选 <strong>Google Gemini 原生</strong>），填入 Base URL 与 API Key，点「刷新模型」选中模型再点「测试连通」即可开聊。</p>
-        </details>
-        <details class="faq-item">
-          <summary>Windows 弹出 SmartScreen 或安卓安装提示风险怎么办？</summary>
-          <p>森屿酒馆是个人 MIT 开源项目，未购买商业代码签名证书。Windows 提示时点「更多信息 → 仍要运行」；上方及 <a href="./downloads.html" style="color:var(--accent);font-weight:700;text-decoration:underline;">下载中心</a> 的每个安装包都公开了 SHA-256 校验值，你也可以直接在 GitHub 拉源码自行编译核验。</p>
-        </details>
-        <details class="faq-item">
-          <summary>如何从 SillyTavern / TauriTavern（TT）/ SillyDroid 搬家？</summary>
-          <p>进入「设置 → 数据与记忆 → 综合导入 / 导出」，直接选择原软件目录或备份 ZIP（支持 2GB+ ZIP64 流式大包不闪退），一步导入角色卡、聊天记录、世界书、预设、正则、快速回复与面具；导入过程严格跳过 <code>secrets.json</code>，绝不读取原密钥。</p>
-        </details>
-        <details class="faq-item">
-          <summary>正式版与金丝雀（Canary）有什么区别？我该选哪个？</summary>
-          <p>日常游玩强烈建议选<strong>正式版（Stable）</strong>；如果你想抢先试用新功能或提前适配新角色卡协议，可在 <a href="./downloads.html?channel=canary" style="color:var(--accent);font-weight:700;text-decoration:underline;">下载中心切换金丝雀渠道</a> 并先阅读 <a href="./docs/channels.html" style="color:var(--accent);font-weight:700;text-decoration:underline;">渠道说明</a>。</p>
-        </details>
-      </div>
-    </section>
-
-    <!-- 透明隐私声明 & MIT 上游致谢 -->
-    <section id="trust" class="panel" aria-labelledby="trust-title">
-      <div class="sec-head">
-        <h2 id="trust-title">透明权限声明与开源致谢</h2>
-        <p>所有承诺均可直接查阅公开源码核验</p>
-      </div>
-
-      <div class="trust-grid">
-        <ul class="trust-list">
-          <li><strong>纯本地存储，零遥测零收费</strong>：无云端统计、无账号体系、无广告、无任何付费解锁功能。</li>
-          <li><strong>无静默外联与热更新</strong>：除你自行填写的 API / 生图 / TTS / WebDAV / 自建同步地址外，仅在应用内「关于」页<strong>手动点击「检查更新」</strong>时，才向 <code>ota.huyasi.top</code> 发起一次只读 GET 请求核对最新版本号与 SHA256。</li>
-          <li><strong>本机密钥隔离保护</strong>：API Key 使用 Windows DPAPI / Android Keystore 本地加密，不以明文导出，跨设备同步与抢救备份均严格排除密钥文件。</li>
-          <li><strong>高权限能力默认关闭</strong>：任务模式工作区读写与命令 / Shizuku 执行默认关闭，仅在用户显式开启并逐条弹窗授权后才执行。</li>
-        </ul>
-
-        <div class="credit-box">
-          <strong>作者与开源协议</strong>
-          <div>维护与二次开发：<strong>千飞夏</strong></div>
-          <div>开源协议：<strong>MIT License</strong>（100% 免费开源）</div>
-          <div>
-            特别鸣谢：本项目基于开源项目
-            <a href="https://github.com/Sata1949/kedai" target="_blank" rel="noopener">Sata1949/kedai</a>
-            （v0.4.2，MIT 协议，原作者<strong>十七凌云</strong>）深度二次开发而来。
-          </div>
-          <div>
-            源码与反馈：
-            <a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub 仓库</a>
-            ·
-            <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">提交 Issue</a>
-            ·
-            <a href="./docs/changelog.html">更新日志</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <footer>
-      MoriTavern（森屿酒馆） · 作者：千飞夏 · MIT License · 特别鸣谢 Sata1949/kedai（十七凌云） ·
-      <a href="./downloads.html">下载中心</a> ·
-      <a href="./docs/index.html">官方文档</a>
+      <p>MIT License · 作者：千飞夏 · 基于 <a href="https://github.com/Sata1949/kedai" target="_blank" rel="noopener">Sata1949/kedai</a>（十七凌云）二次开发</p>
+      <nav aria-label="页脚链接">
+        <a href="./downloads.html">下载中心</a>
+        <a href="./platforms.html">其他平台</a>
+        <a href="./docs/index.html">官方文档</a>
+        <a href="./docs/card-compat.html">兼容规范</a>
+        <a href="./docs/architecture.html">架构与隐私</a>
+        <a href="./docs/changelog.html">更新日志</a>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">问题反馈</a>
+      </nav>
     </footer>
   </main>
 
@@ -1055,97 +508,52 @@
     (function () {
       'use strict';
 
-      // 自动识别访客平台并高亮推荐下载按钮
-      const os = window.MoriSite ? window.MoriSite.detectOS() : 'windows';
-      const winBtn = document.getElementById('hero-win-btn');
-      const apkBtn = document.getElementById('hero-apk-btn');
-      const pill = document.getElementById('os-detect-pill');
-      const note = document.getElementById('hero-os-note');
+      var os = window.MoriSite ? window.MoriSite.detectOS() : 'windows';
+      var dlBtn = document.getElementById('hero-dl-btn');
+      var subEl = document.getElementById('hero-sub');
 
-      if (os === 'ohos' && winBtn && apkBtn) {
-        apkBtn.classList.remove('btn-ghost');
-        apkBtn.classList.add('btn-primary');
-        apkBtn.textContent = '推荐下载：鸿蒙 NEXT 原生版（12.41 MB）';
-        apkBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap';
-        winBtn.classList.remove('btn-primary');
-        winBtn.classList.add('btn-ghost');
-        winBtn.textContent = '其他平台 / 自签安装说明';
-        winBtn.href = './platforms.html?os=ohos';
-        apkBtn.parentNode.insertBefore(apkBtn, winBtn);
-        if (pill) { pill.textContent = '已自动识别：HarmonyOS NEXT 鸿蒙设备'; pill.style.display = 'inline-flex'; }
-        if (note) note.textContent = '✔ 已自动识别为纯血鸿蒙设备（支持自签安装 .hap）';
-      } else if (os === 'android' && winBtn && apkBtn) {
-        apkBtn.classList.remove('btn-ghost');
-        apkBtn.classList.add('btn-primary');
-        apkBtn.textContent = '推荐下载：Android APK（已识别你的手机）';
-        winBtn.classList.remove('btn-primary');
-        winBtn.classList.add('btn-ghost');
-        winBtn.textContent = 'Windows 便携版';
-        apkBtn.parentNode.insertBefore(apkBtn, winBtn);
-        if (pill) { pill.textContent = '已自动识别：Android 手机'; pill.style.display = 'inline-flex'; }
-        if (note) note.textContent = '✔ 已自动识别为 Android 设备';
-      } else if (os === 'macos' && winBtn) {
-        winBtn.textContent = '推荐下载：macOS 安装包（.dmg）';
-        winBtn.href = './platforms.html?os=macos';
-        if (pill) { pill.textContent = '已自动识别：macOS'; pill.style.display = 'inline-flex'; }
-        if (note) note.textContent = '✔ 已自动识别为 macOS（提供 Apple Silicon & Intel）';
-      } else if (os === 'linux' && winBtn) {
-        winBtn.textContent = '推荐下载：Linux 安装包';
-        winBtn.href = './platforms.html?os=linux';
-        if (pill) { pill.textContent = '已自动识别：Linux'; pill.style.display = 'inline-flex'; }
-      } else if (os === 'windows' && winBtn) {
-        winBtn.textContent = '推荐下载：Windows 便携版（12.51 MB）';
-        if (pill) { pill.textContent = '已自动识别：Windows 64 位'; pill.style.display = 'inline-flex'; }
+      if (dlBtn) {
+        if (os === 'ohos') {
+          dlBtn.textContent = '下载鸿蒙版';
+          dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap';
+        } else if (os === 'android') {
+          dlBtn.textContent = '下载 Android APK';
+          dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.13-android-arm64.apk';
+        } else if (os === 'macos') {
+          dlBtn.textContent = '下载 macOS 版';
+          dlBtn.href = './platforms.html?os=macos';
+        } else if (os === 'linux') {
+          dlBtn.textContent = '下载 Linux 版';
+          dlBtn.href = './platforms.html?os=linux';
+        } else if (os === 'ios') {
+          dlBtn.textContent = '查看 iOS 侧载';
+          dlBtn.href = './platforms.html?os=ios';
+        } else {
+          dlBtn.textContent = '下载 Windows 版';
+        }
       }
 
-      // 实时拉取同源/跨域 Huyasi OTA 元数据（每次发新版自动刷新下载链接、体积与 SHA256）
-      const metaOrigin = (location.hostname === 'ota.huyasi.top') ? '' : 'https://ota.huyasi.top';
+      var metaOrigin = (location.hostname === 'ota.huyasi.top') ? '' : 'https://ota.huyasi.top';
       Promise.all([
         fetch(metaOrigin + '/meta/apps/MoriTavern-Windows.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
         fetch(metaOrigin + '/meta/apps/MoriTavern-Android.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
       ]).then(function (res) {
-        const win = res[0] && res[0].latest;
-        const apk = res[1] && res[1].latest;
-        let synced = 0;
+        var win = res[0] && res[0].latest;
+        var apk = res[1] && res[1].latest;
+        var ver = win ? window.MoriSite.parseVersion(win.name, 'v0.4.13') : 'v0.4.13';
+        var winSize = win ? window.MoriSite.fmtBytes(win.size) : '12.51 MB';
+        var apkSize = apk ? window.MoriSite.fmtBytes(apk.size) : '15.65 MB';
+
         if (win) {
-          const ver = window.MoriSite.parseVersion(win.name, 'v0.4.13');
-          const sizeStr = window.MoriSite.fmtBytes(win.size);
-          document.getElementById('nav-ver').textContent = ver;
-          document.getElementById('win-ver').textContent = ver;
-          document.getElementById('win-name').textContent = win.name;
-          if (sizeStr) {
-            document.getElementById('win-size').textContent = sizeStr;
-            if (os === 'windows' && winBtn) {
-              winBtn.textContent = '推荐下载：Windows 便携版（' + sizeStr + '）';
-            }
-          }
-          if (win.updated_at) document.getElementById('win-time').textContent = win.updated_at;
-          if (win.sha256) document.getElementById('win-sha').textContent = win.sha256;
-          if (win.url) {
-            document.getElementById('win-dl').href = win.url;
-            if (winBtn && os === 'windows') winBtn.href = win.url;
-          }
-          synced++;
+          var navVer = document.getElementById('nav-ver');
+          if (navVer) navVer.textContent = ver;
+          if (dlBtn && os === 'windows' && win.url) dlBtn.href = win.url;
         }
-        if (apk) {
-          const ver = window.MoriSite.parseVersion(apk.name, 'v0.4.13');
-          const sizeStr = window.MoriSite.fmtBytes(apk.size);
-          document.getElementById('apk-ver').textContent = ver;
-          document.getElementById('apk-name').textContent = apk.name;
-          if (sizeStr) document.getElementById('apk-size').textContent = sizeStr;
-          if (apk.updated_at) document.getElementById('apk-time').textContent = apk.updated_at;
-          if (apk.sha256) document.getElementById('apk-sha').textContent = apk.sha256;
-          if (apk.url) {
-            document.getElementById('apk-dl').href = apk.url;
-            if (apkBtn && os === 'android') apkBtn.href = apk.url;
-          }
-          synced++;
+        if (apk && dlBtn && os === 'android' && apk.url) {
+          dlBtn.href = apk.url;
         }
-        const syncNote = document.getElementById('ota-sync-note');
-        if (synced === 2) {
-          syncNote.textContent = '已实时同步最新 OTA 清单（更新于 ' + (win.updated_at || apk.updated_at || '刚刚') + '）';
-        } else {
-          syncNote.textContent = '已载入当前最新校验快照（若离线也可直连下载）';
+        if (subEl) {
+          subEl.textContent = ver + ' · Windows ' + winSize + ' · Android ' + apkSize + ' · MIT';
         }
       });
     })();
