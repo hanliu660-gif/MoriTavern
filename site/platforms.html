@@ -43,7 +43,7 @@
         <img src="./logo.png" alt="MoriTavern 图标" />
         <span class="site-brand-name">
           <span>MoriTavern</span>
-          <span id="nav-ver" class="ver-pill">v0.4.12</span>
+          <span id="nav-ver" class="ver-pill">v0.4.13</span>
         </span>
       </a>
 
@@ -88,12 +88,12 @@
         <button type="button" id="pf-switch-btn" class="dl-switch-inline">
           切换到<span id="pf-switch-target">金丝雀测试版</span>
         </button>
-        <span id="pf-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版 · v0.4.12</span>
+        <span id="pf-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版 · v0.4.13</span>
       </div>
     </header>
 
     <div id="pf-canary-alert" class="dl-inline-alert" role="status">
-      当前暂无高于正式版 <code id="pf-canary-stable-ver">v0.4.12</code> 的金丝雀测试包；下方保留正式版校验文件以便随时获取，推送 <code>canary</code> 预发布标签后自动切换。
+      当前暂无高于正式版 <code id="pf-canary-stable-ver">v0.4.13</code> 的金丝雀测试包；下方保留正式版校验文件以便随时获取，推送 <code>canary</code> 预发布标签后自动切换。
     </div>
 
     <!-- 极简 6 平台下划线标签栏 -->
@@ -119,11 +119,11 @@
               <li class="pf-row">
                 <div class="pf-row-label">便携版 <span class="pf-row-tag">推荐</span></div>
                 <div class="pf-row-file">
-                  <span id="row-win-portable-name" class="pf-filename">MoriTavern-v0.4.12-win64-portable.zip</span>
-                  <button type="button" id="row-win-portable-sha" class="dl-copy-chip" data-sha="4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436">SHA256</button>
+                  <span id="row-win-portable-name" class="pf-filename">MoriTavern-v0.4.13-win64-portable.zip</span>
+                  <button type="button" id="row-win-portable-sha" class="dl-copy-chip" data-sha="dff6327c5e5c24feeaf58a963eb2e1caec52723c3c93b97609b91229b647bd9d">SHA256</button>
                 </div>
                 <span id="row-win-portable-size" class="pf-size">12.51 MB</span>
-                <a id="row-win-portable-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip">下载</a>
+                <a id="row-win-portable-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip">下载</a>
               </li>
               <li class="pf-row">
                 <div class="pf-row-label">安装版（NSIS）</div>
@@ -244,11 +244,11 @@
               <li class="pf-row">
                 <div class="pf-row-label">ARM64 签名版 <span class="pf-row-tag">推荐</span></div>
                 <div class="pf-row-file">
-                  <span id="row-apk-name" class="pf-filename">MoriTavern-v0.4.12-android-arm64.apk</span>
-                  <button type="button" id="row-apk-sha" class="dl-copy-chip" data-sha="1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610">SHA256</button>
+                  <span id="row-apk-name" class="pf-filename">MoriTavern-v0.4.13-android-arm64.apk</span>
+                  <button type="button" id="row-apk-sha" class="dl-copy-chip" data-sha="69e0e3b30041454bb489c0845acbe202546043adf77d156f249eb449f58d038f">SHA256</button>
                 </div>
-                <span id="row-apk-size" class="pf-size">15.61 MB</span>
-                <a id="row-apk-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk">下载</a>
+                <span id="row-apk-size" class="pf-size">15.65 MB</span>
+                <a id="row-apk-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.13-android-arm64.apk">下载</a>
               </li>
             </ul>
             <p class="pf-note">
@@ -540,7 +540,7 @@ cargo build --profile dist --bin mori-portable</code></pre>
         });
         applyRow('row-apk', src.apk || state.stable.apk, {
           name: 'MoriTavern-' + ver + '-android-arm64.apk',
-          size: '15.61 MB'
+          size: '15.65 MB'
         });
         applyRow('row-ios', src.ios, {
           name: 'MoriTavern-' + ver + '-ios-arm64.ipa',

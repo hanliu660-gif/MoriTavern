@@ -11,8 +11,10 @@
   var RELEASES_PAGE = 'https://github.com/' + REPO + '/releases';
   var META_ORIGIN = (location.hostname === 'ota.huyasi.top') ? '' : 'https://ota.huyasi.top';
 
-  var LATEST_VER = 'v0.4.12';
-  var LATEST_DATE = '2026-12-08';
+  var LATEST_VER = 'v0.4.13';
+  var LATEST_DATE = '2026-12-09';
+  var MULTI_VER = 'v0.4.12';
+  var MULTI_DATE = '2026-12-08';
 
   function fmtDateDot(s) {
     return String(s || LATEST_DATE).slice(0, 10).replace(/-/g, '.');
@@ -97,87 +99,88 @@
 
   function createInitialState() {
     var stable = createEmptyBundle();
-    var relDlBase = 'https://github.com/' + REPO + '/releases/download/' + LATEST_VER + '/';
+    var multiRelUrl = RELEASES_PAGE + '/tag/' + MULTI_VER;
+    var relDlBase = 'https://github.com/' + REPO + '/releases/download/' + MULTI_VER + '/';
     stable.releaseUrl = RELEASES_PAGE + '/tag/' + LATEST_VER;
     stable.publishedAt = LATEST_DATE;
     stable.winPortable = {
       ver: LATEST_VER,
-      name: 'MoriTavern-v0.4.12-win64-portable.zip',
+      name: 'MoriTavern-v0.4.13-win64-portable.zip',
       size: '12.51 MB',
       time: LATEST_DATE,
-      sha: '4be7bd2ff2111fa4a7d46a17305c02cd7630d1973efa33846837488a0cea5436',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.12-win64-portable.zip',
+      sha: 'dff6327c5e5c24feeaf58a963eb2e1caec52723c3c93b97609b91229b647bd9d',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.13-win64-portable.zip',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
     stable.macArm = {
-      ver: LATEST_VER,
+      ver: MULTI_VER,
       name: 'MoriTavern-v0.4.12-macos-arm64.dmg',
       size: '26.99 MB',
-      time: LATEST_DATE,
+      time: MULTI_DATE,
       sha: '6365de931ec9ba37cac4d32ee0d788a62625437c1a5be3ff41a9bae5097807bb',
       url: relDlBase + 'MoriTavern-v0.4.12-macos-arm64.dmg',
-      ghUrl: stable.releaseUrl,
+      ghUrl: multiRelUrl,
       source: 'GitHub Releases'
     };
     stable.macX64 = {
-      ver: LATEST_VER,
+      ver: MULTI_VER,
       name: 'MoriTavern-v0.4.12-macos-x64.dmg',
       size: '28.30 MB',
-      time: LATEST_DATE,
+      time: MULTI_DATE,
       sha: '346adc8d6d7149870899f8deff0970d062569678ac9a88d888016a74bdf891b6',
       url: relDlBase + 'MoriTavern-v0.4.12-macos-x64.dmg',
-      ghUrl: stable.releaseUrl,
+      ghUrl: multiRelUrl,
       source: 'GitHub Releases'
     };
     stable.linuxAppImage = {
-      ver: LATEST_VER,
+      ver: MULTI_VER,
       name: 'MoriTavern-v0.4.12-linux-x64.AppImage',
       size: '99.43 MB',
-      time: LATEST_DATE,
+      time: MULTI_DATE,
       sha: 'ee73ebb93563154927046ebbfc074e74c4981f7ad42a662820dfe63e50b31d0d',
       url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.AppImage',
-      ghUrl: stable.releaseUrl,
+      ghUrl: multiRelUrl,
       source: 'GitHub Releases'
     };
     stable.linuxDeb = {
-      ver: LATEST_VER,
+      ver: MULTI_VER,
       name: 'MoriTavern-v0.4.12-linux-x64.deb',
       size: '27.05 MB',
-      time: LATEST_DATE,
+      time: MULTI_DATE,
       sha: 'e614c469dbff558b4f21024957152a990b8bf14bbcbacf13740f87c986ffe124',
       url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.deb',
-      ghUrl: stable.releaseUrl,
+      ghUrl: multiRelUrl,
       source: 'GitHub Releases'
     };
     stable.linuxRpm = {
-      ver: LATEST_VER,
+      ver: MULTI_VER,
       name: 'MoriTavern-v0.4.12-linux-x64.rpm',
       size: '27.05 MB',
-      time: LATEST_DATE,
+      time: MULTI_DATE,
       sha: 'ae1facd4e4b41aa4918c935cc7ed68f2ece305abc35acb6fc9e7ac297e9ad531',
       url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.rpm',
-      ghUrl: stable.releaseUrl,
+      ghUrl: multiRelUrl,
       source: 'GitHub Releases'
     };
     stable.apk = {
       ver: LATEST_VER,
-      name: 'MoriTavern-v0.4.12-android-arm64.apk',
-      size: '15.61 MB',
+      name: 'MoriTavern-v0.4.13-android-arm64.apk',
+      size: '15.65 MB',
       time: LATEST_DATE,
-      sha: '1e1d3902227855aa23316f7721121b95f5a1417cb4289a6c8a5325a1e980d610',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.12-android-arm64.apk',
+      sha: '69e0e3b30041454bb489c0845acbe202546043adf77d156f249eb449f58d038f',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.13-android-arm64.apk',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
     stable.ohos = {
-      ver: LATEST_VER,
+      ver: MULTI_VER,
       name: 'MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
       size: '12.41 MB',
-      time: LATEST_DATE,
+      time: MULTI_DATE,
       sha: '331f97ec7a4ae9930380a86102fd6cc2637de58f47f8bd88af6a67e8fbfadb0a',
       url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
-      ghUrl: stable.releaseUrl,
+      ghUrl: multiRelUrl,
       source: 'Huyasi OTA'
     };
 

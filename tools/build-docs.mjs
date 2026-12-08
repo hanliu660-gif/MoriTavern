@@ -12,6 +12,13 @@ const SRC_DIR = path.join(ROOT, 'docs-site', 'content');
 const OUT_DIR = path.join(ROOT, 'site', 'docs');
 const RAW_DIR = path.join(OUT_DIR, 'raw');
 const REPO_URL = 'https://github.com/hanliu660-gif/MoriTavern';
+const APP_VER = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'package.json'), 'utf8'));
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return `v${pkg.version.trim()}`;
+  } catch (_) {}
+  return 'v0.4.13';
+})();
 
 function escHtml(s) {
   return String(s)
@@ -667,7 +674,7 @@ function buildHtml(page, pages, searchIndexJson) {
         <img src="../logo.png" alt="MoriTavern 图标" />
         <span class="site-brand-name">
           <span>MoriTavern 文档</span>
-          <span class="ver-pill">v0.4.12</span>
+          <span class="ver-pill">${escHtml(APP_VER)}</span>
         </span>
       </a>
 
