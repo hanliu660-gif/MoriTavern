@@ -912,7 +912,12 @@ function installStGlobals(bootMsg) {
     };
     var stApi = { getContext: function () { return stCtx; }, saveSettingsDebounced: function () {} };
     try {
-      Object.defineProperty(window, 'SillyTavern', { configurable: true, enumerable: true, get: function () { return stApi; } });
+      Object.defineProperty(window, 'SillyTavern', {
+        configurable: true,
+        enumerable: true,
+        get: function () { return stApi; },
+        set: function (v) { stApi = v; }
+      });
     } catch (e) { window.SillyTavern = stApi; }
   }
   if (!window.toastr) {
@@ -1794,6 +1799,10 @@ window.__kdImportShim = function (spec) {
     };
   }
   if (s === 'vue' || s.indexOf('/vue@') >= 0 || s.indexOf('/vue/') >= 0) return Object.assign({ default: window.Vue }, window.Vue || {});
+  if (s === 'yaml' || s === 'js-yaml' || s.indexOf('/yaml@') >= 0 || s.indexOf('/yaml/') >= 0 || s.indexOf('js-yaml') >= 0) {
+    var y = window.YAML || window.jsyaml || {};
+    return Object.assign({ default: y }, y);
+  }
   if (s.indexOf('mvu') >= 0 || s.indexOf('magvar') >= 0) return Object.assign({ default: window.Mvu, registerMvuSchema: window.registerMvuSchema, z: window.z }, window.Mvu || {});
   if (s.indexOf('lodash') >= 0) return Object.assign(function (v) { return window._(v); }, window._ || {}, { default: window._ });
   if (s.indexOf('zod') >= 0) return Object.assign({ default: window.z, z: window.z, registerMvuSchema: window.registerMvuSchema }, window.z || {});
@@ -1804,7 +1813,7 @@ function __kdRewriteEsmImports(code) {
   var changed = false;
   var out = code.replace(/import(?:\s+|(?=[{*]))([\s\S]+?)\s*from\s*(['"])(https?:\/\/[^'"]+|[^'"]+)\2\s*;?/g, function (full, clause, _q, spec) {
     var sl = String(spec).toLowerCase();
-    var isKnown = sl.indexOf('async-wait-until') >= 0 || sl.indexOf('pinia') >= 0 || sl === 'vue' || sl.indexOf('/vue') >= 0 || sl.indexOf('lodash') >= 0 || sl.indexOf('zod') >= 0 || sl.indexOf('jquery') >= 0 || sl.indexOf('mvu') >= 0;
+    var isKnown = sl.indexOf('async-wait-until') >= 0 || sl.indexOf('pinia') >= 0 || sl === 'vue' || sl.indexOf('/vue') >= 0 || sl === 'yaml' || sl === 'js-yaml' || sl.indexOf('/yaml') >= 0 || sl.indexOf('js-yaml') >= 0 || sl.indexOf('lodash') >= 0 || sl.indexOf('zod') >= 0 || sl.indexOf('jquery') >= 0 || sl.indexOf('mvu') >= 0;
     if (!isKnown) return full;
     changed = true;
     var c = clause.trim();
@@ -2167,20 +2176,22 @@ function __kdRewriteInlineEventAttrs(root) {
 }
 function installScriptElement(src, parent) {
   var srcUrl = src.getAttribute('src') || '';
-  // 已内置真实离线 jQuery / Lodash：直接跳过重复外链 CDN，避免断网/慢网阻塞 3 秒
+  // 已内置真实离线 jQuery / Lodash / js-yaml：直接跳过重复外链 CDN，避免断网/慢网阻塞 3 秒
   if (srcUrl) {
     if (window.jQuery && /(?:^|\/)jquery(?:-\d[\d.]*)?(?:\.slim)?(?:\.min)?\.js(?:\?|$)/i.test(srcUrl)) return null;
     if (window._ && typeof window._.VERSION === 'string' && /(?:^|\/)lodash(?:\.min)?\.js(?:\?|$)/i.test(srcUrl)) return null;
+    if (window.jsyaml && /(?:^|\/)js-yaml(?:\.min)?\.js(?:\?|$)/i.test(srcUrl)) return null;
   }
   var s = document.createElement('script');
   var rawText = __kdRewriteSandboxCode(src.textContent || '');
   var rewritten = __kdRewriteEsmImports(rawText);
   var isMod = (src.getAttribute('type') || '').toLowerCase() === 'module';
   var hasRemainingImport = /\bimport(?:\s+|(?=[{*]))[\s\S]+?\s*from\s*['"]/.test(rewritten.code);
+  var hasTopLevelModuleSyntax = /\b(?:await|export)\b/.test(rewritten.code);
   for (var a = 0; a < src.attributes.length; a++) {
     var attrName = src.attributes[a].name;
-    // 所有 ESM import 均已改写为离线垫片时降为经典脚本，同步零等待立即执行
-    if (attrName.toLowerCase() === 'type' && isMod && rewritten.changed && !hasRemainingImport) continue;
+    // 所有 ESM import 均已改写为离线垫片且不含 top-level await/export 时降为经典脚本，同步零等待立即执行
+    if (attrName.toLowerCase() === 'type' && isMod && rewritten.changed && !hasRemainingImport && !hasTopLevelModuleSyntax) continue;
     s.setAttribute(attrName, src.attributes[a].value);
   }
   s.textContent = rewritten.code;
@@ -2552,6 +2563,63 @@ function __kdRewriteMinHeightVh(content) {
   return content;
 }
 
+// 按需自动注入 FontAwesome CSS / Tailwind Play CDN（opt-in，零干扰普通卡片）：
+// 仅当卡片实际用到 fa-* 图标类且未引入 FontAwesome 样式表，或检测到典型 Tailwind 工具类
+// 且未引入 Tailwind 时，才异步追加外链，绝不阻塞 boot 且不影响自带完整样式的卡片。
+function __kdAutoInjectStyleDeps(rawHtml, head, opts) {
+  if (opts === false || !head || !document.body) return;
+  var allowFa = !(opts && typeof opts === 'object' && opts.fontAwesome === false);
+  var allowTw = !(opts && typeof opts === 'object' && opts.tailwind === false);
+  var forceFa = opts === true || (opts && typeof opts === 'object' && opts.fontAwesome === true);
+  var forceTw = opts === true || (opts && typeof opts === 'object' && opts.tailwind === true);
+  var htmlStr = String(rawHtml || '');
+  try {
+    var hasFaLink = /font-?awesome|fontawesome/i.test(htmlStr)
+      || Boolean(head.querySelector('link[href*="font-awesome"],link[href*="fontawesome"]'));
+    if (allowFa && !hasFaLink) {
+      var faEl = document.body.querySelector('.fa,.fas,.far,.fab,.fal,.fad,.fa-solid,.fa-regular,.fa-brands');
+      var hasFaClass = Boolean(faEl) && /\bfa-[a-z0-9-]+\b/.test(String(faEl.className || ''));
+      if (hasFaClass || (forceFa && /\bfa-[a-z0-9-]+\b/.test(htmlStr))) {
+        var faLink = document.createElement('link');
+        faLink.rel = 'stylesheet';
+        faLink.setAttribute('data-kd-auto', 'fa');
+        faLink.crossOrigin = 'anonymous';
+        faLink.href = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css';
+        head.appendChild(faLink);
+      }
+    }
+    var hasTwLink = Boolean(window.tailwind)
+      || /tailwindcss|cdn\.tailwindcss\.com/i.test(htmlStr)
+      || Boolean(head.querySelector('script[src*="tailwind"]'));
+    if (allowTw && !hasTwLink) {
+      var twHits = Object.create(null);
+      var twCount = 0;
+      var twRe = /\b(?:(?:bg|text|border)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}|(?:px|py|mx|my|pt|pb|pl|pr|mt|mb|ml|mr|gap|space-[xy])-\d+(?:\.\d+)?|rounded-(?:sm|md|lg|xl|2xl|full)|shadow-(?:sm|md|lg|xl)|grid-cols-\d+|backdrop-blur(?:-[a-z]+)?|(?:sm|md|lg|xl|hover|focus|dark):[a-z0-9-]+)\b/g;
+      var nodes = document.body.querySelectorAll('[class]');
+      for (var ni = 0; ni < nodes.length && twCount < 4; ni++) {
+        var cls = String(nodes[ni].getAttribute('class') || '');
+        if (!cls) continue;
+        twRe.lastIndex = 0;
+        var m;
+        while ((m = twRe.exec(cls)) !== null) {
+          if (!twHits[m[0]]) {
+            twHits[m[0]] = true;
+            twCount += 1;
+            if (twCount >= 4) break;
+          }
+        }
+      }
+      if (twCount >= 4 || (forceTw && twCount >= 1)) {
+        var twScript = document.createElement('script');
+        twScript.async = true;
+        twScript.setAttribute('data-kd-auto', 'tailwind');
+        twScript.src = 'https://cdn.tailwindcss.com';
+        head.appendChild(twScript);
+      }
+    }
+  } catch (e) { /* 自动依赖探测失败不影响渲染 */ }
+}
+
 function mountHtmlDocument(rawHtml, m) {
   rawHtml = __kdRewriteMinHeightVh(rawHtml);
   let doc = null;
@@ -2584,7 +2652,11 @@ function mountHtmlDocument(rawHtml, m) {
     try { attachBodyHeightWatchers(); } catch (e) { /* 不阻断 boot */ }
     try { installVirtualComposerBridge(); } catch (e) { /* 不阻断 boot */ }
     const head = document.head;
-    while (head.firstChild) head.removeChild(head.firstChild);
+    for (let hi = head.childNodes.length - 1; hi >= 0; hi--) {
+      const hn = head.childNodes[hi];
+      if (hn.nodeType === 1 && hn.getAttribute && hn.getAttribute('data-kd-compat')) continue;
+      head.removeChild(hn);
+    }
     const srcHead = doc.head;
     // 片段 HTML（无 <html>）补基础零边距，防止状态栏外周多出浏览器默认 8px 留白
     if (!/<html\b/i.test(rawHtml)) {
@@ -2602,6 +2674,7 @@ function mountHtmlDocument(rawHtml, m) {
         head.appendChild(document.importNode(child, true));
       }
     }
+    __kdAutoInjectStyleDeps(rawHtml, head, m && m.autoInjectDeps);
     loadVueGlobal().then(function () {
       return installScriptsInOrder(deferredHeadScripts, head).then(function () {
         return installScriptsInOrder(deferredBodyScripts, body);
@@ -2625,11 +2698,47 @@ addEventListener('message', function (event) {
   // TavernHelper.generate 等 RPC 回包与视口高度同步(独立于 boot 闩锁,任何时刻都可能到达)
   if (m.type === 'tavern-result') { try { handleTavernResult(m); } catch (e) {} return; }
   if (m.type === 'viewport' && typeof m.height === 'number') { setViewportHeightVar(m.height); return; }
+  // 宿主推送总线(channel + nonce 校验,boot 后随时可到达)
+  if (bootNonce && m.nonce === bootNonce) {
+    if (m.type === 'sync-delta') {
+      if (typeof window.__kdOnHostSyncDelta === 'function') {
+        try { window.__kdOnHostSyncDelta(m.delta); } catch (e) { recordError('sync-delta', e); }
+      }
+      return;
+    }
+    if (m.type === 'cross-event') {
+      if (typeof window.__kdOnHostCrossEvent === 'function') {
+        try { window.__kdOnHostCrossEvent(m.name, m.args); } catch (e) { recordError('cross-event', e); }
+      }
+      return;
+    }
+    if (m.type === 'global-init') {
+      if (typeof window.__kdOnHostGlobalInit === 'function') {
+        try { window.__kdOnHostGlobalInit(m.name, m.value); } catch (e) { recordError('global-init', e); }
+      }
+      return;
+    }
+    if (m.type === 'tavern-slash-result') {
+      if (typeof window.__kdOnSlashResult === 'function') {
+        try { window.__kdOnSlashResult(m); } catch (e) { recordError('tavern-slash-result', e); }
+      }
+      return;
+    }
+  }
   if (m.nonce !== bootNonce || !bootNonce || booted) return;
   if (m.type !== 'boot' || typeof m.html !== 'string') return;
   booted = true;
   if (typeof m.viewportHeight === 'number') setViewportHeightVar(m.viewportHeight);
   try {
+    // 统一运行时快照与底层通信钩子先就位,确保 compatScript 与卡片脚本均可读取
+    window.__KD_REAL_PARENT__ = REAL_PARENT;
+    window.__KD_BOOT_NONCE__ = bootNonce;
+    window.__KD_CHANNEL__ = 'kedai-resource-frame-v1';
+    window.__kdPost = kdPost;
+    window.__kdTavernCall = tavernCall;
+    if (m.runtimeSnapshot && typeof m.runtimeSnapshot === 'object') {
+      window.__KD_RUNTIME_SNAPSHOT__ = m.runtimeSnapshot;
+    }
     // 先恢复存储快照(作者初始化脚本会立即读 localStorage/caches 做下载完成判定)
     const snap = m.snapshot || {};
     try { __kdMemoryStorage.__prime(snap.local); } catch (e) { /* 快照损坏不阻断 boot */ }
@@ -2648,6 +2757,17 @@ addEventListener('message', function (event) {
     try { installZodLite(); } catch (e) { /* 同上 */ }
     // 再装 window.parent 代理(作者脚本执行前;宽屏机制读 parent.document 不再抛)
     try { installParentShim(); } catch (e) { /* 不可遮蔽则维持原行为 */ }
+    // 统一 th-runtime 兼容运行时脚本:在挂载卡片 HTML / 执行 EJS 之前同步注入升级全部全局 API
+    if (typeof m.compatScript === 'string' && m.compatScript) {
+      try {
+        var __kdCompatEl = document.createElement('script');
+        __kdCompatEl.setAttribute('data-kd-compat', '1');
+        __kdCompatEl.textContent = m.compatScript;
+        (document.head || document.documentElement).appendChild(__kdCompatEl);
+      } catch (compatErr) {
+        recordError('compatScript', compatErr);
+      }
+    }
     if (m.isEjsTemplate) {
       Promise.resolve()
         .then(function () {

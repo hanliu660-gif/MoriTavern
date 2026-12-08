@@ -261,9 +261,8 @@ describe('sandboxScript(wuwa 状态栏兼容面)', () => {
     const user = [
       "const g=getVariables({type:'global'});",
       "warn('dark='+JSON.stringify(g.statusBarSettings&&g.statusBarSettings.isDarkMode));",
-      "replaceVariables({statusBarSettings:{isDarkMode:false}},{type:'global'}).then(()=>{",
-      "  warn('after='+JSON.stringify(getVariables({type:'global'}).statusBarSettings.isDarkMode));",
-      "});",
+      "await replaceVariables({statusBarSettings:{isDarkMode:false}},{type:'global'});",
+      "warn('after='+JSON.stringify(getVariables({type:'global'}).statusBarSettings.isDarkMode));",
     ].join('\n');
     const nonce = 'nonce-globals';
     const script = sandboxScript(user, nonce, { stat_data: {}, display_data: {} }, { statusBarSettings: { isDarkMode: true } });
@@ -306,9 +305,9 @@ describe('sandboxScript(wuwa 状态栏兼容面)', () => {
     // stat_data 层级随之消失(这是 R2.2 之前就存在的语义,不在本批改动范围)。
     // 故此处分开验证两条 API,不叠在一次脚本里互相污染。
     const user = [
-      "insertOrAssignVariables({mp:3}).then(()=>warn('r2'));",
+      "await insertOrAssignVariables({mp:3});warn('r2');",
       "Mvu.replaceMvuData({stat_data:{gold:100}});warn('r3');",
-      "replaceVariables({theme:'x'},{type:'global'}).then(()=>warn('g1'));",
+      "await replaceVariables({theme:'x'},{type:'global'});warn('g1');",
     ].join('\n');
     const nonce = 'nonce-mvu-replace';
     const script = sandboxScript(user, nonce, { stat_data: {}, display_data: {} }, { theme: 'y' });

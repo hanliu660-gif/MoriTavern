@@ -2,14 +2,12 @@
 import { authorizedFetch, BASE } from '../api/client';
 import { getCharacterWorldEntries, saveCharacterWorldEntries } from '../api/worldbooks';
 import { unwrapStatTree } from '../mvu/unwrap';
-import { showToast } from './useFeedback';
+import { broadcastCardEvent } from '../utils/sandboxBroadcast';
 import {
   characterGreetingsOf,
   logTavernCall,
   reportFrameTelemetry,
   sanitizePlaneObject,
-  splitSlashPipeline,
-  stripLeadingNamedArgs,
   TAVERN_CALL_THROTTLED,
   TAVERN_CALL_TOTAL_MAX,
   TAVERN_CALL_WINDOW_MAX,
@@ -17,6 +15,16 @@ import {
   type ResourceEntry,
   type UseResourceFramesOptions,
 } from './resourceFrameUtils';
+
+type ExecuteTavernSlashFn = typeof import('./useTavernSlashBridge').executeTavernSlash;
+let cachedExecuteTavernSlash: ExecuteTavernSlashFn | null = null;
+
+export async function preloadTavernSlashBridge(): Promise<ExecuteTavernSlashFn> {
+  if (cachedExecuteTavernSlash) return cachedExecuteTavernSlash;
+  const mod = await import('./useTavernSlashBridge');
+  cachedExecuteTavernSlash = mod.executeTavernSlash;
+  return cachedExecuteTavernSlash;
+}
 
 export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
   /**
@@ -244,6 +252,7 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
         });
         if (changed) {
           await saveCharacterWorldEntries(cid, next);
+          broadcastCardEvent('worldinfo_updated', String((m.args as { name?: unknown } | undefined)?.name ?? ''), { entries: next });
         }
         reply(true, null);
       } catch (err) {
@@ -253,96 +262,30 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
     }
     if (m.method === 'triggerSlash') {
       const command = typeof m.args === 'string' ? m.args.trim() : '';
-      const segments = splitSlashPipeline(command);
-      if (segments.length === 0) {
-        reply(false, undefined, 'MoriTavern 未实现该指令:(空)');
+      const executeTavernSlash = cachedExecuteTavernSlash ?? (await preloadTavernSlashBridge());
+      const res = await executeTavernSlash(command, {
+        getSessionId: () => opts.sessionId?.value ?? null,
+        getMessages: () => opts.messages?.value ?? [],
+        getGreetings: () => characterGreetingsOf(opts.currentCharacter.value),
+        getPendingTexts: () => entry.pendingCardTexts ?? [],
+        setPendingTexts: (texts) => {
+          entry.pendingCardTexts = texts;
+        },
+        onCardSend: opts.onCardSend,
+        onCardFill: opts.onCardFill,
+        onSwitchGreeting: opts.onSwitchGreeting,
+        onContinue: opts.onContinue,
+        onEmitEvent: (name, args) => {
+          if (opts.runtimeHub) opts.runtimeHub.broadcastLifecycleEvent(name, ...args);
+          else broadcastCardEvent(name, ...args);
+        },
+        onVariablesChanged: (vars) => opts.runtimeHub?.applySlashVarUpdates(vars),
+      });
+      if (!res.ok) {
+        reply(false, undefined, res.error ?? 'Slash 指令执行失败');
         return;
       }
-      const greetings = characterGreetingsOf(opts.currentCharacter.value);
-      const list = opts.messages?.value ?? [];
-      let handledAny = false;
-      let lastUnsupported = '';
-      for (let i = 0; i < segments.length; i += 1) {
-        const seg = segments[i];
-        const cmdMatch = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(seg);
-        if (!cmdMatch) continue;
-        const cmd = cmdMatch[1].toLowerCase();
-        const rest = (cmdMatch[2] ?? '').trim();
-
-        if (cmd === 'swipes-go' || cmd === 'setswipe' || cmd === 'swipe' || cmd === 'swipes') {
-          if (!opts.onSwitchGreeting) {
-            reply(false, undefined, '当前界面不支持切换开场白');
-            return;
-          }
-          const arg = stripLeadingNamedArgs(rest).toLowerCase();
-          const curIdx = list[0] ? Math.max(0, greetings.findIndex((g) => g === list[0].content)) : 0;
-          let targetIdx: number | null = null;
-          if (arg === 'left' || arg === 'prev' || arg === 'previous') {
-            targetIdx = Math.max(0, curIdx - 1);
-          } else if (arg === 'right' || arg === 'next' || arg === '') {
-            targetIdx = greetings.length > 0 ? Math.min(greetings.length - 1, curIdx + 1) : curIdx + 1;
-          } else {
-            const parsed = Number(arg.split(/\s+/)[0]);
-            if (Number.isFinite(parsed) && parsed >= 0) {
-              targetIdx = greetings.length > 0 ? Math.min(Math.floor(parsed), greetings.length - 1) : Math.floor(parsed);
-            }
-          }
-          if (targetIdx !== null) {
-            await opts.onSwitchGreeting(targetIdx);
-            handledAny = true;
-          }
-          continue;
-        }
-        if (cmd === 'send' || cmd === 'sendas') {
-          const text = stripLeadingNamedArgs(rest);
-          if (text) {
-            const hasLaterTrigger = segments.slice(i + 1).some((s) => /^\/(trigger|gen|generate|continue)\b/i.test(s));
-            if (hasLaterTrigger) {
-              entry.pendingCardTexts = [...(entry.pendingCardTexts ?? []), text];
-            } else if (opts.onCardSend) {
-              opts.onCardSend(text);
-            }
-            handledAny = true;
-          }
-          continue;
-        }
-        if (cmd === 'setinput') {
-          if (opts.onCardFill) opts.onCardFill(rest);
-          handledAny = true;
-          continue;
-        }
-        if (cmd === 'echo') {
-          const text = stripLeadingNamedArgs(rest);
-          if (text) showToast(text, 'info');
-          handledAny = true;
-          continue;
-        }
-        if (cmd === 'trigger' || cmd === 'gen' || cmd === 'generate' || cmd === 'continue') {
-          const pending = (entry.pendingCardTexts ?? []).join('\n');
-          entry.pendingCardTexts = [];
-          if (!opts.onCardSend) {
-            reply(false, undefined, '当前界面不支持从角色卡发起对话');
-            return;
-          }
-          if (pending) opts.onCardSend(pending);
-          handledAny = true;
-          continue;
-        }
-        if (
-          cmd === 'setvar' || cmd === 'addvar' || cmd === 'flushvar' || cmd === 'getvar'
-          || cmd === 'setglobalvar' || cmd === 'getglobalvar' || cmd === 'let' || cmd === 'var'
-          || cmd === 'pass' || cmd === 'delay'
-        ) {
-          handledAny = true;
-          continue;
-        }
-        lastUnsupported = seg;
-      }
-      if (!handledAny && lastUnsupported) {
-        reply(false, undefined, `MoriTavern 未实现该指令:${lastUnsupported}`);
-        return;
-      }
-      reply(true, null);
+      reply(true, res.pipe || null);
       return;
     }
     if (m.method !== 'generate') {

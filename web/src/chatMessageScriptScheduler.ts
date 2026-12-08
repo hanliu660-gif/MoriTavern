@@ -22,6 +22,7 @@ export interface MessageScriptSchedulerOptions<TMessage extends SchedulableMessa
   userName?: string;
   /** 消息级沙箱只读 RPC 扩展点(世界书/聊天消息读取;实跑问题 7) */
   rpcExtensions?: ScriptRunContext['rpcExtensions'];
+  runtimeHub?: ScriptRunContext['runtimeHub'];
   isAuthorized: ScriptRunContext['isAuthorized'];
   getScrollArea: () => HTMLElement | null;
   afterRender: () => Promise<unknown>;
@@ -78,6 +79,7 @@ export async function executeCurrentMessageScripts<TMessage extends SchedulableM
         charName: options.charName,
         userName: options.userName,
         rpcExtensions: options.rpcExtensions,
+        ...(options.runtimeHub ? { runtimeHub: options.runtimeHub } : {}),
       });
     } catch (err) {
       console.warn('[kedai-mvu] 脚本执行异常', err);

@@ -159,6 +159,7 @@ export const useChatStore = defineStore('app.chat', () => {
     // 新会话恢复自动展开语义
     useUiPrefsStore().resetAgentPanelAutoSuppress();
     await loadHistory(session.id);
+    broadcastCardEvent('chat_created');
     broadcastCardEvent('chat_id_changed', session.id);
     // C9:新建会话选备用开场时同步派发 MESSAGE_SWIPED(楼层 0),使舰娘卡世界书开关联动生效
     if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
@@ -312,6 +313,7 @@ export const useChatStore = defineStore('app.chat', () => {
     if (!currentSessionId.value) await newSession();
 
     messages.value.push({ id: -Date.now(), role: 'user', content: text, extra: {}, streaming: false });
+    broadcastCardEvent('message_sent', messages.value.length - 1);
     return startStream(text, { attachments });
   }
 
@@ -342,6 +344,12 @@ export const useChatStore = defineStore('app.chat', () => {
     // 新一轮尝试:清掉上一轮错误条(成功 finish 也会清,见 onSseEvent)
     lastError.value = null;
     generating.value = true;
+    const genType = opts.regenerateAssistantId
+      ? 'regenerate'
+      : opts.continueAssistantId
+        ? 'continue'
+        : 'normal';
+    broadcastCardEvent('generation_started', genType, {}, false);
     agent.value = { ...idleAgent(), phase: 'planning', stepText: '计划中…' };
     // 生成开始时自动展开右侧 Agent 面板(仅 Deep/Agent/Custom 模式,且用户本轮未主动收起过)。
     // 只在这一次置位;生成期间的 SSE 事件不再干预面板开合(详见 AgentPanel.showPanel)。
@@ -439,6 +447,7 @@ export const useChatStore = defineStore('app.chat', () => {
       const wasCurrent = currentSessionId.value === sessionId;
       const cid = currentCharacterIdValue();
       await api.deleteSession(sessionId);
+      broadcastCardEvent('chat_deleted', sessionId);
       sessions.value = sessions.value.filter((s) => s.id !== sessionId);
       if (cid) {
         await loadSessions(cid);
@@ -528,6 +537,14 @@ export const useChatStore = defineStore('app.chat', () => {
     if (changes.contextTokens !== undefined) contextTokens.value = changes.contextTokens;
     if (changes.mvuVariables) mvuVariables.value = changes.mvuVariables;
     if (changes.applyMvuOn) void applyMvuUpdate(changes.applyMvuOn);
+    if (event.type === 'finish') {
+      const lastIdx = Math.max(0, messages.value.length - 1);
+      broadcastCardEvent('message_received', lastIdx, 'normal');
+      broadcastCardEvent('generation_ended', lastIdx);
+    } else if (event.type === 'interrupted') {
+      broadcastCardEvent('generation_stopped');
+      broadcastCardEvent('generation_ended', Math.max(0, messages.value.length - 1));
+    }
     if (changes.reloadHistory && currentSessionId.value) void loadHistory(currentSessionId.value);
     if (
       event.type === 'step' &&
@@ -599,9 +616,11 @@ export const useChatStore = defineStore('app.chat', () => {
       await api.deleteMessage(sid, id);
     }
     if (currentSessionId.value !== sid) return;
+    const deletedIdx = messages.value.findIndex((m) => m.id === id);
     messages.value = messages.value.filter((m) => m.id !== id);
     mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
     broadcastMvuUpdate(mvuVariables.value);
+    if (deletedIdx >= 0) broadcastCardEvent('message_deleted', deletedIdx);
   }
 
   /** 编辑一条消息内容 */
@@ -619,6 +638,8 @@ export const useChatStore = defineStore('app.chat', () => {
       delete messages.value[idx].content_display;
       mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
       broadcastMvuUpdate(mvuVariables.value);
+      broadcastCardEvent('message_edited', idx);
+      broadcastCardEvent('message_updated', idx);
     }
   }
 

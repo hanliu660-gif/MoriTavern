@@ -12,6 +12,7 @@ import { collectInitVars, deepMerge } from './mvu/initvar';
 import { expandDisplayMacros } from './render';
 import { setMvuHostContext, flushJqReady } from './mvu/host';
 import { executeSandboxedCharacterScript, readCardGlobals, type SandboxCleanup } from './characterScriptSandbox';
+import type { TavernRuntimeHub } from './composables/useTavernRuntimeHub';
 import type { SandboxExecutionContext } from './sandbox/protocol';
 
 /** 消息级沙箱 RPC 扩展点类型(= 沙箱协议里的定义,供调用方构造只读实现) */
@@ -45,6 +46,8 @@ export interface ScriptRunContext {
    * 注入节点与监听,表现为「首楼界面渲染后按钮/弹窗/输入框全失效」。
    */
   rpcExtensions?: SandboxRpcExtensions;
+  /** 统一宿主运行时中枢（可选） */
+  runtimeHub?: TavernRuntimeHub;
 }
 
 /** 深拷贝(avoid structuredClone on Vue reactive Proxy) */
@@ -66,6 +69,7 @@ export type CharacterScriptExecutor = (
     globals?: Record<string, unknown>;
     rpcExtensions?: SandboxRpcExtensions;
     lorebookName?: string;
+    runtimeHub?: TavernRuntimeHub;
   },
 ) => Promise<unknown>;
 
@@ -159,6 +163,7 @@ export class ScriptRunner {
               characterId: ctx.characterId,
               globals,
               rpcExtensions: ctx.rpcExtensions,
+              ...(ctx.runtimeHub ? { runtimeHub: ctx.runtimeHub } : {}),
             });
             if (typeof result === 'function') blockCleanups.push(result as SandboxCleanup);
           }

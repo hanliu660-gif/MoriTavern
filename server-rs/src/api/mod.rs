@@ -52,6 +52,7 @@ pub mod sessions;
 pub mod settings;
 pub mod skills;
 pub mod slash_commands;
+pub mod slash_eval;
 pub mod st_migrate;
 pub mod sync;
 pub mod task_executors;

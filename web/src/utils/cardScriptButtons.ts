@@ -12,14 +12,18 @@ export interface ScriptButtonEntry {
   name: string;
   visible: boolean;
   scriptName?: string;
+  scriptId?: string;
 }
 
 const staticButtons = ref<ScriptButtonEntry[]>([]);
 const dynamicButtons = ref<ScriptButtonEntry[]>([]);
 
-/** 对齐 TavernHelper `getButtonEvent(name)` 的标准事件键 */
-export function getScriptButtonEventName(buttonName: string): string {
-  return `script_button_${String(buttonName ?? '')}`;
+/** 对齐 TavernHelper `getButtonEvent(name)` 的标准事件键（提供非默认 scriptId 时按脚本隔离） */
+export function getScriptButtonEventName(buttonName: string, scriptId?: string): string {
+  const sid = typeof scriptId === 'string' && scriptId.trim() && scriptId !== 'kedai-script'
+    ? `${scriptId.trim()}_`
+    : '';
+  return `script_button_${sid}${String(buttonName ?? '')}`;
 }
 
 function normalizeButtons(raw: unknown): ScriptButtonEntry[] {
@@ -27,13 +31,14 @@ function normalizeButtons(raw: unknown): ScriptButtonEntry[] {
   const out: ScriptButtonEntry[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const o = item as { name?: unknown; visible?: unknown; scriptName?: unknown };
+    const o = item as { name?: unknown; visible?: unknown; scriptName?: unknown; scriptId?: unknown };
     const name = typeof o.name === 'string' ? o.name.trim() : '';
     if (!name) continue;
     out.push({
       name,
       visible: o.visible !== false,
       scriptName: typeof o.scriptName === 'string' ? o.scriptName : undefined,
+      scriptId: typeof o.scriptId === 'string' && o.scriptId.trim() ? o.scriptId.trim() : undefined,
     });
   }
   return out;
@@ -85,9 +90,17 @@ export function useCardScriptButtons(): ComputedRef<ScriptButtonEntry[]> {
   });
 }
 
-/** 点击按钮: 向所有存活沙箱广播对应脚本按钮事件 */
-export function triggerCardScriptButton(buttonName: string): void {
+/** 点击按钮: 向所有存活沙箱广播对应脚本按钮事件（含按脚本隔离的事件名与兼容旧全局事件名） */
+export function triggerCardScriptButton(buttonName: string, scriptId?: string): void {
   const name = buttonName.trim();
   if (!name) return;
-  broadcastCardEvent(getScriptButtonEventName(name), { name });
+  const resolvedScriptId =
+    scriptId ??
+    dynamicButtons.value.find((b) => b.name === name)?.scriptId ??
+    staticButtons.value.find((b) => b.name === name)?.scriptId;
+  const payload = resolvedScriptId ? { name, scriptId: resolvedScriptId } : { name };
+  broadcastCardEvent(getScriptButtonEventName(name), payload);
+  if (resolvedScriptId && resolvedScriptId !== 'kedai-script') {
+    broadcastCardEvent(getScriptButtonEventName(name, resolvedScriptId), payload);
+  }
 }

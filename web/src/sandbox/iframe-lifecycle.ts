@@ -189,6 +189,7 @@ export async function executeSandboxedCharacterScript(
       if (disposed) return;
       disposed = true;
       unregisterSandboxSink(nonce);
+      context.runtimeHub?.unregisterFrame(CHANNEL, nonce);
       unsubscribeShared?.();
       unsubscribeShared = undefined;
       environment.window.removeEventListener('message', onMessage as EventListener);
@@ -335,7 +336,12 @@ export async function executeSandboxedCharacterScript(
       if (!message || message.channel !== CHANNEL || message.nonce !== nonce) return;
       try {
         if (message.type === 'ready') {
-          // 沙箱文档已从 URL fragment 取得 nonce,认证就绪后才投递一次 boot。
+          const snap =
+            context.runtimeSnapshot ??
+            context.runtimeHub?.buildSnapshot({
+              iframeName: `TH-script--${context.characterId ?? 'sandbox'}`,
+            }) ??
+            null;
           const boot = {
             channel: CHANNEL,
             nonce,
@@ -349,16 +355,23 @@ export async function executeSandboxedCharacterScript(
               context.container ? readContainerGeo(context.container) : undefined,
               context.container ? gatherIdMap(context.container) : {},
               context.lorebookName ?? null,
-              // 跨 realm 共享全局:未显式传入时按角色自动注入宿主快照
-              // (消息级开场白沙箱借此读到卡级 realm 的 window.WuWaShared 等)
               context.sharedGlobals ??
                 (context.characterId ? getCardSharedGlobals(context.characterId) : {}),
-              // 表单控件快照:document.getElementById 门面读 select/input 真值的 boot 底
               context.container ? gatherControls(context.container) : [],
+              snap,
             ),
           };
           if (utf8Bytes(boot) > MAX_MESSAGE_BYTES) throw new Error('角色卡脚本启动消息过大');
-          if (iframe.contentWindow) registerSandboxSink(nonce, iframe.contentWindow);
+          if (iframe.contentWindow) {
+            registerSandboxSink(nonce, iframe.contentWindow);
+            context.runtimeHub?.registerFrame({
+              win: iframe.contentWindow,
+              nonce,
+              channel: CHANNEL,
+              kind: 'sandbox',
+              frame: iframe,
+            });
+          }
           // 宿主→沙箱投递入口:脚本按钮点击等宿主侧动作经此回投沙箱(见 script-button-click)
           const targetWin = iframe.contentWindow;
           if (targetWin) {
@@ -379,6 +392,14 @@ export async function executeSandboxedCharacterScript(
           iframe.contentWindow?.postMessage(boot, '*');
         } else if (utf8Bytes(message) > MAX_MESSAGE_BYTES) {
           throw new Error('角色卡脚本消息过大');
+        } else if (
+          context.runtimeHub?.handleFrameMessage(message as unknown as Record<string, unknown>, {
+            channel: CHANNEL,
+            nonce,
+            win: iframe.contentWindow,
+          })
+        ) {
+          return;
         } else if (message.type === 'script-buttons') {
           // C9:沙箱运行期动态登记/替换 TavernHelper 脚本按钮(同时兼容旧 onScriptButtons 回调)
           if (message.op === 'replace') replaceDynamicCardScriptButtons(message.buttons);

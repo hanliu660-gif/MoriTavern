@@ -147,6 +147,7 @@ impl SlashRegistry {
             ("flushglobalvar", "删除 global 变量", "<key>"),
             ("trim", "去除首尾空白(缺省读 {{pipe}})", "[text]"),
             ("len", "求数组/对象/字符串长度(缺省读 {{pipe}})", "[value]"),
+            ("event-emit", "触发前端事件总线", "event=<事件名> [data=<数据>]"),
         ];
         for (name, desc, params) in builtins {
             if seen.insert((*name).to_string()) {
@@ -186,6 +187,16 @@ impl SlashRegistry {
     /// 执行命令或完整 STscript 管道脚本:命中返回 Some(结果字符串),单条未知命令返回 None。
     pub fn execute(&self, raw: &str, vars: &mut ScopeVars) -> Option<String> {
         super::stscript::execute_stscript(self, raw, vars)
+    }
+
+    /// 带会话宏上下文、初始管道与事件/输出采集的 STscript 执行入口。
+    pub fn execute_with_context(
+        &self,
+        raw: &str,
+        vars: &mut ScopeVars,
+        ctx: &super::stscript::SlashEvalContext,
+    ) -> Option<super::stscript::SlashEvalResult> {
+        super::stscript::execute_stscript_with_context(self, raw, vars, ctx)
     }
 
     /// /help 正文:逐行列出命令名 + 参数 + 说明。

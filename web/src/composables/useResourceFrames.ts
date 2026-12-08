@@ -50,12 +50,23 @@ import {
   type ResourceEntry,
   type UseResourceFramesOptions,
 } from './resourceFrameUtils';
-import { createTavernFrameRpc } from './useTavernFrameRpc';
 
 export type { MvuVarsSnapshot, UseResourceFramesOptions };
 
 export function useResourceFrames(opts: UseResourceFramesOptions) {
-  const { handleTavernCall } = createTavernFrameRpc(opts);
+  type TavernRpcInstance = ReturnType<typeof import('./useTavernFrameRpc').createTavernFrameRpc>;
+  let tavernRpcInst: TavernRpcInstance | null = null;
+  let tavernRpcPromise: Promise<TavernRpcInstance> | null = null;
+  function getTavernRpc(): Promise<TavernRpcInstance> {
+    if (!tavernRpcPromise) {
+      tavernRpcPromise = import('./useTavernFrameRpc').then(async (m) => {
+        await m.preloadTavernSlashBridge?.();
+        tavernRpcInst = m.createTavernFrameRpc(opts);
+        return tavernRpcInst;
+      });
+    }
+    return tavernRpcPromise;
+  }
   /** 已注册的资源框架:contentWindow(跨 reload 稳定)→ 条目 */
   const resourceFrames = new Map<Window, ResourceEntry>();
   /** 作者页面 HTML 按 URL 缓存(同一作者页多条消息共享;失败不缓存,便于重试) */
@@ -226,6 +237,19 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
             message: String(item.content ?? ''),
           }))
         : undefined;
+      const runtimeSnapshot = opts.runtimeHub?.buildSnapshot({
+        currentMessageId: floorIndex,
+        lastMessageId,
+        iframeName: `TH-message--${floorIndex}--0`,
+      });
+      let compatScript: string | undefined;
+      if (runtimeSnapshot && opts.buildCompatScript) {
+        try {
+          compatScript = await opts.buildCompatScript(runtimeSnapshot, nonce);
+        } catch {
+          compatScript = undefined;
+        }
+      }
       win.postMessage(
         {
           channel: 'kedai-resource-frame-v1',
@@ -246,9 +270,19 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           worldbook,
           mvu: mvuSnapshot,
           mvuUnwrapped: true,
+          ...(runtimeSnapshot ? { runtimeSnapshot } : {}),
+          ...(compatScript ? { compatScript } : {}),
         },
         '*',
       );
+      opts.runtimeHub?.registerFrame({
+        win,
+        nonce,
+        channel: 'kedai-resource-frame-v1',
+        kind: 'resource-frame',
+        frame,
+        messageId: floorIndex,
+      });
       entry.booted = true;
       entry.attempts = 0;
       entry.repairs = 0;
@@ -381,12 +415,26 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       return;
     }
     if (m.nonce !== entry.nonce) return;
+    if (
+      opts.runtimeHub?.handleFrameMessage(m as Record<string, unknown>, {
+        channel: 'kedai-resource-frame-v1',
+        nonce: entry.nonce,
+        win: entry.frame.contentWindow,
+      })
+    ) {
+      return;
+    }
     if (m.type === 'store-sync') {
       applyResourceSync(entry.url, m as ResourceSyncMessage);
       return;
     }
     if (m.type === 'tavern-call') {
-      void handleTavernCall(entry, m as { callId?: string; method?: string; args?: unknown });
+      const callMsg = m as { callId?: string; method?: string; args?: unknown };
+      if (tavernRpcInst) {
+        void tavernRpcInst.handleTavernCall(entry, callMsg);
+      } else {
+        void getTavernRpc().then((rpc) => rpc.handleTavernCall(entry, callMsg));
+      }
       return;
     }
     if (m.type === 'mvu-replace') {
@@ -466,9 +514,15 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     if (!opts.scrollArea.value) return;
     // 清理已从 DOM 移除的框架条目(消息删除/虚拟滚动卸载),防 map 泄漏
     for (const [win, entry] of resourceFrames) {
-      if (!entry.frame.isConnected) resourceFrames.delete(win);
+      if (!entry.frame.isConnected) {
+        opts.runtimeHub?.unregisterFrame('kedai-resource-frame-v1', entry.nonce);
+        resourceFrames.delete(win);
+      }
     }
     const frames = opts.scrollArea.value.querySelectorAll<HTMLIFrameElement>('iframe[data-kd-resource-frame="1"]');
+    if (frames.length > 0 && !tavernRpcInst) {
+      await getTavernRpc();
+    }
     for (const frame of frames) {
       if (frame.dataset.kdWired) continue;
       const card = frame.closest('[data-kd-resource="1"]') as HTMLElement | null;

@@ -8,11 +8,13 @@ import { installMvuGlobals } from '../mvu/host';
 import { ScriptRunner, type SandboxRpcExtensions } from '../scriptRunner';
 import { executeCurrentMessageScripts as scheduleCurrentMessageScripts } from '../chatMessageScriptScheduler';
 import { enabledCardScriptsOf } from '../cardScripts';
-import { cleanupCardScriptSandbox, ensureCardScriptSandbox, makeCardScriptRpcExtensions } from '../cardScriptHost';
 import { useVirtualMessages } from '../composables/useVirtualMessages';
 import { useResourceFrames } from '../composables/useResourceFrames';
+import { useTavernRuntimeHub } from '../composables/useTavernRuntimeHub';
+import { characterGreetingsOf } from '../composables/resourceFrameUtils';
 import { useUserPersona } from '../composables/useUserPersona';
 import { useComposerDraftsStore } from '../stores/composerDrafts';
+import { broadcastCardEvent } from '../utils/sandboxBroadcast';
 import { showToast } from '../composables/useFeedback';
 import { useChatImageGen } from '../composables/useChatImageGen';
 import { useHtmlRenderDepth } from '../composables/useHtmlRenderDepth';
@@ -42,7 +44,7 @@ const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
-  regexScripts, presetRegexScripts, sessions,
+  regexScripts, presetRegexScripts, sessions, worldBooks,
 } = storeToRefs(store);
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
@@ -211,10 +213,27 @@ const renderScriptsCached = createScriptBlocksRender({
   userName: () => userName.value,
 });
 
+type CardScriptHostModule = typeof import('../cardScriptHost');
+let cardScriptHostMod: CardScriptHostModule | null = null;
+let cardScriptHostPromise: Promise<CardScriptHostModule> | null = null;
+function loadCardScriptHost(): Promise<CardScriptHostModule> {
+  if (!cardScriptHostPromise) {
+    cardScriptHostPromise = import('../cardScriptHost').then((m) => {
+      cardScriptHostMod = m;
+      return m;
+    });
+  }
+  return cardScriptHostPromise;
+}
+function cleanupCardScriptSandboxIfLoaded(): void {
+  cardScriptHostMod?.cleanupCardScriptSandbox();
+}
+
 // 消息级沙箱只读 RPC 扩展(世界书读取 / 聊天消息读取)
-function messageRpcExtensions(): SandboxRpcExtensions | undefined {
+async function messageRpcExtensions(): Promise<SandboxRpcExtensions | undefined> {
   const id = currentCharacter.value?.id;
   if (!id) return undefined;
+  const { makeCardScriptRpcExtensions } = await loadCardScriptHost();
   const book = (currentCharacter.value?.data_raw as Record<string, unknown> | undefined)
     ?.character_book as { name?: unknown } | undefined;
   const lorebookName =
@@ -227,6 +246,7 @@ function messageRpcExtensions(): SandboxRpcExtensions | undefined {
 
 // 脚本执行:非流式 assistant 消息渲染完成后,按 scopeId 定位容器并执行脚本
 async function executeCurrentMessageScripts(): Promise<void> {
+  const canRun = renderHtml.value && !safeModeActive.value && currentScriptAuthorized.value;
   await scheduleCurrentMessageScripts({
     renderHtml: renderHtml.value && !safeModeActive.value,
     authorized: currentScriptAuthorized.value && !safeModeActive.value,
@@ -238,7 +258,8 @@ async function executeCurrentMessageScripts(): Promise<void> {
     mvuVariables: mvuVariables.value,
     charName: currentCharacter.value?.chara_name ?? currentCharacter.value?.name ?? '',
     userName: userName.value,
-    rpcExtensions: messageRpcExtensions(),
+    rpcExtensions: canRun ? await messageRpcExtensions() : undefined,
+    runtimeHub,
     isAuthorized: store.isCharacterScriptAuthorized,
     getScrollArea: () => scrollArea.value,
     afterRender: nextTick,
@@ -259,20 +280,97 @@ function handleCardFill(text: string): void {
 function handleCardSwitchGreeting(greetingIndex: number): Promise<void> {
   return store.switchGreeting(greetingIndex);
 }
+function handleCardContinue(): void {
+  const lastAssistant = [...messages.value].reverse().find((m) => m.role === 'assistant' && m.id > 0);
+  if (lastAssistant) void store.continueMessage(lastAssistant.id);
+}
+async function handleScriptSetChatMessages(patches: Array<Record<string, unknown>>): Promise<void> {
+  const list = messages.value;
+  for (const p of patches) {
+    const mid = Number(p.message_id ?? p.id);
+    const target = Number.isInteger(mid) && mid >= 0 && mid < list.length ? list[mid] : undefined;
+    const text = typeof p.message === 'string' ? p.message : typeof p.content === 'string' ? p.content : null;
+    if (target && target.id > 0 && text !== null) await store.updateMessage(target.id, text);
+  }
+}
+async function handleScriptCreateChatMessages(items: Array<Record<string, unknown>>): Promise<void> {
+  for (const it of items) {
+    const text = typeof it.message === 'string' ? it.message : typeof it.content === 'string' ? it.content : '';
+    if (text.trim()) await store.sendMessage(text.trim());
+  }
+}
+async function handleScriptDeleteChatMessages(ids: number[]): Promise<void> {
+  const list = messages.value;
+  for (const idx of ids) {
+    const target = list[idx];
+    if (target && target.id > 0) await store.removeMessage(target.id);
+  }
+}
+
+let slashBridgePromise: Promise<ReturnType<typeof import('../composables/useTavernSlashBridge').useTavernSlashBridge>> | null = null;
+function getSlashBridge() {
+  if (!slashBridgePromise) {
+    slashBridgePromise = import('../composables/useTavernSlashBridge').then(({ useTavernSlashBridge }) =>
+      useTavernSlashBridge({
+        getSessionId: () => currentSessionId.value,
+        getMessages: () => messages.value,
+        getGreetings: () => characterGreetingsOf(currentCharacter.value),
+        onCardSend: handleCardSend,
+        onCardFill: handleCardFill,
+        onSwitchGreeting: handleCardSwitchGreeting,
+        onContinue: handleCardContinue,
+        onEmitEvent: (name, args) => runtimeHub.broadcastLifecycleEvent(name, ...args),
+        onVariablesChanged: (vars) => runtimeHub.applySlashVarUpdates(vars),
+      }),
+    );
+  }
+  return slashBridgePromise;
+}
+
+const runtimeHub = useTavernRuntimeHub({
+  scrollArea,
+  sessionId: currentSessionId,
+  currentCharacter,
+  currentCharacterId,
+  userName,
+  messages,
+  mvuVariables,
+  generating,
+  worldBooks,
+  executeSlash: async (cmd) => (await getSlashBridge()).executeTavernSlash(cmd),
+  onMvuReplace: (data) => void store.replaceMvuVariables(data),
+});
+
+async function buildResourceCompatScript(
+  snapshot: Parameters<typeof import('../sandbox/th-runtime').buildUnifiedCompatScript>[0]['snapshot'],
+  nonce: string,
+): Promise<string> {
+  const { buildUnifiedCompatScript } = await import('../sandbox/th-runtime');
+  return buildUnifiedCompatScript({
+    mode: 'resource-frame',
+    channel: 'kedai-resource-frame-v1',
+    nonce,
+    snapshot,
+  });
+}
 
 // 远程资源与整页脚本卡宿主(扫描/投递/存储同步/MVU 同步/TavernHelper RPC 桥,实现见 composable)
 const frames = useResourceFrames({
   scrollArea,
   currentCharacter,
   currentCharacterId,
+  sessionId: currentSessionId,
   mvuVariables,
   messages,
   userName,
+  runtimeHub,
+  buildCompatScript: buildResourceCompatScript,
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
   onCardSend: handleCardSend,
   onCardFill: handleCardFill,
   onSwitchGreeting: handleCardSwitchGreeting,
   onUpdateMessage: (messageId, content) => store.updateMessage(messageId, content),
+  onContinue: handleCardContinue,
 });
 
 async function hydrateRenderPanels(): Promise<void> { await panelHost.value?.hydrate(); }
@@ -299,7 +397,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('message', frames.handleMessage);
   scrollArea.value?.removeEventListener('scroll', updateScrollButton);
   scriptRunner.cleanup();
-  cleanupCardScriptSandbox();
+  cleanupCardScriptSandboxIfLoaded();
 });
 
 /**
@@ -387,6 +485,11 @@ watch(
     if (last?.streaming) return;
     await nextTick();
     await Promise.allSettled([executeCurrentMessageScripts(), frames.hydrate(), hydrateRenderPanels()]);
+    if (last && messages.value.length > 0) {
+      const idx = messages.value.length - 1;
+      if (last.role === 'user') broadcastCardEvent('user_message_rendered', idx);
+      else if (last.role === 'assistant') broadcastCardEvent('character_message_rendered', idx, 'normal');
+    }
   },
   { flush: 'post', immediate: true },
 );
@@ -401,7 +504,7 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
   const authorized = currentScriptAuthorized.value;
   const hash = currentScriptHash.value;
   if (!id || !authorized || !hash) {
-    cleanupCardScriptSandbox();
+    cleanupCardScriptSandboxIfLoaded();
     return;
   }
   // 列表项无 data_raw(体积大):卡级脚本与主世界书名必须读详情缓存
@@ -410,9 +513,11 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
   if (currentCharacterId.value !== id || !currentScriptAuthorized.value || currentScriptHash.value !== hash) return;
   const scripts = enabledCardScriptsOf(detail);
   if (scripts.length === 0 || !scrollArea.value) {
-    cleanupCardScriptSandbox();
+    cleanupCardScriptSandboxIfLoaded();
     return;
   }
+  const { ensureCardScriptSandbox } = await loadCardScriptHost();
+  if (currentCharacterId.value !== id || !currentScriptAuthorized.value || currentScriptHash.value !== hash || !scrollArea.value) return;
   const book = (detail?.data_raw as Record<string, unknown> | undefined)?.character_book as
     | { name?: unknown }
     | undefined;
@@ -425,6 +530,10 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     readMessages: () => messages.value,
     mvuVariables: mvuVariables.value,
     onMvuReplace: (data) => void store.replaceMvuVariables(data),
+    onSetChatMessages: handleScriptSetChatMessages,
+    onCreateChatMessages: handleScriptCreateChatMessages,
+    onDeleteChatMessages: handleScriptDeleteChatMessages,
+    runtimeHub,
     force,
   });
 }
@@ -528,9 +637,11 @@ function bindRowRef(id: number, target: unknown): void {
       <RenderPanelHost
         ref="panelHost"
         transparent
+        :runtime-hub="runtimeHub"
         @fill-input="handleCardFill"
         @send-message="handleCardSend"
         @switch-greeting="handleCardSwitchGreeting"
+        @mvu-replace="(data) => void store.replaceMvuVariables(data)"
       >
         <div id="chat" class="sv-chat-host">
           <ChatEmptyStage v-if="messages.length === 0 && !loadingHistory" />

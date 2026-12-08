@@ -11,8 +11,59 @@ const pathSet=(obj,path,value)=>{if(path===''){if(typeof value==='object'&&value
 ${LODASH_ZOD_SHIM_JS}
 
 // ---- 兼容 API ----
-const waitGlobalInitialized=()=>Promise.resolve();
-const errorCatched=(fn)=>(...args)=>{try{return fn.apply(this,args);}catch(e){warn('脚本回调出错: '+(e&&e.message?e.message:e));}};
+const __kdGlobalWaiters=new Map();
+const __kdGlobalReady=new Set();
+const __kdResolveGlobal=function(name,val){
+  __kdGlobalReady.add(name);
+  const ls=__kdGlobalWaiters.get(name);
+  if(!ls)return;
+  __kdGlobalWaiters.delete(name);
+  for(let i=0;i<ls.length;i++){try{ls[i](val);}catch(_e){}}
+};
+const initializeGlobal=function(name,value){
+  const k=String(name||'');if(!k)return;
+  try{globalThis[k]=value;if(typeof window!=='undefined')window[k]=value;}catch(_e){}
+  __kdResolveGlobal(k,value);
+  try{send('global-init',{name:k,value:JSON.parse(JSON.stringify(value))});}catch(_e){try{send('global-init',{name:k,value:null});}catch(_e2){}}
+  if(typeof eventEmit==='function')eventEmit('global_'+k+'_initialized',value);
+};
+const waitGlobalInitialized=function(name){
+  const k=String(name||'');
+  if(!k)return Promise.resolve(undefined);
+  if(k==='Mvu'&&globalThis.Mvu)return Promise.resolve(globalThis.Mvu);
+  if(__kdGlobalReady.has(k)||(Object.prototype.hasOwnProperty.call(globalThis,k)&&globalThis[k]!==undefined)){
+    return Promise.resolve(globalThis[k]);
+  }
+  return new Promise(function(resolve){
+    let ls=__kdGlobalWaiters.get(k);
+    if(!ls){ls=[];__kdGlobalWaiters.set(k,ls);}
+    ls.push(resolve);
+  });
+};
+globalThis.__kdOnHostGlobalInit=function(name,value){
+  const k=String(name||'');if(!k)return;
+  if(!Object.prototype.hasOwnProperty.call(globalThis,k)||globalThis[k]===undefined){
+    try{globalThis[k]=value;if(typeof window!=='undefined')window[k]=value;}catch(_e){}
+  }
+  const v=globalThis[k]!==undefined?globalThis[k]:value;
+  __kdResolveGlobal(k,v);
+  if(typeof __kdFireEvent==='function')__kdFireEvent('global_'+k+'_initialized',[v]);
+};
+const errorCatched=function(fn){
+  if(typeof fn!=='function')return fn;
+  const onErr=function(e){
+    const msg=e&&e.stack?e.stack:(e&&e.message?e.message:String(e));
+    try{if(typeof toastr==='object'&&toastr&&typeof toastr.error==='function')toastr.error(msg);}catch(_e){}
+    warn('脚本回调出错: '+msg);
+  };
+  return function(...args){
+    try{
+      const r=fn.apply(this,args);
+      if(r&&typeof r.then==='function'){return r.then(undefined,function(e){onErr(e);throw e;});}
+      return r;
+    }catch(e){onErr(e);throw e;}
+  };
+};
 // ---- window.parent 门面:沙箱是不透明来源,跨源读父窗口属性(作者脚本常以
 // window.parent 当酒馆主窗口:ST_WIN=window.parent 后 ST_WIN.Mvu / ST_WIN.waitGlobalInitialized)
 // 会抛 SecurityError,环境检测类逻辑整段 reject 卡死。门面:postMessage 转发真父窗口,
@@ -226,6 +277,22 @@ const __kdWaitUntilShim=Object.freeze({
   },
   WAIT_FOREVER:Infinity,
 });
+const __kdYamlShim=Object.freeze({
+  load:function(text){
+    const s=String(text==null?'':text).trim();
+    if(!s)return null;
+    try{return JSON.parse(s);}catch(_e){}
+    const out={};const lines=s.split(/\\r?\\n/);
+    for(let i=0;i<lines.length;i++){
+      const m=/^([^:#]+):\\s*(.*)$/.exec(lines[i].trim());
+      if(m){let v=m[2].trim();if(v==='true')v=true;else if(v==='false')v=false;else if(v==='null')v=null;else if(/^-?\\d+(?:\\.\\d+)?$/.test(v))v=Number(v);else if((v.startsWith('"')&&v.endsWith('"'))||(v.startsWith("'")&&v.endsWith("'")))v=v.slice(1,-1);out[m[1].trim()]=v;}
+    }
+    return out;
+  },
+  parse:function(text){return __kdYamlShim.load(text);},
+  dump:function(obj){try{return JSON.stringify(obj,null,2);}catch(_e){return String(obj??'');}},
+  stringify:function(obj){return __kdYamlShim.dump(obj);},
+});
 const __kdImportShim=function(spec){
   const s=String(spec||'').toLowerCase();
   if(s.includes('async-wait-until'))return __kdWaitUntilShim;
@@ -234,6 +301,7 @@ const __kdImportShim=function(spec){
   if(s.includes('lodash'))return Object.assign(function(v){return _(v);},_,{default:_});
   if(s.includes('mvu')||s.includes('magvar'))return Object.assign({default:globalThis.Mvu,registerMvuSchema:globalThis.registerMvuSchema,z:z},globalThis.Mvu||{});
   if(s.includes('zod'))return Object.assign({default:z,z:z,registerMvuSchema:globalThis.registerMvuSchema},z);
+  if(s.includes('yaml'))return Object.assign({default:__kdYamlShim},__kdYamlShim);
   if(s.includes('jquery'))return {default:globalThis.$};
   return new Proxy({default:{}},{get:function(t,k){if(k in t)return t[k];if(k in globalThis)return globalThis[k];return function(){return undefined;};}});
 };

@@ -21,9 +21,12 @@ import { getCharacterWorldEntries, saveCharacterWorldEntries } from './api/world
 import { getPromptInject, savePromptInject } from './api/settings';
 import type { WorldBookEntry } from './api/types';
 import { visibleCardScriptButtonsOf, type CardScript } from './cardScripts';
+import type { TavernRuntimeHub } from './composables/useTavernRuntimeHub';
 import { cleanupHostScriptAttrs } from './sandbox/dom-rpc';
 import { clearCardScriptButtons, setStaticCardScriptButtons } from './utils/cardScriptButtons';
+import { broadcastCardEvent } from './utils/sandboxBroadcast';
 import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
+import { fromV3OrV2WorldbookPatch, toV3WorldbookEntry } from './utils/tavernRuntimeTypes';
 
 /** 聊天消息视图(getChatMessages 的数据源;由调用方注入以便测试与解耦 store) */
 export interface CardChatMessage {
@@ -73,16 +76,43 @@ export interface CardScriptHostOptions {
    * 不传时保持旧行为(改动只留沙箱内存,刷新即丢)。
    */
   onMvuReplace?: (data: { stat_data?: unknown; display_data?: unknown }) => void;
+  /** 高权限安全开关启用时的聊天消息写回调（由 ChatWindow 注入自 chat store） */
+  onSetChatMessages?: (
+    messages: Array<Record<string, unknown>>,
+    opts?: Record<string, unknown>,
+  ) => Promise<void> | void;
+  onCreateChatMessages?: (
+    messages: Array<Record<string, unknown>>,
+    opts?: Record<string, unknown>,
+  ) => Promise<void> | void;
+  onDeleteChatMessages?: (ids: number[], opts?: Record<string, unknown>) => Promise<void> | void;
+  /** 统一宿主运行时中枢（跨帧事件/同步增量/host-style/slash 桥） */
+  runtimeHub?: TavernRuntimeHub;
 }
 
-// ---- 世界书条目形态映射:kedai WorldBookEntry → 酒馆助手条目 ----
-// 酒馆助手脚本按 uid/comment/enabled/key/content 读条目;kedai 侧主键是 id、
-// 关键词是 keys/keys_secondary,此处双写字段名兼容两种读法。
+// ---- 世界书条目形态映射:kedai WorldBookEntry → 酒馆助手条目(兼容 V2 + V3 字段) ----
 function toHelperEntry(e: WorldBookEntry): Record<string, unknown> {
   const keys = Array.isArray(e.keys) ? e.keys : [];
   const keysSecondary = Array.isArray(e.keys_secondary) ? e.keys_secondary : [];
+  const v3 = toV3WorldbookEntry(
+    {
+      uid: e.id,
+      comment: e.comment ?? '',
+      enabled: e.enabled !== false,
+      content: e.content ?? '',
+      keys,
+      keys_secondary: keysSecondary,
+      constant: e.constant === true,
+      position: e.position ?? 0,
+      depth: e.depth ?? 4,
+      order: e.order ?? 100,
+      probability: e.probability ?? 100,
+    },
+    e.id,
+  );
   return {
     uid: e.id,
+    name: v3.name,
     comment: e.comment ?? '',
     enabled: e.enabled !== false,
     content: e.content ?? '',
@@ -95,27 +125,32 @@ function toHelperEntry(e: WorldBookEntry): Record<string, unknown> {
     depth: e.depth ?? 0,
     order: e.order ?? 100,
     probability: e.probability ?? null,
+    strategy: v3.strategy,
+    recursion: v3.recursion,
+    effect: v3.effect,
   };
 }
 
 /**
  * lorebook-set:
  * - 默认模式:只应用 {uid, enabled} 白名单(防卡脚本借道改写世界书提示词)
- * - 高权限模式(用户显式开启高权限脚本写入):允许同时更新 comment/content/keys/position/depth/order/constant/probability
+ * - 高权限模式(用户显式开启高权限脚本写入):同时支持 V3 (name/strategy/position 对象/recursion/effect)
+ *   与旧版 V2 (comment/key/keys/constant/position/depth/order/probability) 字段更新
  */
 async function applyLorebookSet(
   characterId: string,
+  lorebookName: string,
   list: unknown[],
   highPrivilege: boolean,
 ): Promise<{ updated: number; entries: Array<Record<string, unknown>> }> {
-  const patches = new Map<number, Record<string, unknown>>();
+  const patches = new Map<number, ReturnType<typeof fromV3OrV2WorldbookPatch>>();
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const o = item as Record<string, unknown>;
-    const uid = Number(o.uid);
-    if (!Number.isInteger(uid)) continue;
-    if (!highPrivilege && typeof o.enabled !== 'boolean') continue;
-    patches.set(uid, o);
+    const parsed = fromV3OrV2WorldbookPatch(o);
+    if (parsed.uid === undefined) continue;
+    if (!highPrivilege && typeof parsed.enabled !== 'boolean') continue;
+    patches.set(parsed.uid, parsed);
   }
   const current = await getCharacterWorldEntries(characterId);
   let updated = 0;
@@ -142,9 +177,12 @@ async function applyLorebookSet(
       merged.content = patch.content;
       changed = true;
     }
-    const rawKeys = Array.isArray(patch.keys) ? patch.keys : Array.isArray(patch.key) ? patch.key : null;
-    if (rawKeys) {
-      merged.keys = rawKeys.map((k) => String(k));
+    if (Array.isArray(patch.keys)) {
+      merged.keys = patch.keys;
+      changed = true;
+    }
+    if (Array.isArray(patch.keys_secondary)) {
+      merged.keys_secondary = patch.keys_secondary;
       changed = true;
     }
     if (typeof patch.constant === 'boolean' && (e.constant === true) !== patch.constant) {
@@ -163,16 +201,23 @@ async function applyLorebookSet(
       merged.order = patch.order;
       changed = true;
     }
+    if (typeof patch.probability === 'number' && Number.isFinite(patch.probability)) {
+      merged.probability = patch.probability;
+      changed = true;
+    }
     if (changed) updated += 1;
     return merged;
   });
   const saved = updated > 0 ? await saveCharacterWorldEntries(characterId, next) : current;
-  return { updated, entries: saved.map(toHelperEntry) };
+  const helperEntries = saved.map(toHelperEntry);
+  if (updated > 0) broadcastCardEvent('worldinfo_updated', lorebookName, { entries: helperEntries });
+  return { updated, entries: helperEntries };
 }
 
-/** lorebook-create(需高权限脚本开关):向角色内嵌世界书追加新条目并落盘 */
+/** lorebook-create(需高权限脚本开关):向角色内嵌世界书追加新条目并落盘（兼容 V3 与 V2 输入） */
 async function applyLorebookCreate(
   characterId: string,
+  lorebookName: string,
   list: unknown[],
 ): Promise<{ created: number; entries: Array<Record<string, unknown>> }> {
   const current = await getCharacterWorldEntries(characterId);
@@ -180,28 +225,25 @@ async function applyLorebookCreate(
   const added: WorldBookEntry[] = [];
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
-    const o = raw as Record<string, unknown>;
-    const rawKeys = Array.isArray(o.keys) ? o.keys : Array.isArray(o.key) ? o.key : [];
-    const rawSec = Array.isArray(o.keys_secondary)
-      ? o.keys_secondary
-      : Array.isArray(o.keysecondary)
-        ? o.keysecondary
-        : [];
+    const p = fromV3OrV2WorldbookPatch(raw as Record<string, unknown>);
     added.push({
       id: nextId++,
-      comment: typeof o.comment === 'string' ? o.comment : '',
-      content: typeof o.content === 'string' ? o.content : '',
-      keys: rawKeys.map((k) => String(k)),
-      keys_secondary: rawSec.map((k) => String(k)),
-      enabled: o.enabled !== false,
-      constant: o.constant === true,
-      position: typeof o.position === 'number' ? o.position : 0,
-      depth: typeof o.depth === 'number' ? o.depth : 4,
-      order: typeof o.order === 'number' ? o.order : 100,
+      comment: p.comment ?? '',
+      content: p.content ?? '',
+      keys: p.keys ?? [],
+      keys_secondary: p.keys_secondary ?? [],
+      enabled: p.enabled !== false,
+      constant: p.constant === true,
+      position: p.position ?? 0,
+      depth: p.depth ?? 4,
+      order: p.order ?? 100,
+      ...(typeof p.probability === 'number' ? { probability: p.probability } : {}),
     });
   }
   const saved = added.length > 0 ? await saveCharacterWorldEntries(characterId, [...current, ...added]) : current;
-  return { created: added.length, entries: saved.map(toHelperEntry) };
+  const helperEntries = saved.map(toHelperEntry);
+  if (added.length > 0) broadcastCardEvent('worldinfo_updated', lorebookName, { entries: helperEntries });
+  return { created: added.length, entries: helperEntries };
 }
 
 /**
@@ -353,7 +395,14 @@ export async function setFloorEnabled(
 export function makeCardScriptRpcExtensions(
   opts: Pick<
     CardScriptHostOptions,
-    'characterId' | 'characterName' | 'readUserName' | 'lorebookName' | 'readMessages'
+    | 'characterId'
+    | 'characterName'
+    | 'readUserName'
+    | 'lorebookName'
+    | 'readMessages'
+    | 'onSetChatMessages'
+    | 'onCreateChatMessages'
+    | 'onDeleteChatMessages'
   >,
 ): NonNullable<SandboxExecutionContext['rpcExtensions']> {
   return async (op, args) => {
@@ -370,7 +419,7 @@ export function makeCardScriptRpcExtensions(
         const list = Array.isArray(args[1]) ? args[1] : [];
         return {
           handled: true,
-          value: await applyLorebookSet(opts.characterId, list, isHighPrivilegeScriptsEnabled()),
+          value: await applyLorebookSet(opts.characterId, name, list, isHighPrivilegeScriptsEnabled()),
         };
       }
       case 'lorebook-create': {
@@ -385,7 +434,7 @@ export function makeCardScriptRpcExtensions(
           return { handled: true, value: { ok: false, created: 0, entries: [] } };
         }
         const list = Array.isArray(args[1]) ? args[1] : [];
-        return { handled: true, value: await applyLorebookCreate(opts.characterId, list) };
+        return { handled: true, value: await applyLorebookCreate(opts.characterId, name, list) };
       }
       case 'chat-messages': {
         const msgs = opts.readMessages();
@@ -416,8 +465,48 @@ export function makeCardScriptRpcExtensions(
         const msgs = opts.readMessages();
         return { handled: true, value: msgs.length - 1 };
       }
-      case 'chat-messages-set':
-      case 'chat-messages-create':
+      case 'chat-messages-set': {
+        if (!isHighPrivilegeScriptsEnabled()) {
+          return {
+            handled: true,
+            value: {
+              ok: false,
+              reason: '未开启「高权限脚本写入」安全开关（可在脚本管理顶部显式开启）',
+            },
+          };
+        }
+        if (!opts.onSetChatMessages) {
+          return {
+            handled: true,
+            value: { ok: false, reason: '高权限开关已启用，当前沙箱上下文未绑定写聊天回调' },
+          };
+        }
+        const list = Array.isArray(args[0]) ? (args[0] as Array<Record<string, unknown>>) : [];
+        const optObj = args[1] && typeof args[1] === 'object' ? (args[1] as Record<string, unknown>) : undefined;
+        await opts.onSetChatMessages(list, optObj);
+        return { handled: true, value: { ok: true } };
+      }
+      case 'chat-messages-create': {
+        if (!isHighPrivilegeScriptsEnabled()) {
+          return {
+            handled: true,
+            value: {
+              ok: false,
+              reason: '未开启「高权限脚本写入」安全开关（可在脚本管理顶部显式开启）',
+            },
+          };
+        }
+        if (!opts.onCreateChatMessages) {
+          return {
+            handled: true,
+            value: { ok: false, reason: '高权限开关已启用，当前沙箱上下文未绑定写聊天回调' },
+          };
+        }
+        const list = Array.isArray(args[0]) ? (args[0] as Array<Record<string, unknown>>) : [];
+        const optObj = args[1] && typeof args[1] === 'object' ? (args[1] as Record<string, unknown>) : undefined;
+        await opts.onCreateChatMessages(list, optObj);
+        return { handled: true, value: { ok: true } };
+      }
       case 'chat-messages-delete': {
         if (!isHighPrivilegeScriptsEnabled()) {
           return {
@@ -428,13 +517,17 @@ export function makeCardScriptRpcExtensions(
             },
           };
         }
-        return {
-          handled: true,
-          value: {
-            ok: false,
-            reason: '高权限开关已启用，当前沙箱上下文未绑定写聊天回调',
-          },
-        };
+        if (!opts.onDeleteChatMessages) {
+          return {
+            handled: true,
+            value: { ok: false, reason: '高权限开关已启用，当前沙箱上下文未绑定写聊天回调' },
+          };
+        }
+        const rawIds = Array.isArray(args[0]) ? args[0] : [args[0]];
+        const ids = rawIds.map((x) => Number(x)).filter((n) => Number.isInteger(n));
+        const optObj = args[1] && typeof args[1] === 'object' ? (args[1] as Record<string, unknown>) : undefined;
+        await opts.onDeleteChatMessages(ids, optObj);
+        return { handled: true, value: { ok: true } };
       }
       case 'generate-raw': {
         if (!isHighPrivilegeScriptsEnabled()) {
@@ -514,6 +607,39 @@ export function isEsmScript(content: string): boolean {
   return ESM_SYNTAX.test(content);
 }
 
+const SHIMMED_BARE_SPEC =
+  /^(?:vue|pinia|lodash(?:-es)?|zod|mvu|magvar(?:update)?|yaml|js-yaml|jquery|async-wait-until)(?:[@/].*)?$/i;
+const SHIMMED_CDN_SPEC =
+  /^https?:\/\/[^/\s]+\/(?:[^?\s#]*\/)?(?:vue|pinia|lodash(?:-es)?|zod|mvu|magvar(?:update)?|yaml|js-yaml|jquery|async-wait-until)(?:@[^/?#\s]*)?(?:\/|\+esm|\?|#|$)/i;
+
+function isShimmedEsmSpecifier(spec: string): boolean {
+  const clean = spec.trim();
+  if (!clean) return false;
+  return SHIMMED_BARE_SPEC.test(clean) || SHIMMED_CDN_SPEC.test(clean);
+}
+
+/**
+ * 判断 ESM 卡级脚本是否可通过离线 `__kdImportShim` + `stripEsmSyntax` 安全运行：
+ * - 仅含 export 语句（无任何静态外部 import/re-export）→ 放行；
+ * - 所有静态 `import ... from 'spec'` / `import 'spec'` / `export ... from 'spec'` 均命中
+ *   离线垫片表（vue/pinia/lodash/zod/mvu/magvar/yaml/js-yaml/jquery/async-wait-until）→ 放行；
+ * - 存在无法解析的外网 CDN 模块或相对文件模块 → 拒绝（零外网沙箱继续跳过并告警）。
+ */
+export function canRunEsmScriptViaShim(content: string): boolean {
+  if (!isEsmScript(content)) return true;
+  const stripped = content
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^[ \t]*\/\/[^\n]*/gm, '');
+  const specs: string[] = [];
+  const fromRe = /^[ \t]*(?:import|export)\b[^;\n]*?\bfrom[ \t]*(['"])([^'"\n]+)\1/gm;
+  let m: RegExpExecArray | null;
+  while ((m = fromRe.exec(stripped)) !== null) specs.push(m[2]);
+  const sideEffectRe = /^[ \t]*import[ \t]*(['"])([^'"\n]+)\1/gm;
+  while ((m = sideEffectRe.exec(stripped)) !== null) specs.push(m[2]);
+  if (specs.length === 0) return true;
+  return specs.every(isShimmedEsmSpecifier);
+}
+
 // ---- 长驻沙箱生命周期:一角色一键( characterId:scriptHash )一组沙箱 ----
 interface ActiveCardSandboxes {
   key: string;
@@ -590,8 +716,8 @@ async function ensureInner(opts: CardScriptHostOptions): Promise<void> {
   if (active?.key === key && !opts.force) return;
   cleanupCardScriptSandbox();
   const runnable = opts.scripts.filter((s) => {
-    if (isEsmScript(s.content)) {
-      console.warn(`[kedai-card-script] 跳过 ES 模块卡级脚本(沙箱不支持 import/export): ${s.name || s.id}`);
+    if (isEsmScript(s.content) && !canRunEsmScriptViaShim(s.content)) {
+      console.warn(`[kedai-card-script] 跳过含不可解析外部模块的 ES 卡级脚本: ${s.name || s.id}`);
       return false;
     }
     return true;
@@ -618,16 +744,19 @@ async function ensureInner(opts: CardScriptHostOptions): Promise<void> {
     lorebookName: opts.lorebookName,
     rpcExtensions,
     onScriptButtons: opts.onScriptButtons,
-    // 卡级脚本写回消息级变量(2026-10-30 变量落库批):沙箱改动经 mvu-replace 回到
-    // 同一 store 落库通道(与整页卡 useResourceFrames 的 onMvuReplace 一致),
-    // 修「悬浮球里买东西刷新就没了」。
     onMvuReplace: opts.onMvuReplace,
+    runtimeHub: opts.runtimeHub,
   };
   active = { key, cleanups, container: opts.container, context };
-  // 全部可运行脚本合并进单个沙箱 realm(逐 <script> 注入,共享 window):
-  // 同卡多脚本(MVU Edition 剧情数据库 → 界面脚本)靠 window 全局互相通信,
-  // 逐脚本各一个 realm 会让后者读不到前者挂的共享数据
-  const segments = runnable.map((s) => ({ name: s.name || s.id, code: s.content }));
+  const segments = runnable.map((s) => ({
+    id: s.id,
+    name: s.name || s.id,
+    ...(s.info ? { info: s.info } : {}),
+    ...(s.buttons && s.buttons.length > 0
+      ? { buttons: s.buttons.map((b) => ({ name: b.name, visible: b.visible })) }
+      : {}),
+    code: s.content,
+  }));
   try {
     const cleanup = await executeSandboxedCharacterScript(segments, context);
     cleanups.push(cleanup);

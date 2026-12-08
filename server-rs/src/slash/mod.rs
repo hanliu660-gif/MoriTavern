@@ -14,4 +14,4 @@ pub mod stscript;
 pub mod stscript_parse;
 
 pub use registry::{parse_args, split_key_value, SlashCommand, SlashCommandMeta, SlashRegistry};
-pub use stscript::ArgumentType;
+pub use stscript::{ArgumentType, SlashEvalContext, SlashEvalResult, SlashEvent};

@@ -2,6 +2,8 @@
 import type { Ref } from 'vue';
 import { authorizedFetch, BASE } from '../api/client';
 import type { CharacterRecord } from '../api/types';
+import type { TavernRuntimeSnapshot } from '../utils/tavernRuntimeTypes';
+import type { TavernRuntimeHub } from './useTavernRuntimeHub';
 
 /** FE-5 C(2026-10-06 R1 裁决):TavernHelper.generate 的节流与上限 */
 export const TAVERN_CALL_WINDOW_MS = 60_000;
@@ -13,6 +15,7 @@ export interface UseResourceFramesOptions {
   scrollArea: Ref<HTMLElement | null>;
   currentCharacter: Ref<CharacterRecord | null>;
   currentCharacterId: Ref<string | null>;
+  sessionId?: Ref<string | null>;
   mvuVariables?: Ref<MvuVarsSnapshot | null>;
   onMvuReplace?: (data: MvuVarsSnapshot) => void;
   messages?: Ref<Array<{ id: string | number; role: string; content: string }>>;
@@ -21,6 +24,11 @@ export interface UseResourceFramesOptions {
   onCardFill?: (text: string) => void;
   onSwitchGreeting?: (greetingIndex: number) => void | Promise<void>;
   onUpdateMessage?: (messageId: number, content: string) => void | Promise<void>;
+  onContinue?: () => void | Promise<void>;
+  /** 统一运行时中枢（跨帧事件/同步增量/host-style/slash 桥） */
+  runtimeHub?: TavernRuntimeHub;
+  /** 由 L3(ChatWindow) 注入的 compatScript 懒构建器，避免 L2 反向依赖 L3 sandbox */
+  buildCompatScript?: (snapshot: TavernRuntimeSnapshot, nonce: string) => Promise<string> | string;
 }
 
 /** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层) */

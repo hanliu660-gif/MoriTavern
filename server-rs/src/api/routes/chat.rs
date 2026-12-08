@@ -1,6 +1,6 @@
 // 会话 / 消息 / 变量 / 聊天(SSE)路由(自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
-use crate::api::{agent, chat, presets, sessions, undo, variables};
+use crate::api::{agent, chat, presets, sessions, slash_eval, undo, variables};
 use axum::routing::{get, post, put};
 use axum::Router;
 use std::sync::Arc;
@@ -30,6 +30,12 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
         .route(
             "/api/chat/sessions/{id}/assistant-vars",
             axum::routing::put(sessions::save_assistant_vars),
+        )
+        // STscript 会话级求值端点(Phase 2 兼容主干;同时提供 /api/sessions/{id}/slash 与 /api/chat/sessions/{id}/slash)
+        .route("/api/sessions/{id}/slash", post(slash_eval::eval_slash))
+        .route(
+            "/api/chat/sessions/{id}/slash",
+            post(slash_eval::eval_slash),
         )
         // 会话级作者注(ST Author's Note)
         .route(

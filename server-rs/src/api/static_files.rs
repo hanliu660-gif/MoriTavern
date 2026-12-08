@@ -84,14 +84,20 @@ pub(crate) async fn image_file(
 /// 会被直接拒绝;用 src 加载的文档则按自身响应头的 CSP 计算(见 security::sandbox_headers)。
 /// 动态注入 `<script>` 走的是 script-src,不需要 'unsafe-eval'。
 /// 离线前端运行时（内联注入 /sandbox.html、/resource-frame.html 与 /render-frame.html，
-/// 对齐酒馆原生全局环境：真实 jQuery 3.7.1 + Lodash 4.17.21 + Vue 3，零外网依赖且不放宽 CSP）。
+/// 对齐酒馆原生全局环境：真实 jQuery 3.7.1 + Lodash 4.17.21 + Vue 3 + js-yaml/YAML，零外网依赖且不放宽 CSP）。
 const VENDOR_JQUERY_JS: &str = include_str!("vendor_jquery.min.js");
 const VENDOR_LODASH_JS: &str = include_str!("vendor_lodash.min.js");
 const VENDOR_VUE_JS: &str = include_str!("vendor_vue.global.prod.js");
+const VENDOR_YAML_JS: &str = include_str!("vendor_yaml.min.js");
 
 fn inject_vendor_vue(template: &str) -> String {
     let tag = format!(
-        "<script>{VENDOR_JQUERY_JS}</script>\n<script>{VENDOR_LODASH_JS}\nif(window._&&!window.lodash)window.lodash=window._;</script>\n<script>{VENDOR_VUE_JS}</script>\n<script>"
+        "<script>globalThis.__VUE_PROD_DEVTOOLS__=false;globalThis.__VUE_OPTIONS_API__=true;globalThis.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false;</script>\n\
+         <script>{VENDOR_JQUERY_JS}</script>\n\
+         <script>{VENDOR_LODASH_JS}\nif(window._&&!window.lodash)window.lodash=window._;</script>\n\
+         <script>{VENDOR_VUE_JS}</script>\n\
+         <script>{VENDOR_YAML_JS}\nif(window.jsyaml&&!window.YAML){{var __kdYaml=window.jsyaml;window.YAML={{parse:function(s,opts){{return __kdYaml.load(s,opts);}},stringify:function(v,opts){{return __kdYaml.dump(v,opts);}},load:__kdYaml.load,dump:__kdYaml.dump,loadAll:__kdYaml.loadAll,parseDocument:function(s,opts){{return {{toJS:function(){{return __kdYaml.load(s,opts);}},toJSON:function(){{return __kdYaml.load(s,opts);}}}};}}}};}}</script>\n\
+         <script>"
     );
     if let Some(pos) = template.find("<script>") {
         let mut out = String::with_capacity(template.len() + tag.len() + 32);
@@ -596,6 +602,114 @@ mod resource_frame_tests {
             TEMPLATE.contains("d.type === 'viewport' && typeof d.height === 'number'")
                 && TEMPLATE.contains("document.documentElement.style.setProperty('--TH-viewport-height'"),
             "必须监听 viewport 消息并更新 --TH-viewport-height CSS 变量"
+        );
+    }
+
+    #[test]
+    fn vendor_injection_adds_vue_flags_and_offline_yaml_across_all_three_templates() {
+        use super::inject_vendor_vue;
+        const SANDBOX: &str = include_str!("sandbox_template.html");
+        const RENDER: &str = include_str!("render_frame_template.html");
+        for (name, tpl) in [
+            ("sandbox_template.html", SANDBOX),
+            ("resource_frame_template.html", TEMPLATE),
+            ("render_frame_template.html", RENDER),
+        ] {
+            let out = inject_vendor_vue(tpl);
+            let flags_pos = out
+                .find("globalThis.__VUE_PROD_DEVTOOLS__=false;globalThis.__VUE_OPTIONS_API__=true;globalThis.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false;")
+                .unwrap_or_else(|| panic!("{name} 缺少 Vue/Pinia 编译期标志注入"));
+            let vue_pos = out
+                .find("Vue")
+                .unwrap_or_else(|| panic!("{name} 缺少 Vue 离线运行时"));
+            assert!(
+                flags_pos < vue_pos,
+                "{name} Vue 编译期标志必须位于 Vue 运行时脚本之前"
+            );
+            assert!(
+                out.contains("e.jsyaml={}") && out.contains("window.YAML="),
+                "{name} 必须注入离线 js-yaml 并挂载 JSR 兼容 window.YAML"
+            );
+            for method in ["parse:function", "stringify:function", "load:__kdYaml.load", "dump:__kdYaml.dump", "parseDocument:function", "toJS:function"] {
+                assert!(
+                    out.contains(method),
+                    "{name} window.YAML 缺少 {method}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn both_templates_wire_compat_script_runtime_snapshot_and_host_push_hooks() {
+        const RENDER_TEMPLATE: &str = include_str!("render_frame_template.html");
+        for (name, html) in [
+            ("resource_frame_template.html", TEMPLATE),
+            ("render_frame_template.html", RENDER_TEMPLATE),
+        ] {
+            assert!(
+                html.contains("window.__KD_RUNTIME_SNAPSHOT__ = m.runtimeSnapshot"),
+                "{name} 必须在 boot 时写入 window.__KD_RUNTIME_SNAPSHOT__"
+            );
+            assert!(
+                html.contains("typeof m.compatScript === 'string' && m.compatScript"),
+                "{name} 必须在 boot 时执行 m.compatScript"
+            );
+            let snap_pos = html.find("window.__KD_RUNTIME_SNAPSHOT__ = m.runtimeSnapshot").unwrap();
+            let compat_pos = html.find("typeof m.compatScript === 'string' && m.compatScript").unwrap();
+            assert!(
+                snap_pos < compat_pos,
+                "{name} 必须先写入 runtimeSnapshot 再执行 compatScript"
+            );
+            for hook in [
+                "m.type === 'sync-delta'",
+                "window.__kdOnHostSyncDelta(m.delta)",
+                "m.type === 'cross-event'",
+                "window.__kdOnHostCrossEvent(m.name, m.args)",
+                "m.type === 'global-init'",
+                "window.__kdOnHostGlobalInit(m.name, m.value)",
+                "m.type === 'tavern-slash-result'",
+                "window.__kdOnSlashResult(m)",
+                "m.type === 'viewport' && typeof m.height === 'number'",
+                "--TH-viewport-height",
+                "function __kdRewriteMinHeightVh(content)",
+            ] {
+                assert!(
+                    html.contains(hook),
+                    "{name} 缺少宿主推送/视口钩子: {hook}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn render_frame_preserves_module_scripts_and_has_offline_fallback_css_and_resource_frame_has_auto_deps() {
+        const RENDER_TEMPLATE: &str = include_str!("render_frame_template.html");
+        assert!(
+            !RENDER_TEMPLATE.contains("toLowerCase() !== 'module'"),
+            "render_frame_template.html 不得盲目剥离 inline <script type=\"module\">"
+        );
+        assert!(
+            RENDER_TEMPLATE.contains("s.type = 'module'")
+                && RENDER_TEMPLATE.contains("__kdRewritePanelImports")
+                && RENDER_TEMPLATE.contains("window.__kdImportShim"),
+            "render_frame_template.html 应保留 module 类型并把 import 改写为离线 __kdImportShim"
+        );
+        assert!(
+            RENDER_TEMPLATE.contains("__KD_OFFLINE_FALLBACK_CSS")
+                && RENDER_TEMPLATE.contains(".fa,.fas,.far,.fab"),
+            "render_frame_template.html 应内置离线 FontAwesome/布局兜底样式"
+        );
+        assert!(
+            !RENDER_TEMPLATE.contains("cdnjs.cloudflare.com")
+                && !RENDER_TEMPLATE.contains("cdn.tailwindcss.com"),
+            "render_frame_template.html 须保持零外网请求(离线 CSP)"
+        );
+        assert!(
+            TEMPLATE.contains("function __kdAutoInjectStyleDeps")
+                && TEMPLATE.contains("font-awesome")
+                && TEMPLATE.contains("cdn.tailwindcss.com")
+                && TEMPLATE.contains("m.autoInjectDeps"),
+            "resource_frame_template.html 应提供按需 opt-in FontAwesome/Tailwind 注入辅助"
         );
     }
 }

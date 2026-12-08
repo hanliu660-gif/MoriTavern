@@ -355,6 +355,163 @@ function __kdRewritePanelEventAttrs(root) {
   }
 }
 
+// 离线 ESM 导入垫片(render-frame 断网 CSP 下兼容 inline <script type="module"> 的 bare/URL import)
+var __kdPanelPiniaStores = new Map();
+window.__kdImportShim = function (spec) {
+  var s = String(spec || '').toLowerCase();
+  if (s.indexOf('async-wait-until') >= 0) {
+    return {
+      waitUntil: function (pred, opts) {
+        var timeout = typeof opts === 'number' ? opts : (opts && typeof opts.timeout === 'number' ? opts.timeout : 5000);
+        var interval = (opts && typeof opts.intervalBetweenAttempts === 'number') ? opts.intervalBetweenAttempts : 50;
+        var start = Date.now();
+        return new Promise(function (resolve) {
+          (function tick() {
+            try { var r = typeof pred === 'function' ? pred() : true; if (r) { resolve(r); return; } } catch (_e) {}
+            if (Date.now() - start >= timeout) { resolve(false); return; }
+            setTimeout(tick, interval);
+          })();
+        });
+      },
+      WAIT_FOREVER: Infinity
+    };
+  }
+  if (s.indexOf('pinia') >= 0) {
+    return {
+      createPinia: function () { return { install: function () {}, _s: __kdPanelPiniaStores }; },
+      setActivePinia: function (p) { return p; },
+      defineStore: function (id, setup) {
+        var sid = typeof id === 'string' ? id : ((id && id.id) || 'store');
+        var fn = typeof setup === 'function' ? setup : function () { return {}; };
+        return function useStore() {
+          if (__kdPanelPiniaStores.has(sid)) return __kdPanelPiniaStores.get(sid);
+          var raw = fn() || {};
+          var store = (window.Vue && typeof window.Vue.reactive === 'function') ? window.Vue.reactive(raw) : raw;
+          __kdPanelPiniaStores.set(sid, store);
+          return store;
+        };
+      },
+      storeToRefs: function (st) { return (window.Vue && typeof window.Vue.toRefs === 'function' && st) ? window.Vue.toRefs(st) : (st || {}); }
+    };
+  }
+  if (s === 'vue' || s.indexOf('/vue@') >= 0 || s.indexOf('/vue/') >= 0) return Object.assign({ default: window.Vue }, window.Vue || {});
+  if (s === 'yaml' || s === 'js-yaml' || s.indexOf('/yaml@') >= 0 || s.indexOf('/yaml/') >= 0 || s.indexOf('js-yaml') >= 0) {
+    var y = window.YAML || window.jsyaml || {};
+    return Object.assign({ default: y }, y);
+  }
+  if (s.indexOf('mvu') >= 0 || s.indexOf('magvar') >= 0) return Object.assign({ default: window.Mvu }, window.Mvu || {});
+  if (s.indexOf('lodash') >= 0) return Object.assign(function (v) { return window._ ? window._(v) : v; }, window._ || {}, { default: window._ });
+  if (s.indexOf('zod') >= 0) return Object.assign({ default: window.z, z: window.z }, window.z || {});
+  if (s.indexOf('jquery') >= 0) return { default: window.$ };
+  return new Proxy({ default: {} }, { get: function (t, k) { if (k in t) return t[k]; if (k in window) return window[k]; return function () {}; } });
+};
+
+function __kdRewritePanelImports(code) {
+  var out = String(code || '').replace(
+    /import(?:\s+|(?=[{*]))([\s\S]+?)\s*from\s*(['"])([^'"]+)\2\s*;?/g,
+    function (_full, clause, _q, spec) {
+      var c = clause.trim();
+      var shim = 'window.__kdImportShim(' + JSON.stringify(spec) + ')';
+      var defAndNamed = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\{([\s\S]*)\}$/.exec(c);
+      if (defAndNamed) {
+        var pairsA = defAndNamed[2].split(',').map(function (p) {
+          p = p.trim();
+          if (!p || /^type(?:\s|$)/.test(p)) return '';
+          var am = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(p);
+          return am ? (am[1] + ':' + am[2]) : p;
+        }).filter(Boolean);
+        return 'var ' + defAndNamed[1] + '=(' + shim + '.default||' + shim + ');'
+          + (pairsA.length ? ('var {' + pairsA.join(',') + '}=' + shim + ';') : '');
+      }
+      var nsM = /^\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(c);
+      if (nsM) return 'var ' + nsM[1] + '=' + shim + ';';
+      var namedM = /^\{([\s\S]*)\}$/.exec(c);
+      if (namedM) {
+        var pairs = namedM[1].split(',').map(function (p) {
+          p = p.trim();
+          if (!p || /^type(?:\s|$)/.test(p)) return '';
+          var am = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(p);
+          return am ? (am[1] + ':' + am[2]) : p;
+        }).filter(Boolean);
+        return pairs.length ? ('var {' + pairs.join(',') + '}=' + shim + ';') : '';
+      }
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(c)) return 'var ' + c + '=(' + shim + '.default||' + shim + ');';
+      return '';
+    }
+  );
+  // 剥离纯副作用 import 'pkg'; (断网 CSP 下无法拉取外链)
+  out = out.replace(/(^|[\n;])\s*import\s*(['"])([^'"]+)\2\s*;?/g, '$1');
+  return out;
+}
+
+// 极简离线 FontAwesome 图标基线 + 零权重常用布局工具兜底样式(< 1.5 KB，卡片自有样式始终优先生效)
+var __KD_OFFLINE_FALLBACK_CSS =
+  '.fa,.fas,.far,.fab,.fal,.fad,.fa-solid,.fa-regular,.fa-brands{display:inline-block;font-style:normal;font-variant:normal;text-rendering:auto;line-height:1;vertical-align:-0.125em}' +
+  '.fa-heart::before{content:"\\2665"}.fa-star::before{content:"\\2605"}.fa-bolt::before{content:"\\26A1"}.fa-fire::before{content:"\\1F525"}' +
+  '.fa-shield::before,.fa-shield-halved::before{content:"\\1F6E1"}.fa-coins::before,.fa-coin::before{content:"\\1FA99"}' +
+  '.fa-clock::before{content:"\\1F552"}.fa-calendar::before{content:"\\1F4C5"}.fa-map-marker-alt::before,.fa-location-dot::before{content:"\\1F4CD"}' +
+  '.fa-user::before{content:"\\1F464"}.fa-users::before{content:"\\1F465"}.fa-book::before{content:"\\1F4D6"}' +
+  '.fa-bag-shopping::before,.fa-briefcase::before{content:"\\1F392"}.fa-comment::before{content:"\\1F4AC"}' +
+  '.fa-chevron-down::before{content:"\\25BE"}.fa-chevron-up::before{content:"\\25B4"}.fa-chevron-right::before{content:"\\25B8"}.fa-chevron-left::before{content:"\\25C2"}' +
+  '.fa-check::before{content:"\\2713"}.fa-times::before,.fa-xmark::before{content:"\\2715"}.fa-plus::before{content:"+"}.fa-minus::before{content:"\\2212"}' +
+  '.fa-cog::before,.fa-gear::before{content:"\\2699"}.fa-lock::before{content:"\\1F512"}.fa-unlock::before{content:"\\1F513"}' +
+  '.fa-sun::before{content:"\\2600"}.fa-moon::before{content:"\\263E"}.fa-gem::before{content:"\\25C6"}.fa-crown::before{content:"\\265B"}' +
+  '.fa-skull::before{content:"\\2620"}.fa-eye::before{content:"\\1F441"}.fa-sparkles::before,.fa-wand-magic-sparkles::before{content:"\\2726"}' +
+  ':where(.flex){display:flex}:where(.inline-flex){display:inline-flex}:where(.grid){display:grid}:where(.hidden){display:none}' +
+  ':where(.block){display:block}:where(.inline-block){display:inline-block}:where(.relative){position:relative}:where(.absolute){position:absolute}' +
+  ':where(.w-full){width:100%}:where(.h-full){height:100%}:where(.items-center){align-items:center}:where(.justify-between){justify-content:space-between}' +
+  ':where(.justify-center){justify-content:center}:where(.flex-col){flex-direction:column}:where(.flex-wrap){flex-wrap:wrap}:where(.flex-1){flex:1 1 0%}' +
+  ':where(.text-center){text-align:center}:where(.font-bold){font-weight:700}:where(.truncate){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}';
+
+// 与 resource_frame_template.html 对齐：改写 min-height: Nvh → calc(var(--TH-viewport-height, 100vh) * N / 100)
+function __kdRewriteMinHeightVh(content) {
+  if (typeof content !== 'string' || !/vh\b/i.test(content)) return content;
+  var hasCss = /min-height\s*:\s*[^;{}]*\d+(?:\.\d+)?vh/i.test(content);
+  var hasInline = /style\s*=\s*(["'])[\s\S]*?min-height\s*:\s*[^;]*?\d+(?:\.\d+)?vh[\s\S]*?\1/i.test(content);
+  var hasJs = /(\.style\.minHeight\s*=\s*(["']))([\s\S]*?vh)(\2)/i.test(content)
+    || /(setProperty\s*\(\s*(["'])min-height\2\s*,\s*(["']))([\s\S]*?vh)(\3\s*\))/i.test(content);
+  if (!hasCss && !hasInline && !hasJs) return content;
+
+  function convertVh(value) {
+    return value.replace(/(\d+(?:\.\d+)?)vh\b/gi, function (match, num) {
+      var parsed = parseFloat(num);
+      if (!isFinite(parsed)) return match;
+      return 'calc(var(--TH-viewport-height, 100vh) * ' + num + ' / 100)';
+    });
+  }
+
+  content = content.replace(
+    /(min-height\s*:\s*)([^;{}]*?\d+(?:\.\d+)?vh[^;{}]*)(?=\s*[;}])/gi,
+    function (_m, prefix, value) { return prefix + convertVh(value); }
+  );
+  content = content.replace(
+    /(style\s*=\s*(["']))([^"']*?)(\2)/gi,
+    function (match, prefix, _q, styleContent, suffix) {
+      if (!/min-height\s*:\s*[^;]*vh/i.test(styleContent)) return match;
+      var replaced = styleContent.replace(
+        /(min-height\s*:\s*)([^;]*?\d+(?:\.\d+)?vh)/gi,
+        function (_m, p1, p2) { return p1 + convertVh(p2); }
+      );
+      return prefix + replaced + suffix;
+    }
+  );
+  content = content.replace(
+    /(\.style\.minHeight\s*=\s*(["']))([\s\S]*?)(\2)/gi,
+    function (match, prefix, _q, val, suffix) {
+      if (!/\b\d+(?:\.\d+)?vh\b/i.test(val)) return match;
+      return prefix + convertVh(val) + suffix;
+    }
+  );
+  content = content.replace(
+    /(setProperty\s*\(\s*(["'])min-height\2\s*,\s*(["']))([\s\S]*?)(\3\s*\))/gi,
+    function (match, prefix, _q1, _q2, val, suffix) {
+      if (!/\b\d+(?:\.\d+)?vh\b/i.test(val)) return match;
+      return prefix + convertVh(val) + suffix;
+    }
+  );
+  return content;
+}
+
 // 高度自适应兜底(实跑问题 5):面板脚本未主动上报 kd-panel-resize 时(多数角色卡
 // 状态栏都不上报),宿主 iframe 保持固定 420px,高于它的内容被 overflow:hidden 裁掉,
 // 表现为「状态栏文案显示不全」。这里在注入完成后测量实际高度并上报;ResizeObserver
@@ -368,18 +525,91 @@ function reportHeight() {
     if (h > 0) kdPanelPost({ type: 'kd-panel-resize', height: h });
   } catch (_e) { /* 忽略:高度上报失败不影响面板内容 */ }
 }
+
+function setViewportHeightVar(px) {
+  try {
+    var n = Number(px);
+    if (Number.isFinite(n) && n > 0 && document.documentElement) {
+      document.documentElement.style.setProperty('--TH-viewport-height', Math.round(n) + 'px');
+      reportHeight();
+    }
+  } catch (_e) {}
+}
+setViewportHeightVar(window.innerHeight || 720);
+
 addEventListener('message', function (event) {
   const m = event.data;
   if (event.source !== REAL_PARENT) return;
-  if (!m || m.channel !== 'kedai-render-panel-v1' || m.nonce !== bootNonce || booted) return;
+  if (!m || m.channel !== 'kedai-render-panel-v1' || m.nonce !== bootNonce) return;
+  // 宿主推送总线(channel + nonce 校验,boot 后随时可到达)
+  if (m.type === 'viewport' && typeof m.height === 'number') {
+    setViewportHeightVar(m.height);
+    return;
+  }
+  if (m.type === 'sync-delta') {
+    if (typeof window.__kdOnHostSyncDelta === 'function') {
+      try { window.__kdOnHostSyncDelta(m.delta); } catch (_e) {}
+    }
+    return;
+  }
+  if (m.type === 'cross-event') {
+    if (typeof window.__kdOnHostCrossEvent === 'function') {
+      try { window.__kdOnHostCrossEvent(m.name, m.args); } catch (_e) {}
+    }
+    return;
+  }
+  if (m.type === 'global-init') {
+    if (typeof window.__kdOnHostGlobalInit === 'function') {
+      try { window.__kdOnHostGlobalInit(m.name, m.value); } catch (_e) {}
+    }
+    return;
+  }
+  if (m.type === 'tavern-slash-result') {
+    if (typeof window.__kdOnSlashResult === 'function') {
+      try { window.__kdOnSlashResult(m); } catch (_e) {}
+    }
+    return;
+  }
+  if (m.type === 'tavern-result') {
+    if (typeof window.__kdOnTavernResult === 'function') {
+      try { window.__kdOnTavernResult(m); } catch (_e) {}
+    }
+    return;
+  }
+  if (booted) return;
   if (m.type !== 'boot' || typeof m.html !== 'string') return;
   booted = true;
+  if (typeof m.viewportHeight === 'number') setViewportHeightVar(m.viewportHeight);
+  window.__KD_REAL_PARENT__ = REAL_PARENT;
+  window.__KD_BOOT_NONCE__ = bootNonce;
+  window.__KD_CHANNEL__ = 'kedai-render-panel-v1';
+  window.__kdPost = kdPanelPost;
+  if (m.runtimeSnapshot && typeof m.runtimeSnapshot === 'object') {
+    window.__KD_RUNTIME_SNAPSHOT__ = m.runtimeSnapshot;
+  }
   try { installPanelCompat(); } catch (_e) {}
+  // 统一 th-runtime 兼容运行时脚本:在挂载面板 HTML 之前同步注入升级全部全局 API
+  if (typeof m.compatScript === 'string' && m.compatScript) {
+    try {
+      const compatEl = document.createElement('script');
+      compatEl.setAttribute('data-kd-compat', '1');
+      compatEl.textContent = m.compatScript;
+      (document.head || document.documentElement).appendChild(compatEl);
+    } catch (_e) {}
+  }
+  // 离线 FontAwesome / 布局兜底样式（放在卡片自有 <style> 之前）
+  try {
+    const fbStyle = document.createElement('style');
+    fbStyle.setAttribute('data-kd-compat', 'fallback');
+    fbStyle.textContent = __KD_OFFLINE_FALLBACK_CSS;
+    document.head.appendChild(fbStyle);
+  } catch (_e) {}
   // 保留 <head> 与 <body> 内的 <style> 样式，并重建内联 <script> 节点确保真正执行
   // （HTML5 规范中 document.importNode 复制出来的 <script> 不会执行；外部 src 脚本在断网 CSP 下跳过）。
   const body = document.body;
   while (body.firstChild) body.removeChild(body.firstChild);
-  const doc = new DOMParser().parseFromString(m.html, 'text/html');
+  const rawHtml = __kdRewriteMinHeightVh(m.html);
+  const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
   const pendingScripts = [];
   function collectAndMount(srcParent, dstParent, isHead) {
     if (!srcParent) return;
@@ -424,16 +654,41 @@ addEventListener('message', function (event) {
       }
     }, 60);
   }, true);
+  let hasModuleScript = false;
   for (let i = 0; i < pendingScripts.length; i++) {
     const s = document.createElement('script');
-    if (pendingScripts[i].type && pendingScripts[i].type.toLowerCase() !== 'module') {
-      s.type = pendingScripts[i].type;
+    const stype = (pendingScripts[i].type || '').trim();
+    const isMod = stype.toLowerCase() === 'module';
+    let code = __kdRewritePanelCode(pendingScripts[i].text);
+    if (isMod) {
+      hasModuleScript = true;
+      // 保留 type="module" 以原生支持 top-level await / export，同时把 bare/URL import 改写为离线垫片
+      code = __kdRewritePanelImports(code);
+      s.type = 'module';
+    } else if (stype) {
+      s.type = stype;
     }
-    s.textContent = __kdRewritePanelCode(pendingScripts[i].text);
+    s.textContent = code;
     body.appendChild(s);
   }
-  try { document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true })); } catch (_e) {}
-  setTimeout(function () { try { window.dispatchEvent(new Event('load')); } catch (_e) {} }, 0);
+  let readyFired = false;
+  function firePanelReady() {
+    if (readyFired) return;
+    readyFired = true;
+    try { document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true })); } catch (_e) {}
+    setTimeout(function () { try { window.dispatchEvent(new Event('load')); } catch (_e) {} }, 0);
+    reportHeight();
+  }
+  if (hasModuleScript) {
+    window.__kdFirePanelReady = firePanelReady;
+    const tailMod = document.createElement('script');
+    tailMod.type = 'module';
+    tailMod.textContent = 'if(typeof window.__kdFirePanelReady==="function")window.__kdFirePanelReady();';
+    body.appendChild(tailMod);
+    setTimeout(firePanelReady, 50);
+  } else {
+    firePanelReady();
+  }
   // 注入后测量:同步一次 + 下一帧 + 定时兜底(脚本同步/异步撑高都要覆盖)
   reportHeight();
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reportHeight);

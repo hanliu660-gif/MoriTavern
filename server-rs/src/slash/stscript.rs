@@ -11,6 +11,7 @@
 //   - 9 种 STscript 参数类型枚举(仅元数据/补全/文档,运行期不强校验,与上游 SlashCommandExecutor 一致)
 use crate::parsing::macros::{expand_macros_with_ext, MacroCtx, MacroExt};
 use crate::parsing::scopes::{Scope, ScopeVars};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -19,6 +20,34 @@ use super::registry::{parse_args, split_key_value, SlashRegistry};
 pub use super::stscript_parse::{
     parse_command, split_pipeline, ArgValue, ArgumentType, ParsedCommand, PipelineSegment,
 };
+
+/// STscript 求值上下文(角色/用户宏上下文 + 初始管道值)。
+#[derive(Debug, Clone, Default)]
+pub struct SlashEvalContext {
+    pub character_name: String,
+    pub character_description: String,
+    pub user_name: String,
+    pub user_description: String,
+    pub personality: String,
+    pub scenario: String,
+    pub mes_example: String,
+    pub initial_pipe: String,
+}
+
+/// `/event-emit` 捕获的事件条目(返回前端广播至事件总线)。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SlashEvent {
+    pub name: String,
+    pub args: Vec<Value>,
+}
+
+/// 带上下文与事件/输出采集的 STscript 求值结果。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SlashEvalResult {
+    pub pipe: String,
+    pub outputs: Vec<String>,
+    pub events: Vec<SlashEvent>,
+}
 
 /// 执行流控制信号:单层 `/break` 仅中止当前循环/闭包,`/abort` 中止整条脚本栈。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +95,8 @@ pub fn is_builtin_stscript(name: &str) -> bool {
             | "flushglobalvar"
             | "trim"
             | "len"
+            | "event-emit"
+            | "event_emit"
     )
 }
 
@@ -75,13 +106,32 @@ pub fn execute_stscript(
     raw: &str,
     vars: &mut ScopeVars,
 ) -> Option<String> {
+    let ctx = SlashEvalContext::default();
+    execute_stscript_with_context(registry, raw, vars, &ctx).map(|r| r.pipe)
+}
+
+/// 带会话宏上下文、初始管道与事件/输出捕获的 STscript 入口。
+pub fn execute_stscript_with_context(
+    registry: &SlashRegistry,
+    raw: &str,
+    vars: &mut ScopeVars,
+    ctx: &SlashEvalContext,
+) -> Option<SlashEvalResult> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Some(String::new());
+        return Some(SlashEvalResult {
+            pipe: ctx.initial_pipe.clone(),
+            outputs: Vec::new(),
+            events: Vec::new(),
+        });
     }
     let segs = split_pipeline(trimmed);
     if segs.is_empty() {
-        return Some(String::new());
+        return Some(SlashEvalResult {
+            pipe: ctx.initial_pipe.clone(),
+            outputs: Vec::new(),
+            events: Vec::new(),
+        });
     }
     // 单条命令且既不是注释、也不是内建 STscript、也未在注册表注册 → 返回 None
     if segs.len() == 1 {
@@ -97,17 +147,30 @@ pub fn execute_stscript(
     let mut eval = StScriptEvaluator {
         registry,
         vars,
+        ctx,
         lexical: vec![HashMap::new()],
         times_index: None,
+        outputs: Vec::new(),
+        events: Vec::new(),
     };
-    Some(eval.eval_pipeline(&segs, String::new()).into_value())
+    let pipe = eval
+        .eval_pipeline(&segs, ctx.initial_pipe.clone())
+        .into_value();
+    Some(SlashEvalResult {
+        pipe,
+        outputs: eval.outputs,
+        events: eval.events,
+    })
 }
 
 struct StScriptEvaluator<'a> {
     registry: &'a SlashRegistry,
     vars: &'a mut ScopeVars,
+    ctx: &'a SlashEvalContext,
     lexical: Vec<HashMap<String, Value>>,
     times_index: Option<usize>,
+    outputs: Vec<String>,
+    events: Vec<SlashEvent>,
 }
 
 impl<'a> StScriptEvaluator<'a> {
@@ -215,7 +278,14 @@ impl<'a> StScriptEvaluator<'a> {
             "decglobalvar" => self.cmd_inc_dec(cmd, pipe, true, -1.0),
             "flushvar" => self.cmd_flushvar(cmd, pipe, false),
             "flushglobalvar" => self.cmd_flushvar(cmd, pipe, true),
-            "help" => Flow::Normal(self.registry.help_text()),
+            "event-emit" | "event_emit" => self.cmd_event_emit(cmd, pipe),
+            "help" => {
+                let text = self.registry.help_text();
+                if !text.is_empty() {
+                    self.outputs.push(text.clone());
+                }
+                Flow::Normal(text)
+            }
             _ => {
                 // 委托注册表命令(含 /echo 与外部扩展命令)
                 let expanded_args = if cmd.raw_args.is_empty() {
@@ -227,6 +297,9 @@ impl<'a> StScriptEvaluator<'a> {
                     .registry
                     .execute_registered(name, &expanded_args, self.vars)
                 {
+                    if name == "echo" && !out.is_empty() {
+                        self.outputs.push(out.clone());
+                    }
                     Flow::Normal(out)
                 } else {
                     Flow::Normal(String::new())
@@ -433,6 +506,7 @@ impl<'a> StScriptEvaluator<'a> {
         let (key, value, is_legacy) = if let Some(k) = self.named_text(cmd, "key", pipe) {
             let v = self
                 .unnamed_text_optional(cmd, pipe)
+                .or_else(|| self.named_text(cmd, "value", pipe))
                 .unwrap_or_else(|| pipe.to_string());
             (k, v, false)
         } else {
@@ -478,11 +552,7 @@ impl<'a> StScriptEvaluator<'a> {
             return Flow::Normal("/getvar 用法: /getvar <key>".into());
         }
         let val = if force_global {
-            self.vars
-                .scope_data(Scope::Global, "")
-                .and_then(|v| v.as_object())
-                .and_then(|o| o.get(key))
-                .cloned()
+            self.vars.read_scope(Scope::Global, key)
         } else {
             self.read_lexical(key)
                 .cloned()
@@ -543,7 +613,12 @@ impl<'a> StScriptEvaluator<'a> {
         {
             return Flow::Normal(format_num(next));
         }
-        write_scope_key(self.vars, scope, &key, json!(next));
+        let stored = if is_legacy {
+            json!(next)
+        } else {
+            num_to_json(next)
+        };
+        write_scope_key(self.vars, scope, &key, stored);
         if is_legacy {
             Flow::Normal(format!("{key} = {next}"))
         } else {
@@ -573,10 +648,8 @@ impl<'a> StScriptEvaluator<'a> {
         };
         let cur = if force_global {
             self.vars
-                .scope_data(Scope::Global, "")
-                .and_then(|v| v.as_object())
-                .and_then(|o| o.get(key))
-                .and_then(value_to_f64)
+                .read_scope(Scope::Global, key)
+                .and_then(|v| value_to_f64(&v))
                 .unwrap_or(0.0)
         } else {
             self.read_lexical(key)
@@ -588,8 +661,56 @@ impl<'a> StScriptEvaluator<'a> {
         if !force_global && self.update_lexical(key, Value::String(format_num(next))) {
             return Flow::Normal(format_num(next));
         }
-        write_scope_key(self.vars, scope, key, json!(next));
+        write_scope_key(self.vars, scope, key, num_to_json(next));
         Flow::Normal(format_num(next))
+    }
+
+    fn cmd_event_emit(&mut self, cmd: &ParsedCommand, pipe: &str) -> Flow {
+        let mut consumed_first_unnamed = false;
+        let event_name = self
+            .named_text(cmd, "event", pipe)
+            .or_else(|| self.named_text(cmd, "name", pipe))
+            .or_else(|| {
+                cmd.unnamed.first().map(|a| {
+                    consumed_first_unnamed = true;
+                    self.expand_text(a.as_str(), pipe)
+                })
+            })
+            .unwrap_or_default();
+        let event_name = event_name.trim().to_string();
+        if event_name.is_empty() {
+            return Flow::Normal(pipe.to_string());
+        }
+        let mut args: Vec<Value> = Vec::new();
+        let named_data: Vec<String> = cmd
+            .named
+            .iter()
+            .filter(|(k, _)| k == "data")
+            .map(|(_, v)| v.as_str().to_string())
+            .collect();
+        for raw in named_data {
+            let expanded = self.expand_text(&raw, pipe);
+            args.push(parse_event_arg(&expanded));
+        }
+        let skip = if consumed_first_unnamed { 1 } else { 0 };
+        let unnamed_raws: Vec<String> = cmd
+            .unnamed
+            .iter()
+            .skip(skip)
+            .map(|a| a.as_str().to_string())
+            .collect();
+        for raw in unnamed_raws {
+            let expanded = self.expand_text(&raw, pipe);
+            args.push(parse_event_arg(&expanded));
+        }
+        if args.is_empty() && !pipe.is_empty() {
+            args.push(parse_event_arg(pipe));
+        }
+        self.events.push(SlashEvent {
+            name: event_name,
+            args,
+        });
+        Flow::Normal(pipe.to_string())
     }
 
     fn cmd_flushvar(&mut self, cmd: &ParsedCommand, pipe: &str, force_global: bool) -> Flow {
@@ -648,21 +769,22 @@ impl<'a> StScriptEvaluator<'a> {
         if !s.contains("{{") {
             return s;
         }
-        // 把词法 /let 变量临时映射进 MacroCtx.vars(不落到持久 ScopeVars)
-        let mut local_map: HashMap<String, String> = HashMap::new();
+        // 先载入 chat 扁平层(ScopeVars::getvar_display 刻意跳过 chat_flat,由 MacroCtx.vars 兜底),
+        // 再叠加词法 /let 帧(词法优先于会话扁平变量,且不污染持久 ScopeVars)
+        let mut local_map: HashMap<String, String> = self.vars.chat_flat.clone();
         for frame in &self.lexical {
             for (k, v) in frame {
                 local_map.insert(k.clone(), value_to_string(v.clone()));
             }
         }
         let mut ctx = MacroCtx {
-            character_name: "",
-            character_description: "",
-            user_name: "",
-            user_description: "",
-            personality: "",
-            scenario: "",
-            mes_example: "",
+            character_name: &self.ctx.character_name,
+            character_description: &self.ctx.character_description,
+            user_name: &self.ctx.user_name,
+            user_description: &self.ctx.user_description,
+            personality: &self.ctx.personality,
+            scenario: &self.ctx.scenario,
+            mes_example: &self.ctx.mes_example,
             user_input: "",
             history: &[],
             vars: &mut local_map,
@@ -705,21 +827,11 @@ impl<'a> StScriptEvaluator<'a> {
         if let Some(v) = self.read_lexical(t) {
             return value_to_string(v.clone());
         }
-        if let Some(v) = self
-            .vars
-            .scope_data(Scope::Chat, "")
-            .and_then(|d| d.as_object())
-            .and_then(|o| o.get(t))
-        {
-            return value_to_string(v.clone());
+        if let Some(v) = self.vars.read_scope(Scope::Chat, t) {
+            return value_to_string(v);
         }
-        if let Some(v) = self
-            .vars
-            .scope_data(Scope::Global, "")
-            .and_then(|d| d.as_object())
-            .and_then(|o| o.get(t))
-        {
-            return value_to_string(v.clone());
+        if let Some(v) = self.vars.read_scope(Scope::Global, t) {
+            return value_to_string(v);
         }
         t.to_string()
     }
@@ -801,128 +913,26 @@ fn format_num(n: f64) -> String {
     }
 }
 
-fn write_scope_key(vars: &mut ScopeVars, scope: Scope, key: &str, value: Value) {
-    let mut obj = vars
-        .scope_data(scope, "")
-        .cloned()
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| json!({}));
-    if let Some(o) = obj.as_object_mut() {
-        o.insert(key.to_string(), value);
+fn num_to_json(n: f64) -> Value {
+    if n.fract() == 0.0 && n.abs() < (i64::MAX as f64) {
+        json!(n as i64)
+    } else {
+        json!(n)
     }
-    vars.with_scope(scope, "", obj);
+}
+
+fn parse_event_arg(raw: &str) -> Value {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Value::String(String::new());
+    }
+    serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| Value::String(raw.to_string()))
+}
+
+fn write_scope_key(vars: &mut ScopeVars, scope: Scope, key: &str, value: Value) {
+    vars.write(scope, key, value);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run_script(script: &str) -> String {
-        let reg = SlashRegistry::new();
-        let mut vars = ScopeVars::new();
-        execute_stscript(&reg, script, &mut vars).expect("应执行成功")
-    }
-
-    #[test]
-    fn pipe_and_pipe_break_and_comments_work() {
-        assert_eq!(
-            run_script("/pass hello | /echo {{pipe}} world"),
-            "hello world"
-        );
-        assert_eq!(run_script("/pass hello | /echo"), "hello");
-        // || 断管清空管道
-        assert_eq!(run_script("/pass hello || /echo [{{pipe}}]"), "[]");
-        // 注释不破坏管道
-        assert_eq!(
-            run_script("/pass keep | // 行注释 | /* 块注释 *| /echo {{pipe}}!"),
-            "keep!"
-        );
-    }
-
-    #[test]
-    fn if_else_all_rules_and_operand_resolution() {
-        let reg = SlashRegistry::new();
-        let mut vars = ScopeVars::new();
-        let out = execute_stscript(
-            &reg,
-            "/let hp 80 | /if left=hp right=50 rule=gt else={: /pass low :} {: /pass high :}",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(out, "high");
-
-        let out2 = execute_stscript(
-            &reg,
-            "/if left=abc right=ABCDEF rule=in {: /pass hit :} | /else {: /pass miss :}",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(out2, "hit");
-
-        let out3 = execute_stscript(
-            &reg,
-            "/if left=1 right=2 rule=eq {: /pass yes :} | /else {: /pass fallback :}",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(out3, "fallback");
-    }
-
-    #[test]
-    fn while_reevaluates_condition_and_guards_at_100() {
-        let reg = SlashRegistry::new();
-        let mut vars = ScopeVars::new();
-        let out = execute_stscript(
-            &reg,
-            "/let i 0 | /while left=i right=5 rule=lt {: /incvar i :} | /getvar i",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(out, "5");
-
-        // 无限循环默认 100 轮护栏自动中止
-        let mut vars2 = ScopeVars::new();
-        let capped = execute_stscript(
-            &reg,
-            "/let n 0 | /while left=1 right=1 rule=eq {: /incvar n :} | /getvar n",
-            &mut vars2,
-        )
-        .unwrap();
-        assert_eq!(capped, "100");
-    }
-
-    #[test]
-    fn times_injects_zero_based_index_and_break_only_exits_inner_loop() {
-        let reg = SlashRegistry::new();
-        let mut vars = ScopeVars::new();
-        // 外层 3 次,内层在 timesIndex==1 时 break → 外层照常完成 3 轮(总计 3 次累加)
-        let out = execute_stscript(
-            &reg,
-            "/let total 0 | /times 3 {: /times 5 {: /if left={{timesIndex}} right=1 rule=eq {: /break :} | /incvar total :} :} | /getvar total",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(out, "3");
-    }
-
-    #[test]
-    fn run_closure_binds_named_params_and_abort_exits_all() {
-        let reg = SlashRegistry::new();
-        let mut vars = ScopeVars::new();
-        let out = execute_stscript(
-            &reg,
-            "/let greet {: /pass Hi {{getvar::who}}! :} | /run greet who=千夏",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(out, "Hi 千夏!");
-
-        let aborted = execute_stscript(
-            &reg,
-            "/times 5 {: /if left={{timesIndex}} right=2 rule=eq {: /abort stopped :} :} | /echo never",
-            &mut vars,
-        )
-        .unwrap();
-        assert_eq!(aborted, "stopped");
-    }
-}
+#[path = "stscript_tests.rs"]
+mod tests;

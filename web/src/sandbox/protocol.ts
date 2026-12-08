@@ -1,5 +1,7 @@
 // protocol.ts — 沙箱通信协议:频道名/消息字节上限/消息类型定义与宿主-沙箱公共契约类型
 import type { MvuVariables } from '../mvu/variables';
+import type { TavernRuntimeSnapshot } from '../utils/tavernRuntimeTypes';
+import type { TavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 
 // 纯常量/序列化原语已下沉 L1（C-2F-3），此处再导出保持既有导入面不变。
 import { CHANNEL, MAX_MESSAGE_BYTES } from '../utils/sandboxProtocol';
@@ -64,8 +66,26 @@ interface SandboxRequest {
   nonce: string;
   // shared-publish:沙箱 diff 上报 window 新增/变更的纯数据全局(跨 realm 共享桥,见 shared-globals.ts);
   // 反向「宿主→沙箱」对应 type:'shared-update'(globals 全量快照,字面量 postMessage,与 mvu-event 同风格)
-  type: 'ready' | 'rpc' | 'batch' | 'done' | 'error' | 'warn' | 'jq-event' | 'audio' | 'local-storage' | 'shared-publish' | 'script-buttons' | 'mvu-replace';
-  id?: number;
+  type:
+    | 'ready'
+    | 'rpc'
+    | 'batch'
+    | 'done'
+    | 'error'
+    | 'warn'
+    | 'jq-event'
+    | 'audio'
+    | 'local-storage'
+    | 'shared-publish'
+    | 'script-buttons'
+    | 'mvu-replace'
+    | 'cross-event'
+    | 'global-init'
+    | 'host-style'
+    | 'host-chat-attr'
+    | 'vars-sync'
+    | 'tavern-slash';
+  id?: number | string;
   op?: string;
   args?: unknown[];
   ops?: JqOperation[];
@@ -73,6 +93,13 @@ interface SandboxRequest {
   message?: string;
   jqId?: number;
   key?: string;
+  name?: string;
+  css?: string;
+  scope?: string;
+  command?: string;
+  variables?: unknown;
+  script_id?: string;
+  extension_id?: string;
   globals?: unknown;
   buttons?: SandboxScriptButton[];
 }
@@ -113,7 +140,10 @@ interface ContainerGeo {
  * name 供错误上报前缀([卡脚本 段名])与日志定位;code 为脚本正文
  */
 export interface ScriptSegment {
+  id?: string;
   name: string;
+  info?: string;
+  buttons?: SandboxScriptButton[];
   code: string;
 }
 
@@ -126,6 +156,10 @@ export interface SandboxExecutionContext {
   globals?: Record<string, unknown>;
   /** 主世界书名(角色卡内嵌 character_book.name):随 boot 注入,TavernHelper 世界书 API 的同步数据源 */
   lorebookName?: string | null;
+  /** 启动时下发的统一运行时快照（供同步 getChatMessages / 7-scope 变量 / SillyTavern Proxy 读取） */
+  runtimeSnapshot?: TavernRuntimeSnapshot | null;
+  /** 统一宿主运行时中枢（跨帧事件/同步增量/host-style/slash 桥） */
+  runtimeHub?: TavernRuntimeHub;
   /**
    * 启动时注入 window 的跨 realm 共享全局快照(见 shared-globals.ts)。
    * 未显式传入且 characterId 存在时,由执行器自动填 getCardSharedGlobals(characterId)。

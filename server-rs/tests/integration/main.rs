@@ -43,6 +43,7 @@ mod scripts_import;
 mod security;
 mod settings_connections;
 mod settings_connector;
+mod slash_eval;
 mod st_compat_matrix;
 mod st_mainstream_presets;
 mod st_migrate_roundtrip;

@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import * as api from '../api';
+import { broadcastCardEvent } from '../utils/sandboxBroadcast';
 
 export const useResourcesStore = defineStore('app.resources', () => {
   // ===== 状态 =====
@@ -37,6 +38,7 @@ export const useResourcesStore = defineStore('app.resources', () => {
     const updated = await api.updateWorldBook(id, patch);
     const idx = worldBooks.value.findIndex((b) => b.id === id);
     if (idx !== -1) worldBooks.value[idx] = updated;
+    broadcastCardEvent('worldinfo_updated', updated.name, { entries: [] });
   }
 
   async function deleteWorldBook(id: string): Promise<void> {

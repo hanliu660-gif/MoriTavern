@@ -1,0 +1,391 @@
+// @vitest-environment node
+import vm from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildUnifiedCompatScript,
+  IFRAME_EVENTS,
+  TAVERN_EVENTS,
+  type TavernRuntimeSnapshot,
+} from './index';
+
+function makeSnapshot(overrides: Partial<TavernRuntimeSnapshot> = {}): TavernRuntimeSnapshot {
+  return {
+    version: '1.13.0',
+    sessionId: 'sess-1',
+    characterId: 'char-1',
+    characterName: '爱丽丝',
+    charAvatarPath: '/api/avatars/alice.png',
+    userName: '旅人',
+    userAvatarPath: '/api/avatars/user.png',
+    generating: false,
+    currentMessageId: 1,
+    lastMessageId: 2,
+    iframeName: 'TH-message--1--0',
+    scriptId: 'script-alpha',
+    messages: [
+      {
+        message_id: 0,
+        name: '爱丽丝',
+        role: 'assistant',
+        is_hidden: false,
+        message: '开场白 B',
+        data: { floor: 0, shared: 'from-msg-0' },
+        extra: { tag: 'intro' },
+        swipe_id: 1,
+        swipes: ['开场白 A', '开场白 B'],
+        swipes_data: [{ floor: 0, v: 'A' }, { floor: 0, shared: 'from-msg-0' }],
+        swipes_info: [{ info: 'A' }, { tag: 'intro' }],
+      },
+      {
+        message_id: 1,
+        name: '旅人',
+        role: 'user',
+        is_hidden: false,
+        message: '你好！',
+        data: { msgKey: 'from-msg-1' },
+        extra: {},
+        swipe_id: 0,
+        swipes: ['你好！'],
+        swipes_data: [{ msgKey: 'from-msg-1' }],
+        swipes_info: [{}],
+      },
+      {
+        message_id: 2,
+        name: 'system',
+        role: 'system',
+        is_hidden: true,
+        message: '隐藏系统提示',
+        data: { hiddenKey: true },
+        extra: {},
+        swipe_id: 0,
+        swipes: ['隐藏系统提示'],
+        swipes_data: [{ hiddenKey: true }],
+        swipes_info: [{}],
+      },
+    ],
+    variables: {
+      global: { gOnly: 1, overlap: 'global', nested: { g: true, keep: 'g' } },
+      preset: { pOnly: 2, overlap: 'preset' },
+      character: { cOnly: 3, overlap: 'character' },
+      chat: { chatOnly: 4, overlap: 'chat', arr: [1, 2], nested: { keep: 'chat', delMe: 'bye' } },
+      script: { 'script-alpha': { sOnly: 5, overlap: 'script' } },
+      extension: { 'my-ext': { extFlag: true } },
+    },
+    mvu: {
+      stat_data: { hp: [100, '初始'], gold: 50 },
+      display_data: { hp: 100, gold: 50 },
+    },
+    worldbooks: {
+      all: ['全局书', '主世界书', '附加书'],
+      global: ['全局书'],
+      char: { primary: '主世界书', additional: ['附加书'] },
+      chat: '聊天书',
+    },
+    characters: [{ id: 'char-1', name: '爱丽丝' }],
+    chatMetadata: { topic: 'adventure' },
+    ...overrides,
+  };
+}
+
+function bootRuntime(
+  snapshot: TavernRuntimeSnapshot = makeSnapshot(),
+  opts: { mode?: 'sandbox' | 'resource-frame' | 'render-frame'; rpcMock?: (op: string, ...args: unknown[]) => Promise<unknown> } = {},
+) {
+  const posted: Array<Record<string, unknown>> = [];
+  const toastrErrors: Array<unknown[]> = [];
+  const script = buildUnifiedCompatScript({
+    mode: opts.mode ?? 'resource-frame',
+    channel: 'test-channel',
+    nonce: 'nonce-test',
+    snapshot,
+    installDomViewport: false,
+  });
+
+  const ctx: Record<string, unknown> = {
+    parent: {
+      postMessage: (msg: Record<string, unknown>) => posted.push(msg),
+    },
+    toastr: {
+      error: (...args: unknown[]) => toastrErrors.push(args),
+      info: vi.fn(),
+      success: vi.fn(),
+      warning: vi.fn(),
+    },
+    console,
+    Promise,
+    Object,
+    Array,
+    Map,
+    Set,
+    Proxy,
+    Reflect,
+    Error,
+    JSON,
+    RegExp,
+    Number,
+    String,
+    Boolean,
+    Math,
+    Date,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    setTimeout,
+    clearTimeout,
+    structuredClone,
+    crypto: globalThis.crypto,
+    addEventListener: () => {},
+    location: { reload: vi.fn() },
+  };
+  if (opts.rpcMock) {
+    ctx.__kdSandboxRpc = opts.rpcMock;
+  }
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  new vm.Script(script).runInContext(ctx);
+  return { ctx, posted, toastrErrors };
+}
+
+describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
+  it('精确导出 9 个 iframe_events 与 82 个 tavern_events 常量', () => {
+    expect(Object.keys(IFRAME_EVENTS)).toHaveLength(9);
+    expect(Object.keys(TAVERN_EVENTS)).toHaveLength(82);
+    const { ctx } = bootRuntime();
+    const ie = ctx.iframe_events as Record<string, string>;
+    const te = ctx.tavern_events as Record<string, string>;
+    expect(Object.keys(ie)).toHaveLength(9);
+    expect(ie.MESSAGE_IFRAME_RENDER_STARTED).toBe('message_iframe_render_started');
+    expect(ie.GENERATION_REQUESTED).toBe('js_generation_requested');
+    expect(ie.GENERATION_ENDED).toBe('js_generation_ended');
+    expect(Object.keys(te)).toHaveLength(82);
+    expect(te.CHAT_CHANGED).toBe('chat_id_changed');
+    expect(te.GENERATION_AFTER_COMMANDS).toBe('GENERATION_AFTER_COMMANDS');
+    expect(te.CHARACTER_DELETED).toBe('characterDeleted');
+    expect(te.SMOOTH_STREAM_TOKEN_RECEIVED).toBe('stream_token_received');
+    expect(te.CHARACTER_MANAGEMENT_DROPDOWN).toBe('charManagementDropdown');
+    expect(te.MEDIA_ATTACHMENT_DELETED).toBe('media_attachment_deleted');
+  });
+
+  it('事件总线支持变长多参、MakeFirst/MakeLast 排序、stop/remove/clear 与跨帧桥接防回声', async () => {
+    const { ctx, posted } = bootRuntime();
+    const order: string[] = [];
+    const received: unknown[][] = [];
+    const on = ctx.eventOn as (ev: string, fn: (...a: unknown[]) => void) => { stop: () => void };
+    const makeFirst = ctx.eventMakeFirst as (ev: string, fn: (...a: unknown[]) => void) => { stop: () => void };
+    const makeLast = ctx.eventMakeLast as (ev: string, fn: (...a: unknown[]) => void) => { stop: () => void };
+    const once = ctx.eventOnce as (ev: string, fn: (...a: unknown[]) => void) => { stop: () => void };
+    const emit = ctx.eventEmit as (ev: string, ...a: unknown[]) => Promise<void>;
+    const clearListener = ctx.eventClearListener as (fn: (...a: unknown[]) => void) => void;
+
+    const fnB = (...args: unknown[]) => { order.push('B'); received.push(args); };
+    const fnA = () => { order.push('A'); };
+    const fnC = () => { order.push('C'); };
+    const fnOnce = () => { order.push('ONCE'); };
+
+    on('multi_ev', fnB);
+    makeFirst('multi_ev', fnA);
+    makeLast('multi_ev', fnC);
+    once('multi_ev', fnOnce);
+
+    await emit('multi_ev', 1, 'two', { three: 3 });
+    expect(order).toEqual(['A', 'B', 'C', 'ONCE']);
+    expect(received[0]).toEqual([1, 'two', { three: 3 }]);
+    // 上行 cross-event 已发送给宿主
+    expect(posted.some((m) => m.type === 'cross-event' && m.name === 'multi_ev' && Array.isArray(m.args) && m.args.length === 3)).toBe(true);
+
+    // 二次触发时 once 不再运行；clearListener 后 fnB 也不再运行
+    order.length = 0;
+    posted.length = 0;
+    clearListener(fnB);
+    // 宿主下推 __kdOnHostCrossEvent 只在本地派发，绝不回声上报 cross-event
+    await (ctx.__kdOnHostCrossEvent as (name: string, args: unknown[]) => Promise<void>)('multi_ev', ['host']);
+    expect(order).toEqual(['A', 'C']);
+    expect(posted.filter((m) => m.type === 'cross-event')).toHaveLength(0);
+  });
+
+  it('7 作用域同步变量 API：get/getAll/replace/updateVariablesWith(同步与异步)/insertOrAssign/insertVariables/deleteVariable', async () => {
+    const { ctx } = bootRuntime();
+    const getVars = ctx.getVariables as (opt?: Record<string, unknown>) => Record<string, unknown>;
+    const getAll = ctx.getAllVariables as () => Record<string, unknown>;
+    const replaceVars = ctx.replaceVariables as (v: Record<string, unknown>, opt?: Record<string, unknown>) => void;
+    const updateWith = ctx.updateVariablesWith as (
+      fn: (v: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
+      opt?: Record<string, unknown>,
+    ) => Record<string, unknown> | Promise<Record<string, unknown>>;
+    const insertOrAssign = ctx.insertOrAssignVariables as (v: Record<string, unknown>, opt?: Record<string, unknown>) => Record<string, unknown>;
+    const insertVars = ctx.insertVariables as (v: Record<string, unknown>, opt?: Record<string, unknown>) => Record<string, unknown>;
+    const delVar = ctx.deleteVariable as (path: string, opt?: Record<string, unknown>) => { variables: Record<string, unknown>; delete_occurred: boolean };
+
+    // 7 作用域同步读取
+    expect(getVars({ type: 'global' }).gOnly).toBe(1);
+    expect(getVars({ type: 'preset' }).pOnly).toBe(2);
+    expect(getVars({ type: 'character' }).cOnly).toBe(3);
+    expect(getVars({ type: 'chat' }).chatOnly).toBe(4);
+    expect(getVars({ type: 'message', message_id: 0 }).shared).toBe('from-msg-0');
+    expect(getVars({ type: 'message', message_id: 'latest' }).msgKey).toBe('from-msg-1'); // 跳过隐藏系统消息
+    expect(getVars({ type: 'script', script_id: 'script-alpha' }).sOnly).toBe(5);
+    expect(getVars({ type: 'extension', extension_id: 'my-ext' }).extFlag).toBe(true);
+
+    // getAllVariables 合并顺序 global < preset < character < chat < message < script
+    const all = getAll();
+    expect(all.gOnly).toBe(1);
+    expect(all.pOnly).toBe(2);
+    expect(all.cOnly).toBe(3);
+    expect(all.chatOnly).toBe(4);
+    expect(all.msgKey).toBe('from-msg-1');
+    expect(all.sOnly).toBe(5);
+    expect(all.overlap).toBe('script');
+
+    // insertOrAssignVariables 数组替换语义 + 深合并
+    const assigned = insertOrAssign({ arr: [9], nested: { added: 1 } }, { type: 'chat' });
+    expect(assigned.arr).toEqual([9]);
+    expect(assigned.nested).toEqual({ keep: 'chat', delMe: 'bye', added: 1 });
+
+    // insertVariables 非覆盖合并（已有键必须胜出）
+    const inserted = insertVars({ arr: [100], nested: { keep: 'SHOULD_NOT_WIN', fresh: 'ok' } }, { type: 'chat' });
+    expect(inserted.arr).toEqual([9]);
+    expect((inserted.nested as Record<string, unknown>).keep).toBe('chat');
+    expect((inserted.nested as Record<string, unknown>).fresh).toBe('ok');
+
+    // deleteVariable 点路径删除 + delete_occurred 准确反馈
+    const d1 = delVar('nested.delMe', { type: 'chat' });
+    expect(d1.delete_occurred).toBe(true);
+    expect((d1.variables.nested as Record<string, unknown>).delMe).toBeUndefined();
+    const d2 = delVar('nested.notExist', { type: 'chat' });
+    expect(d2.delete_occurred).toBe(false);
+
+    // updateVariablesWith 同步 updater 返回同步普通对象（非 Promise）
+    const syncRet = updateWith((v) => ({ ...v, count: 42 }), { type: 'preset' });
+    expect(typeof (syncRet as Promise<unknown>).then).toBe('undefined');
+    expect((syncRet as Record<string, unknown>).count).toBe(42);
+
+    // updateVariablesWith 异步 updater 返回 Promise
+    const asyncRet = updateWith(async (v) => ({ ...v, asyncVal: 'done' }), { type: 'preset' });
+    expect(typeof (asyncRet as Promise<unknown>).then).toBe('function');
+    const resolved = await asyncRet;
+    expect(resolved.asyncVal).toBe('done');
+
+    // replaceVariables 同步覆盖
+    replaceVars({ clean: true }, { type: 'character' });
+    expect(getVars({ type: 'character' })).toEqual({ clean: true });
+  });
+
+  it('同步 getChatMessages(range/swipes/role/hide_state) 与同步世界书名(getCharWorldbookNames 永不返回 null)', async () => {
+    const mockEntries = [
+      { uid: 7, comment: '规则', enabled: true, keys: ['剑', '/magic/i'], content: '内容', constant: false, position: 4, depth: 2, order: 50 },
+    ];
+    const rpcMock = vi.fn(async (op: string) => {
+      if (op === 'lorebook-entries') return mockEntries;
+      if (op === 'lorebook-set') return { updated: 1, entries: mockEntries };
+      return null;
+    });
+    const { ctx } = bootRuntime(makeSnapshot(), { rpcMock });
+    const getChat = ctx.getChatMessages as (range: number | string, opts?: Record<string, unknown>) => Array<Record<string, unknown>>;
+
+    expect((ctx.getLastMessageId as () => number)()).toBe(2);
+    expect((ctx.getCurrentMessageId as () => number)()).toBe(1);
+
+    const last = getChat(-1);
+    expect(last).toHaveLength(1);
+    expect(last[0].message_id).toBe(2);
+    expect(last[0].is_hidden).toBe(true);
+
+    const span = getChat('0-{{lastMessageId}}', { hide_state: 'unhidden' });
+    expect(span.map((m) => m.message_id)).toEqual([0, 1]);
+    expect(span[0].message).toBe('开场白 B');
+
+    const withSwipes = getChat(0, { include_swipes: true });
+    expect(withSwipes[0].swipes).toEqual(['开场白 A', '开场白 B']);
+    expect(withSwipes[0].swipe_id).toBe(1);
+    expect(withSwipes[0].swipes_info).toHaveLength(2);
+    expect(withSwipes[0].message).toBeUndefined();
+
+    // 世界书同步读
+    expect((ctx.getWorldbookNames as () => string[])()).toEqual(['全局书', '主世界书', '附加书']);
+    expect((ctx.getGlobalWorldbookNames as () => string[])()).toEqual(['全局书']);
+    expect((ctx.getCharWorldbookNames as () => unknown)()).toEqual({ primary: '主世界书', additional: ['附加书'] });
+    expect((ctx.getChatWorldbookName as () => string | null)()).toBe('聊天书');
+
+    // 无角色世界书时 getCharWorldbookNames 也永不返回 null
+    const emptyWb = bootRuntime(makeSnapshot({ worldbooks: { all: [], global: [], char: { primary: null, additional: [] }, chat: null } }));
+    expect((emptyWb.ctx.getCharWorldbookNames as () => unknown)()).toEqual({ primary: null, additional: [] });
+
+    // V3 getWorldbook 返回标准 V3 WorldbookEntry 形态
+    const v3Entries = await (ctx.getWorldbook as (name: string) => Promise<Array<Record<string, unknown>>>)('主世界书');
+    expect(v3Entries).toHaveLength(1);
+    expect(v3Entries[0].name).toBe('规则');
+    expect((v3Entries[0].strategy as { type: string; keys: unknown[] }).type).toBe('selective');
+    expect((v3Entries[0].strategy as { keys: unknown[] }).keys[1]).toBeInstanceOf(RegExp);
+    expect(v3Entries[0].position).toEqual({ type: 'at_depth', role: 'system', depth: 2, order: 50 });
+  });
+
+  it('SillyTavern Proxy 直读属性、initializeGlobal/waitGlobalInitialized 真实闩锁、errorCatched 同步/异步重抛、版本与扩展探测、宏与 triggerSlash', async () => {
+    const { ctx, posted, toastrErrors } = bootRuntime();
+    const st = ctx.SillyTavern as Record<string, unknown>;
+    expect(st.name1).toBe('旅人');
+    expect(st.name2).toBe('爱丽丝');
+    expect(st.characterId).toBe('char-1');
+    expect(Array.isArray(st.chat)).toBe(true);
+    expect((st.chat as unknown[]).length).toBe(3);
+    expect((st.getContext as () => Record<string, unknown>)().name2).toBe('爱丽丝');
+    expect((st.event_types as Record<string, string>).CHAT_CHANGED).toBe('chat_id_changed');
+
+    // 版本 & 扩展探测
+    expect((ctx.getTavernHelperVersion as () => string)()).toBe('4.13.0');
+    expect((ctx.getFrontendVersion as () => string)()).toBe('4.13.0');
+    expect((ctx.getMessageId as (n: string) => number)('TH-message--9--0')).toBe(9);
+    const isExt = ctx.isInstalledExtension as (id: string) => boolean;
+    expect(isExt('JS-Slash-Runner')).toBe(true);
+    expect(isExt('TavernHelper')).toBe(true);
+    expect(isExt('MVU')).toBe(true);
+    expect(isExt('some-random-ext')).toBe(false);
+
+    // waitGlobalInitialized 真实 Promise 闩锁
+    const waitGlobal = ctx.waitGlobalInitialized as (name: string) => Promise<unknown>;
+    const initGlobal = ctx.initializeGlobal as (name: string, val: unknown) => void;
+    expect(await waitGlobal('Mvu')).toBe(ctx.Mvu);
+
+    let resolvedLater = false;
+    const pending = waitGlobal('MyCardLib').then((val) => {
+      resolvedLater = true;
+      return val;
+    });
+    await Promise.resolve();
+    expect(resolvedLater).toBe(false);
+    initGlobal('MyCardLib', { ready: 123 });
+    expect(await pending).toEqual({ ready: 123 });
+    expect(posted.some((m) => m.type === 'global-init' && m.name === 'MyCardLib')).toBe(true);
+
+    // errorCatched 同步 + 异步捕获上报并重抛
+    const errorCatched = ctx.errorCatched as <T extends (...a: unknown[]) => unknown>(fn: T) => T;
+    const badSync = errorCatched(() => { throw new Error('sync boom'); });
+    expect(() => badSync()).toThrow('sync boom');
+    const badAsync = errorCatched(async () => { throw new Error('async boom'); });
+    await expect(badAsync()).rejects.toThrow('async boom');
+    expect(toastrErrors.length).toBe(2);
+
+    // 宏展开与 builtin
+    const sub = ctx.substitudeMacros as (t: string) => string;
+    expect(sub('{{user}}->{{char}}@{{lastMessageId}}:{{getvar::hp}}/{{getglobalvar::gOnly}}/{{get_preset_variable::pOnly}}'))
+      .toBe('旅人->爱丽丝@2:100/1/2');
+    const builtin = (ctx.TavernHelper as { builtin: Record<string, (...a: unknown[]) => unknown> }).builtin;
+    expect(String(builtin.uuidv4())).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(builtin.parseRegexFromString('/hello/gi')).toBeInstanceOf(RegExp);
+    expect(builtin.duringGenerating()).toBe(false);
+    expect(String(builtin.renderMarkdown('**bold**'))).toContain('<strong>bold</strong>');
+
+    // sync-delta 实时同步状态
+    (ctx.__kdOnHostSyncDelta as (d: Record<string, unknown>) => void)({ generating: true, userName: '新旅人' });
+    expect(builtin.duringGenerating()).toBe(true);
+    expect(st.name1).toBe('新旅人');
+
+    // triggerSlash -> tavern-slash -> __kdOnSlashResult
+    const slashPromise = (ctx.triggerSlashWithResult as (cmd: string) => Promise<string>)('/getvar hp');
+    const slashReq = posted.find((m) => m.type === 'tavern-slash') as { id: string; command: string };
+    expect(slashReq.command).toBe('/getvar hp');
+    (ctx.__kdOnSlashResult as (m: Record<string, unknown>) => void)({ id: slashReq.id, ok: true, pipe: '100' });
+    expect(await slashPromise).toBe('100');
+  });
+});

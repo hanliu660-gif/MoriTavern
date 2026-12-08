@@ -1,5 +1,6 @@
 // cardScriptHost 测试:RPC 扩展(世界书读写白名单/聊天消息视图)、ESM 跳过、
 // 长驻沙箱键控生命周期。世界书 API 与沙箱执行器均 mock,只验宿主编排逻辑。
+import vm from 'node:vm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api/worldbooks', () => ({
@@ -18,12 +19,15 @@ import { getCharacterWorldEntries, saveCharacterWorldEntries } from './api/world
 import { getPromptInject, savePromptInject } from './api/settings';
 import { executeSandboxedCharacterScript } from './characterScriptSandbox';
 import {
+  canRunEsmScriptViaShim,
   cleanupCardScriptSandbox,
   ensureCardScriptSandbox,
   isEsmScript,
   makeCardScriptRpcExtensions,
   type CardChatMessage,
 } from './cardScriptHost';
+import { sandboxScript } from './sandbox/boot-script';
+import { setHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
 import type { WorldBookEntry } from './api/types';
 
 const mockedGet = getCharacterWorldEntries as unknown as ReturnType<typeof vi.fn>;
@@ -372,10 +376,10 @@ describe('ensureCardScriptSandbox(键控生命周期)', () => {
     await ensureCardScriptSandbox(opts({ scripts: [SCRIPT_A, SCRIPT_B] }));
     expect(mockedExec).toHaveBeenCalledTimes(1);
     // 第一个参数从单段字符串变为段数组(沙箱侧逐 <script> 注入,共享 window)
-    const segments = mockedExec.mock.calls[0][0] as Array<{ name: string; code: string }>;
+    const segments = mockedExec.mock.calls[0][0] as Array<{ id?: string; name: string; code: string }>;
     expect(segments).toEqual([
-      { name: 'A', code: SCRIPT_A.content },
-      { name: 'B', code: SCRIPT_B.content },
+      { id: 'a', name: 'A', code: SCRIPT_A.content },
+      { id: 'b', name: 'B', code: SCRIPT_B.content },
     ]);
   });
 
@@ -502,5 +506,267 @@ describe('ensureOverlayRoot / cleanupCardScriptSandbox(卡级覆层根)', () => 
     await ensureCardScriptSandbox(base);
     await ensureCardScriptSandbox(base);
     expect(created).toHaveLength(1);
+  });
+});
+
+describe('Phase 2 扩展能力: 可解析 ESM / 脚本级隔离 / 高权限聊天写入 / V3 世界书', () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+    });
+    setHighPrivilegeScriptsEnabled(false);
+  });
+
+  it('canRunEsmScriptViaShim 放行已垫片 ESM 模块与纯 export，仍拦截未知外部 URL', async () => {
+    expect(canRunEsmScriptViaShim("import { z } from 'zod'; import yaml from 'js-yaml'; export const S = z.object({});")).toBe(true);
+    expect(canRunEsmScriptViaShim("import _ from 'https://cdn.jsdelivr.net/npm/lodash/+esm'; import { defineStore } from 'pinia';")).toBe(true);
+    expect(canRunEsmScriptViaShim("import { waitUntil } from 'async-wait-until'; import { Mvu } from 'mvu';")).toBe(true);
+    expect(canRunEsmScriptViaShim('export const onlyExport = 1;')).toBe(true);
+    expect(canRunEsmScriptViaShim("import { x } from 'https://y.js';")).toBe(false);
+
+    mockedExec.mockResolvedValue(vi.fn());
+    const shimmedEsm = {
+      id: 'esm-zod',
+      name: 'ZodSchema',
+      info: '状态结构定义',
+      content: "import { z } from 'zod';\nexport const Schema = z.object({ hp: z.number() });",
+      enabled: true,
+    };
+    await ensureCardScriptSandbox({
+      characterId: 'c-esm',
+      scriptHash: 'h-esm',
+      scripts: [shimmedEsm],
+      container: CONTAINER,
+      lorebookName: '主书',
+      readMessages: () => [],
+    });
+    expect(mockedExec).toHaveBeenCalledTimes(1);
+    const segments = mockedExec.mock.calls[0][0] as Array<{ id?: string; name: string; info?: string; code: string }>;
+    expect(segments).toEqual([{ id: 'esm-zod', name: 'ZodSchema', info: '状态结构定义', code: shimmedEsm.content }]);
+  });
+
+  it('多段 sandboxScript 为每段隔离 scriptId / scriptName / scriptInfo / getButtonEvent / getScriptButtons', () => {
+    const html = sandboxScript(
+      [
+        {
+          id: 'script-alpha',
+          name: '脚本甲',
+          info: '甲说明',
+          code: `
+            globalThis.__resA = {
+              id: getScriptId(),
+              name: getScriptName(),
+              info: getScriptInfo(),
+              btnEv: getButtonEvent('开战'),
+            };
+            replaceScriptButtons([{ name: '开战', visible: true }]);
+            globalThis.__btnsA = getScriptButtons();
+          `,
+        },
+        {
+          id: 'script-beta',
+          name: '脚本乙',
+          info: '乙说明',
+          code: `
+            globalThis.__resB = {
+              id: getScriptId(),
+              name: getScriptName(),
+              info: getScriptInfo(),
+              btnEv: getButtonEvent('开战'),
+            };
+            replaceScriptButtons([{ name: '撤退', visible: true }]);
+            globalThis.__btnsB = getScriptButtons();
+            globalThis.__btnsAFromB = getScriptButtons('script-alpha');
+          `,
+        },
+      ],
+      'nonce-iso',
+      { stat_data: {}, display_data: {} },
+    );
+
+    const posted: unknown[] = [];
+    const ctx: Record<string, unknown> = {
+      console,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      Promise,
+      URL,
+      URLSearchParams,
+      Map,
+      Set,
+      WeakMap,
+      WeakSet,
+      Symbol,
+      Proxy,
+      Reflect,
+      Error,
+      TypeError,
+      RangeError,
+      JSON,
+      Math,
+      Date,
+      RegExp,
+      Array,
+      Object,
+      Number,
+      String,
+      Boolean,
+      Intl,
+      parseInt,
+      parseFloat,
+      isNaN,
+      isFinite,
+      encodeURIComponent,
+      decodeURIComponent,
+      parent: { postMessage: (m: unknown) => posted.push(m) },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      document: {
+        readyState: 'complete',
+        addEventListener: () => undefined,
+        createElement: () => ({ style: {}, textContent: '', setAttribute: () => undefined, appendChild: () => undefined }),
+        head: {
+          appendChild: (el: { textContent?: string }) => {
+            if (el && typeof el.textContent === 'string' && el.textContent) {
+              vm.runInContext(el.textContent, ctx);
+            }
+          },
+        },
+        body: { appendChild: () => undefined },
+      },
+      navigator: { userAgent: 'vitest' },
+      location: { href: 'http://localhost/sandbox.html', origin: 'http://localhost' },
+    };
+    ctx.window = ctx;
+    ctx.self = ctx;
+    ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(html, ctx);
+
+    expect(ctx.__resA).toEqual({
+      id: 'script-alpha',
+      name: '脚本甲',
+      info: '甲说明',
+      btnEv: 'script_button_script-alpha_开战',
+    });
+    expect(ctx.__resB).toEqual({
+      id: 'script-beta',
+      name: '脚本乙',
+      info: '乙说明',
+      btnEv: 'script_button_script-beta_开战',
+    });
+    expect(ctx.__btnsA).toEqual([{ name: '开战', visible: true }]);
+    expect(ctx.__btnsB).toEqual([{ name: '撤退', visible: true }]);
+    expect(ctx.__btnsAFromB).toEqual([{ name: '开战', visible: true }]);
+  });
+
+  it('聊天写回调 chat-messages-set/create/delete 受高权限开关保护，开启后正确执行', async () => {
+    const onSet = vi.fn().mockResolvedValue(undefined);
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const onDelete = vi.fn().mockResolvedValue(undefined);
+    const rpc = makeCardScriptRpcExtensions({
+      characterId: 'c1',
+      lorebookName: '内嵌书',
+      readMessages: () => [{ id: 1, role: 'assistant', content: 'hi' }],
+      onSetChatMessages: onSet,
+      onCreateChatMessages: onCreate,
+      onDeleteChatMessages: onDelete,
+    });
+
+    // 关闭高权限时拒绝所有聊天写操作
+    expect(((await rpc('chat-messages-set', [[{ message_id: 0, message: 'edit' }]])).value as { ok?: boolean }).ok).toBe(false);
+    expect(((await rpc('chat-messages-create', [[{ message: 'new' }]])).value as { ok?: boolean }).ok).toBe(false);
+    expect(((await rpc('chat-messages-delete', [[0]])).value as { ok?: boolean }).ok).toBe(false);
+    expect(onSet).not.toHaveBeenCalled();
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(onDelete).not.toHaveBeenCalled();
+
+    // 开启高权限后放行并透传参数
+    setHighPrivilegeScriptsEnabled(true);
+    try {
+      expect(((await rpc('chat-messages-set', [[{ message_id: 0, message: 'edit' }]])).value as { ok?: boolean }).ok).toBe(true);
+      expect(((await rpc('chat-messages-create', [[{ message: 'new' }]])).value as { ok?: boolean }).ok).toBe(true);
+      expect(((await rpc('chat-messages-delete', [[0]])).value as { ok?: boolean }).ok).toBe(true);
+      expect(onSet).toHaveBeenCalledWith([{ message_id: 0, message: 'edit' }], undefined);
+      expect(onCreate).toHaveBeenCalledWith([{ message: 'new' }], undefined);
+      expect(onDelete).toHaveBeenCalledWith([0], undefined);
+    } finally {
+      setHighPrivilegeScriptsEnabled(false);
+    }
+  });
+
+  it('V3 WorldbookEntry 结构写入兼容（lorebook-set / lorebook-create 支持 name/strategy/position 对象）', async () => {
+    mockedGet.mockResolvedValue([entry(1, true, { comment: '旧名', keys: ['a'], constant: false, order: 100 })]);
+    mockedSave.mockImplementation(async (_cid: string, list: WorldBookEntry[]) => list);
+
+    setHighPrivilegeScriptsEnabled(true);
+    try {
+      const rpc = makeCardScriptRpcExtensions({
+        characterId: 'c1',
+        lorebookName: '内嵌书',
+        readMessages: () => [],
+      });
+      await rpc('lorebook-set', [
+        '内嵌书',
+        [
+          {
+            uid: 1,
+            name: 'V3新标题',
+            enabled: false,
+            strategy: { type: 'constant', keys: ['k1', 'k2'], keys_secondary: { logic: 'and_any', keys: ['s1'] }, scan_depth: 5 },
+            position: { type: 'at_depth', role: 'user', depth: 2, order: 55 },
+            content: 'V3新正文',
+          },
+        ],
+      ]);
+      expect(mockedSave).toHaveBeenCalledTimes(1);
+      const savedAfterSet = mockedSave.mock.calls[0][1] as WorldBookEntry[];
+      expect(savedAfterSet[0]).toMatchObject({
+        id: 1,
+        comment: 'V3新标题',
+        enabled: false,
+        constant: true,
+        keys: ['k1', 'k2'],
+        order: 55,
+        depth: 2,
+        content: 'V3新正文',
+      });
+
+      mockedSave.mockClear();
+      mockedGet.mockResolvedValue([entry(1, true)]);
+      const created = (
+        await rpc('lorebook-create', [
+          '内嵌书',
+          [
+            {
+              name: '新建V3词条',
+              enabled: true,
+              strategy: { type: 'selective', keys: ['触发词'] },
+              position: { type: 'before_character_definition', role: 'system', depth: 4, order: 120 },
+              content: '词条正文',
+            },
+          ],
+        ])
+      ).value as { created?: number; entries?: unknown[] };
+      expect(created.created).toBe(1);
+      expect(created.entries).toHaveLength(2);
+      const savedAfterCreate = mockedSave.mock.calls[0][1] as WorldBookEntry[];
+      expect(savedAfterCreate).toHaveLength(2);
+      expect(savedAfterCreate[1]).toMatchObject({
+        comment: '新建V3词条',
+        keys: ['触发词'],
+        constant: false,
+        order: 120,
+        content: '词条正文',
+      });
+    } finally {
+      setHighPrivilegeScriptsEnabled(false);
+    }
   });
 });

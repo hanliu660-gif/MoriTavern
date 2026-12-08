@@ -10,6 +10,7 @@ export interface CardScriptButton {
   name: string;
   visible: boolean;
   scriptName?: string;
+  scriptId?: string;
 }
 
 /** 卡级脚本节点(酒馆助手 script 库条目) */
@@ -18,6 +19,8 @@ export interface CardScript {
   name: string;
   content: string;
   enabled: boolean;
+  /** 脚本说明文案（供 getScriptInfo() 返回） */
+  info?: string;
   /** 静态声明的脚本按钮(可选;未声明或 button.enabled===false 时省略) */
   buttons?: CardScriptButton[];
 }
@@ -54,14 +57,16 @@ function flatten(node: unknown, out: CardScript[], depth: number): void {
   if (depth > 8 || node === null || node === undefined) return;
   if (isScriptNode(node)) {
     const o = node as Record<string, unknown>;
+    const id = typeof o.id === 'string' && o.id.trim() ? o.id : `cs-${out.length}`;
     const name = typeof o.name === 'string' ? o.name : '';
     const buttons = extractButtons(o, name);
     const script: CardScript = {
-      id: typeof o.id === 'string' ? o.id : `cs-${out.length}`,
+      id,
       name,
       content: String(o.content),
       enabled: o.enabled !== false && (o as { disabled?: unknown }).disabled !== true,
     };
+    if (typeof o.info === 'string' && o.info) script.info = o.info;
     if (buttons) script.buttons = buttons;
     out.push(script);
     return;

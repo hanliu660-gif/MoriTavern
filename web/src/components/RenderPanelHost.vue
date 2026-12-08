@@ -12,11 +12,21 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { buildRenderDocument, RENDER_PANEL_CHANNEL } from '../renderPanel';
 import { showToast } from '../composables/useFeedback';
+import type { TavernRuntimeHub } from '../composables/useTavernRuntimeHub';
+
+const props = withDefaults(
+  defineProps<{
+    transparent?: boolean;
+    runtimeHub?: TavernRuntimeHub;
+  }>(),
+  { transparent: false, runtimeHub: undefined },
+);
 
 const emit = defineEmits<{
   (e: 'fill-input', text: string): void;
   (e: 'send-message', text: string): void;
   (e: 'switch-greeting', index: number): void;
+  (e: 'mvu-replace', data: { stat_data?: unknown; display_data?: unknown }): void;
 }>();
 
 /** 消息画布根元素(ChatWindow 经 expose 取用:滚动容器、脚本容器与资源卡片扫描的根) */
@@ -36,6 +46,19 @@ interface ActivePanel {
 const activePanels = new Map<string, ActivePanel>();
 const retryTimers = new Set<ReturnType<typeof setTimeout>>();
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+type BuildUnifiedCompatFn = typeof import('../sandbox/th-runtime').buildUnifiedCompatScript;
+let buildCompatFn: BuildUnifiedCompatFn | null = null;
+
+async function ensureCompatLoaded(): Promise<BuildUnifiedCompatFn | null> {
+  if (buildCompatFn) return buildCompatFn;
+  try {
+    const mod = await import('../sandbox/th-runtime');
+    buildCompatFn = mod.buildUnifiedCompatScript;
+    return buildCompatFn;
+  } catch {
+    return null;
+  }
+}
 
 function sendPanelViewportHeight(rec: ActivePanel): void {
   if (!rec.injected || !rec.frame.isConnected) return;
@@ -78,7 +101,40 @@ function injectPanel(rec: ActivePanel): void {
     clearTimeout(rec.fallbackTimer);
     rec.fallbackTimer = null;
   }
-  win.postMessage({ channel: RENDER_PANEL_CHANNEL, nonce: rec.nonce, type: 'boot', html: rec.html }, '*');
+  const runtimeSnapshot = props.runtimeHub?.buildSnapshot({
+    iframeName: `TH-render--${rec.nonce.slice(0, 8)}`,
+  });
+  let compatScript: string | undefined;
+  if (buildCompatFn) {
+    try {
+      compatScript = buildCompatFn({
+        mode: 'render-frame',
+        channel: RENDER_PANEL_CHANNEL,
+        nonce: rec.nonce,
+        snapshot: runtimeSnapshot ?? null,
+      });
+    } catch {
+      compatScript = undefined;
+    }
+  }
+  win.postMessage(
+    {
+      channel: RENDER_PANEL_CHANNEL,
+      nonce: rec.nonce,
+      type: 'boot',
+      html: rec.html,
+      ...(runtimeSnapshot ? { runtimeSnapshot } : {}),
+      ...(compatScript ? { compatScript } : {}),
+    },
+    '*',
+  );
+  props.runtimeHub?.registerFrame({
+    win,
+    nonce: rec.nonce,
+    channel: RENDER_PANEL_CHANNEL,
+    kind: 'render-frame',
+    frame: rec.frame,
+  });
   sendPanelViewportHeight(rec);
 }
 
@@ -89,13 +145,25 @@ function handlePanelMessage(ev: MessageEvent): void {
   if (!rec) return;
   if (!rec.frame.isConnected) {
     if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
+    props.runtimeHub?.unregisterFrame(RENDER_PANEL_CHANNEL, m.nonce);
     activePanels.delete(m.nonce);
     return;
   }
   if (ev.source && rec.frame.contentWindow && ev.source !== rec.frame.contentWindow) return;
+  if (
+    props.runtimeHub?.handleFrameMessage(m, {
+      channel: RENDER_PANEL_CHANNEL,
+      nonce: rec.nonce,
+      win: rec.frame.contentWindow,
+    })
+  ) {
+    return;
+  }
   if (m.type === 'ready' && !rec.ready) {
     rec.ready = true;
-    injectPanel(rec);
+    void injectPanel(rec);
+  } else if (m.type === 'mvu-replace' && m.data && typeof m.data === 'object') {
+    emit('mvu-replace', m.data as { stat_data?: unknown; display_data?: unknown });
   } else if (m.type === 'kd-panel-resize' && typeof m.height === 'number') {
     const h = Math.min(Math.max(Math.round(m.height), 80), 3000);
     if (rec.frame.style.height !== `${h}px`) rec.frame.style.height = `${h}px`;
@@ -125,20 +193,14 @@ onBeforeUnmount(() => {
     clearTimeout(resizeTimer);
     resizeTimer = null;
   }
-  for (const rec of activePanels.values()) {
+  for (const [key, rec] of activePanels) {
     if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
+    props.runtimeHub?.unregisterFrame(RENDER_PANEL_CHANNEL, key);
   }
   activePanels.clear();
   for (const t of retryTimers) clearTimeout(t);
   retryTimers.clear();
 });
-
-/**
- * 透明画布:UIQ-4 环境层需要看到 stage 背后的 WebGL 背景。
- * 只让出 background-color,保留顶端红黑段带(background-image);
- * 不传时行为与旧版逐字一致。
- */
-withDefaults(defineProps<{ transparent?: boolean }>(), { transparent: false });
 
 /**
  * 渲染面板水合:面板占位 HTML 随消息渲染注入(渲染缓存见 ChatMessageItem),
@@ -151,10 +213,14 @@ async function hydrate(): Promise<void> {
   for (const [key, rec] of activePanels) {
     if (!rec.frame.isConnected) {
       if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
+      props.runtimeHub?.unregisterFrame(RENDER_PANEL_CHANNEL, key);
       activePanels.delete(key);
     }
   }
   const panels = el.value.querySelectorAll<HTMLElement>('[data-kd-render-panel="1"]');
+  if (panels.length > 0 && !buildCompatFn) {
+    await ensureCompatLoaded();
+  }
   for (const panel of panels) {
     const frame = panel.querySelector<HTMLIFrameElement>('[data-kd-render-frame="1"]');
     if (!frame || frame.dataset.kdLoaded) continue;
@@ -198,7 +264,7 @@ async function hydrate(): Promise<void> {
     activePanels.set(nonce, rec);
     rec.fallbackTimer = setTimeout(() => {
       rec.fallbackTimer = null;
-      if (!rec.ready) injectPanel(rec);
+      if (!rec.ready) void injectPanel(rec);
     }, 12000);
   }
 }
