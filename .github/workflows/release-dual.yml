@@ -1,9 +1,9 @@
-# MoriTavern 全平台云端并行构建与双通道自动发布流水线（4 大核心端 Windows / Android / Linux / macOS + 2 移动 Beta 端 iOS / HarmonyOS NEXT；Stable & Canary）
+# MoriTavern 双端默认 + 全平台按需云端构建与双通道自动发布流水线（默认主力 Windows / Android；按需手动增补 Linux / macOS / iOS Beta / HarmonyOS NEXT Beta；Stable & Canary）
 #
 # 触发方式：
-#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.12 && git push moritavern v0.4.12`）→ 4 核心端并行构建并发布正式 GitHub Release
-#   2) 推送滚动标签 `canary`（如 `git tag -f canary && git push -f moritavern canary`）→ 4 核心端 + iOS Beta（非阻断）构建并更新 prerelease（永不覆盖 Latest 与 Stable OTA）
-#   3) GitHub Actions 页面手动点 `Run workflow`（可选 channel=stable/canary、platforms=all/all-with-beta/desktop/windows-android/mobile-beta/ios-only/harmony-only、是否发布 Release）
+#   1) 推送语义化标签 `v*.*.*`（如 `git tag v0.4.13 && git push moritavern v0.4.13`）→ 默认仅构建 Windows 便携版 + Android APK（快速发布 GitHub Release + 同步 Stable OTA）
+#   2) 推送滚动标签 `canary`（如 `git tag -f canary && git push -f moritavern canary`）→ 默认仅构建 Windows + Android 预览版并更新 prerelease（永不覆盖 Latest 与 Stable OTA）
+#   3) GitHub Actions 页面手动点 `Run workflow`（默认 platforms=windows-android；如需大版本补发其他端，可选 linux-macos / all / all-with-beta / desktop / mobile-beta / ios-only / harmony-only）
 #
 # 可选 Secrets / Variables（在 GitHub Repo → Settings → Secrets and variables → Actions 配置）：
 #   - ANDROID_KEYSTORE_BASE64   : Android 签名 keystore 文件的 Base64 编码
@@ -33,17 +33,18 @@ on:
           - canary
         default: stable
       platforms:
-        description: '构建平台集合：all = 4核心端(Win/Android/Linux/macOS)；all-with-beta = 全6端(+iOS/鸿蒙Beta)；desktop = Win/Linux/macOS；windows-android = Win/Android；mobile-beta = iOS+鸿蒙Beta；ios-only = 仅iOS Beta；harmony-only = 仅鸿蒙Beta'
+        description: '构建平台集合：windows-android = 默认仅Win+Android(快)；linux-macos = 仅补发Linux+macOS；all = 4核心端(Win/Android/Linux/macOS)；all-with-beta = 全6端(+iOS/鸿蒙Beta)；desktop = Win/Linux/macOS；mobile-beta = iOS+鸿蒙Beta；ios-only = 仅iOS Beta；harmony-only = 仅鸿蒙Beta'
         type: choice
         options:
+          - windows-android
+          - linux-macos
           - all
           - all-with-beta
           - desktop
-          - windows-android
           - mobile-beta
           - ios-only
           - harmony-only
-        default: all
+        default: windows-android
       publish_release:
         description: '构建完成后自动创建/更新 GitHub Release'
         type: boolean
@@ -265,7 +266,7 @@ jobs:
 
   build-linux:
     name: Build Linux x64 (AppImage / deb / rpm)
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop'
+    if: github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop' || inputs.platforms == 'linux-macos')
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -402,7 +403,7 @@ jobs:
 
   build-macos:
     name: Build macOS ${{ matrix.arch }} DMG
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop'
+    if: github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop' || inputs.platforms == 'linux-macos')
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -501,8 +502,8 @@ jobs:
 
   build-ios:
     name: Build iOS ARM64 IPA (Beta)
-    if: github.ref == 'refs/tags/canary' || (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all-with-beta' || inputs.platforms == 'mobile-beta' || inputs.platforms == 'ios-only'))
-    continue-on-error: ${{ inputs.platforms == 'all-with-beta' || github.ref == 'refs/tags/canary' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all-with-beta' || inputs.platforms == 'mobile-beta' || inputs.platforms == 'ios-only')
+    continue-on-error: ${{ inputs.platforms == 'all-with-beta' }}
     runs-on: macos-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}

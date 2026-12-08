@@ -335,27 +335,37 @@
       .catch(function () { return null; })
       .then(function (releases) {
         if (Array.isArray(releases)) {
-          var stableRel = releases.find(function (rel) {
+          var stableRels = releases.filter(function (rel) {
             return rel && !rel.draft && !rel.prerelease && !/canary/i.test(rel.tag_name || '');
           });
-          var stableAssets = extractReleaseAssets(stableRel);
-          if (stableAssets) {
-            state.stable.releaseUrl = stableAssets.releaseUrl;
-            state.stable.publishedAt = stableAssets.publishedAt || state.stable.publishedAt;
-            if (state.stable.winPortable) state.stable.winPortable.ghUrl = stableAssets.releaseUrl;
-            if (state.stable.apk) state.stable.apk.ghUrl = stableAssets.releaseUrl;
-            if (state.stable.ohos) state.stable.ohos.ghUrl = stableAssets.releaseUrl;
-            if (stableAssets.winSetup) state.stable.winSetup = stableAssets.winSetup;
-            if (stableAssets.winMsi) state.stable.winMsi = stableAssets.winMsi;
-            if (stableAssets.macArm) state.stable.macArm = stableAssets.macArm;
-            if (stableAssets.macX64) state.stable.macX64 = stableAssets.macX64;
-            if (stableAssets.linuxAppImage) state.stable.linuxAppImage = stableAssets.linuxAppImage;
-            if (stableAssets.linuxDeb) state.stable.linuxDeb = stableAssets.linuxDeb;
-            if (stableAssets.linuxRpm) state.stable.linuxRpm = stableAssets.linuxRpm;
-            if (stableAssets.ios) state.stable.ios = stableAssets.ios;
-            if (stableAssets.ohos && (!state.stable.ohos || state.stable.ohos.source !== 'Huyasi OTA')) {
-              state.stable.ohos = stableAssets.ohos;
-            }
+          if (stableRels.length) {
+            var latestRel = stableRels[0];
+            var latestRelUrl = latestRel.html_url || RELEASES_PAGE;
+            var latestRelDate = (latestRel.published_at || latestRel.created_at || '').slice(0, 10);
+            state.stable.releaseUrl = latestRelUrl;
+            state.stable.publishedAt = latestRelDate || state.stable.publishedAt;
+            if (state.stable.winPortable) state.stable.winPortable.ghUrl = latestRelUrl;
+            if (state.stable.apk) state.stable.apk.ghUrl = latestRelUrl;
+            if (state.stable.ohos) state.stable.ohos.ghUrl = latestRelUrl;
+
+            // 从最新正式版向前逐项回填各端产物：当新版本仅构建 Windows + Android 时，
+            // macOS / Linux / iOS / 鸿蒙 自动沿用最近一次包含该端产物的正式版，不出现断链或空白
+            var picked = {};
+            var ghSlots = ['winSetup', 'winMsi', 'macArm', 'macX64', 'linuxAppImage', 'linuxDeb', 'linuxRpm', 'ios'];
+            stableRels.forEach(function (rel) {
+              var a = extractReleaseAssets(rel);
+              if (!a) return;
+              ghSlots.forEach(function (slot) {
+                if (!picked[slot] && a[slot]) {
+                  state.stable[slot] = a[slot];
+                  picked[slot] = true;
+                }
+              });
+              if (!picked.ohos && a.ohos && (!state.stable.ohos || state.stable.ohos.source !== 'Huyasi OTA')) {
+                state.stable.ohos = a.ohos;
+                picked.ohos = true;
+              }
+            });
           }
 
           var canaryRel = releases.find(function (rel) {

@@ -125,6 +125,7 @@ Codex 的 `tool_output_token_limit` 默认 10000 token,且**截断只保留开�
 
 ## 构建提醒(后续模型必读)
 
+- **发版与构建默认仅打 Windows（PC）+ Android（2026-12-08 千夏拍板）**：日常迭代与发版（含本地 `.\build.ps1 -All` 及 GitHub Actions `release-dual.yml` 推送 `v*.*.*` / `canary` 标签）**暂时只构建 Windows 便携版与 Android ARM64 APK**，避免单次全平台构建耗时过长；Linux / macOS / iOS Beta / 鸿蒙 NEXT 保留为按需手动触发（Actions `workflow_dispatch` 选 `linux-macos` / `all` / `harmony-only` 等，或本地显式执行 `tools/build-harmony-so.ps1`），未明确要求时不要自动构建其他平台。
 - **改完任何前后端代码后,`dist\` 下的 exe 与项目根 `Kedai.exe` 不会自动更新。** 用 `target\debug\` 二进制验证通过后,交付/试用 exe 版前必须跑一次 `.\build.ps1`(默认双端同步:前端 + release + 便携版 + 构建指纹 sidecar;详见 MAINTENANCE.md §4)。只改了代码只跑过 debug,不等于 exe 版已更新。
 - 快速迭代优先用 `.\build.ps1 -TestOnly`（**2026-11-03 起档位由 Cargo profile 承载，不再用 RUSTFLAGS 切档**：默认 `release` 档 `lto=false`，单端热重编实测 **89s**，前端未动带 `-NoWeb` 仅 **4s**；`-Dist` 走 thin LTO 发布档，改一行 **170s**，仅在发版/归档时需要）或 `.\build.ps1 -Dev`（debug profile + 不打包便携版）。日常全量双端同步打包用 `.\build.ps1`。注意 `-Dev` 与 `-TestOnly` **不能同时用**(脚本主动抛错:语义重叠)，`-Dev` 与 `-WithPortable` 也互斥。发布归档用 `.\tools\pack-7z.ps1 -Build`（已自动带 `-Dist`）。**`-Fast` 仍可传但是无操作别名**——切档方式的变更原因见 `编译与测试提速-权威文档.md` §3.3。
 - **本机环境**:裸 PowerShell/cmd/Git Bash 里可能没有 cargo 环境(MSVC toolchain 未注入)。构建/测试前先执行
