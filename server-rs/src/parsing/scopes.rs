@@ -54,7 +54,7 @@ impl Scope {
 /// - chat_tree / chat_flat 与既有存储同构,由引擎加载/持久化;
 /// - others 为 (scope, scope_id) → 变量对象(global/character/preset/message/script/extension),
 ///   懒加载:引擎在渲染上下文收集时经 `with_scope` 注入,写入时懒创建。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ScopeVars {
     /// chat 作用域树(与 session_assistant_vars 同步;根即 stat_data)
     pub chat_tree: AssistantVars,
@@ -193,10 +193,8 @@ impl ScopeVars {
         None
     }
 
-    /// getvar 兼容读取(计划二):message/chat树/character/preset/global 命中返回
-    /// JSON 显示值(value_to_display 带引号);chat 扁平层不在此查(宏层以实时 vars 兜底,
-    /// 保证展开中途 setvar→getvar 时序正确,见 macros.rs getvar 分支)。
-    pub fn getvar_display(&self, path: &str) -> Option<String> {
+    /// getvar 兼容读取(高优先级层):message → chat 树(不含 chat 扁平层与更低作用域)
+    pub fn getvar_display_message_or_chat_tree(&self, path: &str) -> Option<String> {
         let segs = split_path(path);
         // message 层(指定了消息 id 时)
         if let Some(id) = &self.message_scope_id {
@@ -212,15 +210,26 @@ impl ScopeVars {
         if let Some(v) = self.chat_tree.get_value(path) {
             return Some(crate::parsing::assistant::value_to_display(v));
         }
-        // character → preset → global(JSON 显示)
+        None
+    }
+
+    /// getvar 兼容读取(低优先级层):character → preset → global
+    pub fn getvar_display_lower_scopes(&self, path: &str) -> Option<String> {
+        let segs = split_path(path);
         for scope in [Scope::Character, Scope::Preset, Scope::Global] {
             if let Some(v) = self.scope_data(scope, "").and_then(|d| path_get(d, &segs)) {
                 return Some(crate::parsing::assistant::value_to_display(v));
             }
         }
-        // 扁平层(chat 作用域)不在此查:宏展开的 setvar 实时写调用方 vars 表,
-        // 镜像仅在回合边界同步,展开中途会读到陈旧值;由宏层以实时 vars 兜底。
         None
+    }
+
+    /// getvar 兼容读取(计划二):message/chat树/character/preset/global 命中返回
+    /// JSON 显示值(value_to_display 带引号);chat 扁平层不在此查(宏层以实时 vars 兜底,
+    /// 保证展开中途 setvar→getvar 时序正确,见 macros.rs getvar 分支)。
+    pub fn getvar_display(&self, path: &str) -> Option<String> {
+        self.getvar_display_message_or_chat_tree(path)
+            .or_else(|| self.getvar_display_lower_scopes(path))
     }
 
     /// 精确作用域读取;message 作用域按 §2.1 强制回退 chat 树 → chat 扁平。

@@ -884,6 +884,7 @@ defineExpose({ rootEl });
 }
 .sv-chat-reply { --chat-reply-accent: var(--sv-pink-dark); }
 .sv-chat-prose :deep(> p), .sv-chat-reply :deep(> div > p) { margin: 0; text-wrap: pretty; }
+.sv-msg-bubble :deep(q)::before, .sv-msg-bubble :deep(q)::after { content: none; }
 .sv-chat-prose :deep(> p + p), .sv-chat-reply :deep(> div > p + p) { margin-block-start: .55em; }
 .sv-msg-actions { margin-block-start: var(--space-1); }
 .sv-render-slot { width: 100%; }

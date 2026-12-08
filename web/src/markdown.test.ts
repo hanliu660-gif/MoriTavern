@@ -110,3 +110,57 @@ describe('renderMarkdownWithHtml(酒馆式 HTML 渲染路径)', () => {
     expect(renderMarkdownWithHtml('')).toBe('');
   });
 });
+
+describe('Phase 4 Markdown 保真 (P1-3): 图片尺寸、__下划线__ 与 <q> 对话引号', () => {
+  it('支持 Showdown 图片尺寸语法 =200x100 / =200x* / =*x100 及标题,并拒绝 javascript: 链接', () => {
+    const both = renderMarkdown('![立绘](https://cdn.example/a.png =200x100)');
+    expect(both).toContain('<img src="https://cdn.example/a.png" alt="立绘" width="200" height="100">');
+
+    const wOnly = renderMarkdown('![立绘](https://cdn.example/b.png =200x*)');
+    expect(wOnly).toContain('<img src="https://cdn.example/b.png" alt="立绘" width="200">');
+    expect(wOnly).not.toContain('height=');
+
+    const hOnly = renderMarkdown('![立绘](https://cdn.example/c.png =*x100)');
+    expect(hOnly).toContain('<img src="https://cdn.example/c.png" alt="立绘" height="100">');
+    expect(hOnly).not.toContain('width=');
+
+    const withTitle = renderMarkdown('![图](https://cdn.example/d.png "说明" =150x80)');
+    expect(withTitle).toContain('title="说明"');
+    expect(withTitle).toContain('width="150" height="80"');
+
+    const evil = renderMarkdown('![x](javascript:alert(1) =100x100)');
+    expect(evil).not.toContain('<img');
+  });
+
+  it('__underline__ 渲染为 <u>,同时保留 **bold** 与词中 foo_bar_baz / foo__bar__baz', () => {
+    const html = renderMarkdown('**粗体** __下划线__ 中文__重点__结束 foo_bar_baz foo__bar__baz');
+    expect(html).toContain('<strong>粗体</strong>');
+    expect(html).toContain('<u>下划线</u>');
+    expect(html).toContain('中文<u>重点</u>结束');
+    expect(html).toContain('foo_bar_baz');
+    expect(html).toContain('foo__bar__baz');
+  });
+
+  it('正文对话引号包裹为 <q>,跳过代码块、行内代码与 HTML 属性,且与卷轴 .ag-dlg 无冲突', async () => {
+    const prose = renderMarkdown('她说：“你好” 「早上好」 『秘密』 "Hello" `不包裹"代码"`\n\n```js\nconst s = "代码块";\n```');
+    expect(prose).toContain('<q>“你好”</q>');
+    expect(prose).toContain('<q>「早上好」</q>');
+    expect(prose).toContain('<q>『秘密』</q>');
+    expect(prose).toContain('<q>&quot;Hello&quot;</q>');
+    expect(prose).toContain('<code>不包裹&quot;代码&quot;</code>');
+    expect(prose).toContain('const s = &quot;代码块&quot;;');
+    expect(prose).not.toContain('<code><q>');
+
+    const htmlMode = renderMarkdownWithHtml('<div title="属性不裹">她说：“正文”</div>');
+    expect(htmlMode).toContain('<div title="属性不裹">');
+    expect(htmlMode).toContain('<q>“正文”</q>');
+
+    const { enhanceProseScrollAnchors } = await import('./utils/regexRenderHelpers');
+    const scrollHtml = enhanceProseScrollAnchors(
+      '<div class="ag-prose-start"></div>' + renderMarkdown('她笑道：「欢迎」（心想）') + '<div class="ag-prose-end"></div>',
+    );
+    expect(scrollHtml).toContain('<span class="ag-dlg">「欢迎」</span>');
+    expect(scrollHtml).toContain('<span class="ag-mind">（心想）</span>');
+    expect(scrollHtml).not.toContain('<q><span class="ag-dlg">');
+  });
+});

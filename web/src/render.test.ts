@@ -385,9 +385,9 @@ describe('renderScopedScripts', () => {
     expect(r2).toBeNull();
   });
 
-  it('markdown_only=false 的隐藏脚本(对AI隐藏状态栏)不剥占位符,渲染脚本仍命中', () => {
+  it('prompt_only=true 的隐藏脚本(对AI隐藏状态栏)不剥占位符;destructive(!markdown_only && !prompt_only)在无损显示层生效', () => {
     const hideForAi: RegexScript = {
-      id: '7', script_name: '对AI隐藏状态栏', markdown_only: false,
+      id: '7', script_name: '对AI隐藏状态栏', markdown_only: false, prompt_only: true,
       find_regex: '<StatusPlaceHolderImpl/>',
       replace_string: '', enabled: true,
     };
@@ -398,9 +398,19 @@ describe('renderScopedScripts', () => {
       enabled: true,
     };
     const r = renderScopedScripts('正文 <StatusPlaceHolderImpl/>', [hideForAi, ui], 'ph');
-    // markdown_only=false 的隐藏脚本不应剥掉占位符;渲染脚本仍渲染界面
+    // prompt_only=true 的隐藏脚本不应剥掉占位符;渲染脚本仍渲染界面
     expect(r!.html).toContain('手机界面');
     expect(r!.html).not.toContain('StatusPlaceHolderImpl');
+
+    // destructive(!markdown_only && !prompt_only) 隐藏脚本在显示层生效
+    const destructiveHide: RegexScript = {
+      id: '10', script_name: '破坏性清理', markdown_only: false, prompt_only: false,
+      find_regex: '/<noise>[\\s\\S]*?<\\/noise>/g',
+      replace_string: '', enabled: true,
+    };
+    const r2 = renderScopedScripts('<noise>杂讯</noise> 正文 <StatusPlaceHolderImpl/>', [destructiveHide, ui], 'ph2');
+    expect(r2!.html).toContain('手机界面');
+    expect(r2!.html).not.toContain('杂讯');
   });
 });
 
@@ -730,16 +740,25 @@ describe('sanitizeMessageHtml(酒馆式消息白名单,RPFLOW 提交 3)', () => 
     expect(html).toContain('<hr />');
   });
 
-  it('卡片自带样式一律剥除:style/class/id/事件属性全丢,内容保留', () => {
+  it('P1-1 非正则内联 HTML:保留清洗后 style、安全 class/id 与作用域化 <style>,严格剥离危险属性与脚本', () => {
     const html = sanitizeMessageHtml(
-      '<div style="color:red" class="evil" id="x" onclick="bad()">内容</div><span style="font-size:99px">行内</span>',
+      '<style>.card{color:red;behavior:url(x.htc)}</style>' +
+        '<div style="color:red;width:expression(alert(1))" class="card" id="box1" onclick="bad()" srcdoc="<script>1</script>" data-kd-onclick="evil()">内容</div>' +
+        '<span style="font-size:18px;background:url(http://evil.test/x.png)">行内</span>',
+      'm42',
     );
+    expect(html).toContain('data-kd-scope="km42"');
+    expect(html).toContain('[data-kd-scope="km42"] .card { color: red }');
+    expect(html).not.toMatch(/behavior|expression|evil\.test/i);
+    expect(html).toContain('class="card"');
+    expect(html).toContain('id="box1"');
+    expect(html).toMatch(/style="color:\s*red"/);
+    expect(html).toMatch(/style="font-size:\s*18px"/);
+    expect(html).not.toContain('onclick');
+    expect(html).not.toContain('srcdoc');
+    expect(html).not.toContain('data-kd-onclick');
     expect(html).toContain('内容');
     expect(html).toContain('行内');
-    expect(html).not.toContain('style=');
-    expect(html).not.toContain('class=');
-    expect(html).not.toContain('id=');
-    expect(html).not.toContain('onclick');
   });
 
   it('XSS 向量:script/事件/javascript 协议/未知标签全部丢弃', () => {
@@ -766,10 +785,11 @@ describe('sanitizeMessageHtml(酒馆式消息白名单,RPFLOW 提交 3)', () => 
     expect(sanitizeMessageHtml('<statusblock>a</statusblock>')).toContain('class="sv-status-block"');
   });
 
-  it('class 只为注入的 sv-status-block 开门:div 上其余类名被剥', () => {
-    const html = sanitizeMessageHtml('<div class="sv-status-block other">x</div>');
-    expect(html).toContain('class="sv-status-block"');
-    expect(html).not.toContain('other');
+  it('P1-1 class 保留安全自定义类名,同时仍严剥 data-kd-* 与事件属性', () => {
+    const html = sanitizeMessageHtml('<div class="sv-status-block custom-badge" data-kd-resource="1" onmouseover="x()">x</div>');
+    expect(html).toContain('class="sv-status-block custom-badge"');
+    expect(html).not.toContain('data-kd-resource');
+    expect(html).not.toContain('onmouseover');
   });
 
   it('a:仅 https 保留 + 新窗口属性;img:data:/https:/http(2026-11-06 插图修复)', () => {
@@ -1103,5 +1123,202 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     expect(r.html).toContain('连接在胸前的细银链被手指勾住。');
     expect(r.html).not.toContain('game');
     expect(r.html).not.toContain('&lt;game&gt;');
+  });
+});
+
+describe('Phase 4: 单遍顺序正则、原始 flags、run_on_edit 与 <script> 捕获安全', () => {
+  it('单遍严格按输入顺序执行:排在渲染脚本后的隐藏脚本不再抢先删除待渲染标签', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: 'render-first',
+        script_name: '渲染秘密块',
+        find_regex: '/<secret>([\\s\\S]*?)<\\/secret>/g',
+        replace_string: '<div class="secret-box">$1</div>',
+        markdown_only: true,
+        enabled: true,
+      },
+      {
+        id: 'hide-after',
+        script_name: '后置兜底清理',
+        find_regex: '/<secret>[\\s\\S]*?<\\/secret>/g',
+        replace_string: '',
+        markdown_only: true,
+        enabled: true,
+      },
+    ];
+    const r = renderScopedScripts('<secret>真相</secret>', scripts, 'seq1');
+    expect(r).not.toBeNull();
+    expect(r!.html).toContain('class="secret-box"');
+    expect(r!.html).toContain('真相');
+  });
+
+  it('不强制追加 g flag:作者省略 g 时仅替换首个命中', () => {
+    const firstOnly: RegexScript[] = [
+      {
+        id: 'once',
+        script_name: '首项高亮',
+        find_regex: '/apple/i',
+        replace_string: '<span class="hit">$0</span>',
+        markdown_only: true,
+        enabled: true,
+      },
+    ];
+    const r = renderScopedScripts('Apple and apple and APPLE', firstOnly, 'flag1');
+    expect(r).not.toBeNull();
+    const hits = r!.html.match(/class="hit"/g) ?? [];
+    expect(hits).toHaveLength(1);
+    expect(r!.html).toContain('<span class="hit">Apple</span> and apple and APPLE');
+
+    const hideOnce: RegexScript[] = [
+      {
+        id: 'hide-once',
+        script_name: '仅隐藏首个标记',
+        find_regex: '/\\[X\\]/',
+        replace_string: '',
+        markdown_only: true,
+        enabled: true,
+      },
+    ];
+    expect(stripHiddenPlaceholders('[X] middle [X]', hideOnce)).toBe(' middle [X]');
+  });
+
+  it('run_on_edit: isEdit=true 时仅执行标记 run_on_edit / runOnEdit 的脚本', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: 'no-edit',
+        script_name: '编辑不触发',
+        find_regex: '/AAA/g',
+        replace_string: '<b>NO</b>',
+        markdown_only: true,
+        enabled: true,
+        run_on_edit: false,
+      },
+      {
+        id: 'yes-edit',
+        script_name: '编辑触发',
+        find_regex: '/BBB/g',
+        replace_string: '<b>YES</b>',
+        markdown_only: true,
+        enabled: true,
+        run_on_edit: true,
+      },
+    ];
+    const editRes = renderScopedScripts('AAA BBB', scripts, 'ed1', 0, { isEdit: true });
+    expect(editRes).not.toBeNull();
+    expect(editRes!.html).toContain('AAA');
+    expect(editRes!.html).toContain('<b>YES</b>');
+    expect(editRes!.html).not.toContain('<b>NO</b>');
+  });
+
+  it('<script> 内 $1 捕获保留 JSON/字符串引号并转义 </script,同时非脚本 HTML 严格保持 F-P0-4 转义', () => {
+    resetInlineCards();
+    const payloadJson = '{"hp":95,"who":"O\'Brien","xss":"</script><img onerror=alert(1)>"}';
+    const script: RegexScript = {
+      id: 'sc-cap',
+      script_name: '脚本捕获卡',
+      find_regex: '/<data>([\\s\\S]*?)<\\/data>/g',
+      replace_string:
+        '<!DOCTYPE html><html><body>' +
+        '<div class="echo">$1</div>' +
+        '<script>const obj = JSON.parse(\'$1\'); const raw = `$1`;</script>' +
+        '</body></html>',
+      markdown_only: true,
+      enabled: true,
+    };
+    const msg = `<data>${payloadJson}</data>`;
+
+    // 1) 内联沙箱模式(framePages=false):blocks[0].scripts[0] 保留可用 JSON/模板字符串且转义 </script
+    const inlineRes = renderScopedScripts(msg, [script], 'sc1', 0, undefined, false);
+    expect(inlineRes).not.toBeNull();
+    const jsCode = inlineRes!.blocks[0].scripts[0];
+    expect(jsCode).not.toContain('&quot;');
+    expect(jsCode).not.toContain('&#39;');
+    expect(jsCode.toLowerCase()).not.toContain('</script');
+    expect(jsCode).toContain('<\\/script');
+    // 真实 V8 求值验证 JSON.parse 与模板字面量均可无错还原原数据
+    const evalOut = new Function(`${jsCode}; return { obj, raw };`)() as {
+      obj: Record<string, unknown>;
+      raw: string;
+    };
+    expect(evalOut.obj).toEqual(JSON.parse(payloadJson));
+    expect(evalOut.raw).toBe(payloadJson);
+    // HTML 区域仍严格 HTML 转义(F-P0-4)
+    expect(inlineRes!.html).toContain('&lt;/script&gt;&lt;img');
+    expect(inlineRes!.html).not.toContain('<img onerror');
+
+    // 2) 整页隔离文档模式(framePages=true):inlineCardPayload 同样保留 <script> 捕获并转义 </script
+    const frameRes = renderScopedScripts(msg, [script], 'sc2', 0, undefined, true);
+    expect(frameRes).not.toBeNull();
+    const doc = inlineCardPayload(inlineCardNonce('sc2-0'))?.html ?? '';
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/i.exec(doc);
+    expect(scriptMatch).not.toBeNull();
+    expect(scriptMatch![1]).not.toContain('&quot;');
+    expect(scriptMatch![1]).not.toContain('&#39;');
+    expect(scriptMatch![1]).toContain('<\\/script');
+    expect(doc).toContain('<div class="echo">{&quot;hp&quot;:95');
+  });
+});
+
+describe('Phase 4: 扩展安全 HTML 标签、.custom-* CSS 兼容与安全 @font-face', () => {
+  it('sanitizeVisibleHtml 与 sanitizeMessageHtml 均放行扩展安全标签并拦截危险媒体协议', () => {
+    const sample =
+      '<audio controls src="https://cdn.example/a.mp3"></audio>' +
+      '<video controls width="320" height="180"><source src="blob:https://app.local/1" type="video/mp4"></video>' +
+      '<source src="data:audio/mp3;base64,AA" type="audio/mpeg">' +
+      '<progress value="60" max="100"></progress>' +
+      '<meter value="0.7" min="0" max="1" low="0.2" high="0.8" optimum="0.5"></meter>' +
+      '<canvas width="120" height="60"></canvas>' +
+      '<center><font color="#c00" face="serif" size="3"><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby></font></center>' +
+      '<sub>2</sub><sup>3</sup><del>旧</del><ins>新</ins>' +
+      '<table><caption>表题</caption><colgroup span="2"><col span="1" width="80"></colgroup><tr><td>值</td></tr></table>' +
+      '<audio src="javascript:alert(1)"></audio><video poster="javascript:alert(1)" src="http://insecure.test/v.mp4"></video>';
+    for (const fn of [sanitizeVisibleHtml, sanitizeMessageHtml]) {
+      const out = fn(sample);
+      expect(out).toContain('<audio controls src="https://cdn.example/a.mp3">');
+      expect(out).toContain('<video controls width="320" height="180">');
+      expect(out).toContain('src="blob:https://app.local/1"');
+      expect(out).toContain('src="data:audio/mp3;base64,AA"');
+      expect(out).toContain('<progress value="60" max="100">');
+      expect(out).toContain('<meter value="0.7" min="0" max="1" low="0.2" high="0.8" optimum="0.5">');
+      expect(out).toContain('<canvas width="120" height="60">');
+      expect(out).toContain('<center><font color="#c00" face="serif" size="3"><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby></font></center>');
+      expect(out).toContain('<sub>2</sub><sup>3</sup><del>旧</del><ins>新</ins>');
+      expect(out).toContain('<caption>表题</caption>');
+      expect(out).toContain('<colgroup span="2"><col span="1" width="80" /></colgroup>');
+      expect(out).not.toContain('javascript:');
+      expect(out).not.toContain('http://insecure.test');
+    }
+  });
+
+  it('scopeCss 为 ST DOMPurify .custom-* 选择器同时输出 .custom-* 与去前缀选择器,且保护 sv-*', () => {
+    const { css } = scopeCss(
+      '.custom-ag-opt:hover .custom-label { color: gold } .custom-sv-btn { color: red }',
+      'sc-c',
+    );
+    expect(css).toContain('[data-kd-scope="sc-c"] .custom-ag-opt:hover .custom-label');
+    expect(css).toContain('[data-kd-scope="sc-c"] .ag-opt:hover .label');
+    expect(css).toContain('[data-kd-scope="sc-c"] .custom-sv-btn');
+    expect(css).not.toContain('[data-kd-scope="sc-c"] .sv-btn');
+  });
+
+  it('sanitizeScopedCss 放行安全 @font-face 并拦截 http/javascript/expression', () => {
+    const okHttps = sanitizeScopedCss(
+      "@font-face { font-family: 'SerifX'; src: local('Noto Serif'), url('https://cdn.example/s.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+000-5FF; }",
+    );
+    expect(okHttps).toContain('@font-face');
+    expect(okHttps).toContain("font-family: 'SerifX'");
+    expect(okHttps).toContain('https://cdn.example/s.woff2');
+    expect(okHttps).toContain('font-display: swap');
+
+    const okData = sanitizeScopedCss(
+      "@font-face { font-family: 'DataF'; src: url('data:font/woff2;base64,AAA'); } @font-face { font-family: 'AppF'; src: url('data:application/font-woff;base64,BBB'); }",
+    );
+    expect(okData).toContain('data:font/woff2;base64,AAA');
+    expect(okData).toContain('data:application/font-woff;base64,BBB');
+
+    expect(sanitizeScopedCss("@font-face { font-family: 'Bad1'; src: url('javascript:alert(1)'); }")).toBe('');
+    expect(sanitizeScopedCss("@font-face { font-family: 'Bad2'; src: url('http://evil.test/f.woff2'); }")).toBe('');
+    expect(sanitizeScopedCss("@font-face { font-family: 'Bad3'; src: expression(alert(1)); }")).toBe('');
+    expect(sanitizeScopedCss("@font-face { font-family: 'Bad4'; src: url('data:text/html;base64,AA'); }")).toBe('');
   });
 });

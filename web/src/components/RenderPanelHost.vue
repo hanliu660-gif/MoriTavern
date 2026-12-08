@@ -10,7 +10,12 @@
 // 以 @click 绑定在本组件根元素上(closest 委托):随组件卸载自动移除,重渲染不丢。
 // (自 ChatWindow 拆出:原为 scrollArea 上手动 addEventListener 的全局委托,语义不变。)
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { buildRenderDocument, RENDER_PANEL_CHANNEL } from '../renderPanel';
+import {
+  buildRenderDocument,
+  cachePanelHeight,
+  getCachedPanelHeight,
+  RENDER_PANEL_CHANNEL,
+} from '../renderPanel';
 import { showToast } from '../composables/useFeedback';
 import type { TavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 
@@ -58,6 +63,14 @@ async function ensureCompatLoaded(): Promise<BuildUnifiedCompatFn | null> {
   } catch {
     return null;
   }
+}
+
+function clampPanelHeight(h: number): number {
+  return Math.min(Math.max(Math.round(h), 80), 3000);
+}
+
+function readCachedHeight(panel: HTMLElement, nonce: string): number {
+  return Number(panel.dataset.kdPlaceholderHeight) || getCachedPanelHeight(nonce) || 0;
 }
 
 function sendPanelViewportHeight(rec: ActivePanel): void {
@@ -165,8 +178,14 @@ function handlePanelMessage(ev: MessageEvent): void {
   } else if (m.type === 'mvu-replace' && m.data && typeof m.data === 'object') {
     emit('mvu-replace', m.data as { stat_data?: unknown; display_data?: unknown });
   } else if (m.type === 'kd-panel-resize' && typeof m.height === 'number') {
-    const h = Math.min(Math.max(Math.round(m.height), 80), 3000);
+    const h = clampPanelHeight(m.height);
     if (rec.frame.style.height !== `${h}px`) rec.frame.style.height = `${h}px`;
+    cachePanelHeight(rec.nonce, h);
+    const panel = rec.frame.closest<HTMLElement>('[data-kd-render-panel="1"]');
+    if (panel) {
+      panel.dataset.kdPlaceholderHeight = String(h);
+      panel.style.removeProperty('min-height');
+    }
   } else if (m.type === 'kd-panel-fill' && typeof m.text === 'string') {
     emit('fill-input', m.text);
   } else if (m.type === 'kd-panel-send' && typeof m.text === 'string') {
@@ -194,6 +213,8 @@ onBeforeUnmount(() => {
     resizeTimer = null;
   }
   for (const [key, rec] of activePanels) {
+    const curH = Number.parseInt(rec.frame.style.height, 10) || Math.ceil(rec.frame.getBoundingClientRect().height);
+    if (curH > 0) cachePanelHeight(key, curH);
     if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
     props.runtimeHub?.unregisterFrame(RENDER_PANEL_CHANNEL, key);
   }
@@ -227,6 +248,11 @@ async function hydrate(): Promise<void> {
     const nonce = panel.dataset.kdRenderNonce;
     const code = panel.dataset.kdRenderCode;
     if (!nonce || code === undefined) continue;
+    const cachedH = readCachedHeight(panel, nonce);
+    if (cachedH > 0) {
+      panel.dataset.kdPlaceholderHeight = String(cachedH);
+      if (!frame.style.height) frame.style.height = `${cachedH}px`;
+    }
     const html = buildRenderDocument(code, RENDER_PANEL_CHANNEL, nonce);
     const win = frame.contentWindow;
     if (!win) {
@@ -309,17 +335,31 @@ function onToggle(e: MouseEvent): void {
   if (!panel || code === undefined) return;
   const frame = panel.querySelector<HTMLElement>('[data-kd-render-frame="1"]');
   const note = panel.querySelector<HTMLElement>('.sv-render-panel-note');
+  const nonce = panel.dataset.kdRenderNonce ?? '';
   if (panel.dataset.kdFolded === '1') {
-    // 展开回面板
     panel.dataset.kdFolded = '';
+    const cachedH = readCachedHeight(panel, nonce);
+    if (cachedH > 0) {
+      panel.dataset.kdPlaceholderHeight = String(cachedH);
+      panel.style.minHeight = `${cachedH}px`;
+      if (frame) frame.style.height = `${cachedH}px`;
+    }
     if (frame) frame.style.display = '';
     if (note) note.style.display = '';
     panel.querySelector<HTMLElement>('[data-kd-render-code-text]')?.remove();
     btn.textContent = '收起 ▾';
     void hydrate();
   } else {
-    // 收起为代码块原文
+    const measuredH =
+      (frame ? Number.parseInt(frame.style.height, 10) || Math.ceil(frame.getBoundingClientRect().height) : 0) ||
+      readCachedHeight(panel, nonce);
+    if (measuredH > 0) {
+      const clamped = clampPanelHeight(measuredH);
+      panel.dataset.kdPlaceholderHeight = String(clamped);
+      if (nonce) cachePanelHeight(nonce, clamped);
+    }
     panel.dataset.kdFolded = '1';
+    panel.style.removeProperty('min-height');
     if (frame) frame.style.display = 'none';
     if (note) note.style.display = 'none';
     const codeEl = document.createElement('pre');

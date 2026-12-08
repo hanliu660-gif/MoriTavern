@@ -52,6 +52,10 @@ export interface RegexScript {
   markdown_only: boolean;
   /** promptOnly=true 表示仅作用于发往 LLM 的提示词,不作用于前端显示渲染 */
   prompt_only?: boolean;
+  /** ST runOnEdit: 消息编辑后是否触发该正则 */
+  run_on_edit?: boolean;
+  /** ST 原始 camelCase 别名(导入宽进兼容) */
+  runOnEdit?: boolean;
   enabled: boolean;
   /** 酒馆楼层深度下限:仅对深度 >= min_depth 的消息生效(0 = 最新一条);缺省不限 */
   min_depth?: number | null;

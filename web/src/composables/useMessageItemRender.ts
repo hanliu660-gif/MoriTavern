@@ -2,6 +2,7 @@
 import type { RegexScript } from '../api';
 import {
   buildInlineCardHtml,
+  escapeAttr as escapeHtmlAttr,
   inlineCardNonce,
   isScriptedPageDocument,
   registerInlineCard,
@@ -15,6 +16,7 @@ import {
 } from '../markdown';
 import {
   buildRemoteResourceHtml,
+  compileRegexScript,
   expandDisplayMacros,
   expandReplaceRefs,
   extractBodyLoadUrl,
@@ -22,15 +24,17 @@ import {
   sanitizeMessageHtml,
   scriptAppliesAtDepth,
   scriptAppliesAtPlacement,
-  splitJsRegex,
   stableFrameNonce,
   stripHiddenPlaceholders,
   type DisplayMacroCtx,
 } from '../render';
-import { isRenderCodeBlock } from '../renderPanel';
+import {
+  getCachedPanelHeight,
+  isFrontend,
+  replaceFrontendPreBlocks,
+} from '../renderPanel';
 import type { UiMessage } from '../sseReducer';
 import { formatFencedYamlCards } from '../utils/htmlCompat';
-import { substituteFindMacros } from '../utils/regexReplace';
 import type { RenderTemplateEntry } from '../utils/renderTemplates';
 
 /** 消息显示文本:优先服务端宏展开后的 content_display,缺省回退原文 */
@@ -82,23 +86,23 @@ export function swipeTotal(m: { extra?: Record<string, unknown> }): number {
   return Array.isArray(arr) ? arr.length : 0;
 }
 
-/** iframe srcdoc 注入用:HTML 属性转义 */
-export function escapeAttr(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
+export const escapeAttr = escapeHtmlAttr;
 
-/** 消息渲染面板占位 HTML(TH-render 等价物) */
+/** 消息渲染面板占位 HTML(TH-render 等价物；支持历史高度零跳动预填) */
 export function buildRenderPanelHtml(code: string, seed: string): string {
   const id = `sv-rp-${seed}`;
   const escCode = escapeAttr(code);
   const nonce = stableFrameNonce(`panel${seed}`);
+  const cachedH = getCachedPanelHeight(nonce);
+  const phAttr = cachedH ? ` data-kd-placeholder-height="${cachedH}"` : '';
+  const frameStyle = cachedH ? ` style="height:${cachedH}px"` : '';
   return (
-    `<div class="sv-render-panel" id="${escapeAttr(id)}" data-kd-render-panel="1" data-kd-render-nonce="${escapeAttr(nonce)}" data-kd-render-code="${escCode}">` +
+    `<div class="TH-render sv-render-panel" id="${escapeAttr(id)}" data-kd-render-panel="1"${phAttr} data-kd-render-nonce="${escapeAttr(nonce)}" data-kd-render-code="${escCode}">` +
     `<div class="sv-render-panel-head">` +
     `<span class="sv-render-panel-title">渲染面板</span>` +
     `<button type="button" class="sv-render-panel-toggle" title="折叠回代码块">收起 ▾</button>` +
     `</div>` +
-    `<iframe class="sv-render-panel-frame" data-kd-render-frame="1" sandbox="allow-scripts" ` +
+    `<iframe class="sv-render-panel-frame" data-kd-render-frame="1"${frameStyle} sandbox="allow-scripts" ` +
     `referrerpolicy="no-referrer" src="/render-frame.html#${escapeAttr(nonce)}" title="渲染面板"></iframe>` +
     `<div class="sv-render-panel-note">面板 HTML 由消息正文代码块渲染,已隔离加载(无网络、无宿主访问)。</div>` +
     `</div>`
@@ -108,6 +112,18 @@ export function buildRenderPanelHtml(code: string, seed: string): string {
 /** 纯文本展示(system 消息) */
 export function messagePlain(content: string): string {
   return content || ' ';
+}
+
+/** 判定整条消息是否仅包含单份整页文档（无交错叙事正文或多代码块） */
+function isStandaloneDocumentMessage(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (!trimmed.includes('```')) {
+    return trimmed.startsWith('<') && isFrontend(trimmed);
+  }
+  const fences = trimmed.match(/```[^\r\n]*\r?\n[\s\S]*?```/g);
+  if (!fences || fences.length !== 1) return false;
+  return trimmed.replace(fences[0], '').replace(/=+/g, '').trim().length === 0;
 }
 
 export interface AssistantRenderInput {
@@ -123,23 +139,30 @@ export interface AssistantRenderInput {
   userName: string;
 }
 
-/** 助手消息实际 HTML 渲染（缓存未命中时执行） */
+/** 助手消息实际 HTML 渲染（缓存未命中时执行；支持多 `<pre>` 前端面板与正文交错渲染） */
 export function renderAssistantMessageHtml(input: AssistantRenderInput): string {
   const { m, text, scopeId, depth, scripts, renderHtml, scriptAuthorized, deferHeavyHtml, charName, userName } = input;
+  const standalone = isStandaloneDocumentMessage(text);
   if (!deferHeavyHtml) {
     const resourceUrl = extractBodyLoadUrl(text);
     if (resourceUrl) return buildRemoteResourceHtml(resourceUrl, scopeId);
-    if (renderHtml && scriptAuthorized && isScriptedPageDocument(text)) {
+    if (renderHtml && scriptAuthorized && standalone && isScriptedPageDocument(text)) {
       const shellSeed = `msg-direct-${scopeId}`;
       registerInlineCard(inlineCardNonce(shellSeed), stripDocumentFence(text));
       return buildInlineCardHtml(shellSeed);
     }
-    if (isRenderCodeBlock(text)) return buildRenderPanelHtml(text, scopeId);
+    if (!text.includes('```') && standalone) return buildRenderPanelHtml(text, scopeId);
   }
   const placement = m.role === 'user' ? 1 : 2;
+  const macros: DisplayMacroCtx = { charName, userName, placement };
   const clean = formatFencedYamlCards(
-    stripHtmlComments(stripHiddenPlaceholders(text, scripts, depth, placement)),
+    stripHtmlComments(stripHiddenPlaceholders(text, scripts, depth, placement, macros)),
   );
+  const attachPanels = (rendered: string): string =>
+    deferHeavyHtml
+      ? rendered
+      : replaceFrontendPreBlocks(rendered, (code, idx) => buildRenderPanelHtml(code, `${scopeId}-p${idx}`));
+
   if (renderHtml && !deferHeavyHtml) {
     if (scripts.length > 0) {
       const scoped = renderScopedScripts(
@@ -147,19 +170,19 @@ export function renderAssistantMessageHtml(input: AssistantRenderInput): string 
         scripts,
         `msg-${m.id}`,
         depth,
-        { charName, userName, placement },
+        macros,
         Boolean(scriptAuthorized),
       );
-      if (scoped) return scoped.html;
+      if (scoped) return attachPanels(scoped.html);
     }
-    const subset = sanitizeMessageHtml(renderMarkdownWithHtml(clean));
-    if (subset.trim()) return subset;
+    const subset = sanitizeMessageHtml(renderMarkdownWithHtml(clean), scopeId);
+    if (subset.trim()) return attachPanels(subset);
   }
   const md = renderMarkdown(clean);
   if (!md.trim() && text.trim()) {
     return '<p class="sv-note">（此消息仅包含状态栏占位符或系统注释，开启 HTML 渲染可查看完整界面）</p>';
   }
-  return md;
+  return attachPanels(md);
 }
 
 const HTML_TAG_RE = /<[a-zA-Z!/]/;
@@ -182,8 +205,7 @@ function filterDisplayScripts(
 
 /**
  * 纯文本层展示正则替换（用于 placement=1 用户消息与 placement=6 推理内容）：
- * - 按脚本顺序执行删除（空 replace_string）与纯文本替换（展开 $0/$n/$<name>/{{match}}、trim_strings、{{char}}/{{user}}）；
- * - allowHtmlReplacements=false 时跳过产出 HTML 标签的脚本，避免关闭 HTML 渲染或在 <pre> 兜底时输出原始标签字面量。
+ * 按单遍顺序执行、尊重原始正则 flags 与 run_on_edit 过滤。
  */
 export function applyDisplayRegexText(
   text: string,
@@ -197,22 +219,15 @@ export function applyDisplayRegexText(
   for (const script of scripts) {
     if (!script.enabled) continue;
     if (script.prompt_only === true && !script.markdown_only) continue;
+    if (macros.isEdit && !(script.run_on_edit ?? script.runOnEdit)) continue;
     if (!scriptAppliesAtDepth(script, depth)) continue;
     if (!scriptAppliesAtPlacement(script, macros.placement)) continue;
     const isHide = !script.replace_string || !script.replace_string.trim();
     if (!isHide && !allowHtmlReplacements && HTML_TAG_RE.test(script.replace_string)) {
       continue;
     }
-    const parsed = splitJsRegex(script.find_regex);
-    if (!parsed || !parsed.pattern) continue;
-    const pat = substituteFindMacros(parsed.pattern, script.substitute_regex, macros);
-    if (!pat) continue;
-    let re: RegExp;
-    try {
-      re = new RegExp(pat, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
-    } catch {
-      continue;
-    }
+    const re = compileRegexScript(script.find_regex, script.substitute_regex, macros);
+    if (!re) continue;
     let scriptHit = false;
     out = out.replace(re, (...args: unknown[]) => {
       scriptHit = true;
@@ -272,9 +287,7 @@ export interface ReasoningRenderInput {
 }
 
 export interface ReasoningDisplayResult {
-  /** 展示纯文本（用于字数统计与无 HTML 命中时的 <pre> 兜底） */
   text: string;
-  /** 命中 placement=6 HTML 正则时的已净化 HTML；null 表示沿用纯文本 <pre> */
   html: string | null;
 }
 

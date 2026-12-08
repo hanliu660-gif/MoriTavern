@@ -1,16 +1,78 @@
-// 消息渲染面板(阶段五 5b,TH-render 等价物)纯函数
-// 约定式识别:消息内代码块文本含 `<html` 标记且含 `<head` 或 `<body` 时,
-// 视为整页 HTML 面板,渲染为独立 iframe 宿主文档(见 server-rs render_frame_template.html)。
+// 消息渲染面板(阶段五 5b / P1-6, TH-render 等价物)纯函数
+// 统一对齐 JS-Slash-Runner `isFrontend` 判定与多 <pre> 交错渲染、视口 vh 改写及面板高度缓存。
 
-/** 代码块文本是否命中渲染面板判定(TH-render 约定:<html 必含,<head 与 <body 至少其一) */
-export function isRenderCodeBlock(text: string): boolean {
+const FRONTEND_TAGS = ['html>', '<head>', '<body'] as const;
+
+/** JSR 统一前端代码判定：含 `html>` / `<head>` / `<body` 任一标记（大小写不敏感） */
+export function isFrontend(text: string): boolean {
   if (!text) return false;
-  return text.includes('<html') && (text.includes('<head') || text.includes('<body'));
+  const lower = text.toLowerCase();
+  return FRONTEND_TAGS.some((t) => lower.includes(t));
+}
+
+/** 代码块文本是否命中渲染面板判定（与 JSR isFrontend 同口径） */
+export function isRenderCodeBlock(text: string): boolean {
+  return isFrontend(text);
 }
 
 /** 从 `pre code` 容器提取未转义原文(面板 HTML 源码) */
 export function extractCodeText(container: HTMLElement): string {
   return container.textContent ?? '';
+}
+
+const MAX_HEIGHT_CACHE = 200;
+const panelHeightCache = new Map<string, number>();
+
+/** 缓存渲染面板视觉高度（供收起/展开与深度门控重挂零跳动恢复） */
+export function cachePanelHeight(nonce: string, height: number): void {
+  if (!nonce || !Number.isFinite(height) || height <= 0) return;
+  const h = Math.min(Math.max(Math.round(height), 80), 3000);
+  panelHeightCache.delete(nonce);
+  panelHeightCache.set(nonce, h);
+  while (panelHeightCache.size > MAX_HEIGHT_CACHE) {
+    const oldest = panelHeightCache.keys().next();
+    if (oldest.done) break;
+    panelHeightCache.delete(oldest.value);
+  }
+}
+
+/** 读取已缓存的渲染面板高度 */
+export function getCachedPanelHeight(nonce: string): number | undefined {
+  return panelHeightCache.get(nonce);
+}
+
+/** 清空面板高度缓存（测试用） */
+export function resetPanelHeightCache(): void {
+  panelHeightCache.clear();
+}
+
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#(?:39|x27);/gi, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * 扫描 HTML 中的所有 `<pre>` 代码块：仅将命中 `isFrontend` 的 `<pre>` 替换为独立渲染面板，
+ * 非前端代码块与周围叙事正文原样保留（支持单消息多 `<pre>` 与正文交错排布）。
+ */
+export function replaceFrontendPreBlocks(
+  html: string,
+  buildPanel: (code: string, index: number) => string,
+): string {
+  if (!html || !/<pre\b/i.test(html)) return html;
+  let idx = 0;
+  return html.replace(
+    /<pre\b[^>]*>(?:\s*<code\b[^>]*>)?([\s\S]*?)(?:<\/code\s*>\s*)?<\/pre\s*>/gi,
+    (whole, inner: string) => {
+      const code = decodeHtmlEntities(inner).trim();
+      if (!isFrontend(code)) return whole;
+      return buildPanel(code, idx++);
+    },
+  );
 }
 
 const VH_UNIT_RE = /\d(?:\.\d+)?(?:[dsl])?vh\b/i;
@@ -27,20 +89,17 @@ function convertVhToVariable(value: string): string {
 
 /**
  * 将 CSS/行内样式/JS 动态样式中的 height/min-height/max-height vh 单位改写为
- * `var(--TH-viewport-height)`（与酒馆助手 JS-Slash-Runner 同口径，避免自适应高度 iframe 内
- * `100vh` 触发无限增高循环或被默认帧高锁死）。无 vh 单位时原样返回。
+ * `var(--TH-viewport-height)`（与酒馆助手 JS-Slash-Runner 同口径）。
  */
 export function rewriteViewportHeightUnits(content: string): string {
   if (!content || !VH_UNIT_RE.test(content)) return content;
 
   let out = content;
-  // 1) CSS 声明块中的 height / min-height / max-height（边界守卫避开 line-height / --custom-height）
   out = out.replace(
     /(^|[{;\s])((?:min-|max-)?height\s*:\s*)([^;{}]*?\d+(?:\.\d+)?(?:[dsl])?vh[^;{}]*)(?=\s*[;}])/gi,
     (_m, boundary: string, prop: string, val: string) => `${boundary}${prop}${convertVhToVariable(val)}`,
   );
 
-  // 2) 行内 style="..." / style='...'（兼容末尾无分号的声明）
   out = out.replace(
     /(style\s*=\s*(["']))([\s\S]*?)(\2)/gi,
     (match, prefix: string, _q: string, styleContent: string, suffix: string) => {
@@ -55,7 +114,6 @@ export function rewriteViewportHeightUnits(content: string): string {
     },
   );
 
-  // 3) JS: element.style.minHeight / height / maxHeight = "...vh"
   out = out.replace(
     /(\.style\.(?:minHeight|maxHeight|height)\s*=\s*(["']))([\s\S]*?)(\2)/gi,
     (match, prefix: string, _q: string, val: string, suffix: string) => {
@@ -64,7 +122,6 @@ export function rewriteViewportHeightUnits(content: string): string {
     },
   );
 
-  // 4) JS: element.style.setProperty('min-height' | 'max-height' | 'height', "...vh")
   out = out.replace(
     /(setProperty\s*\(\s*(["'])(?:min-|max-)?height\2\s*,\s*(["']))([\s\S]*?)(\3\s*\))/gi,
     (match, prefix: string, _q1: string, _q2: string, val: string, suffix: string) => {
@@ -88,11 +145,10 @@ function buildViewportBridgeTag(channel: string, nonce: string): string {
 }
 
 /**
- * 拼装完整面板 HTML 文档。
- * - 代码块可能是半截文档(只有 <body> 片段),自动补齐 <!doctype>/<html>/<head>/<body>;
- * - 已含 <html> 时原样保留(头部标签缺失由浏览器容错);
- * - 含 vh 高度单位或 `--TH-viewport-height` 时改写为 CSS 变量并注入宿主 viewport 监听桥;
- * - 所有父级通知消息统一带 channel/nonce(宿主按 nonce 认证,防伪造面板)。
+ * 拼装完整面板 HTML 文档：
+ * - 已含 <html> 原样保留（必要时注入 viewport 桥）；
+ * - 裸 <body> / <head> 片段补齐 <!doctype html><html> 外壳（避免双层嵌套 <body>）；
+ * - 其余半截片段自动补齐完整 HTML/head/body 骨架。
  */
 export function buildRenderDocument(code: string, channel: string, nonce: string): string {
   const inner = code.replace(/<!doctype[^>]*>/gi, '').trim();
@@ -105,6 +161,18 @@ export function buildRenderDocument(code: string, channel: string, nonce: string
       return rewritten.replace(/<\/head>/i, `${bridgeTag}</head>`);
     }
     return rewritten.replace(/(<html\b[^>]*>)/i, `$1<head>${bridgeTag}</head>`);
+  }
+  if (/<(?:head|body)[\s>]/i.test(rewritten)) {
+    let bodyDoc = rewritten;
+    if (/<head[\s>]/i.test(bodyDoc)) {
+      if (bridgeTag) {
+        bodyDoc = /<\/head>/i.test(bodyDoc)
+          ? bodyDoc.replace(/<\/head>/i, `${bridgeTag}</head>`)
+          : bodyDoc.replace(/(<head\b[^>]*>)/i, `$1${bridgeTag}`);
+      }
+      return `<!doctype html>\n<html>\n${bodyDoc}\n</html>`;
+    }
+    return `<!doctype html>\n<html><head><meta charset="utf-8">${bridgeTag}</head>\n${bodyDoc}\n</html>`;
   }
   return [
     '<!doctype html>',

@@ -98,3 +98,16 @@ pub fn expand_macros_with_ext(
 ) -> String {
     eval::run_pipeline(text, ctx, ext, readonly)
 }
+
+/// 专用于正则 `findRegex` 的只读宏展开(对齐 ST `substituteParamsExtended`):
+/// - 全量大小写不敏感只读宏(`{{user}}`/`{{USER}}`/`{{char}}`/`{{CHAR}}`/`{{getvar::...}}`/`{{getglobalvar::...}}` 等)
+/// - `escape_values = true` 时仅对顶层成功求值的宏输出执行 `regex::escape`,不破坏外围正则语法与内层嵌套参数
+/// - 保留正则字面转义 `\{` / `\}`
+pub fn expand_macros_readonly_for_regex(
+    pattern: &str,
+    ctx: &mut MacroCtx<'_>,
+    escape_values: bool,
+) -> String {
+    let ext = MacroExt::default();
+    eval::run_pipeline_for_regex(pattern, ctx, &ext, escape_values)
+}

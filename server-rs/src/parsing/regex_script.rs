@@ -4,8 +4,13 @@
 //   2. 顶层 regex_scripts[] (部分导出格式)
 // 用途:AI 输出(或输入)中的占位符/变量标记按正则替换为 display HTML(如状态栏、提示词标记),
 //       替换结果用于前端可选 HTML 渲染,不注入 LLM system。
+use crate::parsing::macros::{
+    expand_macros_readonly, expand_macros_readonly_for_regex, MacroCtx,
+};
+use crate::parsing::scopes::{Scope, ScopeVars};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// 规范化后的正则脚本
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -22,6 +27,9 @@ pub struct RegexScript {
     /// promptOnly=true 表示仅作用于发往 LLM 的提示词,不作用于前端显示渲染
     #[serde(default)]
     pub prompt_only: bool,
+    /// ST 编辑消息时是否触发该脚本(`runOnEdit`,默认 false)
+    #[serde(default, alias = "runOnEdit")]
+    pub run_on_edit: bool,
     /// 是否启用
     pub enabled: bool,
     /// 酒馆楼层深度下限:仅对深度 >= min_depth 的消息生效(深度 0 = 最新一条)。
@@ -217,6 +225,7 @@ pub fn normalize_script(v: &Value) -> Option<RegexScript> {
             .to_string(),
         markdown_only,
         prompt_only,
+        run_on_edit: get_bool(v, &["runOnEdit", "run_on_edit"]).unwrap_or(false),
         enabled,
         min_depth: get_u32(v, &["minDepth", "min_depth"]),
         max_depth: get_u32(v, &["maxDepth", "max_depth"]),
@@ -274,57 +283,131 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
     b.build().map_err(|e| e.to_string())
 }
 
-/// 对文本执行全部启用的正则脚本替换(按顺序;正则无效或替换字符串为空时跳过该脚本)
+/// 对文本执行全部启用的显示层 AI 输出正则脚本替换(委托统一管线 `apply_regex_scripts_with_options`,
+/// 与提示词管线共享同一引擎、零语义分叉;支持空替换删除与捕获组)。
 pub fn apply_regex_scripts(text: &str, scripts: &[RegexScript]) -> String {
-    let mut out = text.to_string();
-    for s in scripts {
-        if !s.enabled {
-            continue;
-        }
-        if s.replace_string.is_empty() {
-            continue;
-        }
-        let (pattern, flags) = split_js_regex(&s.find_regex);
-        if pattern.is_empty() {
-            continue;
-        }
-        let Ok(re) = build_regex(pattern.as_str(), &flags) else {
-            continue;
-        };
-        // 用占位替换避免递归处理
-        let placeholders: Vec<String> = (0..64).map(|i| format!("\u{0}KDAI_PH_{i}\u{0}")).collect();
-        let mut used = 0usize;
-        let mut replaced = String::with_capacity(out.len());
-        let mut last = 0usize;
-        for cap in re.captures_iter(&out) {
-            if let Some(m) = cap.get(0) {
-                replaced.push_str(&out[last..m.start()]);
-                let ph = if used < placeholders.len() {
-                    let p = placeholders[used].clone();
-                    used += 1;
-                    p
-                } else {
-                    format!("\u{0}KDAI_PH_{}_\u{0}", used + 1000)
-                };
-                replaced.push_str(&ph);
-                last = m.end();
-            }
-        }
-        replaced.push_str(&out[last..]);
-        // 还原占位符
-        for ph in placeholders.iter().take(used) {
-            replaced = replaced.replace(ph, &s.replace_string);
-        }
-        out = replaced;
-    }
-    out
+    apply_regex_scripts_with_options(
+        text,
+        scripts,
+        RegexApplyOptions::for_markdown(PLACEMENT_AI_OUTPUT, None, None),
+    )
 }
 
-/// 后端提示词正则宏上下文(用于 `substitute_regex` = 1/2 展开 `{{user}}`/`{{char}}`)
+/// 后端正则宏上下文(用于 `substitute_regex` = 1/2、`trim_strings` 与 `replace_string` 的全量只读宏展开)
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RegexMacroCtx<'a> {
     pub user_name: &'a str,
     pub char_name: &'a str,
+    /// 会话级扁平变量只读视图(供 `{{getvar::...}}` 等宏读取)
+    pub session_vars: Option<&'a HashMap<String, String>>,
+    /// 全局变量只读视图(供 `{{getglobalvar::...}}` 等宏读取)
+    pub global_vars: Option<&'a HashMap<String, String>>,
+    /// 完整 7 作用域变量只读视图(提供 global/character/preset/chat_tree/message 读取)
+    pub scopes: Option<&'a ScopeVars>,
+}
+
+impl<'a> RegexMacroCtx<'a> {
+    pub fn new(user_name: &'a str, char_name: &'a str) -> Self {
+        Self {
+            user_name,
+            char_name,
+            session_vars: None,
+            global_vars: None,
+            scopes: None,
+        }
+    }
+
+    pub fn with_session_vars(mut self, session_vars: &'a HashMap<String, String>) -> Self {
+        self.session_vars = Some(session_vars);
+        self
+    }
+
+    pub fn with_global_vars(mut self, global_vars: &'a HashMap<String, String>) -> Self {
+        self.global_vars = Some(global_vars);
+        self
+    }
+
+    pub fn with_scopes(mut self, scopes: &'a ScopeVars) -> Self {
+        self.scopes = Some(scopes);
+        self
+    }
+}
+
+/// ST 完整语义正则应用选项(对齐 ST `engine.js:getRegexedString`):
+/// - 无损策略下 DB 始终保存原文,`!markdown_only && !prompt_only` 脚本在显示层(`is_markdown`)
+///   与提示词装配层(`is_prompt`)以及直接执行层(`!is_markdown && !is_prompt`)均按需生效,
+///   与 ST 最终呈现/发往 LLM 的文本 100% 对齐;
+/// - `is_edit = true` 时对齐 ST `engine.js:356-359`:跳过 `!script.run_on_edit` 的脚本。
+#[derive(Debug, Clone, Copy)]
+pub struct RegexApplyOptions<'a> {
+    pub placement: u8,
+    pub is_markdown: bool,
+    pub is_prompt: bool,
+    pub is_edit: bool,
+    pub depth: Option<u32>,
+    pub macros: Option<RegexMacroCtx<'a>>,
+}
+
+impl Default for RegexApplyOptions<'_> {
+    fn default() -> Self {
+        Self {
+            placement: PLACEMENT_AI_OUTPUT,
+            is_markdown: false,
+            is_prompt: true,
+            is_edit: false,
+            depth: Some(0),
+            macros: None,
+        }
+    }
+}
+
+impl<'a> RegexApplyOptions<'a> {
+    pub fn for_prompt(
+        placement: u8,
+        depth: Option<u32>,
+        macros: Option<RegexMacroCtx<'a>>,
+    ) -> Self {
+        Self {
+            placement,
+            is_markdown: false,
+            is_prompt: true,
+            is_edit: false,
+            depth,
+            macros,
+        }
+    }
+
+    pub fn for_markdown(
+        placement: u8,
+        depth: Option<u32>,
+        macros: Option<RegexMacroCtx<'a>>,
+    ) -> Self {
+        Self {
+            placement,
+            is_markdown: true,
+            is_prompt: false,
+            is_edit: false,
+            depth,
+            macros,
+        }
+    }
+
+    pub fn for_edit(
+        placement: u8,
+        is_markdown: bool,
+        is_prompt: bool,
+        depth: Option<u32>,
+        macros: Option<RegexMacroCtx<'a>>,
+    ) -> Self {
+        Self {
+            placement,
+            is_markdown,
+            is_prompt,
+            is_edit: true,
+            depth,
+            macros,
+        }
+    }
 }
 
 /// ST 已弃用 `placement` 旧值:0=MD_DISPLAY(仅显示,迁移时剔除并置双 only 为真)
@@ -379,7 +462,7 @@ fn apply_trim_strings(
     macros: Option<RegexMacroCtx<'_>>,
 ) -> String {
     for t in trims {
-        let needle = substitute_find_macros(t, 1, macros);
+        let needle = substitute_regex_macros(t, 1, false, macros);
         if !needle.is_empty() {
             val = val.replace(&needle, "");
         }
@@ -390,7 +473,8 @@ fn apply_trim_strings(
 fn replace_match_ci(s: &str) -> String {
     let (mut out, bytes, mut i) = (String::with_capacity(s.len()), s.as_bytes(), 0usize);
     while i < bytes.len() {
-        if i + 9 <= bytes.len() && s[i..i + 9].eq_ignore_ascii_case("{{match}}") {
+        // 按字节切片比对 ASCII 固定串,避免 i+9 落入多字节 UTF-8 字符内部触发 panic
+        if i + 9 <= bytes.len() && bytes[i..i + 9].eq_ignore_ascii_case(b"{{match}}") {
             out.push_str("$0");
             i += 9;
         } else if let Some(ch) = s[i..].chars().next() {
@@ -453,80 +537,117 @@ fn expand_prompt_replace<'a>(
         i += ch.len_utf8();
     }
     // ST 契约:替换后置宏展开(仅实际命中时运行,零命中不改原串)
-    substitute_find_macros(&out, 1, macros)
+    substitute_regex_macros(&out, 1, false, macros)
 }
 
-fn substitute_find_macros(pattern: &str, mode: u8, macros: Option<RegexMacroCtx<'_>>) -> String {
-    let Some(ctx) = macros else {
-        return pattern.to_string();
-    };
-    if mode == 0 {
-        return pattern.to_string();
-    }
-    let fmt = |v: &str| {
-        if mode == 2 {
-            regex::escape(v)
-        } else {
-            v.to_string()
-        }
-    };
-    let u = fmt(ctx.user_name);
-    let c = fmt(ctx.char_name);
-    pattern
-        .replace("{{user}}", &u)
-        .replace("{{USER}}", &u)
-        .replace("{{char}}", &c)
-        .replace("{{CHAR}}", &c)
-}
-
-/// 后端提示词侧完整 ST 正则管线(C8):
-/// - 仅运行 `enabled && (prompt_only || !markdown_only)` 的规则
-/// - 按 `placement`(1=user, 2=assistant, 3=slash, 5=world_info, 6=reasoning;空数组永不自动触发)与 `min_depth`/`max_depth`(0=最新消息)精准过滤
-/// - 支持空替换删除、无限次匹配、捕获组(`$1`/`$0`/`$<name>`/`{{match}}`)、`trim_strings`、`substitute_regex` 与 `fancy-regex` 前瞻回退
-pub fn apply_prompt_regex_scripts(
+fn substitute_regex_macros(
     text: &str,
-    scripts: &[RegexScript],
-    placement: u8,
-    depth: u32,
+    mode: u8,
+    is_find_pattern: bool,
     macros: Option<RegexMacroCtx<'_>>,
 ) -> String {
-    apply_prompt_regex_scripts_with_depth(text, scripts, placement, |_, _| depth, macros)
+    let Some(ctx) = macros else {
+        return text.to_string();
+    };
+    if mode == 0 || (!text.contains("{{") && !text.contains("<USER>") && !text.contains("<BOT>")) {
+        return text.to_string();
+    }
+    let mut vars_buf: HashMap<String, String> = ctx.session_vars.cloned().unwrap_or_default();
+    let mut scopes_buf: Option<ScopeVars> = match (ctx.scopes, ctx.global_vars) {
+        (Some(s), Some(g)) => {
+            let mut cloned = s.clone();
+            for (k, v) in g {
+                cloned.write(Scope::Global, k, Value::String(v.clone()));
+            }
+            Some(cloned)
+        }
+        (Some(s), None) => Some(s.clone()),
+        (None, Some(g)) => {
+            let mut sv = ScopeVars::new();
+            for (k, v) in g {
+                sv.write(Scope::Global, k, Value::String(v.clone()));
+            }
+            Some(sv)
+        }
+        (None, None) => None,
+    };
+    let mut mctx = MacroCtx {
+        character_name: ctx.char_name,
+        character_description: "",
+        user_name: ctx.user_name,
+        user_description: "",
+        personality: "",
+        scenario: "",
+        mes_example: "",
+        user_input: "",
+        history: &[],
+        vars: &mut vars_buf,
+        assistant_vars: None,
+        scopes: scopes_buf.as_mut(),
+    };
+    if is_find_pattern {
+        expand_macros_readonly_for_regex(text, &mut mctx, mode == 2)
+    } else {
+        expand_macros_readonly(text, &mut mctx)
+    }
 }
 
-/// 支持按单条正则动态计算有效深度（供缓存护盾分桶稳定历史前缀，防止 minDepth>=2 每轮改写中段楼层）。
-pub fn apply_prompt_regex_scripts_with_depth<F>(
+fn script_matches_options(s: &RegexScript, opts: RegexApplyOptions<'_>) -> bool {
+    if !s.enabled {
+        return false;
+    }
+    let scope_matches = (s.markdown_only && opts.is_markdown)
+        || (s.prompt_only && opts.is_prompt)
+        || (!s.markdown_only && !s.prompt_only);
+    if !scope_matches {
+        return false;
+    }
+    if opts.is_edit && !s.run_on_edit {
+        return false;
+    }
+    s.placement.contains(&opts.placement)
+}
+
+/// 完整 ST 语义正则执行入口(支持 `is_markdown`/`is_prompt`/`is_edit`/`placement`/`depth`/全量宏上下文)。
+pub fn apply_regex_scripts_with_options(
     text: &str,
     scripts: &[RegexScript],
-    placement: u8,
+    opts: RegexApplyOptions<'_>,
+) -> String {
+    apply_regex_scripts_with_options_and_depth(text, scripts, opts, |_, _| opts.depth)
+}
+
+/// 支持按单条正则动态计算有效深度的完整 ST 正则执行入口(供缓存护盾分桶稳定历史前缀)。
+pub fn apply_regex_scripts_with_options_and_depth<F>(
+    text: &str,
+    scripts: &[RegexScript],
+    opts: RegexApplyOptions<'_>,
     mut depth_for: F,
-    macros: Option<RegexMacroCtx<'_>>,
 ) -> String
 where
-    F: FnMut(Option<u32>, Option<u32>) -> u32,
+    F: FnMut(Option<u32>, Option<u32>) -> Option<u32>,
 {
     let mut out = text.to_string();
     for s in scripts {
-        if !s.enabled || (!s.prompt_only && s.markdown_only) {
+        if !script_matches_options(s, opts) {
             continue;
         }
-        if !s.placement.contains(&placement) {
-            continue;
-        }
-        let depth = depth_for(s.min_depth, s.max_depth);
-        if let Some(min) = s.min_depth {
-            if depth < min {
-                continue;
+        if let Some(depth) = depth_for(s.min_depth, s.max_depth) {
+            if let Some(min) = s.min_depth {
+                if depth < min {
+                    continue;
+                }
             }
-        }
-        if let Some(max) = s.max_depth {
-            if depth > max {
-                continue;
+            if let Some(max) = s.max_depth {
+                if depth > max {
+                    continue;
+                }
             }
         }
         let trimmed = s.find_regex.trim();
         let has_js_delims = trimmed.len() >= 2 && trimmed.starts_with('/');
         let (raw_pattern, flags) = split_js_regex(trimmed);
-        let pattern = substitute_find_macros(&raw_pattern, s.substitute_regex, macros);
+        let pattern = substitute_regex_macros(&raw_pattern, s.substitute_regex, true, opts.macros);
         if pattern.is_empty() {
             continue;
         }
@@ -550,7 +671,7 @@ where
                         &groups,
                         |name| cap.name(name).map(|g| g.as_str()),
                         &s.trim_strings,
-                        macros,
+                        opts.macros,
                     );
                     next.push_str(&rep);
                     last = m.end();
@@ -577,7 +698,7 @@ where
                         &groups,
                         |name| cap.name(name).map(|g| g.as_str()),
                         &s.trim_strings,
-                        macros,
+                        opts.macros,
                     );
                     next.push_str(&rep);
                     last = m.end();
@@ -593,6 +714,43 @@ where
     out
 }
 
+/// 后端提示词侧完整 ST 正则管线(C8):
+/// - 仅运行 `enabled && (prompt_only || !markdown_only)` 的规则(无损策略下 `!markdown_only && !prompt_only` 恒执行)
+/// - 按 `placement`(1=user, 2=assistant, 3=slash, 5=world_info, 6=reasoning;空数组永不自动触发)与 `min_depth`/`max_depth`(0=最新消息)精准过滤
+/// - 支持空替换删除、无限次匹配、捕获组(`$1`/`$0`/`$<name>`/`{{match}}`)、`trim_strings`、`substitute_regex` 与 `fancy-regex` 前瞻回退
+pub fn apply_prompt_regex_scripts(
+    text: &str,
+    scripts: &[RegexScript],
+    placement: u8,
+    depth: u32,
+    macros: Option<RegexMacroCtx<'_>>,
+) -> String {
+    apply_regex_scripts_with_options(
+        text,
+        scripts,
+        RegexApplyOptions::for_prompt(placement, Some(depth), macros),
+    )
+}
+
+/// 支持按单条正则动态计算有效深度（供缓存护盾分桶稳定历史前缀，防止 minDepth>=2 每轮改写中段楼层）。
+pub fn apply_prompt_regex_scripts_with_depth<F>(
+    text: &str,
+    scripts: &[RegexScript],
+    placement: u8,
+    mut depth_for: F,
+    macros: Option<RegexMacroCtx<'_>>,
+) -> String
+where
+    F: FnMut(Option<u32>, Option<u32>) -> u32,
+{
+    apply_regex_scripts_with_options_and_depth(
+        text,
+        scripts,
+        RegexApplyOptions::for_prompt(placement, None, macros),
+        |min, max| Some(depth_for(min, max)),
+    )
+}
+
 /// 对文本中内嵌推理/思考标签块(`<think>`/`<thinking>`/`<reasoning>`/`<thought>`)的内部正文
 /// 应用 `PLACEMENT_REASONING` (6) 提示词正则,标签外正文保持原样;支持按单条正则动态计算深度。
 pub fn apply_reasoning_regex_in_content_with_depth<F>(
@@ -604,11 +762,26 @@ pub fn apply_reasoning_regex_in_content_with_depth<F>(
 where
     F: FnMut(Option<u32>, Option<u32>) -> u32,
 {
-    let has_reasoning_rule = scripts.iter().any(|s| {
-        s.enabled
-            && (s.prompt_only || !s.markdown_only)
-            && s.placement.contains(&PLACEMENT_REASONING)
-    });
+    apply_reasoning_regex_in_content_with_options_and_depth(
+        text,
+        scripts,
+        RegexApplyOptions::for_prompt(PLACEMENT_REASONING, None, macros),
+        |min, max| Some(depth_for(min, max)),
+    )
+}
+
+/// 支持 `RegexApplyOptions`(含 `is_edit` / `is_markdown` / `is_prompt`)的内嵌推理标签块正则管线。
+pub fn apply_reasoning_regex_in_content_with_options_and_depth<F>(
+    text: &str,
+    scripts: &[RegexScript],
+    mut opts: RegexApplyOptions<'_>,
+    mut depth_for: F,
+) -> String
+where
+    F: FnMut(Option<u32>, Option<u32>) -> Option<u32>,
+{
+    opts.placement = PLACEMENT_REASONING;
+    let has_reasoning_rule = scripts.iter().any(|s| script_matches_options(s, opts));
     if !has_reasoning_rule || !text.contains('<') {
         return text.to_string();
     }
@@ -635,13 +808,8 @@ where
         let inner_end = inner_start + close_m.start();
         let close_end = inner_start + close_m.end();
         let inner = &text[inner_start..inner_end];
-        let replaced = apply_prompt_regex_scripts_with_depth(
-            inner,
-            scripts,
-            PLACEMENT_REASONING,
-            &mut depth_for,
-            macros,
-        );
+        let replaced =
+            apply_regex_scripts_with_options_and_depth(inner, scripts, opts, &mut depth_for);
         out.push_str(&text[cursor..inner_start]);
         out.push_str(&replaced);
         out.push_str(&text[inner_end..close_end]);
@@ -685,7 +853,7 @@ pub fn to_st_regex_json(s: &RegexScript) -> Value {
     m.insert("disabled".into(), Value::Bool(!s.enabled));
     m.insert("markdownOnly".into(), Value::Bool(s.markdown_only));
     m.insert("promptOnly".into(), Value::Bool(s.prompt_only));
-    m.insert("runOnEdit".into(), Value::Bool(false));
+    m.insert("runOnEdit".into(), Value::Bool(s.run_on_edit));
     m.insert("substituteRegex".into(), Value::from(s.substitute_regex));
     if let Some(d) = s.min_depth {
         m.insert("minDepth".into(), Value::from(d));

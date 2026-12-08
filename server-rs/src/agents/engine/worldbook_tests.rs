@@ -605,6 +605,7 @@ fn eight_position_buckets_outlet_desc_and_world_info_regex() {
         enabled: true,
         markdown_only: false,
         prompt_only: true,
+        run_on_edit: false,
         min_depth: None,
         max_depth: None,
         placement: vec![crate::parsing::regex_script::PLACEMENT_WORLD_INFO],
@@ -772,10 +773,7 @@ fn macro_keys_trigger_entries_in_worldbook_collection_and_recursion() {
         &mut rctx,
         WorldScanOptions {
             max_recursion_depth: 2,
-            regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx {
-                user_name: "旅人",
-                char_name: "爱丽丝",
-            }),
+            regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx::new("旅人", "爱丽丝")),
             session_vars: Some(&session_vars),
             ..Default::default()
         },
@@ -789,6 +787,66 @@ fn macro_keys_trigger_entries_in_worldbook_collection_and_recursion() {
     assert!(all_text.contains("令牌触发了"), "user 宏关键词应触发: {all_text}");
     assert!(all_text.contains("拔刀设定"), "char 正则宏关键词应触发: {all_text}");
     assert!(all_text.contains("暗道深处设定"), "递归轮 globalvar 宏关键词应触发: {all_text}");
+}
+
+#[test]
+fn worldbook_placement_regex_expands_session_and_global_vars() {
+    let e_const = entry(
+        "世界书宏正则",
+        vec![],
+        "原词 A.B+ 以及 [全局词] <噪声>旅人</噪声>",
+        true,
+        true,
+    );
+    let wi_regex = crate::parsing::regex_script::RegexScript {
+        id: "r-wi-macro".into(),
+        script_name: "wi-macro-sub".into(),
+        find_regex: "/({{getvar::tok}}|{{getglobalvar::g_tok}})/g".into(),
+        replace_string: "「$1→{{CHAR}}」".into(),
+        enabled: true,
+        markdown_only: false,
+        prompt_only: false,
+        run_on_edit: false,
+        min_depth: None,
+        max_depth: None,
+        placement: vec![crate::parsing::regex_script::PLACEMENT_WORLD_INFO],
+        trim_strings: vec!["{{getglobalvar::trim_prefix}}".into()],
+        substitute_regex: 2,
+    };
+
+    let history = vec![message("user", "开始")];
+    let mut vars = AssistantVars::new();
+    let mut scopes = crate::parsing::scopes::ScopeVars::default();
+    scopes.with_scope(
+        crate::parsing::scopes::Scope::Global,
+        "",
+        serde_json::json!({ "g_tok": "[全局词]", "trim_prefix": "[" }),
+    );
+    let mut rctx = crate::parsing::assistant::RenderCtx {
+        vars: &mut vars,
+        data: crate::parsing::assistant::RenderCtxData {
+            scopes: Some(&mut scopes),
+            ..Default::default()
+        },
+    };
+    let session_vars = HashMap::from([("tok".to_string(), "A.B+".to_string())]);
+    let grouped = collect_world_text_grouped_with_opts(
+        &[e_const],
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            prompt_regex: &[wi_regex],
+            regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx::new(
+                "旅人", "爱丽丝",
+            )),
+            session_vars: Some(&session_vars),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        grouped.st_buckets.before_char,
+        vec!["原词 「A.B+→爱丽丝」 以及 「全局词]→爱丽丝」 <噪声>旅人</噪声>"]
+    );
 }
 
 /// Phase 3:对齐 MagVarUpdate filter_entries.ts:

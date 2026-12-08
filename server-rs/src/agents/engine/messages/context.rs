@@ -373,10 +373,8 @@ impl AgentEngine {
         let mut prompt_regex =
             crate::parsing::regex_script::deduplicate_regex_scripts(prompt_regex);
         prompt_regex.retain(|s| s.enabled && (s.prompt_only || !s.markdown_only));
-        let regex_macro_ctx = RegexMacroCtx {
-            user_name: &user_name,
-            char_name: &chara_name,
-        };
+        let regex_macro_ctx =
+            RegexMacroCtx::new(&user_name, &chara_name).with_session_vars(rctx.session_vars);
         // 世界书分组(C7+Phase3):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却 + placement=5 正则 + 预算裁剪
         let cache_guard = crate::services::cache_guard::load(&self.compaction_data_dir());
         let max_recursion_depth =
@@ -538,13 +536,20 @@ impl AgentEngine {
         }
         // 模型可见历史 = 投影(摘要截止点之后)经 snip 零成本裁剪后的视图;
         // 原文 history(完整)继续供世界书/EJS 等读取。
-        // C8:后端提示词侧正则管线(复用上方已收集的 prompt_regex,按 placement=1/2/6 与 depth 过滤)
-        let history_tuples = apply_history_prompt_regex(
-            tuples,
-            &prompt_regex,
-            regex_macro_ctx,
-            &cache_guard,
-        );
+        // C8:后端提示词侧正则管线(复用上方已收集的 prompt_regex,按 placement=1/2/6 与 depth 过滤,
+        // 并传入会话变量与 7 作用域全局/角色变量只读视图供 substituteRegex/trimStrings/replaceString 宏展开)
+        let history_tuples = {
+            let scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let history_regex_macro_ctx = RegexMacroCtx::new(&user_name, &chara_name)
+                .with_session_vars(rctx.session_vars)
+                .with_scopes(&scopes_guard);
+            apply_history_prompt_regex(
+                tuples,
+                &prompt_regex,
+                history_regex_macro_ctx,
+                &cache_guard,
+            )
+        };
         // 视觉能力包 D2:图像引用随历史携带(与 history_tuples 逐条对齐,project_history
         // 用同一过滤条件产出)。只保留最近 4 张并解析成 data URL——读盘走 park_worker
         // 让出 async worker(与 finalize_messages 里读运行时提示词同款纪律);
@@ -730,6 +735,7 @@ mod tests {
                 replace_string: "MASKED".into(),
                 markdown_only: false,
                 prompt_only: true,
+                run_on_edit: false,
                 enabled: true,
                 min_depth: None,
                 max_depth: None,
@@ -744,6 +750,7 @@ mod tests {
                 replace_string: "".into(),
                 markdown_only: false,
                 prompt_only: true,
+                run_on_edit: false,
                 enabled: true,
                 min_depth: None,
                 max_depth: None,
@@ -762,10 +769,7 @@ mod tests {
         let out = apply_history_prompt_regex(
             tuples,
             &scripts,
-            RegexMacroCtx {
-                user_name: "U",
-                char_name: "C",
-            },
+            RegexMacroCtx::new("U", "C"),
             &crate::services::cache_guard::CacheGuardConfig::default(),
         );
         assert_eq!(out[0].1, "<think>SECRET</think> hi", "user 消息不跑 placement=6");
@@ -774,5 +778,55 @@ mod tests {
             "<think>plan MASKED</think> reply SECRET ",
             "assistant 思考块跑 placement=6,正文跑 placement=2"
         );
+    }
+
+    #[test]
+    fn history_prompt_regex_expands_session_and_global_vars_and_runs_destructive_scripts() {
+        use crate::parsing::scopes::{Scope, ScopeVars};
+        use std::collections::HashMap;
+
+        let scripts = vec![
+            // 无损破坏性规则(!markdown_only && !prompt_only) + substitute_regex=2 + getvar/getglobalvar
+            RegexScript {
+                id: "r-dest".into(),
+                script_name: "destructive-var".into(),
+                find_regex: "/{{getvar::secret_word}}|{{getglobalvar::g_word}}/g".into(),
+                replace_string: "[{{USER}}:{{getglobalvar::g_tag}}]".into(),
+                markdown_only: false,
+                prompt_only: false,
+                run_on_edit: false,
+                enabled: true,
+                min_depth: None,
+                max_depth: None,
+                placement: vec![PLACEMENT_USER_INPUT, PLACEMENT_AI_OUTPUT, PLACEMENT_REASONING],
+                trim_strings: vec![],
+                substitute_regex: 2,
+            },
+        ];
+        let session_vars = HashMap::from([("secret_word".to_string(), "A.B+".to_string())]);
+        let mut scopes = ScopeVars::new();
+        scopes.with_scope(
+            Scope::Global,
+            "",
+            serde_json::json!({ "g_word": "[G*]", "g_tag": "已过滤" }),
+        );
+        let tuples = vec![
+            ("user".to_string(), "输入 A.B+ 与 AXB+".to_string()),
+            (
+                "assistant".to_string(),
+                "<think>思考 [G*]</think>回复 A.B+".to_string(),
+            ),
+        ];
+        let ctx = RegexMacroCtx::new("旅人", "爱丽丝")
+            .with_session_vars(&session_vars)
+            .with_scopes(&scopes);
+        let out = apply_history_prompt_regex(
+            tuples,
+            &scripts,
+            ctx,
+            &crate::services::cache_guard::CacheGuardConfig::default(),
+        );
+        assert_eq!(out[0].1, "输入 [旅人:已过滤] 与 AXB+");
+        assert_eq!(out[1].1, "<think>思考 [旅人:已过滤]</think>回复 [旅人:已过滤]");
     }
 }

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import RenderPanelHost from './RenderPanelHost.vue';
-import { RENDER_PANEL_CHANNEL } from '../renderPanel';
+import { getCachedPanelHeight, RENDER_PANEL_CHANNEL, resetPanelHeightCache } from '../renderPanel';
 
 describe('RenderPanelHost 画布宿主', () => {
   it('默认保持原画布底色;transparent 时只让出 background-color', async () => {
@@ -77,6 +77,64 @@ describe('RenderPanelHost 画布宿主', () => {
     } finally {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
       vi.useRealTimers();
+    }
+  });
+
+  it('P1-6: kd-panel-resize 缓存高度到 data-kd-placeholder-height,收起/展开与重挂恢复高度防滚动跳动', async () => {
+    resetPanelHeightCache();
+    const slotHtml =
+      '<div class="TH-render sv-render-panel" data-kd-render-panel="1" data-kd-render-nonce="panel-ph1" data-kd-render-code="<body>ok</body>">' +
+      '<button type="button" class="sv-render-panel-toggle">收起 ▾</button>' +
+      '<iframe data-kd-render-frame="1"></iframe>' +
+      '<div class="sv-render-panel-note">note</div>' +
+      '</div>';
+    const wrapper = mount(RenderPanelHost, { attachTo: document.body, slots: { default: slotHtml } });
+    try {
+      const panel = wrapper.find('[data-kd-render-panel="1"]').element as HTMLElement;
+      const frame = wrapper.find('iframe[data-kd-render-frame="1"]').element as HTMLIFrameElement;
+      const fakeWin = { postMessage: vi.fn() };
+      Object.defineProperty(frame, 'contentWindow', { configurable: true, value: fakeWin });
+
+      await wrapper.vm.hydrate();
+      const resizeEv = new MessageEvent('message', {
+        data: { channel: RENDER_PANEL_CHANNEL, nonce: 'panel-ph1', type: 'kd-panel-resize', height: 420 },
+      });
+      Object.defineProperty(resizeEv, 'source', { value: fakeWin });
+      window.dispatchEvent(resizeEv);
+
+      expect(frame.style.height).toBe('420px');
+      expect(panel.dataset.kdPlaceholderHeight).toBe('420');
+      expect(getCachedPanelHeight('panel-ph1')).toBe(420);
+
+      // 收起保留 data-kd-placeholder-height
+      await wrapper.find('.sv-render-panel-toggle').trigger('click');
+      expect(panel.dataset.kdFolded).toBe('1');
+      expect(panel.dataset.kdPlaceholderHeight).toBe('420');
+      expect(frame.style.display).toBe('none');
+
+      // 展开立即恢复 frame.style.height 与 minHeight 占位
+      frame.style.height = '';
+      await wrapper.find('.sv-render-panel-toggle').trigger('click');
+      expect(panel.dataset.kdFolded).toBe('');
+      expect(frame.style.height).toBe('420px');
+      expect(panel.style.minHeight).toBe('420px');
+
+      // 卸载后重新挂载（模拟深度门控展开 / 虚拟滚动重挂），hydrate 从缓存恢复高度
+      wrapper.unmount();
+      const remount = mount(RenderPanelHost, { attachTo: document.body, slots: { default: slotHtml } });
+      try {
+        const panel2 = remount.find('[data-kd-render-panel="1"]').element as HTMLElement;
+        const frame2 = remount.find('iframe[data-kd-render-frame="1"]').element as HTMLIFrameElement;
+        Object.defineProperty(frame2, 'contentWindow', { configurable: true, value: { postMessage: vi.fn() } });
+        await remount.vm.hydrate();
+        expect(frame2.style.height).toBe('420px');
+        expect(panel2.dataset.kdPlaceholderHeight).toBe('420');
+      } finally {
+        remount.unmount();
+      }
+    } finally {
+      wrapper.unmount();
+      resetPanelHeightCache();
     }
   });
 });

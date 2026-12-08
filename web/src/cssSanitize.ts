@@ -41,6 +41,50 @@ function decodeCssEscapes(input: string): string {
   });
 }
 
+const FONT_FACE_DESCRIPTORS = new Set('font-family font-weight font-style font-display unicode-range src'.split(' '));
+const UNSAFE_CSS_VALUE = /expression\s*\(|@import|javascript:|<\/\s*style/i;
+
+function fontUrlAllowed(raw: string): boolean {
+  const u = raw.trim();
+  return /^https:\/\//i.test(u) || /^data:(?:font\/|application\/(?:font-|x-font-|vnd\.ms-fontobject))/i.test(u);
+}
+
+function fontSrcSafe(value: string): boolean {
+  for (const view of value.includes('\\') ? [value, decodeCssEscapes(value)] : [value]) {
+    if (UNSAFE_CSS_VALUE.test(view) || /<|image-set\s*\(/i.test(view)) return false;
+    const urls = extractCssUrls(view);
+    if (urls === null) return false;
+    for (const u of urls) if (!fontUrlAllowed(u) || !fontUrlAllowed(decodeCssEscapes(u))) return false;
+    if (urls.length === 0 && !/(?:^|[\s,])local\s*\(/i.test(view)) return false;
+  }
+  return true;
+}
+
+function sanitizeFontFace(inner: string): string {
+  let hasFamily = false;
+  let hasSrc = false;
+  const kept = splitCssDeclarations(stripCssComments(inner))
+    .map((decl) => {
+      const colon = decl.indexOf(':');
+      if (colon <= 0) return '';
+      const prop = decl.slice(0, colon).trim().toLowerCase();
+      const val = decl.slice(colon + 1).trim();
+      if (!FONT_FACE_DESCRIPTORS.has(prop) || !val) return '';
+      const decoded = decodeCssEscapes(val);
+      if (UNSAFE_CSS_VALUE.test(val) || UNSAFE_CSS_VALUE.test(decoded) || val.includes('<') || decoded.includes('<')) return '';
+      if (prop === 'src') {
+        if (!fontSrcSafe(val)) return '';
+        hasSrc = true;
+      } else {
+        if (/(?:url|src)\s*\(/i.test(val) || /(?:url|src)\s*\(/i.test(decoded)) return '';
+        if (prop === 'font-family') hasFamily = true;
+      }
+      return `${prop}: ${val}`;
+    })
+    .filter(Boolean);
+  return hasFamily && hasSrc ? kept.join('; ') : '';
+}
+
 export function sanitizeScopedCss(css: string): string {
   const cleanBlocks = (input: string, keyframe = false): string => splitCssBlocks(input)
     .map(({ head, inner, isAt }) => {
@@ -50,6 +94,10 @@ export function sanitizeScopedCss(css: string): string {
         if (/^@(?:-webkit-)?keyframes\s+[\w-]+$/i.test(name)) {
           const body = cleanBlocks(inner, true);
           return body ? `${name}{${body}}` : '';
+        }
+        if (/^@font-face$/i.test(name) && !keyframe) {
+          const body = sanitizeFontFace(inner);
+          return body ? `@font-face { ${body} }` : '';
         }
         const badAt = /url\s*\(|src\s*\(|expression\s*\(|@import|javascript:|<|<!--|;/i;
         if (/^@(?:media|supports|container|layer|scope)\b/i.test(name) && !badAt.test(name) && !badAt.test(decodedHead)) {
@@ -231,7 +279,6 @@ function imageSetArgs(value: string): string[] {
  */
 export function sanitizeCssDeclarations(input: string): string {
   const deniedProperties = new Set(['behavior', 'binding', '-moz-binding']);
-  const unsafeValue = /expression\s*\(|@import|javascript:|<\/\s*style/i;
   return splitCssDeclarations(stripCssComments(input))
     .map((declaration) => {
       const colon = declaration.indexOf(':');
@@ -241,7 +288,7 @@ export function sanitizeCssDeclarations(input: string): string {
       const value = declaration.slice(colon + 1).trim();
       if (!/^--[\w-]+$|^[a-z-]+$/.test(property)) return '';
       const decodedVal = decodeCssEscapes(value);
-      if (deniedProperties.has(property) || unsafeValue.test(value) || unsafeValue.test(decodedVal)) return '';
+      if (deniedProperties.has(property) || UNSAFE_CSS_VALUE.test(value) || UNSAFE_CSS_VALUE.test(decodedVal)) return '';
       if (!cssUrlsSafe(value)) return '';
       return `${property}: ${value}`;
     })
@@ -347,6 +394,37 @@ function escapesScope(scoped: string, attr: string): boolean {
  * - @keyframes:名字重命名(前缀 + 原哈希),并记录映射供引用替换
  * - @font-face/@import 等:原样保留
  */
+/** ST DOMPurify `.custom-<name>` 选择器兼容：生成去前缀别名 `.name`（保护 MoriTavern 自身 `sv-*` 类名） */
+function stripCustomClassPrefix(sel: string): string {
+  if (!sel.includes('.custom-')) return sel;
+  let out = '';
+  let quote: string | null = null;
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < sel.length) out += sel[++i];
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '.' && sel.startsWith('.custom-', i)) {
+      const m = /^\.custom-(?!sv-)([a-zA-Z_][\w-]*)/.exec(sel.slice(i));
+      if (m) {
+        out += `.${m[1]}`;
+        i += m[0].length - 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export function scopeCss(css: string, scopeId: string): { css: string; keyframes: Map<string, string> } {
   const attr = `[data-kd-scope="${scopeId}"]`;
   const kfMap = new Map<string, string>();
@@ -376,11 +454,17 @@ export function scopeCss(css: string, scopeId: string): { css: string; keyframes
     } else {
       const sel = head.trim();
       if (!sel) continue;
-      const scopedSel = splitSelectorList(sel)
-        .map((s) => scopeSelector(s, attr))
-        // FE-7:越界守卫(见 escapesScope)。全被剔除则整条规则丢弃。
-        .filter((s) => !escapesScope(s, attr))
-        .join(', ');
+      const scopedList: string[] = [];
+      for (const s of splitSelectorList(sel)) {
+        const primary = scopeSelector(s, attr);
+        if (!escapesScope(primary, attr)) scopedList.push(primary);
+        const stripped = stripCustomClassPrefix(s);
+        if (stripped !== s) {
+          const alias = scopeSelector(stripped, attr);
+          if (!escapesScope(alias, attr) && alias !== primary) scopedList.push(alias);
+        }
+      }
+      const scopedSel = scopedList.join(', ');
       if (!scopedSel) continue;
       out.push(`${scopedSel} {${inner}}`);
     }

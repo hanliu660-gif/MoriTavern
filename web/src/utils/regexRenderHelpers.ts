@@ -1,12 +1,10 @@
 // 正则脚本 HTML 渲染辅助工具（从 render.ts 拆出以保持单文件体量 < 1000 行）：
-// 1. restoreCapturesSmart：严格遵守 F-P0-4 安全隔离边界（标签属性内永只走 escapeHtml），
-//    但允许非脚本 HTML 包装器（如 <content> / <decree> / <choice>）正文插槽内的 LLM 文本
-//    走 html:false 的安全 Markdown 渲染，修复裸 *斜体* 与段落未拆 <p> 的缺陷；
-// 2. enhanceProseScrollAnchors：当角色卡正则显式产出 .ag-prose-start / .ag-prose-end
-//    卷轴正文起止锚点时，自动将其包裹进 .ag-scroll-frame 并高亮段内「对话」与（内心独白），
-//    无需跨源沙箱直接操纵宿主 DOM 树即可与宿主注入的多风格卷轴 CSS 完美对接。
+// 1. isolateReplaceRefs / restoreCapturesSmart / restoreScriptCaptures：
+//    严格遵守 F-P0-4 安全隔离边界（HTML/属性严格走 escapeHtml，非脚本包装器正文可安全走 html:false Markdown），
+//    同时对 <script> 内捕获组做 JS 引号上下文转义与 </script 防逃逸，避免 JSON.parse('$1') / `$1` 被 HTML 实体破坏；
+// 2. enhanceProseScrollAnchors：卷轴正文起止锚点包装与「对话」/（独白）高亮（兼容 Markdown <q> 包裹）。
 import { renderInlineMarkdown, renderMarkdown } from '../markdown';
-import { applyTrimStrings } from './regexReplace';
+import { resolveReplaceCapture, type RegexDisplayMacroCtx } from './regexReplace';
 
 export interface IsolatedCapture {
   token: string;
@@ -21,43 +19,25 @@ export function makeRenderNonce(): string {
 /**
  * F-P0-4 两阶段捕获组隔离:
  * 将静态模板中的 `{{match}}`/`$0`/`$1..$n`/`$<name>` 替换为不可伪造私有区占位符,
- * 先对纯静态模板提取 <script>/<style> 与降级 onclick,最后再把安全转义后的捕获值还原回 HTML。
- * 这样 LLM 输出中的 `<script>`/`onclick`/`data-kd-onclick` 永远不可能被提权为作者脚本或事件!
+ * 先对纯静态模板提取 <script>/<style> 与降级 onclick,最后再按目标上下文安全还原。
  */
 export function isolateReplaceRefs(
   replaceString: string,
   args: unknown[],
   nonce: string,
   trimStrings?: string[],
-  macros?: Parameters<typeof applyTrimStrings>[2],
+  macros?: RegexDisplayMacroCtx,
 ): { template: string; captures: IsolatedCapture[] } {
-  const withMatch = replaceString.replace(/{{match}}/gi, '$0');
-  const match = args[0] as string;
-  const maybeGroups = args[args.length - 1];
-  const namedGroups =
-    maybeGroups !== null && typeof maybeGroups === 'object'
-      ? (maybeGroups as Record<string, string | undefined>)
-      : undefined;
-  const offsetIndex = namedGroups ? args.length - 3 : args.length - 2;
-  const groupCount = offsetIndex - 1;
   const captures: IsolatedCapture[] = [];
-  const template = withMatch.replaceAll(
-    /\$(\d+)|\$<([^>]+)>/g,
-    (_m, num: string | undefined, name: string | undefined) => {
-      let raw: string;
-      if (name !== undefined) {
-        raw = namedGroups?.[name] ?? '';
-      } else {
-        const i = Number(num);
-        raw = i === 0 ? match : i <= groupCount ? ((args[i] as string | undefined) ?? '') : '';
-      }
-      raw = applyTrimStrings(raw, trimStrings, macros);
+  const template = replaceString
+    .replace(/{{match}}/gi, '$0')
+    .replaceAll(/\$(\d+)|\$<([^>]+)>/g, (_m, num?: string, name?: string) => {
+      const raw = resolveReplaceCapture(args, num, name, trimStrings, macros);
       if (!raw) return '';
       const token = `\uE002KDAI_CAP_${captures.length}_${nonce}\uE003`;
       captures.push({ token, raw });
       return token;
-    },
-  );
+    });
   return { template, captures };
 }
 
@@ -74,12 +54,89 @@ export function restoreIsolatedCaptures(
   return out;
 }
 
+/** 转义 </script 闭合序列，防止捕获内容提前闭合 <script> 标签 */
+export function escapeScriptCloseTag(s: string): string {
+  return s.replace(/<\/(script)/gi, '<\\/$1');
+}
+
+function jsQuoteContextAt(code: string, target: number): "'" | '"' | '`' | null {
+  let q: "'" | '"' | '`' | null = null;
+  for (let i = 0; i < target; i++) {
+    const ch = code[i];
+    if (q) {
+      if (ch === '\\') { i++; continue; }
+      if (ch === q) q = null;
+      else if (ch === '\n' && q !== '`') q = null;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '/') {
+      const nl = code.indexOf('\n', i + 2);
+      if (nl < 0 || nl >= target) return null;
+      i = nl;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '*') {
+      const end = code.indexOf('*/', i + 2);
+      if (end < 0 || end + 1 >= target) return null;
+      i = end + 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') q = ch;
+  }
+  return q;
+}
+
+function encodeCaptureForJs(raw: string, quote: "'" | '"' | '`' | null): string {
+  if (quote === '`') {
+    return escapeScriptCloseTag(
+      raw.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${'),
+    );
+  }
+  if (quote === "'" || quote === '"') {
+    const esc = raw
+      .replace(/\\/g, '\\\\')
+      .replace(quote === "'" ? /'/g : /"/g, `\\${quote}`)
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+    return escapeScriptCloseTag(esc);
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(JSON.parse(raw));
+  } catch {
+    serialized = JSON.stringify(raw);
+  }
+  return escapeScriptCloseTag(serialized).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
+/**
+ * 上下文感知的 <script> 捕获还原：
+ * 保留引号/JSON 语义（不做 &quot;/&#39; HTML 转义），同时转义闭合引号与 </script 防注入逃逸。
+ */
+export function restoreScriptCaptures(code: string, captures: IsolatedCapture[]): string {
+  if (captures.length === 0) return code;
+  let out = code;
+  for (const { token, raw } of captures) {
+    let from = 0;
+    while (true) {
+      const idx = out.indexOf(token, from);
+      if (idx < 0) break;
+      const rep = encodeCaptureForJs(raw, jsQuoteContextAt(out, idx));
+      out = out.slice(0, idx) + rep + out.slice(idx + token.length);
+      from = idx + rep.length;
+    }
+  }
+  return out;
+}
+
 const INNER_PH_ONLY_RE = /\uE000[^\uE001]*\uE001/g;
 const INLINE_MD_HINT_RE = /[*_`~[\]]/;
 const BLOCK_MD_HINT_RE = /(?:^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|---)/;
 
 /** 检测占位 token 在 HTML 中是否处于起始标签属性内部（`<... attr="...TOKEN...">`） */
-function isTokenInsideHtmlTag(html: string, token: string): boolean {
+export function isTokenInsideHtmlTag(html: string, token: string): boolean {
   let pos = 0;
   while (true) {
     const idx = html.indexOf(token, pos);
@@ -94,10 +151,7 @@ function isTokenInsideHtmlTag(html: string, token: string): boolean {
 /**
  * 还原 F-P0-4 隔离捕获组：
  * - allowMarkdown=false 或 token 位于标签属性内：严格仅做 escapeHtml；
- * - allowMarkdown=true 且位于标签正文内：
- *   - 仅含嵌套正则占位符（如 <choices> 里的多个 <choice> 占位符）：直接透传（保留嵌套块结构）；
- *   - 多行/块级正文（如 <content>$1</content>）：走 html:false 的安全 renderMarkdown，保留内层占位符；
- *   - 单行含行内标记（如 *斜体* / **粗体**）：走 html:false 的安全 renderInlineMarkdown。
+ * - allowMarkdown=true 且位于标签正文内：安全渲染 Markdown 或透传内层占位符。
  */
 export function restoreCapturesSmart(
   html: string,
@@ -112,10 +166,8 @@ export function restoreCapturesSmart(
     if (!allowMarkdown || isTokenInsideHtmlTag(out, token)) {
       replacement = escapeFn(raw);
     } else if (!raw.replace(INNER_PH_ONLY_RE, '').trim()) {
-      // 纯内层正则占位符（如 <choices> 内全为 <choice> 占位符）：不套 <p>，直接还原占位符
       replacement = escapeFn(raw);
     } else if (/\r?\n/.test(raw) || BLOCK_MD_HINT_RE.test(raw)) {
-      // 多行正文：走安全 html:false Markdown（LLM 原生 HTML 仍全部转义，但段落与 *斜体* 正常解析）
       replacement = renderMarkdown(raw)
         .replace(/<p>\s*(\uE000KDAI_PH_[^\uE001]+\uE001)\s*<\/p>/g, '$1')
         .trim();
@@ -132,24 +184,23 @@ export function restoreCapturesSmart(
 const PROSE_ANCHOR_PAIR_RE =
   /<div\b[^>]*class="[^"]*\b(?:custom-)?ag-prose-start\b[^"]*"[^>]*><\/div>([\s\S]*?)<div\b[^>]*class="[^"]*\b(?:custom-)?ag-prose-end\b[^"]*"[^>]*><\/div>/gi;
 
-/** 高亮段落纯文本节点内的「对话」(.ag-dlg) 与（内心独白）(.ag-mind)，严格跳过 HTML 标签内部 */
+/** 高亮段落纯文本节点内的「对话」(.ag-dlg) 与（内心独白）(.ag-mind)，兼容 Markdown <q> 包裹且严格跳过标签内部 */
 function highlightScrollParagraphs(inner: string): string {
   return inner.replace(/<p\b[^>]*>[\s\S]*?<\/p>/gi, (pBlock) =>
-    pBlock.replace(/(<[^>]+>)|([^<]+)/g, (_whole, tag: string | undefined, text: string | undefined) => {
-      if (tag !== undefined) return tag;
-      if (!text || !/[「」（）]/.test(text)) return text ?? '';
-      return text.replace(
-        /(「[^「」\n]+」|（[^（）\n]+）)/g,
-        (seg) => (seg.startsWith('「') ? `<span class="ag-dlg">${seg}</span>` : `<span class="ag-mind">${seg}</span>`),
-      );
-    }),
+    pBlock
+      .replace(/<q>(「[^「」\n]+」)<\/q>/gi, '$1')
+      .replace(/(<[^>]+>)|([^<]+)/g, (_whole, tag: string | undefined, text: string | undefined) => {
+        if (tag !== undefined) return tag;
+        if (!text || !/[「」（）]/.test(text)) return text ?? '';
+        return text.replace(
+          /(「[^「」\n]+」|（[^（）\n]+）)/g,
+          (seg) => (seg.startsWith('「') ? `<span class="ag-dlg">${seg}</span>` : `<span class="ag-mind">${seg}</span>`),
+        );
+      }),
   );
 }
 
-/**
- * 识别并包装卷轴正文起止锚点（.ag-prose-start .. .ag-prose-end → .ag-scroll-frame + .ag-seal-stamp）。
- * 仅在角色卡正则显式输出起止锚点时生效，对普通角色卡零影响。
- */
+/** 识别并包装卷轴正文起止锚点（.ag-prose-start .. .ag-prose-end → .ag-scroll-frame + .ag-seal-stamp） */
 export function enhanceProseScrollAnchors(html: string): string {
   if (!html.includes('ag-prose-start') || !html.includes('ag-prose-end')) return html;
   return html.replace(

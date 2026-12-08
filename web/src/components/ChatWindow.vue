@@ -48,6 +48,7 @@ const {
 } = storeToRefs(store);
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
+const messageDepths = computed(() => depthGate.computeDepths(messages.value));
 const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
 
 /** 角色卡 [RENDER:BEFORE]/[RENDER:AFTER] 展示层 EJS 界面模板（对齐 ST-Prompt-Template） */
@@ -264,7 +265,7 @@ async function executeCurrentMessageScripts(): Promise<void> {
     getScrollArea: () => scrollArea.value,
     afterRender: nextTick,
     renderText: renderTextFor,
-    depthOf: (_m, i, total) => total - 1 - i,
+    depthOf: (_m, i) => messageDepths.value[i] ?? 0,
     renderScripts: renderScriptsCached,
     runMessageScripts: (...args) => scriptRunner.runMessageScripts(...args),
   });
@@ -673,19 +674,19 @@ function bindRowRef(id: number, target: unknown): void {
               :avatar-url="avatarUrl"
               :character-name="currentCharacterName"
               :render-html="renderHtml && !safeModeActive"
-              :defer-heavy-html="safeModeActive || depthGate.isDeferred(m, messages.length - 1 - i, renderHtml, htmlRenderDepth)"
+              :defer-heavy-html="safeModeActive || depthGate.isDeferred(m, messageDepths[i] ?? 0, renderHtml, htmlRenderDepth)"
               :scripts="currentScripts"
               :script-hash="renderScriptHash"
               :script-authorized="currentScriptAuthorized && !safeModeActive"
               :render-templates="renderTemplates"
               :mvu-rev="mvuRev"
-              :depth="messages.length - 1 - i"
+              :depth="messageDepths[i] ?? 0"
               @start-edit="startEdit"
               @save-edit="saveEdit"
               @cancel-edit="editingId = null"
               @mutated="listEpoch += 1"
             />
-            <DeferredHtmlBar v-if="depthGate.showBar(m, messages.length - 1 - i, renderHtml, htmlRenderDepth, currentScripts.length)" :depth="htmlRenderDepth" @reveal="onRevealDeferred(m.id)" />
+            <DeferredHtmlBar v-if="depthGate.showBar(m, messageDepths[i] ?? 0, renderHtml, htmlRenderDepth, currentScripts.length)" :depth="htmlRenderDepth" @reveal="onRevealDeferred(m.id)" />
           </template>
         </template>
 

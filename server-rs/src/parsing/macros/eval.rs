@@ -15,7 +15,7 @@ pub(super) fn run_pipeline(
 ) -> String {
     let preprocessed = preprocess_legacy_tags(text);
     let mut state = EvalState::default();
-    let evaluated = eval_slice_depth(
+    let evaluated = eval_slice_depth_inner(
         &preprocessed,
         0,
         &preprocessed,
@@ -24,8 +24,36 @@ pub(super) fn run_pipeline(
         &mut state,
         readonly,
         0,
+        None,
     );
-    postprocess(&evaluated)
+    postprocess(&evaluated, true)
+}
+
+/// 专用于正则 `findRegex` 的只读宏求值流水线:
+/// - 仅对顶层成功求值的宏输出应用可选 `regex::escape`,绝不破坏外围正则语法或内层嵌套参数;
+/// - 后处理保留 `\{` / `\}` 反斜杠(保护正则字面花括号与 `regex::escape` 产物)。
+pub(super) fn run_pipeline_for_regex(
+    pattern: &str,
+    ctx: &mut MacroCtx<'_>,
+    ext: &MacroExt<'_>,
+    escape_values: bool,
+) -> String {
+    let preprocessed = preprocess_legacy_tags(pattern);
+    let mut state = EvalState::default();
+    let esc: &dyn Fn(&str) -> String = &regex::escape;
+    let transform = if escape_values { Some(esc) } else { None };
+    let evaluated = eval_slice_depth_inner(
+        &preprocessed,
+        0,
+        &preprocessed,
+        ctx,
+        ext,
+        &mut state,
+        true,
+        0,
+        transform,
+    );
+    postprocess(&evaluated, false)
 }
 
 /// 第 1 层:预处理(兼容旧式 <USER> / <BOT> 写法;精准大写避免碰撞小写 HTML/XML 标签)。
@@ -37,8 +65,8 @@ pub(super) fn preprocess_legacy_tags(text: &str) -> String {
         .replace("<BOT>", "{{char}}")
 }
 
-/// 第 4 层:后处理(清理残留 else 标记 → 处理 trim 标记及两侧换行 → 还原转义花括号)。
-fn postprocess(text: &str) -> String {
+/// 第 4 层:后处理(清理残留 else 标记 → 处理 trim 标记及两侧换行 → 按需还原转义花括号)。
+fn postprocess(text: &str, unescape_braces_flag: bool) -> String {
     let mut s = if text.contains(ELSE_MARKER) {
         text.replace(ELSE_MARKER, "")
     } else {
@@ -47,7 +75,7 @@ fn postprocess(text: &str) -> String {
     if s.contains(TRIM_MARKER) {
         s = apply_trim_markers(&s);
     }
-    if s.contains("\\{") || s.contains("\\}") {
+    if unescape_braces_flag && (s.contains("\\{") || s.contains("\\}")) {
         s = unescape_braces(&s);
     }
     s
@@ -121,6 +149,31 @@ pub(super) fn eval_slice_depth(
     readonly: bool,
     depth: u8,
 ) -> String {
+    eval_slice_depth_inner(
+        text,
+        base_offset,
+        source_full,
+        ctx,
+        ext,
+        state,
+        readonly,
+        depth,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_slice_depth_inner(
+    text: &str,
+    base_offset: usize,
+    source_full: &str,
+    ctx: &mut MacroCtx<'_>,
+    ext: &MacroExt<'_>,
+    state: &mut EvalState,
+    readonly: bool,
+    depth: u8,
+    top_level_transform: Option<&dyn Fn(&str) -> String>,
+) -> String {
     if depth >= MAX_RECURSION_DEPTH || !text.contains("{{") {
         return text.to_string();
     }
@@ -177,7 +230,7 @@ pub(super) fn eval_slice_depth(
                 }
 
                 // 2) 变量简写语法 {{.name...}} / {{$name...}}
-                if let Some(res) = eval_shorthand(
+                if let Some((res, evaluated)) = eval_shorthand(
                     inner,
                     macro_offset + 2,
                     source_full,
@@ -186,13 +239,21 @@ pub(super) fn eval_slice_depth(
                     state,
                     readonly,
                 ) {
-                    out.push_str(&res);
+                    if depth == 0 && evaluated {
+                        if let Some(tf) = top_level_transform {
+                            out.push_str(&tf(&res));
+                        } else {
+                            out.push_str(&res);
+                        }
+                    } else {
+                        out.push_str(&res);
+                    }
                     i = end + 2;
                     continue;
                 }
 
                 // 3) 常规/块级/条件宏解析与求值
-                let (rendered, next_pos) = eval_macro_tag(
+                let (rendered, next_pos, evaluated) = eval_macro_tag(
                     text,
                     i,
                     end,
@@ -204,7 +265,15 @@ pub(super) fn eval_slice_depth(
                     readonly,
                     depth,
                 );
-                out.push_str(&rendered);
+                if depth == 0 && evaluated {
+                    if let Some(tf) = top_level_transform {
+                        out.push_str(&tf(&rendered));
+                    } else {
+                        out.push_str(&rendered);
+                    }
+                } else {
+                    out.push_str(&rendered);
+                }
                 i = next_pos;
                 continue;
             }
@@ -487,7 +556,7 @@ fn eval_macro_tag(
     state: &mut EvalState,
     readonly: bool,
     depth: u8,
-) -> (String, usize) {
+) -> (String, usize, bool) {
     let raw_whole = &text[open_pos..close_pos + 2];
     let inner = &text[open_pos + 2..close_pos];
     let inner_offset = base_offset + open_pos + 2;
@@ -506,12 +575,13 @@ fn eval_macro_tag(
                 depth,
             ),
             close_pos + 2,
+            false,
         );
     };
 
     // 未配对的闭标签 {{/name}}:原样保留
     if tag.is_closing {
-        return (raw_whole.to_string(), close_pos + 2);
+        return (raw_whole.to_string(), close_pos + 2, false);
     }
 
     let Some(spec) = lookup_spec(&tag.name_lower) else {
@@ -527,17 +597,18 @@ fn eval_macro_tag(
                 depth,
             ),
             close_pos + 2,
+            false,
         );
     };
 
     // 只读模式下禁止执行变更宏/非确定性宏:原样保留
     if readonly && !is_readonly_allowed(&tag.name_lower) {
-        return (raw_whole.to_string(), close_pos + 2);
+        return (raw_whole.to_string(), close_pos + 2, false);
     }
 
     // 延迟参数解析分支:{{if}}
     if spec.is_delayed && tag.name_lower == "if" {
-        return eval_if_macro(
+        let (out, next_pos) = eval_if_macro(
             text,
             &tag,
             open_pos,
@@ -550,6 +621,9 @@ fn eval_macro_tag(
             readonly,
             depth,
         );
+        let unclosed_or_empty = tag.raw_args.is_empty()
+            || (tag.raw_args.len() == 1 && next_pos == close_pos + 2 && out == raw_whole);
+        return (out, next_pos, !unclosed_or_empty);
     }
 
     // 尝试匹配 scoped 闭标签(仅当宏允许额外参数且非列表宏)
@@ -608,9 +682,9 @@ fn eval_macro_tag(
         ext,
         state,
     ) {
-        Ok(out) => (out, next_pos),
+        Ok(out) => (out, next_pos, true),
         // strictArgs 不符 → 原样保留整段源文本
-        Err(()) => (text[open_pos..next_pos].to_string(), next_pos),
+        Err(()) => (text[open_pos..next_pos].to_string(), next_pos, false),
     }
 }
 

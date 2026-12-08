@@ -13,6 +13,7 @@ import tailwindcss from '@tailwindcss/vite';
 function buildSizeOptimizePlugin(): Plugin {
   const inlineRawRe = /[\\/]src[\\/]sandbox[\\/](?:mvu-inline-engine|lodash-zod-shim)\.ts$/;
   const inlineTplRe = /[\\/]src[\\/]sandbox[\\/](?:tavern-compat-shim|boot[\\/]message-bus|th-runtime[\\/](?:chat-worldbook|dom-viewport|globals-util))\.ts$/;
+  const bootCommentRe = /[\\/]src[\\/]sandbox[\\/]boot[\\/](?:jquery-core|jquery-window|jquery-methods|mvu-tavern|runtime-compat)\.ts$/;
   const pureJsYamlRe = /(?<==\s*)(?:defineScalarTag|defineSequenceTag|defineMappingTag|new Schema|new RegExp|YAML11_SCHEMA\.withTags|Symbol)\(/g;
   const pureRulesRe = /Object\.keys\(DEFAULT_SCALAR_STYLE_RULES\)\.map\([^\r\n]+?\)(?=,)/g;
   const pureUnusedSchemaRe = /var (JSON_SCHEMA|YAML11_SCHEMA|DUMP_SCHEMA) = ([\s\S]*?^[\]}]\));/gm;
@@ -61,6 +62,16 @@ function buildSizeOptimizePlugin(): Plugin {
           const cooked = new vm.Script(m[2]).runInContext(vm.createContext({})) as string;
           const packed = await minifyInlineJs(cooked);
           return { code: code.slice(0, m.index) + m[1] + packed + m[3], map: null };
+        }
+      }
+      if (bootCommentRe.test(id)) {
+        const m = /(export const \w+(?:\s*:\s*string)?\s*=\s*|return\s+)`([\s\S]*)`(;[\r\n\s]*(?:\}[\r\n\s]*)?)$/.exec(code);
+        if (m) {
+          const stripped = m[2]
+            .replace(/^[ \t]*\/\/[^\r\n]*$/gm, '')
+            .replace(/^[ \t]+/gm, '')
+            .replace(/\r?\n{2,}/g, '\n');
+          return { code: code.slice(0, m.index) + m[1] + '`' + stripped + '`' + m[3], map: null };
         }
       }
       return null;

@@ -339,10 +339,7 @@ pub fn apply_prompt_regex_for_background(
         return content.to_string();
     }
     let placement = if role == "user" { 1u8 } else { 2u8 };
-    let macros = Some(RegexMacroCtx {
-        char_name,
-        user_name,
-    });
+    let macros = Some(RegexMacroCtx::new(user_name, char_name));
     apply_prompt_regex_scripts(content, scripts, placement, depth, macros)
 }
 

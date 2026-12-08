@@ -249,4 +249,26 @@ mod tests {
         let svc2 = RegexScriptService::new(dir.to_path_buf());
         assert!(svc2.get().scripts.is_empty());
     }
+
+    /// Phase 4-2: `run_on_edit` / `runOnEdit` 持久化往返保真
+    #[test]
+    fn roundtrip_preserves_run_on_edit_flag() {
+        let dir = TempDataDir::new("regex-edit-flag");
+        let mut svc = RegexScriptService::new(dir.to_path_buf());
+        let (n, skipped) = svc
+            .set(json!({ "scripts": [
+                { "id": "c1", "scriptName": "ST编辑钩子", "findRegex": "/A/g", "replaceString": "B", "runOnEdit": true },
+                { "id": "s1", "script_name": "蛇形编辑钩子", "find_regex": "/C/g", "replace_string": "D", "run_on_edit": true, "enabled": true },
+                { "id": "d1", "script_name": "缺省关闭", "find_regex": "/E/g", "replace_string": "F", "enabled": true }
+            ]}))
+            .unwrap();
+        assert_eq!((n, skipped), (3, 0));
+
+        let reloaded = RegexScriptService::new(dir.to_path_buf());
+        let scripts = &reloaded.get().scripts;
+        assert_eq!(scripts.len(), 3);
+        assert!(scripts[0].run_on_edit);
+        assert!(scripts[1].run_on_edit);
+        assert!(!scripts[2].run_on_edit);
+    }
 }

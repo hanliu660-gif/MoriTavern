@@ -362,19 +362,44 @@ pub(crate) fn collect_world_text_grouped_with_opts(
     let mut already_activated_groups: std::collections::HashSet<String> =
         std::collections::HashSet::new();
 
-    // 辅助:组装期对世界书正文应用 placement=5(WORLD_INFO)正则
-    let apply_wi_regex = |raw: &str, depth: u32| -> String {
-        if opts.prompt_regex.is_empty() {
-            return raw.to_string();
-        }
-        crate::parsing::regex_script::apply_prompt_regex_scripts(
-            raw,
-            opts.prompt_regex,
-            crate::parsing::regex_script::PLACEMENT_WORLD_INFO,
-            depth,
-            opts.regex_macros,
-        )
-    };
+    // 辅助:组装期对世界书正文应用 placement=5(WORLD_INFO)正则(注入会话/全局作用域宏视图)
+    let wi_regex = opts.prompt_regex;
+    let wi_macros = opts.regex_macros;
+    let wi_session_vars = opts.session_vars;
+    let apply_wi_regex =
+        |raw: &str, depth: u32, scopes: Option<&crate::parsing::scopes::ScopeVars>| -> String {
+            if wi_regex.is_empty() {
+                return raw.to_string();
+            }
+            let macros = match wi_macros {
+                Some(mut m) => {
+                    if m.session_vars.is_none() {
+                        m.session_vars = wi_session_vars;
+                    }
+                    if m.scopes.is_none() {
+                        m.scopes = scopes;
+                    }
+                    Some(m)
+                }
+                None if wi_session_vars.is_some() || scopes.is_some() => {
+                    Some(crate::parsing::regex_script::RegexMacroCtx {
+                        session_vars: wi_session_vars,
+                        scopes,
+                        ..Default::default()
+                    })
+                }
+                None => None,
+            };
+            crate::parsing::regex_script::apply_regex_scripts_with_options(
+                raw,
+                wi_regex,
+                crate::parsing::regex_script::RegexApplyOptions::for_prompt(
+                    crate::parsing::regex_script::PLACEMENT_WORLD_INFO,
+                    Some(depth),
+                    macros,
+                ),
+            )
+        };
     let key_macro_user = opts.regex_macros.map(|m| m.user_name).unwrap_or("");
     let key_macro_char = opts.regex_macros.map(|m| m.char_name).unwrap_or("");
     let has_any_macro_key = entries
@@ -414,7 +439,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         allowed[idx] = true;
         if force_activate || e.constant {
             let rendered = render_assistant_content_with(&e.content, ctx);
-            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32);
+            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
             if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
                     recursion_sources.push(after_re.clone());
@@ -516,7 +541,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         }
         if !e.content.trim().is_empty() {
             let rendered = render_assistant_content_with(&e.content, ctx);
-            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32);
+            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
             if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
                     recursion_sources.push(after_re.clone());
@@ -595,7 +620,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                 }
                 if !e.content.trim().is_empty() {
                     let rendered = render_assistant_content_with(&e.content, ctx);
-                    let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32);
+                    let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
                     if !after_re.trim().is_empty() {
                         if !e.st.prevent_recursion {
                             next_sources.push(after_re.clone());

@@ -16,6 +16,9 @@
 // 容量:每个条目最多几百 KB,故只保留最近 MAX_ENTRIES 条(按插入顺序淘汰),
 // 消息滚出视口后对应的壳被卸载,再滚回来会重新渲染并重新登记,不会缺内容。
 
+import { isFrontend } from './renderPanel';
+import { escapeScriptCloseTag, restoreScriptCaptures } from './utils/regexRenderHelpers';
+
 export interface InlineCardPayload {
   /** 完整 HTML 文档原文(已剥 markdown 代码围栏) 或 [RENDER:*] EJS 模板原文 */
   html: string;
@@ -61,13 +64,21 @@ export function resetInlineCards(): void {
   payloads.clear();
 }
 
-function escapeAttr(s: string): string {
+export function escapeAttr(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** 判断 <script ...> 的 type 属性是否为可执行 JavaScript(缺省/空/JS MIME/module) */
+export function isExecutableScriptType(attrs: string): boolean {
+  const m = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+  if (!m) return true;
+  const raw = (m[1] ?? m[2] ?? m[3] ?? '').split(';')[0].trim().toLowerCase();
+  return !raw || raw === 'module' || /^(?:text|application)\/(?:x-)?(?:java|ecma)script$/.test(raw);
 }
 
 /**
@@ -116,11 +127,6 @@ export function sanitizeInertTemplateCapture(raw: string): string {
     .replace(/<\/template/gi, '&lt;/template');
 }
 
-/**
- * 整页隔离文档捕获组还原：
- * - `<template>...</template>` 惰性数据容器内保留安全数据标签（让前端面板正常解析 `<options>`/`<summary>`/`<comment>`）；
- * - 其余区域一律严格 HTML 转义（守住 F-P0-4 安全边界）。
- */
 export function restoreInlineCardCaptures(
   docHtml: string,
   captures: Array<{ token: string; raw: string }>,
@@ -131,11 +137,19 @@ export function restoreInlineCardCaptures(
   let out = docHtml.replace(/<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, (block) => {
     let inner = block;
     for (const [token, raw] of map) {
-      if (inner.includes(token)) {
-        inner = inner.split(token).join(sanitizeInertTemplateCapture(raw));
-      }
+      if (inner.includes(token)) inner = inner.split(token).join(sanitizeInertTemplateCapture(raw));
     }
     return inner;
+  });
+  out = out.replace(/<script(\b[^>]*)>([\s\S]*?)<\/script\s*>/gi, (_whole, attrs: string, body: string) => {
+    if (isExecutableScriptType(attrs)) {
+      return `<script${attrs}>${restoreScriptCaptures(body, captures)}</script>`;
+    }
+    let data = body;
+    for (const [token, raw] of map) {
+      if (data.includes(token)) data = data.split(token).join(escapeScriptCloseTag(raw));
+    }
+    return `<script${attrs}>${data}</script>`;
   });
   for (const { token, raw } of captures) {
     if (out.includes(token)) out = out.split(token).join(escapeFn(raw));
@@ -143,13 +157,13 @@ export function restoreInlineCardCaptures(
   return out;
 }
 
-/** 检出「整页脚本卡」:替换串是一份完整 HTML 文档(<html>/<!DOCTYPE>/<head>)或现代 Vue/Pinia 状态栏且自带 <script> */
+/** 检出「整页脚本卡」:替换串是前端 HTML 文档(html>/<head>/<body/<!DOCTYPE)或现代 Vue/Pinia 状态栏且自带 <script> */
 export function isScriptedPageDocument(replaceString: string): boolean {
   if (!replaceString) return false;
   const s = stripDocumentFence(replaceString);
   if (!/<script\b/i.test(s)) return false;
   const head = s.slice(0, 4000);
-  if (/<html\b/i.test(head) || /<!doctype\s+html/i.test(head) || /<head\b/i.test(head)) {
+  if (isFrontend(head) || /<html\b|<!doctype\s+html|<head\b/i.test(head)) {
     return true;
   }
   return /\b(?:Vue\.createApp|createPinia|async-wait-until)\b/.test(s);

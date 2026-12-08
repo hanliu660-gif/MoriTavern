@@ -114,14 +114,15 @@ pub(super) fn get_local_raw(key: &str, ctx: &MacroCtx<'_>) -> Option<String> {
     None
 }
 
-/// 兼容既有的 getvar 显示(保留 scopes.getvar_display 既有测试语义;扁平变量原样返回)
+/// 兼容既有的 getvar 显示(保留 scopes 合并视图优先级:
+/// message → chat树 → chat扁平实时 vars(原样返回) → assistant_vars → character/preset/global)
 pub(super) fn get_local_display(key: &str, ctx: &MacroCtx<'_>) -> String {
     let k = key.trim();
     if k.is_empty() {
         return String::new();
     }
     if let Some(sv) = ctx.scopes.as_deref() {
-        if let Some(v) = sv.getvar_display(k) {
+        if let Some(v) = sv.getvar_display_message_or_chat_tree(k) {
             return v;
         }
     }
@@ -131,6 +132,11 @@ pub(super) fn get_local_display(key: &str, ctx: &MacroCtx<'_>) -> String {
     if let Some(av) = ctx.assistant_vars.as_deref() {
         if let Some(v) = av.get_value(k) {
             return crate::parsing::assistant::value_to_display(v);
+        }
+    }
+    if let Some(sv) = ctx.scopes.as_deref() {
+        if let Some(v) = sv.getvar_display_lower_scopes(k) {
+            return v;
         }
     }
     String::new()
@@ -380,7 +386,8 @@ pub(super) fn set_var_key(raw: Option<String>, index: &str, new_val: &str) -> St
 }
 
 /// 解析变量简写表达式(`.name...` 或 `$name...`)
-/// 返回 `Some(result)` 表示被合法识别并求值;`None` 表示非简写语法。
+/// 返回 `Some((result, evaluated))` 表示被合法识别;`evaluated = false` 表示 readonly 下原样保留的写表达式;
+/// `None` 表示非简写语法。
 pub(super) fn eval_shorthand(
     inner: &str,
     base_offset: usize,
@@ -389,7 +396,7 @@ pub(super) fn eval_shorthand(
     ext: &super::MacroExt<'_>,
     state: &mut EvalState,
     readonly: bool,
-) -> Option<String> {
+) -> Option<(String, bool)> {
     let trimmed = inner.trim();
     let (is_global, after_sigil) = if let Some(r) = trimmed.strip_prefix('.') {
         (false, r)
@@ -434,13 +441,13 @@ pub(super) fn eval_shorthand(
 
     // 纯读取:{{.name}} / {{$name}}
     if rest.is_empty() {
-        return Some(read_opt(ctx, state).unwrap_or_default());
+        return Some((read_opt(ctx, state).unwrap_or_default(), true));
     }
 
     // 后缀自增/自减:{{.name++}} / {{.name--}}
     if rest == "++" || rest == "--" {
         if readonly {
-            return Some(format!("{{{{{trimmed}}}}}"));
+            return Some((format!("{{{{{trimmed}}}}}"), false));
         }
         let delta = if rest == "++" { "1" } else { "-1" };
         let next = if is_global {
@@ -448,7 +455,7 @@ pub(super) fn eval_shorthand(
         } else {
             add_local(var_name, delta, ctx)
         };
-        return Some(next);
+        return Some((next, true));
     }
 
     // 匹配二元运算符(长前缀优先)
@@ -466,7 +473,7 @@ pub(super) fn eval_shorthand(
 
     let is_write_op = matches!(op, "=" | "+=" | "-=" | "||=" | "??=");
     if readonly && is_write_op {
-        return Some(format!("{{{{{trimmed}}}}}"));
+        return Some((format!("{{{{{trimmed}}}}}"), false));
     }
 
     let eval_rhs = |c: &mut MacroCtx<'_>, st: &mut EvalState| -> String {
@@ -481,7 +488,7 @@ pub(super) fn eval_shorthand(
             } else {
                 set_local(var_name, &val, ctx);
             }
-            Some(String::new())
+            Some((String::new(), true))
         }
         "+=" => {
             let val = eval_rhs(ctx, state);
@@ -490,7 +497,7 @@ pub(super) fn eval_shorthand(
             } else {
                 add_local(var_name, &val, ctx);
             }
-            Some(String::new())
+            Some((String::new(), true))
         }
         "-=" => {
             let val = eval_rhs(ctx, state);
@@ -502,21 +509,21 @@ pub(super) fn eval_shorthand(
                     add_local(var_name, &neg, ctx);
                 }
             }
-            Some(String::new())
+            Some((String::new(), true))
         }
         "||" => {
             let cur = read_opt(ctx, state).unwrap_or_default();
             if is_falsy(&cur) {
-                Some(eval_rhs(ctx, state))
+                Some((eval_rhs(ctx, state), true))
             } else {
-                Some(cur)
+                Some((cur, true))
             }
         }
         "??" => {
             if let Some(cur) = read_opt(ctx, state) {
-                Some(cur)
+                Some((cur, true))
             } else {
-                Some(eval_rhs(ctx, state))
+                Some((eval_rhs(ctx, state), true))
             }
         }
         "||=" => {
@@ -528,14 +535,14 @@ pub(super) fn eval_shorthand(
                 } else {
                     set_local(var_name, &val, ctx);
                 }
-                Some(val)
+                Some((val, true))
             } else {
-                Some(cur)
+                Some((cur, true))
             }
         }
         "??=" => {
             if let Some(cur) = read_opt(ctx, state) {
-                Some(cur)
+                Some((cur, true))
             } else {
                 let val = eval_rhs(ctx, state);
                 if is_global {
@@ -543,7 +550,7 @@ pub(super) fn eval_shorthand(
                 } else {
                     set_local(var_name, &val, ctx);
                 }
-                Some(val)
+                Some((val, true))
             }
         }
         "==" | "!=" => {
@@ -551,7 +558,7 @@ pub(super) fn eval_shorthand(
             let rhs = strip_matching_quotes(&eval_rhs(ctx, state));
             let eq = lhs.trim() == rhs.trim();
             let res = if op == "==" { eq } else { !eq };
-            Some(if res { "true" } else { "false" }.to_string())
+            Some((if res { "true" } else { "false" }.to_string(), true))
         }
         ">" | ">=" | "<" | "<=" => {
             let lhs = read_opt(ctx, state).unwrap_or_default();
@@ -566,7 +573,7 @@ pub(super) fn eval_shorthand(
                 },
                 _ => false,
             };
-            Some(if res { "true" } else { "false" }.to_string())
+            Some((if res { "true" } else { "false" }.to_string(), true))
         }
         _ => None,
     }
