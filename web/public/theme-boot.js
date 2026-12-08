@@ -101,6 +101,20 @@
     document.documentElement.setAttribute('data-chat-style', 'theater');
   }
 
+  /* 正文文字大小首帧引导(与 stores/uiPrefs.ts 的 CHAT_FONT_SIZE_KEY 逐字一致) */
+  try {
+    var rawChatFont = window.localStorage.getItem('kedai.chat-font-size.v1');
+    if (rawChatFont !== null && rawChatFont !== '') {
+      var parsedFont = Math.round(Number(rawChatFont));
+      if (isFinite(parsedFont) && parsedFont >= 12 && parsedFont <= 24) {
+        var remVal = Number((parsedFont / 16).toFixed(4)) + 'rem';
+        document.documentElement.style.setProperty('--chat-font-size', remVal);
+      }
+    }
+  } catch (e) {
+    /* 隐私模式 / 存储被禁:走默认字号 */
+  }
+
   /* 动效偏好首帧引导(与 theme.ts 的 MOTION_STORAGE_KEY 一致) */
   var MOTION_KEY = 'kedai.motion.v1';
   try {

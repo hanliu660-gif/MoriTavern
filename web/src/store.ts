@@ -166,6 +166,7 @@ export const useAppStore = defineStore('app', () => {
     setHtmlRenderDepth: uiPrefs.setHtmlRenderDepth,
     setNotifyOnBackgroundReply: uiPrefs.setNotifyOnBackgroundReply,
     setChatLayoutStyle: uiPrefs.setChatLayoutStyle,
+    setChatFontSize: uiPrefs.setChatFontSize,
     // 设置二级项定位(新手教程「带我去设置」:打开综合设置并落到指定分区/独立面板)与子面板返回原位
     openPanelFromSettings: uiPrefs.openPanelFromSettings,
     cancelSettingsReturn: uiPrefs.cancelSettingsReturn,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // 设置区:界面(主题/配色/默认模式/任务工作日志默认档/Agent 面板/安全 HTML 渲染/角色卡 JS 授权管理)。
+import { computed } from 'vue';
 import { useAppStore } from '../../store';
 import { storeToRefs } from 'pinia';
 import type { useDataManager } from '../../composables/useDataManager';
@@ -19,11 +20,25 @@ import {
 import { PALETTES, paletteById } from '../../theme/palettes';
 import { TRANSCRIPT_MODE_LABELS, TRANSCRIPT_MODES, TRANSCRIPT_MODE_TITLES } from '../../utils/taskTranscript';
 import { useQuickBar } from '../../utils/quickBar';
-import type { ChatLayoutStyle, HtmlRenderDepth } from '../../stores/uiPrefs';
+import {
+  CHAT_FONT_SIZE_DEFAULT,
+  CHAT_FONT_SIZE_MAX,
+  CHAT_FONT_SIZE_MIN,
+  type ChatLayoutStyle,
+  type HtmlRenderDepth,
+} from '../../stores/uiPrefs';
 
 const CHAT_LAYOUT_OPTIONS: Array<{ value: ChatLayoutStyle; label: string }> = [
   { value: 'theater', label: '剧场书卷（去气泡）' },
   { value: 'bubble', label: '经典气泡' },
+];
+
+const CHAT_FONT_SIZE_PRESETS: Array<{ value: number | null; label: string }> = [
+  { value: null, label: '默认' },
+  { value: 14, label: '小 14px' },
+  { value: 16, label: '标准 16px' },
+  { value: 18, label: '大 18px' },
+  { value: 20, label: '特大 20px' },
 ];
 
 const HTML_DEPTH_OPTIONS: Array<{ value: HtmlRenderDepth; label: string }> = [
@@ -71,6 +86,19 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
   { value: 'full', label: '完整专属动效' },
   { value: 'reduced', label: '减弱动效' },
 ];
+
+const sliderFontSize = computed(() => store.chatFontSize ?? CHAT_FONT_SIZE_DEFAULT);
+const chatFontSizeLabel = computed(() => (store.chatFontSize === null ? '默认' : `${store.chatFontSize}px`));
+
+function onFontSizeInput(ev: Event): void {
+  const raw = Number((ev.target as HTMLInputElement).value);
+  if (Number.isFinite(raw)) store.setChatFontSize(raw);
+}
+
+function stepFontSize(delta: number): void {
+  const base = store.chatFontSize ?? CHAT_FONT_SIZE_DEFAULT;
+  store.setChatFontSize(base + delta);
+}
 </script>
 
 <template>
@@ -170,6 +198,70 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
           >
             {{ opt.label }}
           </button>
+        </div>
+      </div>
+      <div class="sv-data-row sv-fontsize-row">
+        <div class="sv-fontsize-head">
+          <div class="info">
+            <label for="sv-chat-font-size-slider" class="sv-fontsize-title">
+              <b>正文文字大小</b>
+              <span class="sv-fontsize-badge">{{ chatFontSizeLabel }}</span>
+            </label>
+            <span>调节聊天中 AI 与你的对话正文大小（12–24px），不影响角色卡独立状态栏与菜单控件。</span>
+          </div>
+          <div class="sv-fontsize-presets">
+            <button
+              v-for="opt in CHAT_FONT_SIZE_PRESETS"
+              :key="opt.label"
+              type="button"
+              class="sv-btn ghost sv-btn-sm"
+              :class="{ 'sv-btn-on': store.chatFontSize === opt.value }"
+              :aria-pressed="store.chatFontSize === opt.value"
+              @click="store.setChatFontSize(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <div class="sv-fontsize-slider-row">
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm sv-fontsize-step"
+            aria-label="减小正文文字大小"
+            :disabled="sliderFontSize <= CHAT_FONT_SIZE_MIN && store.chatFontSize !== null"
+            @click="stepFontSize(-1)"
+          >
+            A−
+          </button>
+          <input
+            id="sv-chat-font-size-slider"
+            type="range"
+            class="sv-fontsize-range"
+            :min="CHAT_FONT_SIZE_MIN"
+            :max="CHAT_FONT_SIZE_MAX"
+            step="1"
+            :value="sliderFontSize"
+            :aria-valuetext="chatFontSizeLabel"
+            :style="{
+              '--attr-min': CHAT_FONT_SIZE_MIN,
+              '--attr-max': CHAT_FONT_SIZE_MAX,
+              '--control-value': sliderFontSize,
+            }"
+            @input="onFontSizeInput"
+          />
+          <button
+            type="button"
+            class="sv-btn ghost sv-btn-sm sv-fontsize-step"
+            aria-label="增大正文文字大小"
+            :disabled="sliderFontSize >= CHAT_FONT_SIZE_MAX && store.chatFontSize !== null"
+            @click="stepFontSize(1)"
+          >
+            A+
+          </button>
+        </div>
+        <div class="sv-fontsize-preview" aria-live="polite">
+          <span class="sv-fontsize-preview-tag">正文预览</span>
+          <p class="sv-fontsize-preview-text">「今晚的壁炉烧得很暖，」她合上手中的旧日记，抬眼看向你，「要继续刚才的故事吗？」</p>
         </div>
       </div>
       <div class="sv-data-row">
@@ -409,5 +501,144 @@ const MOTION_OPTIONS: Array<{ value: MotionMode; label: string }> = [
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.sv-fontsize-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2-5);
+}
+.sv-fontsize-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.sv-fontsize-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  margin-bottom: var(--space-1);
+  cursor: pointer;
+}
+.sv-fontsize-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 999px;
+  background: var(--sv-surface);
+  color: var(--sv-pink-deep);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.sv-fontsize-presets {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+}
+.sv-fontsize-slider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+.sv-fontsize-step {
+  min-width: 40px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.sv-fontsize-range {
+  --slider-track-size: 0.45rem;
+  --slider-thumb-size: 1.15rem;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: var(--sv-line-strong);
+  --slider-fill-color: var(--sv-pink-deep);
+  --slider-thumb-color: var(--sv-pink-deep);
+  --slider-progress: calc(
+    (var(--control-value, 16) - var(--attr-min, 12)) /
+    (var(--attr-max, 24) - var(--attr-min, 12)) * 100%
+  );
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  block-size: 2.25rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.sv-fontsize-range::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+.sv-fontsize-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--sv-white);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: var(--shadow-sm);
+}
+.sv-fontsize-range::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+.sv-fontsize-range::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+.sv-fontsize-range::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--sv-white);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: var(--shadow-sm);
+}
+.sv-fontsize-range:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.sv-fontsize-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2-5) var(--space-3-5);
+  border: 1px solid var(--sv-line);
+  border-left: 3px solid var(--sv-pink-deep);
+  border-radius: var(--radius);
+  background: var(--sv-white);
+}
+.sv-fontsize-preview-tag {
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--sv-ink-faint);
+}
+.sv-fontsize-preview-text {
+  margin: 0;
+  color: var(--sv-ink);
+  font-family: var(--font-reading-body);
+  font-size: var(--chat-font-size, 1rem);
+  line-height: var(--lh-prose);
+  text-wrap: pretty;
 }
 </style>

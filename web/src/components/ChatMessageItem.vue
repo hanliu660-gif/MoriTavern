@@ -826,10 +826,15 @@ defineExpose({ rootEl });
   padding: 0;
   border: 0;
   background: transparent;
-  font: 400 var(--text-lg)/var(--lh-prose) var(--font-reading-body);
+  font: 400 var(--chat-font-size, var(--text-lg))/var(--lh-prose) var(--font-reading-body);
   line-break: strict;
   word-break: normal;
   overflow-wrap: anywhere;
+}
+.sv-msg.assistant .sv-msg-html,
+.sv-msg.system .sv-msg-bubble,
+.sv-edit-box textarea {
+  font-size: var(--chat-font-size, var(--text-base));
 }
 .sv-msg.user {
   flex-direction: column;
@@ -843,7 +848,7 @@ defineExpose({ rootEl });
   border-inline-end: 3px solid var(--chat-reply-accent);
   background: color-mix(in srgb, var(--chat-reply-accent) 6%, var(--sv-surface-elevated));
   color: var(--sv-ink);
-  font: 400 1rem/var(--lh-body) var(--font-reading-body);
+  font: 400 var(--chat-font-size, 1rem)/var(--lh-body) var(--font-reading-body);
   line-break: strict;
 }
 .sv-chat-reply { --chat-reply-accent: var(--sv-pink-dark); }
@@ -895,12 +900,12 @@ defineExpose({ rootEl });
 
 @media (max-width: 767px) {
   .sv-msg { margin-bottom: var(--space-3); }
-  .sv-msg.assistant .sv-chat-prose { font-size: 1rem; }
+  .sv-msg.assistant .sv-chat-prose { font-size: var(--chat-font-size, 1rem); }
   .sv-msg.user .sv-chat-reply { max-width: 92%; padding: var(--space-2) var(--space-3); }
   .sv-msg.assistant .sv-msg-html, .sv-msg.system .sv-msg-bubble {
     max-width: none;
     padding: var(--space-3) var(--space-3-5);
-    font-size: var(--text-md);
+    font-size: var(--chat-font-size, var(--text-md));
   }
   .sv-msg.assistant .sv-msg-html {
     border-width: var(--bw-thin);

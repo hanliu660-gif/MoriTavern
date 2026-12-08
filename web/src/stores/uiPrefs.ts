@@ -31,6 +31,22 @@ import {
 export type HtmlRenderDepth = 0 | 3 | 5 | 10;
 /** 对话阅读排版：theater = 剧场书卷（AI 去气泡通栏阅读），bubble = 经典气泡 */
 export type ChatLayoutStyle = 'theater' | 'bubble';
+/** 聊天正文文字大小范围（单位 px，以 rem 写入 --chat-font-size 兼顾系统字号缩放） */
+export const CHAT_FONT_SIZE_MIN = 12;
+export const CHAT_FONT_SIZE_MAX = 24;
+export const CHAT_FONT_SIZE_DEFAULT = 16;
+export const CHAT_FONT_SIZE_KEY = 'kedai.chat-font-size.v1';
+
+export function normalizeChatFontSize(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(CHAT_FONT_SIZE_MAX, Math.max(CHAT_FONT_SIZE_MIN, Math.round(n)));
+}
+
+export function chatFontSizeToRem(px: number): string {
+  return `${Number((px / 16).toFixed(4))}rem`;
+}
 
 export interface SplitDataDirItem {
   /** 另一套库的绝对路径(给用户定位用) */
@@ -749,6 +765,39 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     }
   }
 
+  /** 聊天正文文字大小（null = 默认响应式字号；12..24 = 用户自定义 px，转 rem 写入 --chat-font-size） */
+  function readChatFontSize(): number | null {
+    try {
+      return normalizeChatFontSize(localStorage.getItem(CHAT_FONT_SIZE_KEY));
+    } catch {
+      return null;
+    }
+  }
+  const chatFontSize = ref<number | null>(readChatFontSize());
+  function applyChatFontSizeVar(size: number | null): void {
+    if (typeof document === 'undefined') return;
+    if (size === null) {
+      document.documentElement.style.removeProperty('--chat-font-size');
+    } else {
+      document.documentElement.style.setProperty('--chat-font-size', chatFontSizeToRem(size));
+    }
+  }
+  applyChatFontSizeVar(chatFontSize.value);
+  function setChatFontSize(next: number | null): void {
+    const normalized = normalizeChatFontSize(next);
+    chatFontSize.value = normalized;
+    applyChatFontSizeVar(normalized);
+    try {
+      if (normalized === null) {
+        localStorage.removeItem(CHAT_FONT_SIZE_KEY);
+      } else {
+        localStorage.setItem(CHAT_FONT_SIZE_KEY, String(normalized));
+      }
+    } catch {
+      // 忽略存储不可用
+    }
+  }
+
   return {
     settingsOpen,
     promptsOpen,
@@ -842,5 +891,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     setNotifyOnBackgroundReply,
     chatLayoutStyle,
     setChatLayoutStyle,
+    chatFontSize,
+    setChatFontSize,
   };
 });

@@ -560,4 +560,32 @@ describe('P1-2 双模式字段分流与界面角标', () => {
     expect(html).toContain('角色扮演与任务模式共用');
     expect(html).toContain('sv-mode-badge');
   });
+
+  it('UiSection:渲染正文文字大小快捷档位、范围滑块与实时预览并联动 store 状态', async () => {
+    memStorage.clear();
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const { useUiPrefsStore } = await import('../../stores/uiPrefs');
+    const uiPrefs = useUiPrefsStore(pinia);
+    const state = useDataManager();
+
+    const htmlDefault = stripComments(await render(UiSection, { state }, pinia));
+    expect(htmlDefault).toContain('正文文字大小');
+    expect(htmlDefault).toContain('小 14px');
+    expect(htmlDefault).toContain('标准 16px');
+    expect(htmlDefault).toContain('大 18px');
+    expect(htmlDefault).toContain('特大 20px');
+    expect(htmlDefault).toContain('type="range"');
+    expect(htmlDefault).toContain('min="12"');
+    expect(htmlDefault).toContain('max="24"');
+    expect(htmlDefault).toContain('正文预览');
+
+    uiPrefs.setChatFontSize(19);
+    const htmlCustom = stripComments(await render(UiSection, { state }, pinia));
+    expect(htmlCustom).toContain('19px');
+    expect(memStorage.get('kedai.chat-font-size.v1')).toBe('19');
+
+    uiPrefs.setChatFontSize(null);
+    expect(memStorage.has('kedai.chat-font-size.v1')).toBe(false);
+  });
 });
