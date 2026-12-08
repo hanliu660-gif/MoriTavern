@@ -9,7 +9,7 @@ description: MoriTavern（森屿酒馆）玩家指南、Agent 工作台、自建
 
 欢迎来到 **MoriTavern（森屿酒馆）** 的官方文档与创作者指南。
 
-森屿酒馆是一款基于 **Rust + Vue 3 + Tauri 2** 构建的开源免费（MIT）本地 AI 角色扮演客户端与智能体工作台，支持 **Windows（约 19 MB 便携版）** 与 **Android（原生 APK，免装 Termux）** 双端运行。
+森屿酒馆是一款基于 **Rust + Vue 3 + Tauri 2** 构建的开源免费（MIT）本地 AI 角色扮演客户端与智能体工作台，正在持续扩展全平台覆盖：**Windows（约 19 MB 便携版）** 与 **Android（原生 APK，免装 Termux）** 现已正式发布，**Linux / macOS** 云端构建就绪，**iOS / 鸿蒙** Beta 持续推进。
 
 > **小提示**：每篇文档右上角都提供 **「复制 Markdown」** 按钮，写卡、做皮肤或开发插件时可直接复制全文喂给 AI 作为上下文；按下键盘 `/` 键可随时调出全站即时搜索。
 
