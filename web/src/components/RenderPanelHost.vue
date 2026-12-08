@@ -35,6 +35,39 @@ interface ActivePanel {
  *  同时兼容 WebView2 opaque sandbox iframe 上 ev.source 与 frame.contentWindow 不全等的场景。 */
 const activePanels = new Map<string, ActivePanel>();
 const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function sendPanelViewportHeight(rec: ActivePanel): void {
+  if (!rec.injected || !rec.frame.isConnected) return;
+  const win = rec.frame.contentWindow;
+  if (!win) return;
+  const height = Math.round(typeof window !== 'undefined' ? window.innerHeight || 0 : 0);
+  if (height <= 0) return;
+  try {
+    win.postMessage({ channel: RENDER_PANEL_CHANNEL, nonce: rec.nonce, type: 'viewport', height }, '*');
+  } catch {
+    /* 跨源帧不可投递时静默忽略 */
+  }
+}
+
+function broadcastPanelViewportHeight(): void {
+  for (const [key, rec] of activePanels) {
+    if (!rec.frame.isConnected) {
+      if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
+      activePanels.delete(key);
+      continue;
+    }
+    sendPanelViewportHeight(rec);
+  }
+}
+
+function onWindowResize(): void {
+  if (resizeTimer !== null) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizeTimer = null;
+    broadcastPanelViewportHeight();
+  }, 100);
+}
 
 function injectPanel(rec: ActivePanel): void {
   if (rec.injected || !rec.frame.isConnected) return;
@@ -46,6 +79,7 @@ function injectPanel(rec: ActivePanel): void {
     rec.fallbackTimer = null;
   }
   win.postMessage({ channel: RENDER_PANEL_CHANNEL, nonce: rec.nonce, type: 'boot', html: rec.html }, '*');
+  sendPanelViewportHeight(rec);
 }
 
 function handlePanelMessage(ev: MessageEvent): void {
@@ -81,10 +115,16 @@ function handlePanelMessage(ev: MessageEvent): void {
 
 onMounted(() => {
   window.addEventListener('message', handlePanelMessage);
+  window.addEventListener('resize', onWindowResize);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handlePanelMessage);
+  window.removeEventListener('resize', onWindowResize);
+  if (resizeTimer !== null) {
+    clearTimeout(resizeTimer);
+    resizeTimer = null;
+  }
   for (const rec of activePanels.values()) {
     if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
   }

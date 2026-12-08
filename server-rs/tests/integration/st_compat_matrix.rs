@@ -415,13 +415,13 @@ async fn full_st_compat_preset_worldbook_author_note_mvu_stscript_matrix() {
     assert_eq!(last["role"], json!("assistant"));
     assert_eq!(last["content"], json!("（艾莉丝微微一笑）"));
 
-    // 5. MVU JSON5 + STscript 协同验真
+    // 5. MVU JSON5 + STscript 协同验真(RFC 6902 add 设值 + delta 数值增量)
     let (_, ops) = parse_update_variable(
-        "剧情<VariableUpdate><json_patch>\n// 增量\n[{ op: 'add', path: '/好感度', value: 15, }]\n</json_patch></VariableUpdate>",
+        "剧情<VariableUpdate><json_patch>\n// 新增并增量\n[{ op: 'add', path: '/好感度', value: 15, }, { op: 'delta', path: '/好感度', value: 5, }]\n</json_patch></VariableUpdate>",
     );
     let mut mvu = AssistantVars::new();
     mvu.apply_patches(&ops).unwrap();
-    assert_eq!(mvu.get_value("好感度"), Some(&json!(15.0)));
+    assert_eq!(mvu.get_value("好感度"), Some(&json!(20.0)));
 
     let slash = SlashRegistry::new();
     let mut sv = ScopeVars::new();

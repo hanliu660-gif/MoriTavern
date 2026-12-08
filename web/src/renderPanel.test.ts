@@ -1,6 +1,11 @@
 // 渲染面板纯函数测试(阶段五 5b)
 import { describe, expect, it } from 'vitest';
-import { buildRenderDocument, isRenderCodeBlock, RENDER_PANEL_CHANNEL } from './renderPanel';
+import {
+  buildRenderDocument,
+  isRenderCodeBlock,
+  RENDER_PANEL_CHANNEL,
+  rewriteViewportHeightUnits,
+} from './renderPanel';
 
 describe('isRenderCodeBlock', () => {
   it('含 <html 与 <head/<body 的整页代码块命中', () => {
@@ -41,5 +46,37 @@ describe('buildRenderDocument', () => {
     const src = '<!doctype html><html><head><title>t</title></head><body>x</body></html>';
     expect(buildRenderDocument(src, RENDER_PANEL_CHANNEL, 'n2')).not.toContain('<!doctype');
     expect(buildRenderDocument('<html><body>x</body></html>', RENDER_PANEL_CHANNEL, 'n2')).toBe('<html><body>x</body></html>');
+  });
+
+  it('含 100vh / dvh 高度时改写为 --TH-viewport-height 并注入视口消息桥', () => {
+    const src = '<html><head><style>.app{min-height:100vh;max-height:80dvh;line-height:1.5;}</style></head><body style="height: 50vh">hi</body></html>';
+    const doc = buildRenderDocument(src, RENDER_PANEL_CHANNEL, 'n-vh');
+    expect(doc).toContain('min-height:var(--TH-viewport-height)');
+    expect(doc).toContain('max-height:calc(var(--TH-viewport-height) * 0.8)');
+    expect(doc).toContain('style="height: calc(var(--TH-viewport-height) * 0.5)"');
+    expect(doc).toContain('--TH-viewport-height');
+    expect(doc).toContain("d.type==='viewport'");
+  });
+});
+
+describe('rewriteViewportHeightUnits', () => {
+  it('改写 CSS/行内/JS 动态 vh 高度并忽略 line-height 与自定义变量名', () => {
+    const input = [
+      '<style>',
+      '.hero { min-height: 100vh; height: calc(100vh - 40px); max-height: 75svh; }',
+      '.keep { line-height: 2vh; --my-height: 100vh; }',
+      '</style>',
+      '<div style="min-height: 100vh"></div>',
+      "<script>el.style.minHeight = '90vh'; el.style.setProperty('height', '100vh');</script>",
+    ].join('\n');
+    const out = rewriteViewportHeightUnits(input);
+    expect(out).toContain('min-height: var(--TH-viewport-height);');
+    expect(out).toContain('height: calc(var(--TH-viewport-height) - 40px);');
+    expect(out).toContain('max-height: calc(var(--TH-viewport-height) * 0.75);');
+    expect(out).toContain('line-height: 2vh;');
+    expect(out).toContain('--my-height: 100vh;');
+    expect(out).toContain('style="min-height: var(--TH-viewport-height)"');
+    expect(out).toContain("el.style.minHeight = 'calc(var(--TH-viewport-height) * 0.9)'");
+    expect(out).toContain("el.style.setProperty('height', 'var(--TH-viewport-height)')");
   });
 });

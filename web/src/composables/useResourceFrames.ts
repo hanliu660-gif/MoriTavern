@@ -22,6 +22,7 @@ import { applyResourceSync, loadResourceSnapshot, type ResourceSyncMessage } fro
 import { allowResourceDomain, isResourceDomainAllowed, resourceDomainOf } from '../resourceDomains';
 import { inlineCardPayload } from '../inlineCardRegistry';
 import { clearScriptErrorNotices } from '../render';
+import { rewriteViewportHeightUnits } from '../renderPanel';
 import { unwrapStatTree } from '../mvu/unwrap';
 
 /** 卡片说明区默认文案(与 render.ts::buildRemoteResourceHtml 的初值同源,单处维护) */
@@ -230,7 +231,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           channel: 'kedai-resource-frame-v1',
           nonce,
           type: 'boot',
-          html,
+          html: rewriteViewportHeightUnits(html),
           isEjsTemplate: Boolean(inlineMeta?.isEjsTemplate),
           messageContent: inlineMeta?.messageContent ?? (list[floorIndex]?.content ?? ''),
           isLast: inlineMeta?.isLast ?? (floorIndex === lastMessageId),
@@ -251,6 +252,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       entry.booted = true;
       entry.attempts = 0;
       entry.repairs = 0;
+      sendViewportHeight(entry);
       // 卡片界面已由隔离文档接管:气泡里若还留着沙箱兼容执行器挂的「[脚本] …」失败提示,
       // 它描述的那次尝试已经不再成立(卡在框架里正常渲染),清掉免得用户看到假故障。
       clearStaleScriptErrorNotice(frame);
@@ -577,12 +579,61 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     btn.textContent = wide ? '退出宽屏' : '宽屏';
   }
 
-  // 宽屏按钮点击委托:挂载时绑定到消息画布(卡片由 v-html 注入),卸载自动移除
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** 向单个已 boot 的资源框架推送宿主视口高度(驱动 --TH-viewport-height) */
+  function sendViewportHeight(entry: ResourceEntry): void {
+    if (!entry.booted || !entry.frame.isConnected) return;
+    const win = entry.frame.contentWindow;
+    if (!win) return;
+    const height = Math.round(typeof window !== 'undefined' ? window.innerHeight || 0 : 0);
+    if (height <= 0) return;
+    try {
+      win.postMessage(
+        {
+          channel: 'kedai-resource-frame-v1',
+          nonce: entry.nonce,
+          type: 'viewport',
+          height,
+        },
+        '*',
+      );
+    } catch {
+      /* 跨源帧不可投递时静默忽略 */
+    }
+  }
+
+  /** 向所有仍挂载在 DOM 上的资源框架广播最新宿主视口高度 */
+  function broadcastViewportHeight(): void {
+    for (const [win, entry] of resourceFrames) {
+      if (!entry.frame.isConnected) {
+        resourceFrames.delete(win);
+        continue;
+      }
+      sendViewportHeight(entry);
+    }
+  }
+
+  function onWindowResize(): void {
+    if (resizeTimer !== null) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      broadcastViewportHeight();
+    }, 100);
+  }
+
+  // 宽屏按钮点击委托与宿主视口 resize 广播:挂载时绑定,卸载自动移除
   onMounted(() => {
     opts.scrollArea.value?.addEventListener('click', onWideClick);
+    window.addEventListener('resize', onWindowResize);
   });
   onBeforeUnmount(() => {
     opts.scrollArea.value?.removeEventListener('click', onWideClick);
+    window.removeEventListener('resize', onWindowResize);
+    if (resizeTimer !== null) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
   });
 
   return {

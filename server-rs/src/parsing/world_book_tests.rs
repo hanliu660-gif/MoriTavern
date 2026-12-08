@@ -839,3 +839,79 @@ fn entry_decorators_empty_and_no_arg() {
     let d2 = parse_entry_decorators(&e2);
     assert_eq!(d2.arg("@@activate"), Some(""));
 }
+
+/// Phase 1: use_probability 默认 true(对齐 ST world-info.js:5644),显式 false 生效,
+/// 且 sticky/cooldown/delay/case_sensitive/match_whole_words/probability/useProbability 均支持 extensions 回退
+#[test]
+fn use_probability_defaults_true_and_extensions_fallbacks_work() {
+    let raw = json!({
+        "entries": [
+            {
+                "uid": 1,
+                "keys": ["默认概率"],
+                "content": "默认开启概率",
+                "probability": 60
+            },
+            {
+                "uid": 2,
+                "keys": ["顶层关闭"],
+                "content": "显式关闭",
+                "probability": 10,
+                "use_probability": false
+            },
+            {
+                "uid": 3,
+                "keys": ["扩展回退"],
+                "content": "全字段来自 extensions",
+                "extensions": {
+                    "sticky": 3,
+                    "cooldown": 2,
+                    "delay": 4,
+                    "case_sensitive": true,
+                    "match_whole_words": true,
+                    "probability": 42,
+                    "useProbability": false
+                }
+            },
+            {
+                "uid": 4,
+                "keys": ["顶层覆盖扩展"],
+                "content": "顶层优先于 extensions",
+                "sticky": 5,
+                "cooldown": 1,
+                "case_sensitive": false,
+                "extensions": {
+                    "sticky": 9,
+                    "cooldown": 9,
+                    "case_sensitive": true
+                }
+            }
+        ]
+    });
+    let entries = collect_entries(&raw);
+    let by_id = |id: i64| entries.iter().find(|e| e.id == id).unwrap();
+
+    let e1 = by_id(1);
+    assert!(e1.use_probability, "省略 use_probability 时默认 true");
+    assert_eq!(e1.probability, 60);
+    assert!(!entry_probability_pass(e1, 80));
+    assert!(entry_probability_pass(e1, 20));
+
+    let e2 = by_id(2);
+    assert!(!e2.use_probability, "顶层显式 use_probability: false 生效");
+    assert!(entry_probability_pass(e2, 99));
+
+    let e3 = by_id(3);
+    assert_eq!(e3.sticky, 3);
+    assert_eq!(e3.cooldown, 2);
+    assert_eq!(e3.st.delay, 4);
+    assert!(e3.case_sensitive);
+    assert!(e3.st.match_whole_words);
+    assert_eq!(e3.probability, 42);
+    assert!(!e3.use_probability, "extensions.useProbability: false 生效");
+
+    let e4 = by_id(4);
+    assert_eq!(e4.sticky, 5, "顶层 sticky 优先于 extensions");
+    assert_eq!(e4.cooldown, 1, "顶层 cooldown 优先于 extensions");
+    assert!(!e4.case_sensitive, "顶层 case_sensitive 优先于 extensions");
+}

@@ -723,3 +723,70 @@ fn inject_st_mvu_protocol_adds_update_variable_at_d0_only_when_missing() {
     assert!(!inject_st_mvu_protocol_if_missing(&mut b1, &vars, None));
     assert_eq!(b1.at_depth.len(), 1);
 }
+
+#[test]
+fn macro_keys_trigger_entries_in_worldbook_collection_and_recursion() {
+    let e_user = entry(
+        "用户专属",
+        vec!["{{user}}的令牌"],
+        "令牌触发了 {{getvar::city}} 的暗道",
+        false,
+        true,
+    );
+    let mut e_char_re = entry(
+        "角色正则",
+        vec!["/{{char}}的(?:短刀|匕首)/i"],
+        "拔刀设定",
+        false,
+        true,
+    );
+    e_char_re.id = 2;
+    let mut e_rec = entry(
+        "递归变量词",
+        vec!["{{getglobalvar::hidden_gate}}"],
+        "暗道深处设定",
+        false,
+        true,
+    );
+    e_rec.id = 3;
+
+    let history = vec![message("user", "我掏出旅人的令牌，顺手摸向爱丽丝的匕首")];
+    let mut vars = AssistantVars::new();
+    let mut scopes = crate::parsing::scopes::ScopeVars::default();
+    scopes.with_scope(
+        crate::parsing::scopes::Scope::Global,
+        "",
+        serde_json::json!({ "hidden_gate": "暗道" }),
+    );
+    let mut rctx = crate::parsing::assistant::RenderCtx {
+        vars: &mut vars,
+        data: crate::parsing::assistant::RenderCtxData {
+            scopes: Some(&mut scopes),
+            ..Default::default()
+        },
+    };
+    let session_vars = HashMap::from([("city".to_string(), "雾港".to_string())]);
+    let grouped = collect_world_text_grouped_with_opts(
+        &[e_user, e_char_re, e_rec],
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            max_recursion_depth: 2,
+            regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx {
+                user_name: "旅人",
+                char_name: "爱丽丝",
+            }),
+            session_vars: Some(&session_vars),
+            ..Default::default()
+        },
+    );
+    let all_text: String = grouped
+        .triggered
+        .iter()
+        .map(|x| x.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(all_text.contains("令牌触发了"), "user 宏关键词应触发: {all_text}");
+    assert!(all_text.contains("拔刀设定"), "char 正则宏关键词应触发: {all_text}");
+    assert!(all_text.contains("暗道深处设定"), "递归轮 globalvar 宏关键词应触发: {all_text}");
+}

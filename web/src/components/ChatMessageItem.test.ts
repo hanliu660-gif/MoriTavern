@@ -397,3 +397,201 @@ describe('ChatMessageItem · 酒馆式 HTML 子集渲染(RPFLOW 提交 3)', () =
     expect(swipeTotal({ extra: { swipes: ['a', 'b'] } })).toBe(2);
   });
 });
+
+describe('ChatMessageItem · placement=1 用户正则与 placement=6 推理展示正则', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    memStorage.clear();
+    void useAppStore();
+  });
+
+  it('placement=1 纯文本与隐藏正则在 renderUserMarkdown 前生效，尊重 depth/宏，忽略 placement=2 与 prompt_only', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: 'u-hide',
+        script_name: '隐藏 OOC',
+        find_regex: '/\\[OOC:[^\\]]*\\]/g',
+        replace_string: '',
+        markdown_only: true,
+        enabled: true,
+        placement: [1],
+      },
+      {
+        id: 'u-fmt',
+        script_name: '动作强调',
+        find_regex: '/\\[act:(.*?)\\]/g',
+        replace_string: '**{{user}}：$1**',
+        markdown_only: true,
+        enabled: true,
+        placement: [1],
+      },
+      {
+        id: 'u-depth',
+        script_name: '深层标记',
+        find_regex: '/DEEP/g',
+        replace_string: 'HISTORY',
+        markdown_only: true,
+        enabled: true,
+        placement: [1],
+        min_depth: 2,
+      },
+      {
+        id: 'ai-only',
+        script_name: '仅 AI 生效',
+        find_regex: '/挥手/g',
+        replace_string: '误伤',
+        markdown_only: true,
+        enabled: true,
+        placement: [2],
+      },
+      {
+        id: 'prompt-only',
+        script_name: '仅提示词',
+        find_regex: '/挥手/g',
+        replace_string: '误伤2',
+        markdown_only: false,
+        prompt_only: true,
+        enabled: true,
+        placement: [1],
+      },
+    ];
+
+    const shallow = mountItem(
+      msg({ id: 901, role: 'user', content: '[OOC:调试] [act:挥手] DEEP' }),
+      { scripts, scriptHash: 'u1', depth: 0, renderHtml: false },
+    );
+    expect(shallow.text()).not.toContain('OOC');
+    expect(shallow.text()).not.toContain('误伤');
+    expect(shallow.find('strong').text()).toBe('用户：挥手');
+    expect(shallow.text()).toContain('DEEP');
+
+    const deep = mountItem(
+      msg({ id: 902, role: 'user', content: '[act:挥手] DEEP' }),
+      { scripts, scriptHash: 'u1', depth: 2, renderHtml: false },
+    );
+    expect(deep.text()).toContain('HISTORY');
+    expect(deep.text()).not.toContain('DEEP');
+  });
+
+  it('placement=1 HTML 正则在 renderHtml 开启时安全渲染并转义捕获组 XSS', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: 'u-html',
+        script_name: '骰子标签',
+        find_regex: '/\\[roll:(.*?)\\]/g',
+        replace_string: '<span class="user-roll">🎲 $1</span>',
+        markdown_only: true,
+        enabled: true,
+        placement: [1],
+      },
+    ];
+    const w = mountItem(
+      msg({ id: 903, role: 'user', content: '投掷 [roll:6<img src=x onerror=alert(1)>]' }),
+      { scripts, scriptHash: 'u-html-1', renderHtml: true },
+    );
+    const badge = w.find('.user-roll');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toContain('🎲 6');
+    expect(w.find('img').exists()).toBe(false);
+    expect(w.html()).toContain('&lt;img');
+  });
+
+  it('placement=6 推理正则：无匹配保持 <pre>；纯文本正则改写 <pre>；HTML 正则渲染净化 HTML', async () => {
+    const { renderReasoningDisplay } = await import('../composables/useMessageItemRender');
+    const aiOnlyScript: RegexScript = {
+      id: 'r-ai',
+      script_name: 'AI 正则',
+      find_regex: '/思考/g',
+      replace_string: '误改',
+      markdown_only: true,
+      enabled: true,
+      placement: [2],
+    };
+    const legacyNoPlacement: RegexScript = {
+      id: 'r-legacy',
+      script_name: '旧无 placement 脚本',
+      find_regex: '/思考/g',
+      replace_string: '误改2',
+      markdown_only: true,
+      enabled: true,
+    };
+    const noMatch = renderReasoningDisplay({
+      text: '原始思考过程',
+      scopeId: 'm1',
+      depth: 0,
+      scripts: [aiOnlyScript, legacyNoPlacement],
+      renderHtml: true,
+      charName: '角色',
+      userName: '用户',
+    });
+    expect(noMatch).toEqual({ text: '原始思考过程', html: null });
+
+    const plainScripts: RegexScript[] = [
+      {
+        id: 'r-hide',
+        script_name: '去噪声',
+        find_regex: '/\\[NOISE\\]/g',
+        replace_string: '',
+        markdown_only: true,
+        enabled: true,
+        placement: [6],
+      },
+      {
+        id: 'r-step',
+        script_name: '步骤中文化',
+        find_regex: '/Step (\\d+):/g',
+        replace_string: '第$1步：',
+        markdown_only: true,
+        enabled: true,
+        placement: [6],
+      },
+    ];
+    const plainOut = renderReasoningDisplay({
+      text: '[NOISE]Step 1: 观察 {{char}}',
+      scopeId: 'm2',
+      depth: 0,
+      scripts: plainScripts,
+      renderHtml: true,
+      charName: '测试角色',
+      userName: '用户',
+    });
+    expect(plainOut).toEqual({ text: '第1步： 观察 {{char}}', html: null });
+
+    const htmlScripts: RegexScript[] = [
+      {
+        id: 'r-html',
+        script_name: '思维链卡片',
+        find_regex: '/<cot>([\\s\\S]*?)<\\/cot>/g',
+        replace_string: '<div class="cot-card"><strong>推演</strong>：$1</div>',
+        markdown_only: true,
+        enabled: true,
+        placement: [6],
+      },
+    ];
+    const htmlOut = renderReasoningDisplay({
+      text: '<cot>分析动机<script>alert(1)</script></cot>',
+      scopeId: 'm3',
+      depth: 0,
+      scripts: htmlScripts,
+      renderHtml: true,
+      charName: '测试角色',
+      userName: '用户',
+    });
+    expect(htmlOut.html).toContain('class="cot-card"');
+    expect(htmlOut.html).toContain('<strong>推演</strong>');
+    expect(htmlOut.html).not.toContain('<script>');
+    expect(htmlOut.text.trim().length).toBeGreaterThan(0);
+
+    // 关闭 renderHtml 时不向 <pre> 注入原始 HTML 标签
+    const htmlDisabled = renderReasoningDisplay({
+      text: '<cot>分析动机</cot>',
+      scopeId: 'm4',
+      depth: 0,
+      scripts: htmlScripts,
+      renderHtml: false,
+      charName: '测试角色',
+      userName: '用户',
+    });
+    expect(htmlDisabled).toEqual({ text: '<cot>分析动机</cot>', html: null });
+  });
+});

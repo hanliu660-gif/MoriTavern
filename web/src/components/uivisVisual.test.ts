@@ -42,8 +42,8 @@ describe('UIVIS-2 一致性', () => {
     // 模板侧:用户气泡挂 sv-msg-md 且走 v-html
     const item = readText('ChatMessageItem.vue');
     expect(item).toMatch(/sv-msg-bubble sv-msg-md sv-chat-reply"[\s\S]*?v-html="userHtml"/);
-    // 缓存键必须与助手路径可分(scriptHash 位放固定标记)
-    expect(item).toContain("scriptHash: 'user-md'");
+    // 缓存键必须与助手路径可分(scriptHash 位带 user-md: 前缀并随 props.scriptHash 失效，支持 placement=1 展示正则)
+    expect(item).toContain('scriptHash: `user-md:${props.scriptHash}`');
   });
 
   it('UI-B1:输入区工具栏有明确换行优先级(只有模型选择器可让位)', () => {

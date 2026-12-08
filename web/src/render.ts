@@ -490,10 +490,10 @@ function isPromptOnlyDisplaySkip(script: RegexScript): boolean {
   return script.prompt_only === true && !script.markdown_only;
 }
 
-/** ST placement 过滤:placement 未传或脚本缺省 placement 字段时放行;显式空数组 [] 按 ST 契约永不自动触发 */
+/** ST placement 过滤:placement 未传时放行;脚本缺省 placement 字段时按旧数据默认 [1, 2] 放行(不含 6=REASONING);显式空数组 [] 按 ST 契约永不自动触发 */
 export function scriptAppliesAtPlacement(script: RegexScript, placement: number | undefined): boolean {
   if (placement === undefined) return true;
-  if (!Array.isArray(script.placement)) return true;
+  if (!Array.isArray(script.placement)) return placement === 1 || placement === 2;
   if (script.placement.length === 0) return false;
   return script.placement.includes(placement);
 }

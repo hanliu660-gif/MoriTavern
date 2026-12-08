@@ -396,6 +396,7 @@ impl AgentEngine {
                     global_group_scoring: false,
                     prompt_regex: &prompt_regex,
                     regex_macros: Some(regex_macro_ctx),
+                    session_vars: Some(rctx.session_vars),
                     route_triggered_wb_to_tail: cache_guard.enabled
                         && cache_guard.route_triggered_wb_to_tail,
                     stabilize_at_depth: cache_guard.enabled && cache_guard.stabilize_at_depth,
@@ -536,36 +537,13 @@ impl AgentEngine {
         }
         // 模型可见历史 = 投影(摘要截止点之后)经 snip 零成本裁剪后的视图;
         // 原文 history(完整)继续供世界书/EJS 等读取。
-        // C8:后端提示词侧正则管线(复用上方已收集的 prompt_regex,按 placement=1/2 与 depth 过滤)
-        let history_tuples: Vec<(String, String)> = if prompt_regex.is_empty() {
-            tuples
-        } else {
-            let non_sys_total = tuples.iter().filter(|(r, _)| r != "system").count();
-            let mut non_sys_idx = 0usize;
-            tuples
-                .into_iter()
-                .map(|(role, content)| {
-                    if role == "system" {
-                        return (role, content);
-                    }
-                    let idx_cur = non_sys_idx;
-                    non_sys_idx += 1;
-                    let placement = if role == "user" { PLACEMENT_USER_INPUT } else { PLACEMENT_AI_OUTPUT };
-                    let cleaned = crate::parsing::regex_script::apply_prompt_regex_scripts_with_depth(
-                        &content,
-                        &prompt_regex,
-                        placement,
-                        |min_d, max_d| {
-                            crate::services::cache_guard::effective_regex_depth(
-                                idx_cur, non_sys_total, min_d, max_d, &cache_guard,
-                            )
-                        },
-                        Some(regex_macro_ctx),
-                    );
-                    (role, cleaned)
-                })
-                .collect()
-        };
+        // C8:后端提示词侧正则管线(复用上方已收集的 prompt_regex,按 placement=1/2/6 与 depth 过滤)
+        let history_tuples = apply_history_prompt_regex(
+            tuples,
+            &prompt_regex,
+            regex_macro_ctx,
+            &cache_guard,
+        );
         // 视觉能力包 D2:图像引用随历史携带(与 history_tuples 逐条对齐,project_history
         // 用同一过滤条件产出)。只保留最近 4 张并解析成 data URL——读盘走 park_worker
         // 让出 async worker(与 finalize_messages 里读运行时提示词同款纪律);
@@ -675,5 +653,125 @@ impl AgentEngine {
             generate_after,
         }
     }
+}
 
+/// 对历史消息应用提示词侧正则管线:
+/// - user 消息走 `PLACEMENT_USER_INPUT` (1)
+/// - assistant 消息先对内嵌 `<think>`/`<thinking>`/`<reasoning>`/`<thought>` 块走 `PLACEMENT_REASONING` (6),
+///   再对全文走 `PLACEMENT_AI_OUTPUT` (2)
+pub(crate) fn apply_history_prompt_regex(
+    tuples: Vec<(String, String)>,
+    prompt_regex: &[RegexScript],
+    regex_macro_ctx: RegexMacroCtx<'_>,
+    cache_guard: &crate::services::cache_guard::CacheGuardConfig,
+) -> Vec<(String, String)> {
+    if prompt_regex.is_empty() {
+        return tuples;
+    }
+    let non_sys_total = tuples.iter().filter(|(r, _)| r != "system").count();
+    let mut non_sys_idx = 0usize;
+    tuples
+        .into_iter()
+        .map(|(role, content)| {
+            if role == "system" {
+                return (role, content);
+            }
+            let idx_cur = non_sys_idx;
+            non_sys_idx += 1;
+            let depth_fn = |min_d, max_d| {
+                crate::services::cache_guard::effective_regex_depth(
+                    idx_cur,
+                    non_sys_total,
+                    min_d,
+                    max_d,
+                    cache_guard,
+                )
+            };
+            let after_reasoning = if role == "assistant" {
+                crate::parsing::regex_script::apply_reasoning_regex_in_content_with_depth(
+                    &content,
+                    prompt_regex,
+                    depth_fn,
+                    Some(regex_macro_ctx),
+                )
+            } else {
+                content
+            };
+            let placement = if role == "user" {
+                PLACEMENT_USER_INPUT
+            } else {
+                PLACEMENT_AI_OUTPUT
+            };
+            let cleaned = crate::parsing::regex_script::apply_prompt_regex_scripts_with_depth(
+                &after_reasoning,
+                prompt_regex,
+                placement,
+                depth_fn,
+                Some(regex_macro_ctx),
+            );
+            (role, cleaned)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parsing::regex_script::PLACEMENT_REASONING;
+
+    #[test]
+    fn history_prompt_regex_wires_placement_reasoning_alongside_user_and_ai_output() {
+        let scripts = vec![
+            RegexScript {
+                id: "r6".into(),
+                script_name: "clean-reasoning".into(),
+                find_regex: "/SECRET/g".into(),
+                replace_string: "MASKED".into(),
+                markdown_only: false,
+                prompt_only: true,
+                enabled: true,
+                min_depth: None,
+                max_depth: None,
+                placement: vec![PLACEMENT_REASONING],
+                trim_strings: vec![],
+                substitute_regex: 0,
+            },
+            RegexScript {
+                id: "r2".into(),
+                script_name: "clean-ai".into(),
+                find_regex: "/OUTRO/g".into(),
+                replace_string: "".into(),
+                markdown_only: false,
+                prompt_only: true,
+                enabled: true,
+                min_depth: None,
+                max_depth: None,
+                placement: vec![PLACEMENT_AI_OUTPUT],
+                trim_strings: vec![],
+                substitute_regex: 0,
+            },
+        ];
+        let tuples = vec![
+            ("user".to_string(), "<think>SECRET</think> hi".to_string()),
+            (
+                "assistant".to_string(),
+                "<think>plan SECRET</think> reply SECRET OUTRO".to_string(),
+            ),
+        ];
+        let out = apply_history_prompt_regex(
+            tuples,
+            &scripts,
+            RegexMacroCtx {
+                user_name: "U",
+                char_name: "C",
+            },
+            &crate::services::cache_guard::CacheGuardConfig::default(),
+        );
+        assert_eq!(out[0].1, "<think>SECRET</think> hi", "user 消息不跑 placement=6");
+        assert_eq!(
+            out[1].1,
+            "<think>plan MASKED</think> reply SECRET ",
+            "assistant 思考块跑 placement=6,正文跑 placement=2"
+        );
+    }
 }

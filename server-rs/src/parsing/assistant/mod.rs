@@ -23,6 +23,7 @@ mod initvar;
 mod inject_tag;
 mod json5_repair;
 mod patch;
+mod patch_ops;
 mod plugins;
 mod render;
 mod vars;
@@ -242,10 +243,10 @@ mod tests {
                 reason: None
             }
         );
-        // insert op 与 replace 语义相同,并入 Replace(reason 恒 None)
+        // insert / add op 映射为 PatchOp::Insert(与 Replace 分离,支持数组 splice / '-' 追加)
         assert_eq!(
             ops[2],
-            PatchOp::Replace {
+            PatchOp::Insert {
                 path: "/芽衣/行动".into(),
                 value: json!("看书"),
                 reason: None

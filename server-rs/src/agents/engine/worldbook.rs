@@ -148,6 +148,8 @@ pub(crate) struct WorldScanOptions<'a> {
     pub global_group_scoring: bool,
     pub prompt_regex: &'a [crate::parsing::regex_script::RegexScript],
     pub regex_macros: Option<crate::parsing::regex_script::RegexMacroCtx<'a>>,
+    /// 会话 KV 变量只读视图(供世界书 key/keysecondary 展开 `{{getvar::...}}` 等宏)
+    pub session_vars: Option<&'a HashMap<String, String>>,
     /// 缓存护盾：非 constant 关键词触发且原位为 before_char(0)/after_char(1) 的条目自动改挂尾部 @D1
     pub route_triggered_wb_to_tail: bool,
     /// 缓存护盾：稳定 @D(pos=4) 与作者注邻位(ANTop=2/ANBottom=3) 深度注入——
@@ -164,6 +166,7 @@ impl Default for WorldScanOptions<'_> {
             global_group_scoring: false,
             prompt_regex: &[],
             regex_macros: None,
+            session_vars: None,
             route_triggered_wb_to_tail: false,
             stabilize_at_depth: false,
         }
@@ -343,6 +346,16 @@ pub(crate) fn collect_world_text_grouped_with_opts(
             opts.regex_macros,
         )
     };
+    let key_macro_user = opts.regex_macros.map(|m| m.user_name).unwrap_or("");
+    let key_macro_char = opts.regex_macros.map(|m| m.char_name).unwrap_or("");
+    let has_any_macro_key = entries
+        .iter()
+        .any(crate::parsing::world_book_match::entry_keys_have_macros);
+    let mut local_session_vars = if has_any_macro_key {
+        opts.session_vars.cloned().unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
 
     // 第 0 轮:按原顺序执行 @@ 装饰器(保留 var/set 副作用顺序),同步处理核心装饰器/常驻与首轮候选
     let mut round0_candidates: Vec<super::worldbook_group::GroupCandidate> = Vec::new();
@@ -424,15 +437,22 @@ pub(crate) fn collect_world_text_grouped_with_opts(
             continue;
         }
         let window_fallback = if e.position == 4 { 4 } else { e.depth };
+        let resolved = expand_world_entry_keys(
+            e,
+            ctx,
+            key_macro_user,
+            key_macro_char,
+            &mut local_session_vars,
+        );
         // 先判关键词命中(不含概率:ST 契约要求包含组竞争在摇概率之前!)
-        let matched = sticky_hit || scan_pool.triggered_hits(e, window_fallback, 0);
+        let matched = sticky_hit || scan_pool.triggered_hits(&resolved, window_fallback, 0);
         if !matched {
             continue;
         }
         let score = if sticky_hit {
-            e.keys.len().max(1)
+            resolved.keys.len().max(1)
         } else {
-            count_matched_keys(e, &scan_texts)
+            count_matched_keys(&resolved, &scan_texts)
         };
         round0_candidates.push(super::worldbook_group::GroupCandidate {
             idx,
@@ -505,7 +525,14 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                 {
                     continue;
                 }
-                if !entry_matches_texts(e, &recursion_sources) {
+                let resolved = expand_world_entry_keys(
+                    e,
+                    ctx,
+                    key_macro_user,
+                    key_macro_char,
+                    &mut local_session_vars,
+                );
+                if !entry_matches_texts(&resolved, &recursion_sources) {
                     continue;
                 }
                 rec_cands.push(super::worldbook_group::GroupCandidate {
@@ -513,7 +540,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                     sticky_active: false,
                     cooldown_active: false,
                     delay_active: false,
-                    match_score: count_matched_keys(e, &recursion_sources),
+                    match_score: count_matched_keys(&resolved, &recursion_sources),
                 });
             }
             let rec_winners = super::worldbook_group::resolve_inclusion_groups(
@@ -716,6 +743,47 @@ pub(crate) fn collect_world_text_grouped_with_opts(
     world.triggered = triggered_parts;
     world.st_buckets = buckets;
     world
+}
+
+/// 对世界书条目 key / keysecondary / regex 做只读宏展开(对齐 ST world-info.js:4914)
+fn expand_world_entry_keys<'a>(
+    e: &'a crate::parsing::world_book::WorldEntry,
+    ctx: &mut crate::parsing::assistant::RenderCtx<'_>,
+    user_name: &str,
+    char_name: &str,
+    session_vars: &mut HashMap<String, String>,
+) -> std::borrow::Cow<'a, crate::parsing::world_book::WorldEntry> {
+    if !crate::parsing::world_book_match::entry_keys_have_macros(e) {
+        return std::borrow::Cow::Borrowed(e);
+    }
+    let eff_char = if !char_name.is_empty() {
+        char_name
+    } else {
+        ctx.data
+            .character
+            .map(|c| c.name.as_str())
+            .unwrap_or("")
+    };
+    let char_desc = ctx
+        .data
+        .character
+        .map(|c| c.description.as_str())
+        .unwrap_or("");
+    let mut mctx = crate::parsing::macros::MacroCtx {
+        character_name: eff_char,
+        character_description: char_desc,
+        user_name,
+        user_description: "",
+        personality: "",
+        scenario: "",
+        mes_example: "",
+        user_input: "",
+        history: &[],
+        vars: session_vars,
+        assistant_vars: Some(&mut *ctx.vars),
+        scopes: ctx.data.scopes.as_deref_mut(),
+    };
+    crate::parsing::world_book_match::expand_entry_keys_with_macros(e, &mut mctx)
 }
 
 /// 计算单条世界书在文本池中命中的关键词条数(供阶段二组评分使用)

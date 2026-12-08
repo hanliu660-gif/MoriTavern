@@ -9,15 +9,22 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [k: s
 
 /** 一条变量更新命令:设置 path 处的值为 newValue,原值为 oldValue */
 export interface UpdateCommand {
-  /** set=赋值(默认)/ delta=数值加 / remove=置空 / move=移动 */
-  op?: 'set' | 'delta' | 'remove' | 'move';
+  /**
+   * set=赋值(默认) / delta=数值加 / insert=插入(数组 -/下标 或对象设键) /
+   * assign=集合追加或对象深合并 / remove=删除路径 / removeItem=移除集合元素或对象键 / move=移动
+   */
+  op?: 'set' | 'delta' | 'insert' | 'assign' | 'remove' | 'removeItem' | 'move';
   path: string;
   /** move 命令的源路径 */
   from?: string;
   oldValue: JsonValue;
+  /** 新值;removeItem 时为待移除的元素值/下标/键名 */
   newValue: JsonValue;
   reason: string;
 }
+
+/** 支持的全部 MagVarUpdate 文本命令名 */
+export type MvuCallName = 'set' | 'assign' | 'insert' | 'add' | 'remove' | 'unset' | 'delete';
 
 /** 解析结果:cleaned 为剥离块后的原文,commands 为该消息的全部更新命令 */
 export interface UpdateVariableParse {
@@ -37,6 +44,14 @@ const BLOCK_RE = /<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>([\s\S]*?)<\/\s*(
 function maskOuterThinking(text: string): string {
   return text.replace(
     /<\s*(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\s*(?:think|thinking|reasoning)\s*>/gi,
+    (m) => ' '.repeat(m.length),
+  );
+}
+
+/** 屏蔽块内思考/分析标签(`<think>`/`<thinking>`/`<reasoning>`/`<analysis>`/`<analyze>`),避免示范语句被误解析 */
+function maskInnerThinking(block: string): string {
+  return block.replace(
+    /<\s*(think|thinking|reasoning|analysis|analyze)\b[^>]*>[\s\S]*?<\/\s*(?:think|thinking|reasoning|analysis|analyze)\s*>/gi,
     (m) => ' '.repeat(m.length),
   );
 }
@@ -129,37 +144,59 @@ function parseJsonTolerant(raw: string): unknown {
   }
 }
 
-/** 匹配 `_.set(` 开头到语句结束(含 `)` 与 `;//原因` 注释)的调用片段 */
-function findSetCalls(content: string): string[] {
-  const calls: string[] = [];
+const CMD_START_RE = /^(?:_\s*\.|\.|_)\s*(set|assign|insert|add|remove|unset|delete)\s*\(/;
+
+/** 匹配 7 种 MVU 文本命令(`_.set`/`_.assign`/`_.insert`/`_.add`/`_.remove`/`_.unset`/`_.delete`)及其调用片段 */
+function findCommandCalls(content: string): Array<{ cmd: MvuCallName; body: string }> {
+  const calls: Array<{ cmd: MvuCallName; body: string }> = [];
   let i = 0;
   while (i < content.length) {
-    // 定位 `_.set(`(允许空白)
-    const m = /[_.]\s*set\s*\(/g;
-    m.lastIndex = i;
-    const hit = m.exec(content);
-    if (!hit) break;
-    const openIdx = m.lastIndex - 1; // '(' 位置
-    const closeIdx = scanBalanced(content, openIdx);
-    if (closeIdx <= openIdx) {
-      i = hit.index + 1;
+    const ch = content[i];
+    // 跳过命令外的行注释与块注释,防止被注释掉的语句误触发
+    if (ch === '/' && content[i + 1] === '/') {
+      const nl = content.indexOf('\n', i + 2);
+      i = nl < 0 ? content.length : nl + 1;
       continue;
     }
-    // 语句结束:')' 后直到 ';' 或行尾;若 ';' 后紧跟 `//注释` 则一并包含
-    let stmtEnd = closeIdx + 1;
-    while (stmtEnd < content.length && content[stmtEnd] !== ';' && content[stmtEnd] !== '\n' && content[stmtEnd] !== '\r') {
-      stmtEnd++;
+    if (ch === '/' && content[i + 1] === '*') {
+      const end = content.indexOf('*/', i + 2);
+      i = end < 0 ? content.length : end + 2;
+      continue;
     }
-    if (stmtEnd < content.length && content[stmtEnd] === ';') {
-      let k = stmtEnd + 1;
-      while (k < content.length && /\s/.test(content[k])) k++;
-      if (content[k] === '/' && content[k + 1] === '/') {
-        const nl = content.indexOf('\n', stmtEnd);
-        stmtEnd = nl < 0 ? content.length : nl;
+    if (ch === '_' || ch === '.') {
+      // 防止命中标识符中间的下划线(如 foo_add(...) / my_set(...))
+      if (ch === '_' && i > 0 && /[\w$]/.test(content[i - 1])) {
+        i++;
+        continue;
+      }
+      const hit = CMD_START_RE.exec(content.slice(i));
+      if (hit) {
+        const cmd = hit[1] as MvuCallName;
+        const openIdx = i + hit[0].length - 1; // '(' 位置
+        const closeIdx = scanBalanced(content, openIdx);
+        if (closeIdx <= openIdx) {
+          i = openIdx + 1;
+          continue;
+        }
+        // 语句结束:')' 后直到 ';' 或行尾;若 ';' 后同行紧跟 `//注释` 则一并包含
+        let stmtEnd = closeIdx + 1;
+        while (stmtEnd < content.length && content[stmtEnd] !== ';' && content[stmtEnd] !== '\n' && content[stmtEnd] !== '\r') {
+          stmtEnd++;
+        }
+        if (stmtEnd < content.length && content[stmtEnd] === ';') {
+          let k = stmtEnd + 1;
+          while (k < content.length && (content[k] === ' ' || content[k] === '\t')) k++;
+          if (content[k] === '/' && content[k + 1] === '/') {
+            const nl = content.indexOf('\n', stmtEnd);
+            stmtEnd = nl < 0 ? content.length : nl;
+          }
+        }
+        calls.push({ cmd, body: content.slice(openIdx, stmtEnd) });
+        i = stmtEnd + 1;
+        continue;
       }
     }
-    calls.push(content.slice(openIdx, stmtEnd));
-    i = stmtEnd + 1;
+    i++;
   }
   return calls;
 }
@@ -181,7 +218,13 @@ function scanBalanced(s: string, start: number): number {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (ch === '/' && s[i + 1] === '*') {
+      const end = s.indexOf('*/', i + 2);
+      if (end < 0) return start;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
       quote = ch;
     } else if (ch === '(' || ch === '[' || ch === '{') {
       depth++;
@@ -213,7 +256,7 @@ function splitTopLevel(s: string): string[] {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || ch === "'" || ch === '`') {
       quote = ch;
       cur += ch;
     } else if (ch === '(' || ch === '[' || ch === '{') {
@@ -233,11 +276,15 @@ function splitTopLevel(s: string): string[] {
   return parts;
 }
 
-/** 解析任意 JS 风格字面量:字符串(单/双引号)、数字、布尔、null、对象、数组(含 JSON5 容错) */
+/** 解析任意 JS 风格字面量:字符串(单/双/反引号)、数字(含显式 + 号)、布尔、null、对象、数组(含 JSON5 容错) */
 export function parseJsValue(raw: string): JsonValue {
   const t = raw.trim();
-  if (t.startsWith("'") || t.startsWith('"')) {
+  if (t.startsWith("'") || t.startsWith('"') || t.startsWith('`')) {
     return parseJsString(t);
+  }
+  if (/^\+\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(t)) {
+    const n = Number(t);
+    if (Number.isFinite(n)) return n;
   }
   try {
     // 其余按 JSON 解析(对象/数组/数字/布尔/null)
@@ -257,7 +304,11 @@ export function parseJsValue(raw: string): JsonValue {
 
 function parseJsString(t: string): string {
   let s = t;
-  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+  if (
+    (s.startsWith("'") && s.endsWith("'")) ||
+    (s.startsWith('"') && s.endsWith('"')) ||
+    (s.startsWith('`') && s.endsWith('`'))
+  ) {
     s = s.slice(1, -1);
   }
   return s
@@ -270,11 +321,11 @@ function parseJsString(t: string): string {
 }
 
 function stripQuotes(t: string): string {
-  return t.replace(/^['"]|['"]$/g, '');
+  return t.replace(/^['"`]|['"`]$/g, '');
 }
 
-/** 从语句片段(含 `(` 起、含 `);//原因` 或 `;//原因`)解析命令;解析失败返回 null */
-export function parseSetStatement(body: string): UpdateCommand | null {
+/** 从单条 MVU 文本命令片段(含 `(` 起、含 `);//原因` 或 `;//原因`)解析命令;解析失败返回 null */
+export function parseMvuStatement(cmdName: MvuCallName, body: string): UpdateCommand | null {
   // 去掉行尾注释 `//...`
   let code = body;
   const commentIdx = findLineComment(code);
@@ -286,12 +337,73 @@ export function parseSetStatement(body: string): UpdateCommand | null {
   // 剥最外层 ( ... )
   if (code.startsWith('(') && code.endsWith(')')) code = code.slice(1, -1).trim();
   const parts = splitTopLevel(code);
+
+  if (cmdName === 'remove' || cmdName === 'unset' || cmdName === 'delete') {
+    if (parts.length < 1) return null;
+    const path = stripQuotes(parts[0].trim()).trim();
+    if (!path) return null;
+    if (parts.length >= 2) {
+      return {
+        op: 'removeItem',
+        path,
+        oldValue: null,
+        newValue: parseJsValue(parts[1]),
+        reason,
+      };
+    }
+    return { op: 'remove', path, oldValue: null, newValue: null, reason };
+  }
+
+  if (cmdName === 'add') {
+    if (parts.length !== 2) return null;
+    const path = stripQuotes(parts[0].trim()).trim();
+    if (!path) return null;
+    return {
+      op: 'delta',
+      path,
+      oldValue: null,
+      newValue: parseJsValue(parts[1]),
+      reason,
+    };
+  }
+
+  if (cmdName === 'assign' || cmdName === 'insert') {
+    if (parts.length < 2) return null;
+    const rawPathArg = parts[0].trim();
+    if (!rawPathArg) return null;
+    const base = stripQuotes(rawPathArg).trim();
+    if (parts.length >= 3) {
+      const keyVal = parseJsValue(parts[1]);
+      const sub = String(keyVal ?? '').trim();
+      const path = base ? (sub ? `${base}.${sub}` : base) : sub;
+      if (!path) return null;
+      return {
+        op: 'insert',
+        path,
+        oldValue: null,
+        newValue: parseJsValue(parts[2]),
+        reason,
+      };
+    }
+    const newValue = parseJsValue(parts[1]);
+    if (!base && !(newValue !== null && typeof newValue === 'object' && !Array.isArray(newValue))) {
+      return null;
+    }
+    return { op: 'assign', path: base, oldValue: null, newValue, reason };
+  }
+
+  // set: 2 参(path, new) 或 3 参(path, old, new)
   if (parts.length < 2) return null;
   const path = stripQuotes(parts[0].trim()).trim();
   if (!path) return null;
   const oldValue = parts.length >= 3 ? parseJsValue(parts[1]) : null;
   const newValue = parts.length >= 3 ? parseJsValue(parts[2]) : parseJsValue(parts[1]);
-  return { path, oldValue, newValue, reason };
+  return { op: 'set', path, oldValue, newValue, reason };
+}
+
+/** 兼容入口:解析单条 `_.set(...)` 语句片段 */
+export function parseSetStatement(body: string): UpdateCommand | null {
+  return parseMvuStatement('set', body);
 }
 
 /** 行注释起点(忽略引号内) */
@@ -310,7 +422,7 @@ function findLineComment(s: string): number {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || ch === "'" || ch === '`') {
       quote = ch;
     } else if (ch === '/' && s[i + 1] === '/') {
       return i;
@@ -363,9 +475,10 @@ export function parseUpdateVariable(text: string): UpdateVariableParse {
         commands.push(...jsonPatch);
         continue;
       }
-      // 回落 MagVarUpdate _.set(...) 语句
-      for (const body of findSetCalls(block)) {
-        const cmd = parseSetStatement(body);
+      // 回落 MagVarUpdate 文本命令(_.set / _.assign / _.insert / _.add / _.remove / _.unset / _.delete)
+      const maskedBlock = maskInnerThinking(block);
+      for (const { cmd: cmdName, body } of findCommandCalls(maskedBlock)) {
+        const cmd = parseMvuStatement(cmdName, body);
         if (cmd) commands.push(cmd);
       }
     }
@@ -420,10 +533,11 @@ function jsonPatchToCommand(item: Record<string, unknown>): UpdateCommand | null
   switch (op) {
     case 'replace':
     case 'set':
-    case 'insert':
       return { op: 'set', path, oldValue: null, newValue: item.value as JsonValue, reason };
-    case 'delta':
     case 'add':
+    case 'insert':
+      return { op: 'insert', path, oldValue: null, newValue: item.value as JsonValue, reason };
+    case 'delta':
     case 'addvar':
       return { op: 'delta', path, oldValue: null, newValue: item.value as JsonValue, reason };
     case 'remove':

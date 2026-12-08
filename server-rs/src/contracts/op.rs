@@ -276,6 +276,48 @@ pub fn from_assistant_patch(p: &crate::parsing::assistant::PatchOp) -> PatchOp {
             confidence: None,
             rationale: reason.clone(),
         },
+        AP::Insert {
+            path,
+            value,
+            reason,
+        } => PatchOp {
+            op: OpKind::Add,
+            path: norm(path),
+            from: None,
+            value: Some(value.clone()),
+            confidence: None,
+            rationale: reason.clone(),
+        },
+        AP::Assign {
+            path,
+            key_or_index,
+            value,
+            reason,
+        } => {
+            let base = norm(path);
+            let full_path = match key_or_index {
+                Some(k) => {
+                    let k_str = k
+                        .as_str()
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| k.to_string());
+                    if base.is_empty() {
+                        k_str
+                    } else {
+                        format!("{base}.{k_str}")
+                    }
+                }
+                None => base,
+            };
+            PatchOp {
+                op: OpKind::Add,
+                path: full_path,
+                from: None,
+                value: Some(value.clone()),
+                confidence: None,
+                rationale: reason.clone(),
+            }
+        }
         AP::Delta {
             path,
             value,
@@ -293,6 +335,18 @@ pub fn from_assistant_patch(p: &crate::parsing::assistant::PatchOp) -> PatchOp {
             path: norm(path),
             from: None,
             value: None,
+            confidence: None,
+            rationale: reason.clone(),
+        },
+        AP::RemoveItem {
+            path,
+            target,
+            reason,
+        } => PatchOp {
+            op: OpKind::Remove,
+            path: norm(path),
+            from: None,
+            value: Some(target.clone()),
             confidence: None,
             rationale: reason.clone(),
         },
@@ -393,7 +447,12 @@ fn convert_to_assistant_patch(op: &PatchOp) -> Result<crate::parsing::assistant:
     use crate::parsing::assistant::PatchOp as AP;
     let reason = op.rationale.clone();
     Ok(match op.op {
-        OpKind::Replace | OpKind::Add => AP::Replace {
+        OpKind::Replace => AP::Replace {
+            path: op.path.clone(),
+            value: op.value.clone().unwrap_or(Value::Null),
+            reason,
+        },
+        OpKind::Add => AP::Insert {
             path: op.path.clone(),
             value: op.value.clone().unwrap_or(Value::Null),
             reason,
@@ -407,9 +466,16 @@ fn convert_to_assistant_patch(op: &PatchOp) -> Result<crate::parsing::assistant:
                 .ok_or_else(|| format!("delta 值非数字: {}", op.path))?,
             reason,
         },
-        OpKind::Remove => AP::Remove {
-            path: op.path.clone(),
-            reason,
+        OpKind::Remove => match &op.value {
+            Some(target) => AP::RemoveItem {
+                path: op.path.clone(),
+                target: target.clone(),
+                reason,
+            },
+            None => AP::Remove {
+                path: op.path.clone(),
+                reason,
+            },
         },
         OpKind::Move => AP::Move {
             from: op

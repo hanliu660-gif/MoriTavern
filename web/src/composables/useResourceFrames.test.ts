@@ -583,3 +583,77 @@ describe('整页卡接管后的脚本失败提示口径', () => {
     expect(rows[0].content).toBe('开场白');
   });
 });
+
+describe('100vh 卡片视口高度推送（boot 后 + resize 防抖广播）', () => {
+  it('boot 后推送 viewport 高度并改写 100vh；window.resize 防抖 100ms 广播，卸载后清理', async () => {
+    allowResourceDomain(URL_A);
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/bootstrap')) return jsonResponse({ token: 'test-token' });
+      if (url.includes('/resource/proxy')) {
+        return jsonResponse({
+          html: '<html><head><style>.page{min-height:100vh;}</style></head><body>资源页</body></html>',
+          base_url: 'https://card-a.test/',
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 820 });
+    try {
+      harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedVh'));
+      await harness.api.hydrate();
+      const cw = harness.frames()[0].contentWindow as Window;
+      const spy = vi.spyOn(cw, 'postMessage');
+      const nonce = nonceOf();
+
+      harness.api.handleMessage(
+        messageFrom(cw, { channel: 'kedai-resource-frame-v1', nonce, type: 'ready' }),
+      );
+      await flush();
+      await flush();
+
+      const msgs = spy.mock.calls.map(([m]) => m as Record<string, unknown>);
+      const bootMsg = msgs.find((m) => m.type === 'boot');
+      expect(String(bootMsg?.html)).toContain('min-height:var(--TH-viewport-height)');
+      expect(msgs).toContainEqual({
+        channel: 'kedai-resource-frame-v1',
+        nonce,
+        type: 'viewport',
+        height: 820,
+      });
+
+      // resize 防抖约 100ms
+      vi.useFakeTimers();
+      try {
+        spy.mockClear();
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 760 });
+        window.dispatchEvent(new Event('resize'));
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 910 });
+        window.dispatchEvent(new Event('resize'));
+        expect(spy).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(100);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenCalledWith(
+          { channel: 'kedai-resource-frame-v1', nonce, type: 'viewport', height: 910 },
+          '*',
+        );
+
+        // 卸载后不再响应 resize
+        spy.mockClear();
+        harness.wrapper.unmount();
+        harness = null;
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1000 });
+        window.dispatchEvent(new Event('resize'));
+        vi.advanceTimersByTime(200);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
+});

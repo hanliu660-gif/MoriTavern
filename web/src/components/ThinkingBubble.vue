@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue';
 
 const props = defineProps<{
   text: string;
+  /** 命中 placement=6 HTML 正则时的已净化 HTML；缺省/null 走纯文本 <pre> */
+  html?: string | null;
   streaming: boolean;
   hasContent: boolean;
 }>();
@@ -45,7 +47,8 @@ function toggle(): void {
       <span class="sv-thinking-meta">{{ charCount }} 字</span>
     </button>
     <div v-if="expanded" class="sv-thinking-body">
-      <pre class="sv-thinking-pre">{{ text }}</pre>
+      <div v-if="html" class="sv-thinking-html" v-html="html" />
+      <pre v-else class="sv-thinking-pre">{{ text }}</pre>
     </div>
   </div>
 </template>
@@ -113,6 +116,12 @@ function toggle(): void {
   font-size: var(--text-xs);
   line-height: 1.6;
   color: var(--sv-ink-soft);
+}
+.sv-thinking-html {
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--sv-ink-soft);
+  word-break: break-word;
 }
 @keyframes sv-think-pulse {
   0%, 100% { opacity: 0.35; }

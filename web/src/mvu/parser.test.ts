@@ -141,4 +141,88 @@ describe('parseJsonPatch(酒馆助手格式)', () => {
     expect(commands).toHaveLength(1);
     expect(commands[0].path).toBe('a.b');
   });
+
+  it('RFC 6902 add / insert 路由至 insert，仅 delta / addvar 路由至 delta', () => {
+    const text = [
+      '<UpdateVariable><JSONPatch>',
+      '[',
+      '  { "op": "add", "path": "/物品/-", "value": "长剑" },',
+      '  { "op": "insert", "path": "/物品/0", "value": "盾牌" },',
+      '  { "op": "add", "path": "/好感度", "value": 10 },',
+      '  { "op": "delta", "path": "/好感度", "value": 5 },',
+      '  { "op": "addvar", "path": "/金币", "value": -20 }',
+      ']',
+      '</JSONPatch></UpdateVariable>',
+    ].join('\n');
+    const { commands } = parseUpdateVariable(text);
+    expect(commands).toHaveLength(5);
+    expect(commands[0]).toMatchObject({ op: 'insert', path: '物品.-', newValue: '长剑' });
+    expect(commands[1]).toMatchObject({ op: 'insert', path: '物品.0', newValue: '盾牌' });
+    expect(commands[2]).toMatchObject({ op: 'insert', path: '好感度', newValue: 10 });
+    expect(commands[3]).toMatchObject({ op: 'delta', path: '好感度', newValue: 5 });
+    expect(commands[4]).toMatchObject({ op: 'delta', path: '金币', newValue: -20 });
+  });
+});
+
+describe('全部 7 种 MVU 文本命令解析', () => {
+  it('解析 _.set / _.assign / _.insert / _.add / _.remove / _.unset / _.delete（含 1/2/3 参、嵌套结构与注释）', () => {
+    const text = [
+      '<UpdateVariable>',
+      '<Analysis>示例 _.delete("不该执行") 仅用于思考说明</Analysis>',
+      '// _.remove("被注释掉的路径");',
+      '/* _.add("块注释内", 99); */',
+      '_.set("状态.天气", "晴", "雨"); // 变天',
+      '_.assign("背包", "红药水"); // 拾取物品',
+      '_.assign("角色", { hp: 80, tags: ["勇者", "法师"], alive: true }); // 深合并',
+      '_.assign("角色", "武器", "铁剑"); // 3参设键',
+      '_.insert("队列", "末尾项"); // 2参追加',
+      '_.insert("队列", 1, { id: 2, text: "a,b(1)" }); // 3参下标插入',
+      '_.add("好感度", +5); // 加分',
+      '_.add("体力", -12.5); // 消耗',
+      '_.remove("背包", "红药水"); // 2参按值删',
+      '_.unset("角色", "临时标记"); // 2参删键',
+      '_.delete("队列", 0); // 2参按索引删',
+      '_.remove("废弃字段"); // 1参删路径',
+      'foo_add("忽略非MVU标识符", 1);',
+      '</UpdateVariable>',
+    ].join('\n');
+    const { commands } = parseUpdateVariable(text);
+    expect(commands).toHaveLength(12);
+    expect(commands[0]).toMatchObject({ op: 'set', path: '状态.天气', oldValue: '晴', newValue: '雨', reason: '变天' });
+    expect(commands[1]).toMatchObject({ op: 'assign', path: '背包', newValue: '红药水', reason: '拾取物品' });
+    expect(commands[2]).toMatchObject({
+      op: 'assign',
+      path: '角色',
+      newValue: { hp: 80, tags: ['勇者', '法师'], alive: true },
+      reason: '深合并',
+    });
+    expect(commands[3]).toMatchObject({ op: 'insert', path: '角色.武器', newValue: '铁剑', reason: '3参设键' });
+    expect(commands[4]).toMatchObject({ op: 'assign', path: '队列', newValue: '末尾项', reason: '2参追加' });
+    expect(commands[5]).toMatchObject({
+      op: 'insert',
+      path: '队列.1',
+      newValue: { id: 2, text: 'a,b(1)' },
+      reason: '3参下标插入',
+    });
+    expect(commands[6]).toMatchObject({ op: 'delta', path: '好感度', newValue: 5, reason: '加分' });
+    expect(commands[7]).toMatchObject({ op: 'delta', path: '体力', newValue: -12.5, reason: '消耗' });
+    expect(commands[8]).toMatchObject({ op: 'removeItem', path: '背包', newValue: '红药水', reason: '2参按值删' });
+    expect(commands[9]).toMatchObject({ op: 'removeItem', path: '角色', newValue: '临时标记', reason: '2参删键' });
+    expect(commands[10]).toMatchObject({ op: 'removeItem', path: '队列', newValue: 0, reason: '2参按索引删' });
+    expect(commands[11]).toMatchObject({ op: 'remove', path: '废弃字段', newValue: null, reason: '1参删路径' });
+  });
+
+  it('不把下一行独立注释偷作上一条语句的 reason，且字符串内伪命令不误切', () => {
+    const text = [
+      '<UpdateVariable>',
+      '_.set("台词", "他说 _.remove(\'x\') 没用");',
+      '// 下一行独立注释',
+      '_.unset("旧键");',
+      '</UpdateVariable>',
+    ].join('\n');
+    const { commands } = parseUpdateVariable(text);
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toMatchObject({ op: 'set', path: '台词', newValue: "他说 _.remove('x') 没用", reason: '' });
+    expect(commands[1]).toMatchObject({ op: 'remove', path: '旧键', reason: '' });
+  });
 });

@@ -482,3 +482,34 @@ fn export_st_regex_scripts_roundtrip_preserves_camel_case_fields() {
     let reparsed = normalize_script(&arr[0]).expect("导出 JSON 应可无损回导");
     assert_eq!(reparsed, norm);
 }
+
+#[test]
+fn reasoning_placement_transforms_inline_reasoning_blocks_without_touching_narrative() {
+    let script = RegexScript {
+        id: "r-reason".into(),
+        script_name: "推理脱敏".into(),
+        find_regex: "/{{char}}机密/g".into(),
+        replace_string: "[已脱敏]".into(),
+        markdown_only: false,
+        prompt_only: true,
+        enabled: true,
+        min_depth: Some(1),
+        max_depth: None,
+        placement: vec![PLACEMENT_REASONING],
+        trim_strings: vec![],
+        substitute_regex: 1,
+    };
+    let macros = Some(RegexMacroCtx {
+        user_name: "旅人",
+        char_name: "爱丽丝",
+    });
+    let sample = "<think>这里有爱丽丝机密</think>\n正文中的爱丽丝机密不受影响\n<reasoning>另一段爱丽丝机密</reasoning>";
+    let at_d1 = apply_reasoning_regex_in_content(sample, std::slice::from_ref(&script), 1, macros);
+    assert_eq!(
+        at_d1,
+        "<think>这里有[已脱敏]</think>\n正文中的爱丽丝机密不受影响\n<reasoning>另一段[已脱敏]</reasoning>"
+    );
+    // depth=0 < min_depth=1 不触发
+    let at_d0 = apply_reasoning_regex_in_content(sample, std::slice::from_ref(&script), 0, macros);
+    assert_eq!(at_d0, sample);
+}

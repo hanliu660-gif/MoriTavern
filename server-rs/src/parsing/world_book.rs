@@ -102,8 +102,8 @@ pub struct WorldEntry {
     /// 命中概率%(ST probability + useProbability)
     #[serde(default = "default_probability")]
     pub probability: i64,
-    /// 是否启用概率(useProbability / use_probability)
-    #[serde(default)]
+    /// 是否启用概率(useProbability / use_probability;对齐 ST world-info.js:5644 默认 true)
+    #[serde(default = "default_use_probability")]
     pub use_probability: bool,
     /// 注入消息角色(system / user / assistant;本项目扩展字段):
     /// None = 缺省按注入位置决定 —— 常驻条目默认 system(并入系统提示词),
@@ -128,6 +128,9 @@ fn default_order() -> i64 {
 }
 fn default_probability() -> i64 {
     100
+}
+fn default_use_probability() -> bool {
+    true
 }
 
 /// 解析内容开头的 `@@` 装饰器行(ST-Prompt-Template 兼容)。
@@ -423,16 +426,26 @@ fn normalize_entry(v: &Value) -> Option<WorldEntry> {
         .or_else(|| v.get("insertion_order"))
         .and_then(|o| o.as_i64())
         .unwrap_or(default_order());
-    // 大小写敏感:caseSensitive / case_sensitive
+    // 大小写敏感:caseSensitive / case_sensitive(顶层优先,extensions 兜底)
     let case_sensitive = v
         .get("case_sensitive")
         .or_else(|| v.get("caseSensitive"))
+        .or_else(|| v.get("extensions").and_then(|e| e.get("case_sensitive")))
+        .or_else(|| v.get("extensions").and_then(|e| e.get("caseSensitive")))
         .and_then(|c| c.as_bool())
         .unwrap_or(false);
-    // 粘性/冷却:sticky / cooldown
-    let sticky = v.get("sticky").and_then(|s| s.as_i64()).unwrap_or(0);
-    let cooldown = v.get("cooldown").and_then(|c| c.as_i64()).unwrap_or(0);
-    // 概率:probability + useProbability(extensions 里也有一份,优先条目顶层)
+    // 粘性/冷却:sticky / cooldown(顶层优先,extensions 兜底)
+    let sticky = v
+        .get("sticky")
+        .or_else(|| v.get("extensions").and_then(|e| e.get("sticky")))
+        .and_then(|s| s.as_i64())
+        .unwrap_or(0);
+    let cooldown = v
+        .get("cooldown")
+        .or_else(|| v.get("extensions").and_then(|e| e.get("cooldown")))
+        .and_then(|c| c.as_i64())
+        .unwrap_or(0);
+    // 概率:probability + useProbability(顶层优先,extensions 兜底;缺省 true 对齐 ST world-info.js:5644)
     let probability = v
         .get("probability")
         .or_else(|| v.get("extensions").and_then(|e| e.get("probability")))
@@ -441,9 +454,10 @@ fn normalize_entry(v: &Value) -> Option<WorldEntry> {
     let use_probability = v
         .get("use_probability")
         .or_else(|| v.get("useProbability"))
+        .or_else(|| v.get("extensions").and_then(|e| e.get("use_probability")))
         .or_else(|| v.get("extensions").and_then(|e| e.get("useProbability")))
         .and_then(|u| u.as_bool())
-        .unwrap_or(false);
+        .unwrap_or(default_use_probability());
     // 注入角色(system / user / assistant;缺省 None = 按位置语义决定)
     let role = read_role(v);
     let st = super::world_book_match::read_st_flags(v);
@@ -488,6 +502,9 @@ fn read_role(v: &Value) -> Option<String> {
         let t = s.trim();
         return match t {
             "system" | "user" | "assistant" => Some(t.to_string()),
+            "0" => Some("system".to_string()),
+            "1" => Some("user".to_string()),
+            "2" => Some("assistant".to_string()),
             _ => None,
         };
     }

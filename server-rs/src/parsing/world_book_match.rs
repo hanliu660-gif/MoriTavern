@@ -8,6 +8,7 @@
 use crate::parsing::world_book::WorldEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -367,6 +368,73 @@ fn key_matches_pool(
     }
 }
 
+/// 判断单个关键词字符串是否包含需要展开的酒馆宏(`{{...}}` / `<USER>` / `<BOT>`)
+fn text_may_contain_macro(s: &str) -> bool {
+    if s.contains("{{") {
+        return true;
+    }
+    if s.contains('<') {
+        let upper = s.to_ascii_uppercase();
+        return upper.contains("<USER>") || upper.contains("<BOT>");
+    }
+    false
+}
+
+/// 判断条目的主/副关键词或独立 regex 是否包含酒馆宏
+pub fn entry_keys_have_macros(e: &WorldEntry) -> bool {
+    e.keys.iter().any(|k| text_may_contain_macro(k))
+        || e.keys_secondary.iter().any(|k| text_may_contain_macro(k))
+        || e.regex.as_deref().is_some_and(text_may_contain_macro)
+}
+
+/// 对世界书条目的 key / keysecondary / regex 执行只读宏替换(对齐 ST world-info.js:4914):
+/// - 无宏条目零拷贝返回 `Cow::Borrowed(e)`
+/// - 含宏条目展开 `{{user}}`/`{{char}}`/`{{getvar::...}}`/`{{getglobalvar::...}}` 等,
+///   展开后变空的键自动剔除,展开后形成的 `/pattern/flags` 正则字面量可正常编译匹配。
+pub fn expand_entry_keys_with_macros<'a>(
+    e: &'a WorldEntry,
+    macro_ctx: &mut crate::parsing::macros::MacroCtx<'_>,
+) -> Cow<'a, WorldEntry> {
+    if !entry_keys_have_macros(e) {
+        return Cow::Borrowed(e);
+    }
+    let expand_list = |list: &[String], ctx: &mut crate::parsing::macros::MacroCtx<'_>| {
+        list.iter()
+            .filter_map(|k| {
+                let expanded = if text_may_contain_macro(k) {
+                    crate::parsing::macros::expand_macros_readonly(k, ctx)
+                } else {
+                    k.clone()
+                };
+                let trimmed = expanded.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut cloned = e.clone();
+    cloned.keys = expand_list(&e.keys, macro_ctx);
+    cloned.keys_secondary = expand_list(&e.keys_secondary, macro_ctx);
+    if let Some(ref r) = e.regex {
+        if text_may_contain_macro(r) {
+            let expanded = crate::parsing::macros::expand_macros_readonly(r, macro_ctx);
+            let trimmed = expanded.trim();
+            cloned.regex = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        }
+    }
+    Cow::Owned(cloned)
+}
+
+/// 带宏替换的世界书匹配入口:先展开 key / keysecondary / regex 中的宏,再走完整 ST 匹配。
+pub fn entry_matches_texts_with_macros(
+    e: &WorldEntry,
+    texts: &[String],
+    lowered: Option<&[String]>,
+    macro_ctx: &mut crate::parsing::macros::MacroCtx<'_>,
+) -> bool {
+    let resolved = expand_entry_keys_with_macros(e, macro_ctx);
+    entry_matches_texts_st(&resolved, texts, lowered)
+}
+
 /// 完整 ST 语义条目匹配判定(替代旧简单子串/纯 regex 实现,完全兼容既有单测):
 /// - `use_regex && e.regex.is_some()` 时独立 regex 字段优先
 /// - `!e.st.selective`:保持旧口径(`keys` 与 `keys_secondary` 并列 OR)
@@ -546,5 +614,98 @@ mod tests {
         assert!(!entry_matches_texts_st(&e, &["category".into()], None));
         assert!(entry_matches_texts_st(&e, &["a cat sat".into()], None));
         assert!(entry_matches_texts_st(&e, &["来到星炬学院".into()], None));
+    }
+
+    #[test]
+    fn macro_keys_expand_user_char_vars_and_regex_literals() {
+        let raw = json!({
+            "entries": [
+                {
+                    "uid": 1,
+                    "keys": ["{{user}}的护身符"],
+                    "keysecondary": ["{{getvar::weapon}}"],
+                    "selective": true,
+                    "selectiveLogic": 0,
+                    "constant": false,
+                    "content": "命中1"
+                },
+                {
+                    "uid": 2,
+                    "keys": ["/{{char}}的(?:长剑|佩剑)/i"],
+                    "constant": false,
+                    "content": "命中2"
+                },
+                {
+                    "uid": 3,
+                    "keys": ["{{getglobalvar::secret_city}}"],
+                    "constant": false,
+                    "content": "命中3"
+                },
+                {
+                    "uid": 4,
+                    "keys": ["{{getvar::missing_var}}"],
+                    "constant": false,
+                    "content": "空展开不得误命中"
+                }
+            ]
+        });
+        let entries = collect_entries(&raw);
+        let mut session_vars = HashMap::from([("weapon".to_string(), "霜刃".to_string())]);
+        let mut scopes = crate::parsing::scopes::ScopeVars::default();
+        scopes.with_scope(
+            crate::parsing::scopes::Scope::Global,
+            "",
+            json!({ "secret_city": "银月城" }),
+        );
+        let mut mctx = crate::parsing::macros::MacroCtx {
+            character_name: "爱丽丝",
+            character_description: "",
+            user_name: "旅人",
+            user_description: "",
+            personality: "",
+            scenario: "",
+            mes_example: "",
+            user_input: "",
+            history: &[],
+            vars: &mut session_vars,
+            assistant_vars: None,
+            scopes: Some(&mut scopes),
+        };
+        assert!(entry_matches_texts_with_macros(
+            &entries[0],
+            &["旅人的护身符与霜刃发光了".into()],
+            None,
+            &mut mctx
+        ));
+        assert!(!entry_matches_texts_with_macros(
+            &entries[0],
+            &["旅人的护身符发光了".into()],
+            None,
+            &mut mctx
+        ));
+        assert!(entry_matches_texts_with_macros(
+            &entries[1],
+            &["她拔出爱丽丝的佩剑".into()],
+            None,
+            &mut mctx
+        ));
+        assert!(!entry_matches_texts_with_macros(
+            &entries[1],
+            &["她拔出别人的佩剑".into()],
+            None,
+            &mut mctx
+        ));
+        assert!(entry_matches_texts_with_macros(
+            &entries[2],
+            &["出发前往银月城".into()],
+            None,
+            &mut mctx
+        ));
+        assert!(!entry_matches_texts_with_macros(
+            &entries[3],
+            &["任意文本".into()],
+            None,
+            &mut mctx
+        ));
     }
 }

@@ -510,18 +510,56 @@ function __kdUnwrapStatTree(v) {
   return v;
 }
 function installMvu(snapshot, alreadyUnwrapped) {
+  var VAR_KEY = 'kedai.tavern-vars.v1';
   var rawStat = (snapshot && snapshot.stat_data && typeof snapshot.stat_data === 'object') ? snapshot.stat_data : {};
   var rawDisp = (snapshot && snapshot.display_data && typeof snapshot.display_data === 'object') ? snapshot.display_data : {};
+  function clonePlain(obj) {
+    if (!obj || typeof obj !== 'object') return {};
+    try {
+      var c = JSON.parse(JSON.stringify(obj));
+      return (c && typeof c === 'object' && !Array.isArray(c)) ? c : {};
+    } catch (e) { return {}; }
+  }
+  function isPlainObj(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+  function deepMergeReplaceArrays(target, source) {
+    if (!isPlainObj(target) || !isPlainObj(source)) return target;
+    for (var k in source) {
+      if (!Object.prototype.hasOwnProperty.call(source, k)) continue;
+      var sv = source[k];
+      if (isPlainObj(sv) && isPlainObj(target[k])) {
+        deepMergeReplaceArrays(target[k], sv);
+      } else {
+        try { target[k] = JSON.parse(JSON.stringify(sv)); } catch (e) { target[k] = sv; }
+      }
+    }
+    return target;
+  }
+  function readStoredExtra() {
+    try {
+      var raw = __kdMemoryStorage.getItem(VAR_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      if (!isPlainObj(parsed)) return {};
+      delete parsed.stat_data;
+      delete parsed.display_data;
+      delete parsed.delta_data;
+      return parsed;
+    } catch (e) { return {}; }
+  }
+  function persistStoredExtra(extraObj) {
+    try { __kdMemoryStorage.setItem(VAR_KEY, JSON.stringify(extraObj || {})); } catch (e) { /* 序列化失败忽略 */ }
+  }
   var state = {
-    stat_data: alreadyUnwrapped ? rawStat : __kdUnwrapStatTree(rawStat),
-    display_data: alreadyUnwrapped ? rawDisp : __kdUnwrapStatTree(rawDisp)
+    stat_data: alreadyUnwrapped ? clonePlain(rawStat) : clonePlain(__kdUnwrapStatTree(rawStat)),
+    display_data: alreadyUnwrapped ? clonePlain(rawDisp) : clonePlain(__kdUnwrapStatTree(rawDisp)),
+    extra: readStoredExtra()
   };
   function view() {
-    var stat = {};
-    try { stat = JSON.parse(JSON.stringify(state.stat_data || {})); } catch (e) { stat = {}; }
-    var disp = {};
-    try { disp = JSON.parse(JSON.stringify(state.display_data || {})); } catch (e) { disp = {}; }
-    return { stat_data: stat, display_data: disp };
+    var out = clonePlain(state.extra);
+    out.stat_data = clonePlain(state.stat_data);
+    out.display_data = clonePlain(state.display_data);
+    return out;
   }
   var bus = {};
   function on(ev, cb) {
@@ -571,7 +609,7 @@ function installMvu(snapshot, alreadyUnwrapped) {
       var cleaned = raw.replace(/<(?:UpdateVariable|VariableUpdate)\b[^>]*>[\s\S]*?<\/(?:UpdateVariable|VariableUpdate)>/gi, '');
       return { cleaned: cleaned, commands: [] };
     },
-    isDuringExtraAnalysis: false,
+    isDuringExtraAnalysis: function () { return false; },
     events: {
       VARIABLE_INITIALIZED: 'mag_variable_initialized',
       VARIABLE_UPDATE_STARTED: 'mag_variable_update_started',
@@ -600,36 +638,90 @@ function installMvu(snapshot, alreadyUnwrapped) {
   if (typeof window.waitGlobalInitialized !== 'function') {
     window.waitGlobalInitialized = function (name) { return Mvu.waitGlobalInitialized(name); };
   }
-  // updateVariablesWith(mutator): 酒馆的「读-改-写」变量入口,同样是裸全局。
-  // 实测缺口(「露出日记-0615」数据录入向导的「完成确认」):
-  //   commit: async function(){ ...updateVariablesWith(t => { _.set(t,'stat_data.主角.名字',...) }) }
-  // 缺它时 commit() 第 N 句就 ReferenceError,外层 try 直接跳到 finally,
-  // 后面的 createChatMessages/triggerSlash 一句都不执行 → 用户点了确认毫无反应。
-  // 语义:把当前变量树深拷贝给作者回调改,改完整体写回(经 mvu-replace 落库到宿主)。
-  function updateVars(mutator) {
+  // 统一变量视图与写回(window.* 与 TavernHelper.* 共享同一份 state + storage):
+  // - getVariables(): 返回共享视图拷贝({ ...extra, stat_data, display_data })
+  // - replaceVariables(vars, opts): 接收普通对象整体替换变量(不再误绑到要求回调的 updateVars!)
+  // - insertOrAssignVariables(vars, opts): 深合并普通对象(数组覆盖)并同步写回
+  // - updateVariablesWith(mutator, opts): 把当前变量深拷贝交给回调(支持同步/异步返回值或原地修改)再 replace
+  function getVars() {
+    return view();
+  }
+  function replaceVars(vars, _opts) {
+    if (!isPlainObj(vars)) return Promise.resolve(view());
+    var nextStat;
+    var nextDisp;
+    var nextExtra = {};
+    if (isPlainObj(vars.stat_data)) {
+      nextStat = clonePlain(vars.stat_data);
+      nextDisp = isPlainObj(vars.display_data) ? clonePlain(vars.display_data) : clonePlain(nextStat);
+      for (var k in vars) {
+        if (!Object.prototype.hasOwnProperty.call(vars, k)) continue;
+        if (k === 'stat_data' || k === 'display_data' || k === 'delta_data') continue;
+        try { nextExtra[k] = JSON.parse(JSON.stringify(vars[k])); } catch (e) { nextExtra[k] = vars[k]; }
+      }
+    } else {
+      nextStat = clonePlain(vars);
+      nextDisp = clonePlain(vars);
+      nextExtra = clonePlain(vars);
+    }
+    state.extra = nextExtra;
+    persistStoredExtra(state.extra);
+    return Mvu.replaceMvuData({ stat_data: nextStat, display_data: nextDisp }).then(function () { return view(); });
+  }
+  function insertOrAssignVars(vars, _opts) {
+    if (!isPlainObj(vars)) return Promise.resolve(view());
+    var draft = view();
+    if (isPlainObj(vars.stat_data)) {
+      deepMergeReplaceArrays(draft.stat_data, vars.stat_data);
+      if (isPlainObj(vars.display_data)) {
+        deepMergeReplaceArrays(draft.display_data, vars.display_data);
+      }
+      for (var k in vars) {
+        if (!Object.prototype.hasOwnProperty.call(vars, k)) continue;
+        if (k === 'stat_data' || k === 'display_data' || k === 'delta_data') continue;
+        try { draft[k] = JSON.parse(JSON.stringify(vars[k])); } catch (e) { draft[k] = vars[k]; }
+      }
+    } else {
+      deepMergeReplaceArrays(draft.stat_data, vars);
+      deepMergeReplaceArrays(draft.display_data, vars);
+      deepMergeReplaceArrays(draft, vars);
+    }
+    return replaceVars(draft, _opts);
+  }
+  function updateVars(mutator, _opts) {
     if (typeof mutator !== 'function') return Promise.resolve(view());
     var draft = view();
+    var res;
     try {
-      mutator(draft);
+      res = mutator(draft);
     } catch (e) {
       try { console.error('[kd-compat] updateVariablesWith 回调异常:', e); } catch (err) { /* 忽略 */ }
       return Promise.resolve(view());
     }
-    return Mvu.replaceMvuData(draft);
+    if (res && typeof res.then === 'function') {
+      return res.then(function (resolved) {
+        var next = isPlainObj(resolved) ? resolved : draft;
+        return replaceVars(next, _opts);
+      }, function (e) {
+        try { console.error('[kd-compat] updateVariablesWith 异步回调异常:', e); } catch (err) { /* 忽略 */ }
+        return view();
+      });
+    }
+    var next = isPlainObj(res) ? res : draft;
+    return replaceVars(next, _opts);
   }
   Mvu.updateVariablesWith = updateVars;
-  if (typeof window.updateVariablesWith !== 'function') window.updateVariablesWith = updateVars;
-  if (typeof window.replaceVariables !== 'function') window.replaceVariables = updateVars;
-  if (typeof window.insertOrAssignVariables !== 'function') {
-    window.insertOrAssignVariables = function (vars) {
-      var draft = view();
-      if (vars && typeof vars === 'object') {
-        for (var k in vars) {
-          if (Object.prototype.hasOwnProperty.call(vars, k)) draft.stat_data[k] = vars[k];
-        }
-      }
-      return Mvu.replaceMvuData(draft);
-    };
+  Mvu.replaceVariables = replaceVars;
+  Mvu.insertOrAssignVariables = insertOrAssignVars;
+  window.getVariables = getVars;
+  window.updateVariablesWith = updateVars;
+  window.replaceVariables = replaceVars;
+  window.insertOrAssignVariables = insertOrAssignVars;
+  if (window.TavernHelper) {
+    window.TavernHelper.getVariables = getVars;
+    window.TavernHelper.replaceVariables = replaceVars;
+    window.TavernHelper.insertOrAssignVariables = insertOrAssignVars;
+    window.TavernHelper.updateVariablesWith = updateVars;
   }
 }
 
@@ -867,8 +959,10 @@ function installStGlobals(bootMsg) {
     if (typeof window.TavernHelper.setSwipeId !== 'function') window.TavernHelper.setSwipeId = window.setSwipeId;
     if (typeof window.TavernHelper.refreshOneMessage !== 'function') window.TavernHelper.refreshOneMessage = window.refreshOneMessage;
     if (typeof window.TavernHelper.errorCatched !== 'function') window.TavernHelper.errorCatched = window.errorCatched;
-    if (typeof window.TavernHelper.updateVariablesWith !== 'function' && typeof window.updateVariablesWith === 'function') window.TavernHelper.updateVariablesWith = window.updateVariablesWith;
-    if (typeof window.TavernHelper.replaceVariables !== 'function' && typeof window.replaceVariables === 'function') window.TavernHelper.replaceVariables = window.replaceVariables;
+    if (typeof window.getVariables === 'function') window.TavernHelper.getVariables = window.getVariables;
+    if (typeof window.updateVariablesWith === 'function') window.TavernHelper.updateVariablesWith = window.updateVariablesWith;
+    if (typeof window.replaceVariables === 'function') window.TavernHelper.replaceVariables = window.replaceVariables;
+    if (typeof window.insertOrAssignVariables === 'function') window.TavernHelper.insertOrAssignVariables = window.insertOrAssignVariables;
     if (typeof window.TavernHelper.getAllVariables !== 'function' && typeof window.getAllVariables === 'function') window.TavernHelper.getAllVariables = window.getAllVariables;
     if (typeof window.TavernHelper.eventOnButton !== 'function') window.TavernHelper.eventOnButton = window.eventOnButton;
     if (typeof window.TavernHelper.substitudeMacros !== 'function') window.TavernHelper.substitudeMacros = window.substitudeMacros;
@@ -2404,7 +2498,62 @@ function __kdBuildEjsArgs(m) {
   ];
 }
 
+// 对齐 JS-Slash-Runner panel/render/iframe.ts: 将 min-height: Nvh 改写为
+// calc(var(--TH-viewport-height, 100vh) * N / 100),避免长 iframe 内 vh 自举膨胀死循环。
+function __kdRewriteMinHeightVh(content) {
+  if (typeof content !== 'string' || !/vh\b/i.test(content)) return content;
+  var hasCss = /min-height\s*:\s*[^;{}]*\d+(?:\.\d+)?vh/i.test(content);
+  var hasInline = /style\s*=\s*(["'])[\s\S]*?min-height\s*:\s*[^;]*?\d+(?:\.\d+)?vh[\s\S]*?\1/i.test(content);
+  var hasJs = /(\.style\.minHeight\s*=\s*(["']))([\s\S]*?vh)(\2)/i.test(content)
+    || /(setProperty\s*\(\s*(["'])min-height\2\s*,\s*(["']))([\s\S]*?vh)(\3\s*\))/i.test(content);
+  if (!hasCss && !hasInline && !hasJs) return content;
+
+  function convertVh(value) {
+    return value.replace(/(\d+(?:\.\d+)?)vh\b/gi, function (match, num) {
+      var parsed = parseFloat(num);
+      if (!isFinite(parsed)) return match;
+      return 'calc(var(--TH-viewport-height, 100vh) * ' + num + ' / 100)';
+    });
+  }
+
+  // 1) CSS 声明块 (<style> 等): `min-height: ...vh`
+  content = content.replace(
+    /(min-height\s*:\s*)([^;{}]*?\d+(?:\.\d+)?vh[^;{}]*)(?=\s*[;}])/gi,
+    function (_m, prefix, value) { return prefix + convertVh(value); }
+  );
+  // 2) 行内 `style="...min-height: ...vh..."`
+  content = content.replace(
+    /(style\s*=\s*(["']))([^"']*?)(\2)/gi,
+    function (match, prefix, _q, styleContent, suffix) {
+      if (!/min-height\s*:\s*[^;]*vh/i.test(styleContent)) return match;
+      var replaced = styleContent.replace(
+        /(min-height\s*:\s*)([^;]*?\d+(?:\.\d+)?vh)/gi,
+        function (_m, p1, p2) { return p1 + convertVh(p2); }
+      );
+      return prefix + replaced + suffix;
+    }
+  );
+  // 3) JS: `element.style.minHeight = "...vh"`
+  content = content.replace(
+    /(\.style\.minHeight\s*=\s*(["']))([\s\S]*?)(\2)/gi,
+    function (match, prefix, _q, val, suffix) {
+      if (!/\b\d+(?:\.\d+)?vh\b/i.test(val)) return match;
+      return prefix + convertVh(val) + suffix;
+    }
+  );
+  // 4) JS: `element.style.setProperty('min-height', "...vh")`
+  content = content.replace(
+    /(setProperty\s*\(\s*(["'])min-height\2\s*,\s*(["']))([\s\S]*?)(\3\s*\))/gi,
+    function (match, prefix, _q1, _q2, val, suffix) {
+      if (!/\b\d+(?:\.\d+)?vh\b/i.test(val)) return match;
+      return prefix + convertVh(val) + suffix;
+    }
+  );
+  return content;
+}
+
 function mountHtmlDocument(rawHtml, m) {
+  rawHtml = __kdRewriteMinHeightVh(rawHtml);
   let doc = null;
   const deferredBodyScripts = [];
   const deferredHeadScripts = [];
@@ -2473,11 +2622,13 @@ addEventListener('message', function (event) {
   const m = event.data;
   if (event.source !== REAL_PARENT) return;
   if (!m || m.channel !== 'kedai-resource-frame-v1') return;
-  // TavernHelper.generate 等 RPC 回包(独立于 boot 闩锁,任何时刻都可能到达)
+  // TavernHelper.generate 等 RPC 回包与视口高度同步(独立于 boot 闩锁,任何时刻都可能到达)
   if (m.type === 'tavern-result') { try { handleTavernResult(m); } catch (e) {} return; }
+  if (m.type === 'viewport' && typeof m.height === 'number') { setViewportHeightVar(m.height); return; }
   if (m.nonce !== bootNonce || !bootNonce || booted) return;
   if (m.type !== 'boot' || typeof m.html !== 'string') return;
   booted = true;
+  if (typeof m.viewportHeight === 'number') setViewportHeightVar(m.viewportHeight);
   try {
     // 先恢复存储快照(作者初始化脚本会立即读 localStorage/caches 做下载完成判定)
     const snap = m.snapshot || {};
@@ -2629,6 +2780,7 @@ function setViewportHeightVar(px) {
     var n = Number(px);
     if (Number.isFinite(n) && n > 0 && document.documentElement) {
       document.documentElement.style.setProperty('--TH-viewport-height', Math.round(n) + 'px');
+      scheduleHeight(16);
     }
   } catch (e) { /* 忽略 */ }
 }

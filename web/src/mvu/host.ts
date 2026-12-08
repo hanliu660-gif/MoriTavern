@@ -145,8 +145,8 @@ export function installMvuGlobals(): void {
         return { cleaned: String(text ?? ''), commands: [] };
       }
     },
-    /** 是否处于额外分析中(兼容原版字段;kedai 无独立分析阶段,恒为 false) */
-    isDuringExtraAnalysis: false,
+    /** 是否处于额外分析中(对齐原版 MagVarUpdate:函数 () => boolean;kedai 无独立分析阶段,恒返回 false) */
+    isDuringExtraAnalysis: () => false,
     events: MVU_EVENTS,
     on: (event: string, cb: MvuEventCb) => {
       let set = eventBus.get(event);

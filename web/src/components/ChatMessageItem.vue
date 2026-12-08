@@ -9,7 +9,6 @@ import { useAppStore } from '../store';
 import type { UiMessage } from '../sseReducer';
 import type { RegexScript } from '../api';
 import { hasStatusPlaceholderScript, buildMessageRenderText } from '../render';
-import { renderUserMarkdown } from '../markdown';
 import { messageHtmlCache, buildMessageRenderKey } from '../renderCache';
 import { useUserPersona } from '../composables/useUserPersona';
 import { useImageGenStore } from '../stores/imageGen';
@@ -27,6 +26,8 @@ import {
   messageImages,
   messagePlain,
   renderAssistantMessageHtml,
+  renderReasoningDisplay,
+  renderUserMessageHtml,
   statusBar,
   swipePosition,
   swipeTotal,
@@ -371,21 +372,34 @@ const statusBarVisible = computed<boolean>(() => {
  * 标记 `user-md`,因此用户条目不会被助手条目命中(两条路径的渲染器不同,键必须可分)。
  */
 const userHtml = computed<string>(() => {
-  void props.scriptHash; // 脚本版本变化时同样强制重算(正则脚本也作用于用户消息)
+  void props.scriptHash; // 脚本版本变化时同样强制重算(placement=1 正则脚本也作用于用户消息)
   const text = paintText.value;
   const scopeId = `m${props.m.id}`;
+  const depth = props.depth ?? 0;
+  const effectiveHtml = props.renderHtml && !props.deferHeavyHtml;
   const key = buildMessageRenderKey({
     text,
-    renderHtml: false,
-    scriptHash: 'user-md',
-    depth: 0,
+    renderHtml: effectiveHtml,
+    scriptHash: `user-md:${props.scriptHash}`,
+    depth,
     scopeId,
     charName: store.currentCharacterName,
     userName: userName.value,
+    framePages: Boolean(props.scriptAuthorized) && !props.deferHeavyHtml,
   });
   const cached = messageHtmlCache.get(key);
   if (cached !== undefined) return cached;
-  const result = renderUserMarkdown(text);
+  const result = renderUserMessageHtml({
+    m: props.m,
+    text,
+    depth,
+    scripts: props.scripts,
+    renderHtml: props.renderHtml,
+    scriptAuthorized: props.scriptAuthorized,
+    deferHeavyHtml: props.deferHeavyHtml,
+    charName: store.currentCharacterName,
+    userName: userName.value,
+  });
   if (!props.m.streaming) messageHtmlCache.set(key, result);
   return result;
 });
@@ -520,6 +534,22 @@ const thinkingText = computed<string>(() => {
   return typeof persisted === 'string' ? persisted.trim() : '';
 });
 
+/** 思考过程展示（应用 ST placement=6 展示正则；无命中沿用纯文本 <pre>） */
+const thinkingDisplay = computed(() => {
+  void props.scriptHash;
+  const raw = thinkingText.value;
+  if (!raw) return null;
+  return renderReasoningDisplay({
+    text: raw,
+    scopeId: `m${props.m.id}`,
+    depth: props.depth ?? 0,
+    scripts: props.scripts,
+    renderHtml: props.renderHtml && !props.deferHeavyHtml,
+    charName: store.currentCharacterName,
+    userName: userName.value,
+  });
+});
+
 /** 三分支各自的根元素(v-if 同时仅一个挂载),供虚拟滚动观察器定位 */
 const rootEl = ref<HTMLElement | null>(null);
 defineExpose({ rootEl });
@@ -626,8 +656,9 @@ defineExpose({ rootEl });
       <!-- 展示态 -->
       <template v-else>
         <ThinkingBubble
-          v-if="thinkingText"
-          :text="thinkingText"
+          v-if="thinkingDisplay && (thinkingDisplay.text.trim() || thinkingDisplay.html)"
+          :text="thinkingDisplay.text"
+          :html="thinkingDisplay.html"
           :streaming="Boolean(m.streaming)"
           :has-content="Boolean(displayText(m).trim())"
         />

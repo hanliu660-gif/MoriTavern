@@ -469,7 +469,7 @@ impl WorldBookService {
             && report.key_normalized_count == 2
             && entry0["keys"] == json!(["车站", "铁路"])
             && entry0["constant"] == json!(true)
-            && entry1["constant"] == json!(true);
+            && entry1["constant"] == json!(false);
         checks.push(json!({
             "name": "convert",
             "label": "世界书转换机制",

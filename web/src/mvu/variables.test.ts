@@ -8,7 +8,8 @@ import {
   emptyVariables,
   collectFromInitVarContent,
 } from './variables';
-import type { UpdateCommand } from './parser';
+import { parseUpdateVariable, type UpdateCommand } from './parser';
+import { unwrapStatTree } from './unwrap';
 
 describe('pathGet / pathSet', () => {
   it('点路径取值', () => {
@@ -60,6 +61,20 @@ describe('pathDelete', () => {
     pathDelete(obj, 'x.y.z');
     expect(obj).toEqual({});
   });
+
+  it('删除数组下标使用 splice，不留稀疏 null/undefined 空洞（兼容裸数组与 statPair 包装数组）', () => {
+    const raw: Record<string, unknown> = { items: ['a', 'b', 'c'] };
+    pathDelete(raw, 'items.1');
+    expect(raw.items).toEqual(['a', 'c']);
+    expect((raw.items as unknown[]).length).toBe(2);
+    expect(1 in (raw.items as unknown[])).toBe(true);
+    expect(JSON.stringify(raw.items)).toBe('["a","c"]');
+
+    const wrapped: Record<string, unknown> = { items: [['x', 'y', 'z'], '初始'] };
+    pathDelete(wrapped, 'items.0');
+    expect(wrapped.items).toEqual([['y', 'z'], '初始']);
+    expect(statValue(pathGet(wrapped, 'items'))).toEqual(['y', 'z']);
+  });
 });
 
 describe('statValue', () => {
@@ -108,6 +123,84 @@ describe('applyCommands', () => {
     const vars = emptyVariables();
     applyCommands(vars, [{ op: 'set', path: '__proto__.polluted', oldValue: null, newValue: 1, reason: 'x' }]);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('RFC 6902 add(insert) 与 delta 语义分离：add 覆写/插入，delta 数值累加', () => {
+    const vars = emptyVariables();
+    applyCommands(vars, [
+      { op: 'set', path: '好感度', oldValue: null, newValue: 50, reason: '初始' },
+      { op: 'set', path: '背包', oldValue: null, newValue: ['木剑', '草药'], reason: '初始' },
+    ]);
+
+    const patch = parseUpdateVariable([
+      '<UpdateVariable><JSONPatch>',
+      '[',
+      '  { "op": "add", "path": "/好感度", "value": 10 },',
+      '  { "op": "delta", "path": "/好感度", "value": 5 },',
+      '  { "op": "add", "path": "/背包/-", "value": "火把" },',
+      '  { "op": "insert", "path": "/背包/1", "value": "盾牌" },',
+      '  { "op": "remove", "path": "/背包/0" }',
+      ']',
+      '</JSONPatch></UpdateVariable>',
+    ].join('\n'));
+    applyCommands(vars, patch.commands);
+
+    // add 将 50 覆写为 10（不是 50+10=60），随后 delta +5 → 15
+    expect(statValue(pathGet(vars.stat_data, '好感度'))).toBe(15);
+    // 背包: [木剑, 草药] -> add '-' 火把 -> insert@1 盾牌 -> remove@0 (splice 无空洞)
+    expect(statValue(pathGet(vars.stat_data, '背包'))).toEqual(['盾牌', '草药', '火把']);
+    expect(unwrapStatTree(vars.stat_data)).toEqual({
+      好感度: 15,
+      背包: ['盾牌', '草药', '火把'],
+    });
+  });
+
+  it('端到端执行 _.assign / _.insert / _.add / _.remove / _.unset / _.delete（不误删整棵容器）', () => {
+    const vars = emptyVariables();
+    applyCommands(vars, [
+      { op: 'set', path: '背包', oldValue: null, newValue: ['木剑', '草药', '绳索'], reason: '初始' },
+      { op: 'set', path: '角色', oldValue: null, newValue: { hp: 100, mood: '平静', temp: '删我' }, reason: '初始' },
+    ]);
+
+    const block = parseUpdateVariable([
+      '<UpdateVariable>',
+      '_.assign("背包", "钥匙"); // 追加',
+      '_.insert("背包", 1, "铁盾"); // 指定下标插入',
+      '_.assign("角色", { hp: 85, buff: "加速" }); // 深合并保留 mood',
+      '_.assign("角色", "武器", "银剑"); // 3参设键',
+      '_.add("角色.hp", -15); // 扣血',
+      '_.remove("背包", 0); // 按索引移除木剑',
+      '_.delete("背包", "草药"); // 按值移除草药',
+      '_.unset("角色", "temp"); // 仅删单个键，保留角色其余键',
+      '</UpdateVariable>',
+    ].join('\n'));
+    applyCommands(vars, block.commands);
+
+    expect(unwrapStatTree(vars.stat_data)).toEqual({
+      背包: ['铁盾', '绳索', '钥匙'],
+      角色: {
+        hp: 70,
+        mood: '平静',
+        buff: '加速',
+        武器: '银剑',
+      },
+    });
+  });
+
+  it('2 参 removeItem 对裸数组与越界索引/对象元素安全生效且不毁坏容器', () => {
+    const vars = emptyVariables();
+    vars.stat_data.nums = [10, 20, 30];
+    vars.stat_data.objs = [[{ id: 1 }, { id: 2 }], '初始'];
+    applyCommands(vars, [
+      // 30 越界（length=3），回退按值匹配删除 30
+      { op: 'removeItem', path: 'nums', oldValue: null, newValue: 30, reason: '按值' },
+      // 999 既越界又不存在 → 静默跳过不清空容器
+      { op: 'removeItem', path: 'nums', oldValue: null, newValue: 999, reason: '不存在' },
+      // 深等匹配对象元素
+      { op: 'removeItem', path: 'objs', oldValue: null, newValue: { id: 1 }, reason: '删对象' },
+    ]);
+    expect(vars.stat_data.nums).toEqual([10, 20]);
+    expect(statValue(pathGet(vars.stat_data, 'objs'))).toEqual([{ id: 2 }]);
   });
 });
 

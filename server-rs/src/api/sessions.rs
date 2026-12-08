@@ -686,10 +686,7 @@ pub async fn swipe_message(
     let written = state
         .db_call(move || {
             svc.update_message_full(&sid, id, &content_write, extra_write)?;
-            if let Some(sd) = target_stat_data {
-                let vars = crate::parsing::assistant::AssistantVars::from_value(sd);
-                let _ = svc.save_assistant_vars(&sid, &vars);
-            }
+            sync_swipe_assistant_vars(&svc, &sid, id, target_stat_data, &content_write);
             Some(())
         })
         .await;
@@ -885,3 +882,31 @@ pub async fn init_vars(
     }
     Json(json!({ "character_id": cid, "entries": vars })).into_response()
 }
+
+/// 切换 swipe 后同步 `session_assistant_vars`:
+/// - 目标 swipe 自带 `extra.mvu.stat_data` 时直接落库;
+/// - 否则回滚到前序最近一条含 `extra.mvu.stat_data` 的 assistant 消息(无则 `{}`),
+///   若目标 swipe 正文自身含 `<UpdateVariable>` 补丁则在该基线上补算并落库,杜绝上一 swipe 幽灵变量残留。
+fn sync_swipe_assistant_vars(
+    svc: &crate::services::session_service::SessionService,
+    sid: &str,
+    msg_id: i64,
+    target_stat_data: Option<serde_json::Value>,
+    content: &str,
+) {
+    if let Some(sd) = target_stat_data {
+        let vars = crate::parsing::assistant::AssistantVars::from_value(sd);
+        let _ = svc.save_assistant_vars(sid, &vars);
+        return;
+    }
+    let mut vars = svc.recalculate_assistant_vars(sid, Some(msg_id));
+    let (_, ops) = crate::parsing::assistant::parse_update_variable(content);
+    if !ops.is_empty() {
+        let _ = vars.apply_patches_lenient(&ops);
+        let _ = svc.save_assistant_vars(sid, &vars);
+    }
+}
+
+#[cfg(test)]
+#[path = "sessions_tests.rs"]
+mod tests;

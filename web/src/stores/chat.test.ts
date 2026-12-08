@@ -33,7 +33,7 @@ vi.mock('../utils/sandboxBroadcast', () => ({
 }));
 
 import * as api from '../api';
-import { broadcastCardEvent } from '../utils/sandboxBroadcast';
+import { broadcastCardEvent, broadcastMvuUpdate } from '../utils/sandboxBroadcast';
 import { registerCharacterIdProvider } from './storeBridge';
 import { useChatStore } from './chat';
 import { createChatMvuOps } from './chatMvu';
@@ -41,6 +41,7 @@ import { createChatMessageOps } from './chatMessageOps';
 
 const mocked = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 const mockedBroadcast = broadcastCardEvent as unknown as ReturnType<typeof vi.fn>;
+const mockedBroadcastMvu = broadcastMvuUpdate as unknown as ReturnType<typeof vi.fn>;
 
 const HISTORY = [
   {
@@ -491,6 +492,46 @@ describe('RP 核心修复回归(防串台 + 重生成清缓存 + 取消不锁死
 
     await expect(store.removeMessage(12)).rejects.toThrow('数据库锁定');
     expect(store.messages.map((m) => m.id)).toEqual([11, 12]);
+  });
+
+  it('removeMessage 成功后重放剩余消息并叠加 InitVar 种子回滚 MVU，同时广播给沙箱', async () => {
+    mocked.fetchHistory.mockResolvedValue([
+      {
+        id: 21,
+        role: 'assistant',
+        content: '第一轮',
+        extra: { mvu: { stat_data: { 好感度: [20, '初遇'] } } },
+      },
+      { id: 22, role: 'user', content: '互动', extra: {} },
+      {
+        id: 23,
+        role: 'assistant',
+        content: '第二轮',
+        extra: { mvu: { stat_data: { 好感度: [80, '约会'], 临时状态: ['心动', '约会'] } } },
+      },
+    ]);
+    mocked.deleteMessage.mockResolvedValue(undefined);
+    const store = useChatStore();
+    store.initVarEntries = { '[InitVar]基础': '好感度: 10\n基础称呼: "旅人"' };
+    await store.switchSession('s-del-mvu');
+    expect(store.mvuVariables.stat_data.好感度).toEqual([80, '约会']);
+    expect(store.mvuVariables.stat_data.临时状态).toEqual(['心动', '约会']);
+    mockedBroadcastMvu.mockClear();
+
+    // 删除第 23 楼 → MVU 立刻回滚到第 21 楼快照（20）并保留 InitVar 种子（基础称呼）
+    await store.removeMessage(23);
+    expect(store.messages.map((m) => m.id)).toEqual([21, 22]);
+    expect(store.mvuVariables.stat_data.好感度).toEqual([20, '初遇']);
+    expect(store.mvuVariables.stat_data.临时状态).toBeUndefined();
+    expect(store.mvuVariables.stat_data.基础称呼).toEqual(['旅人', '初始']);
+    expect(mockedBroadcastMvu).toHaveBeenCalledTimes(1);
+    expect(mockedBroadcastMvu).toHaveBeenCalledWith(store.mvuVariables);
+
+    // 再删除第 21 楼 → 回滚到仅剩 InitVar 初始种子
+    mockedBroadcastMvu.mockClear();
+    await store.removeMessage(21);
+    expect(store.mvuVariables.stat_data.好感度).toEqual([10, '初始']);
+    expect(mockedBroadcastMvu).toHaveBeenCalledTimes(1);
   });
 
   it('replaceMvuVariables 对 stat_data 包裹原因但对 display_data 保持原样不递归叠层', async () => {

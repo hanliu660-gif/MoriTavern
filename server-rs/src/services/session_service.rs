@@ -629,6 +629,15 @@ impl SessionService {
         let Ok(tx) = conn.transaction() else {
             return false;
         };
+        let deleted_role: Option<String> = tx
+            .query_row(
+                "SELECT role FROM messages WHERE session_id = ?1 AND id = ?2",
+                params![session_id, id],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
         // 先清 message 作用域变量再删消息(批次 3.1;顺序不可换:删后子查询取不到 id)
         let _ = tx.execute(
             &message_scope_cleanup_sql("session_id = ?1 AND id = ?2"),
@@ -647,7 +656,12 @@ impl SessionService {
                 params![session_id, id],
             );
         }
-        tx.commit().is_ok() && deleted > 0
+        let ok = tx.commit().is_ok() && deleted > 0;
+        drop(conn);
+        if ok && deleted_role.as_deref() == Some("assistant") {
+            let _ = self.recalculate_assistant_vars(session_id, None);
+        }
+        ok
     }
 
     /// 严格删除消息:SQL 失败上抛(`Ok(false)` = 行本来就不存在)。
@@ -908,6 +922,33 @@ impl SessionService {
         )
         .map_err(|e| format!("保存变量树失败(session {session_id}): {e}"))?;
         Ok(())
+    }
+
+    /// 按剩余/前序 assistant 消息重算并持久化 session_assistant_vars:
+    /// `before_id = None` 取全部剩余消息中最近一条含 `extra.mvu.stat_data` 的 assistant 消息;
+    /// `before_id = Some(id)` 取 `id` 之前最近一条;均无则落库 `{}`。
+    pub fn recalculate_assistant_vars(
+        &self,
+        session_id: &str,
+        before_id: Option<i64>,
+    ) -> crate::parsing::assistant::AssistantVars {
+        let sd = self
+            .get_messages(session_id)
+            .into_iter()
+            .rev()
+            .filter(|m| m.role == "assistant" && before_id.map_or(true, |bid| m.id < bid))
+            .find_map(|m| {
+                m.extra
+                    .get("mvu")
+                    .and_then(|v| v.get("stat_data"))
+                    .filter(|v| !v.is_null())
+                    .cloned()
+            });
+        let vars = sd
+            .map(crate::parsing::assistant::AssistantVars::from_value)
+            .unwrap_or_default();
+        let _ = self.save_assistant_vars(session_id, &vars);
+        vars
     }
 
     // ===== 7 作用域变量(计划二 · scope_variables 表) =====

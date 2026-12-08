@@ -17,7 +17,7 @@ pub struct ConversionReport {
     /// 实际发生转换的条目数
     #[serde(default)]
     pub converted_count: usize,
-    /// 缺失 constant 时自动判定为常态(常驻)的条数
+    /// 缺失 constant 时按 ST 默认值(false)自动补全的条数
     #[serde(default)]
     pub constant_auto_count: usize,
     /// 关键词经字段变体/逗号拆分归一的条数
@@ -119,7 +119,7 @@ fn normalize_entry_impl(v: &Value) -> EntryConverted {
     }
 
     // ---- 常态/激发 ----
-    let (constant, constant_auto) = normalize_constant(&out, &keys);
+    let (constant, constant_auto) = normalize_constant(&out);
     out.insert("constant".into(), Value::Bool(constant));
 
     // ---- 激活状态 ----
@@ -128,16 +128,29 @@ fn normalize_entry_impl(v: &Value) -> EntryConverted {
     out.insert("disable".into(), Value::Bool(!enabled));
     out.remove("disabled");
 
-    // ---- 属性默认自动 ----
+    // ---- 属性默认自动(保留字符串 system/user/assistant 与 ST 数字 0/1/2) ----
     match out.get("role") {
         Some(Value::String(s)) => {
             let t = s.trim().to_lowercase();
-            if t == "system" || t == "user" || t == "assistant" {
-                out.insert("role".into(), Value::String(t));
-            } else {
-                out.remove("role");
+            match t.as_str() {
+                "system" | "user" | "assistant" => {
+                    out.insert("role".into(), Value::String(t));
+                }
+                "0" => {
+                    out.insert("role".into(), Value::Number(0.into()));
+                }
+                "1" => {
+                    out.insert("role".into(), Value::Number(1.into()));
+                }
+                "2" => {
+                    out.insert("role".into(), Value::Number(2.into()));
+                }
+                _ => {
+                    out.remove("role");
+                }
             }
         }
+        Some(Value::Number(n)) if matches!(n.as_i64(), Some(0..=2)) => {}
         _ => {
             out.remove("role");
         }
@@ -194,20 +207,13 @@ fn normalize_keys(map: &Map<String, Value>) -> (Vec<String>, bool) {
 }
 
 /// 常态/激发解析:constant 布尔原样;字符串 "true"/"1"/"yes" → true、"false"/"0"/"no" → false;
-/// 数字 1 → true、0 → false;缺失/无法解析时自动判定:
-/// 无关键词且无正则 → 常驻(true),其余 → 激发(false)。
-/// 返回 (constant, 是否走了自动判定)。
-fn normalize_constant(map: &Map<String, Value>, keys: &[String]) -> (bool, bool) {
+/// 数字 1 → true、0 → false;缺失/无法解析时对齐 ST(world-info.js:4905/5633)默认 false,
+/// 不将无关键词条目自动提升为常驻。返回 (constant, 是否走了默认补全)。
+fn normalize_constant(map: &Map<String, Value>) -> (bool, bool) {
     if let Some(c) = map.get("constant").and_then(read_bool) {
         return (c, false);
     }
-    let has_regex = map
-        .get("regex")
-        .and_then(|r| r.as_str())
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    let auto = keys.is_empty() && !has_regex;
-    (auto, true)
+    (false, true)
 }
 
 /// 兼容布尔读取:bool 原样;字符串 "true"/"1"/"yes"(trim 忽略大小写)→ true,
@@ -245,20 +251,20 @@ fn read_enabled(map: &Map<String, Value>) -> bool {
 
 /// 读取世界书条目 position:
 /// ST V2/V3 角色卡顶层常写遗留字符串 "before_char"/"after_char",
-/// 真实数字位(0..=4:before_char/after_char/before_AN/after_AN/at_depth)落在 extensions.position。
+/// 真实数字位(0..=7:before_char/after_char/ANTop/ANBottom/at_depth/EMTop/EMBottom/Outlet)落在 extensions.position。
 /// 顶层已是显式数字时优先(含独立世界书与编辑写回);否则先取 extensions.position,再兜底顶层字符串。
 pub(super) fn read_entry_position(v: &Value) -> i64 {
     if let Some(n) = v.get("position").and_then(|p| p.as_i64()) {
         return n;
     }
     if let Some(ext_p) = v.get("extensions").and_then(|e| e.get("position")) {
-        if let Some(n) = ext_p.as_i64().filter(|n| (0..=4).contains(n)) {
+        if let Some(n) = ext_p.as_i64().filter(|n| (0..=7).contains(n)) {
             return n;
         }
         if let Some(n) = ext_p
             .as_str()
             .and_then(|s| s.trim().parse::<i64>().ok())
-            .filter(|n| (0..=4).contains(n))
+            .filter(|n| (0..=7).contains(n))
         {
             return n;
         }
@@ -270,6 +276,9 @@ pub(super) fn read_entry_position(v: &Value) -> i64 {
             "normal" | "2" => 2,
             "bottom" | "3" => 3,
             "at_depth" | "4" => 4,
+            "em_top" | "5" => 5,
+            "em_bottom" | "6" => 6,
+            "outlet" | "7" => 7,
             other => other.parse().unwrap_or(0),
         };
     }
@@ -323,26 +332,48 @@ mod tests {
         );
     }
 
-    /// 缺失 constant 自动判定:有 key → 激发;无 key 无 regex → 常驻;仅 regex → 激发
+    /// 缺失 constant 时对齐 ST 默认 false(空关键词条目不自动提升为常驻)
     #[test]
-    fn auto_detects_constant() {
+    fn omitted_constant_defaults_to_false_even_when_keyless() {
         let v = conv(&json!({ "uid": 0, "content": "内容", "keys": ["人物"] }));
-        assert_eq!(v["constant"], json!(false), "有关键词 → 激发");
+        assert_eq!(v["constant"], json!(false), "有关键词 → false");
         let v = conv(&json!({ "uid": 1, "content": "世界观" }));
-        assert_eq!(v["constant"], json!(true), "无关键词无正则 → 常驻");
+        assert_eq!(v["constant"], json!(false), "无关键词缺失 constant → false");
         let v = conv(&json!({ "uid": 2, "content": "内容", "regex": "\\d{4}" }));
-        assert_eq!(v["constant"], json!(false), "仅正则 → 激发");
+        assert_eq!(v["constant"], json!(false), "仅正则 → false");
     }
 
-    /// role 缺失/非法 → 移除(自动);合法值保留
+    /// role 缺失/非法 → 移除(自动);合法字符串与 ST 数字 0/1/2 均保留
     #[test]
-    fn role_defaults_to_auto() {
+    fn role_preserves_valid_strings_and_st_numeric_codes() {
         let v = conv(&json!({ "keys": ["a"], "content": "内容", "role": "  System " }));
-        assert_eq!(v["role"], json!("system"), "合法 role 规范化保留");
+        assert_eq!(v["role"], json!("system"), "合法 role 字符串规范化保留");
+        let v0 = conv(&json!({ "keys": ["a"], "content": "内容", "role": 0 }));
+        assert_eq!(v0["role"], json!(0), "ST 数字 role=0(system) 保留");
+        let v1 = conv(&json!({ "keys": ["a"], "content": "内容", "role": 1 }));
+        assert_eq!(v1["role"], json!(1), "ST 数字 role=1(user) 保留");
+        let v2 = conv(&json!({ "keys": ["a"], "content": "内容", "role": 2 }));
+        assert_eq!(v2["role"], json!(2), "ST 数字 role=2(assistant) 保留");
+        let v_bad_num = conv(&json!({ "keys": ["a"], "content": "内容", "role": 9 }));
+        assert!(v_bad_num.get("role").is_none(), "越界数字 role 移除");
         let v = conv(&json!({ "keys": ["a"], "content": "内容", "role": "xxx" }));
         assert!(v.get("role").is_none(), "非法 role 移除 → 自动");
         let v = conv(&json!({ "keys": ["a"], "content": "内容" }));
         assert!(v.get("role").is_none(), "缺失 role → 自动");
+
+        // 转换后再 collect_entries 解析,验证 0/1/2 完整映射为 system/user/assistant
+        let mut book = json!({
+            "entries": {
+                "0": { "uid": 0, "keys": ["a"], "content": "s", "position": 4, "depth": 1, "role": 0 },
+                "1": { "uid": 1, "keys": ["b"], "content": "u", "position": 4, "depth": 1, "role": 1 },
+                "2": { "uid": 2, "keys": ["c"], "content": "a", "position": 4, "depth": 1, "role": 2 }
+            }
+        });
+        convert_world_book(&mut book);
+        let parsed = crate::parsing::world_book::collect_entries(&book);
+        assert_eq!(parsed.iter().find(|e| e.id == 0).unwrap().role.as_deref(), Some("system"));
+        assert_eq!(parsed.iter().find(|e| e.id == 1).unwrap().role.as_deref(), Some("user"));
+        assert_eq!(parsed.iter().find(|e| e.id == 2).unwrap().role.as_deref(), Some("assistant"));
     }
 
     /// 已规范条目原样保留(值不变)
@@ -381,8 +412,8 @@ mod tests {
         assert_eq!(raw["entries"]["0"]["constant"], json!(true));
         assert_eq!(
             raw["entries"]["1"]["constant"],
-            json!(true),
-            "无关键词 → 常驻"
+            json!(false),
+            "无关键词缺失 constant → 默认 false"
         );
 
         let mut raw = json!({
@@ -436,12 +467,12 @@ mod tests {
         assert!(e0.constant);
         assert!(e0.enabled);
         let e1 = entries.iter().find(|e| e.id == 1).unwrap();
-        assert!(e1.constant, "无关键词条目 → 常驻");
+        assert!(!e1.constant, "无关键词缺失 constant → 默认 false");
         assert!(e1.role.is_none(), "role 缺失 → 自动");
     }
 
-    /// C4: ST V2/V3 角色卡顶层 position 为遗留字符串("after_char"/"before_char"),
-    /// 真实数值位(0..=4)存于 extensions.position,必须优先读取 extensions.position
+    /// C4+Phase1: ST V2/V3 角色卡顶层 position 为遗留字符串("after_char"/"before_char"),
+    /// 真实数值位(0..=7,含 5=EMTop/6=EMBottom/7=Outlet)存于 extensions.position,必须优先读取 extensions.position
     #[test]
     fn reads_numeric_position_from_extensions_over_legacy_string() {
         let raw = json!({
@@ -452,7 +483,11 @@ mod tests {
                 { "uid": 3, "content": "d", "position": "before_char", "extensions": { "position": 0 } },
                 { "uid": 4, "content": "e", "position": "after_char", "extensions": { "position": "2" } },
                 { "uid": 5, "content": "f", "position": "after_char" },
-                { "uid": 6, "content": "g", "position": 2, "extensions": { "position": 4 } }
+                { "uid": 6, "content": "g", "position": 2, "extensions": { "position": 4 } },
+                { "uid": 7, "content": "h", "position": "after_char", "extensions": { "position": 5 } },
+                { "uid": 8, "content": "i", "position": "after_char", "extensions": { "position": 6 } },
+                { "uid": 9, "content": "j", "position": "before_char", "extensions": { "position": 7 } },
+                { "uid": 10, "content": "k", "position": "before_char", "extensions": { "position": "7" } }
             ]
         });
         let entries = crate::parsing::world_book::collect_entries(&raw);
@@ -472,5 +507,9 @@ mod tests {
             2,
             "顶层显式数字优先于 extensions.position(编辑写回语义)"
         );
+        assert_eq!(pos_of(7), 5, "extensions.position=5 (EMTop) 保留");
+        assert_eq!(pos_of(8), 6, "extensions.position=6 (EMBottom) 保留");
+        assert_eq!(pos_of(9), 7, "extensions.position=7 (Outlet) 保留");
+        assert_eq!(pos_of(10), 7, "extensions.position=\"7\" (Outlet) 保留");
     }
 }

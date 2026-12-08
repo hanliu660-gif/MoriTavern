@@ -7,18 +7,30 @@ import {
   registerInlineCard,
   stripDocumentFence,
 } from '../inlineCardRegistry';
-import { renderMarkdown, renderMarkdownWithHtml, stripHtmlComments } from '../markdown';
+import {
+  renderMarkdown,
+  renderMarkdownWithHtml,
+  renderUserMarkdown,
+  stripHtmlComments,
+} from '../markdown';
 import {
   buildRemoteResourceHtml,
+  expandDisplayMacros,
+  expandReplaceRefs,
   extractBodyLoadUrl,
   renderScopedScripts,
   sanitizeMessageHtml,
+  scriptAppliesAtDepth,
+  scriptAppliesAtPlacement,
+  splitJsRegex,
   stableFrameNonce,
   stripHiddenPlaceholders,
+  type DisplayMacroCtx,
 } from '../render';
 import { isRenderCodeBlock } from '../renderPanel';
 import type { UiMessage } from '../sseReducer';
 import { formatFencedYamlCards } from '../utils/htmlCompat';
+import { substituteFindMacros } from '../utils/regexReplace';
 import type { RenderTemplateEntry } from '../utils/renderTemplates';
 
 /** 消息显示文本:优先服务端宏展开后的 content_display,缺省回退原文 */
@@ -148,6 +160,141 @@ export function renderAssistantMessageHtml(input: AssistantRenderInput): string 
     return '<p class="sv-note">（此消息仅包含状态栏占位符或系统注释，开启 HTML 渲染可查看完整界面）</p>';
   }
   return md;
+}
+
+const HTML_TAG_RE = /<[a-zA-Z!/]/;
+
+/** 筛选适用于指定 placement 与 depth 的展示层正则脚本（跳过禁用与 prompt_only 专属脚本） */
+function filterDisplayScripts(
+  scripts: RegexScript[],
+  depth: number,
+  placement: number,
+  requireExplicitPlacement = false,
+): RegexScript[] {
+  return scripts.filter((s) => {
+    if (!s.enabled) return false;
+    if (s.prompt_only === true && !s.markdown_only) return false;
+    if (!scriptAppliesAtDepth(s, depth)) return false;
+    if (requireExplicitPlacement && !Array.isArray(s.placement)) return false;
+    return scriptAppliesAtPlacement(s, placement);
+  });
+}
+
+/**
+ * 纯文本层展示正则替换（用于 placement=1 用户消息与 placement=6 推理内容）：
+ * - 按脚本顺序执行删除（空 replace_string）与纯文本替换（展开 $0/$n/$<name>/{{match}}、trim_strings、{{char}}/{{user}}）；
+ * - allowHtmlReplacements=false 时跳过产出 HTML 标签的脚本，避免关闭 HTML 渲染或在 <pre> 兜底时输出原始标签字面量。
+ */
+export function applyDisplayRegexText(
+  text: string,
+  scripts: RegexScript[],
+  depth: number,
+  macros: DisplayMacroCtx,
+  allowHtmlReplacements = false,
+): { text: string; matched: boolean } {
+  let out = text;
+  let matched = false;
+  for (const script of scripts) {
+    if (!script.enabled) continue;
+    if (script.prompt_only === true && !script.markdown_only) continue;
+    if (!scriptAppliesAtDepth(script, depth)) continue;
+    if (!scriptAppliesAtPlacement(script, macros.placement)) continue;
+    const isHide = !script.replace_string || !script.replace_string.trim();
+    if (!isHide && !allowHtmlReplacements && HTML_TAG_RE.test(script.replace_string)) {
+      continue;
+    }
+    const parsed = splitJsRegex(script.find_regex);
+    if (!parsed || !parsed.pattern) continue;
+    const pat = substituteFindMacros(parsed.pattern, script.substitute_regex, macros);
+    if (!pat) continue;
+    let re: RegExp;
+    try {
+      re = new RegExp(pat, parsed.flags.includes('g') ? parsed.flags : parsed.flags + 'g');
+    } catch {
+      continue;
+    }
+    let scriptHit = false;
+    out = out.replace(re, (...args: unknown[]) => {
+      scriptHit = true;
+      if (isHide) return '';
+      const expanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
+      return expandDisplayMacros(expanded, macros);
+    });
+    if (scriptHit) matched = true;
+  }
+  return { text: out, matched };
+}
+
+export interface UserRenderInput {
+  m: UiMessage;
+  text: string;
+  depth: number;
+  scripts: RegexScript[];
+  renderHtml: boolean;
+  scriptAuthorized?: boolean;
+  deferHeavyHtml?: boolean;
+  charName: string;
+  userName: string;
+}
+
+/** 用户消息渲染（placement=1 展示正则 + renderUserMarkdown；HTML 开启且命中 HTML 正则时走安全 scoped 渲染） */
+export function renderUserMessageHtml(input: UserRenderInput): string {
+  const { m, text, depth, scripts, renderHtml, scriptAuthorized, deferHeavyHtml, charName, userName } = input;
+  if (!scripts || scripts.length === 0) return renderUserMarkdown(text);
+  const applicable = filterDisplayScripts(scripts, depth, 1, false);
+  if (applicable.length === 0) return renderUserMarkdown(text);
+
+  const macros: DisplayMacroCtx = { charName, userName, placement: 1 };
+  const hasHtmlScript = applicable.some((s) => !!s.replace_string && HTML_TAG_RE.test(s.replace_string));
+  if (renderHtml && !deferHeavyHtml && hasHtmlScript) {
+    const scoped = renderScopedScripts(
+      text,
+      applicable,
+      `msg-${m.id}`,
+      depth,
+      macros,
+      Boolean(scriptAuthorized),
+    );
+    if (scoped) return scoped.html;
+  }
+  const transformed = applyDisplayRegexText(text, applicable, depth, macros, false);
+  return renderUserMarkdown(transformed.text);
+}
+
+export interface ReasoningRenderInput {
+  text: string;
+  scopeId: string;
+  depth: number;
+  scripts: RegexScript[];
+  renderHtml: boolean;
+  charName: string;
+  userName: string;
+}
+
+export interface ReasoningDisplayResult {
+  /** 展示纯文本（用于字数统计与无 HTML 命中时的 <pre> 兜底） */
+  text: string;
+  /** 命中 placement=6 HTML 正则时的已净化 HTML；null 表示沿用纯文本 <pre> */
+  html: string | null;
+}
+
+/** 推理/思考过程渲染（ST placement=6 REASONING 展示正则；无命中保持纯文本 <pre>） */
+export function renderReasoningDisplay(input: ReasoningRenderInput): ReasoningDisplayResult {
+  const { text, scopeId, depth, scripts, renderHtml, charName, userName } = input;
+  if (!text || !scripts || scripts.length === 0) return { text, html: null };
+  const applicable = filterDisplayScripts(scripts, depth, 6, true);
+  if (applicable.length === 0) return { text, html: null };
+
+  const macros: DisplayMacroCtx = { charName, userName, placement: 6 };
+  const plain = applyDisplayRegexText(text, applicable, depth, macros, false);
+  const hasHtmlScript = applicable.some((s) => !!s.replace_string && HTML_TAG_RE.test(s.replace_string));
+  if (renderHtml && hasHtmlScript) {
+    const scoped = renderScopedScripts(text, applicable, `think-${scopeId}`, depth, macros, false);
+    if (scoped && scoped.html.trim()) {
+      return { text: plain.text.trim() ? plain.text : text, html: scoped.html };
+    }
+  }
+  return { text: plain.text, html: null };
 }
 
 export interface RenderSlotInput {

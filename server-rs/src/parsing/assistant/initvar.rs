@@ -6,8 +6,8 @@ use serde_json::{json, Map, Value};
 use crate::parsing::world_book::WorldEntry;
 
 use super::json5_repair::{parse_json_tolerant, strip_code_fence};
-use super::patch::{parse_set_statements, PatchOp};
-use super::vars::{path_set, split_path, AssistantVars};
+use super::patch::parse_set_statements;
+use super::vars::AssistantVars;
 
 // ===================== [InitVar] 初始变量 =====================
 
@@ -111,16 +111,12 @@ fn parse_init_var_content(raw: &str) -> Option<Value> {
     if content.is_empty() {
         return None;
     }
-    // 1. _.set(...) 语句序列
+    // 1. _.set / _.assign / _.insert 语句序列
     let ops = parse_set_statements(&content);
     if !ops.is_empty() {
-        let mut tree = json!({});
-        for op in ops {
-            if let PatchOp::Replace { path, value, .. } = op {
-                path_set(&mut tree, &split_path(&path), value);
-            }
-        }
-        return Some(tree);
+        let mut vars = super::vars::AssistantVars::new();
+        let _ = vars.apply_patches_lenient(&ops);
+        return Some(vars.tree().clone());
     }
     let looks_json = content.starts_with('{') || content.starts_with('[');
     if looks_json {

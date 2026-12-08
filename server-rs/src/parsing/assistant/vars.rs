@@ -162,12 +162,33 @@ impl AssistantVars {
                 path_set(&mut self.tree, &segs, coerced);
                 Ok(())
             }
+            PatchOp::Insert { path, value, .. } => {
+                let segs = split_path(path);
+                if segs.is_empty() {
+                    if !value.is_object() {
+                        return Err("禁止用非对象覆写根变量树".to_string());
+                    }
+                    self.tree = value.clone();
+                    return Ok(());
+                }
+                path_insert(&mut self.tree, &segs, value.clone(), path)
+            }
+            PatchOp::Assign {
+                path,
+                key_or_index,
+                value,
+                ..
+            } => apply_assign(&mut self.tree, path, key_or_index.as_ref(), value.clone()),
             PatchOp::Delta { path, value, .. } => {
                 self.add(path, *value).map_err(|e| format!("delta 失败({path}): {e}"))
             }
             PatchOp::Remove { path, .. } => {
                 let segs = split_path(path);
                 remove_path(&mut self.tree, &segs);
+                Ok(())
+            }
+            PatchOp::RemoveItem { path, target, .. } => {
+                apply_remove_item(&mut self.tree, path, target);
                 Ok(())
             }
             PatchOp::Move { from, to, .. } => {
@@ -326,6 +347,252 @@ fn set_at(cur: &mut Value, key: &str, v: Value) {
     let mut m = Map::new();
     m.insert(key.to_string(), v);
     *cur = Value::Object(m);
+}
+
+/// RFC 6902 Insert:数组界内数字索引做 splice(元素右移),`"-"` 或越界索引追加;对象赋值属性键。
+fn path_insert(root: &mut Value, segs: &[String], v: Value, raw_path: &str) -> Result<(), String> {
+    let mut cur = root;
+    let mut idx = 0usize;
+    while idx < segs.len() - 1 {
+        let s = &segs[idx];
+        let next_is_idx = segs[idx + 1].parse::<usize>().is_ok() || segs[idx + 1] == "-";
+        if cur.is_object() {
+            let m = cur.as_object_mut().expect("已判定为对象,必然可取可变引用");
+            if !m.contains_key(s) {
+                m.insert(s.clone(), if next_is_idx { json!([]) } else { json!({}) });
+            }
+            cur = m.get_mut(s).expect("键刚确认存在,必然可取");
+            idx += 1;
+        } else if cur.is_array() {
+            let idx_num: usize = s.parse().unwrap_or(0);
+            let a = cur.as_array_mut().expect("已判定为数组,必然可取可变引用");
+            while a.len() <= idx_num {
+                a.push(Value::Null);
+            }
+            cur = &mut a[idx_num];
+            idx += 1;
+        } else {
+            *cur = if next_is_idx { json!([]) } else { json!({}) };
+        }
+    }
+    let last = &segs[segs.len() - 1];
+    match cur {
+        Value::Array(arr) => {
+            if last == "-" {
+                arr.push(v);
+            } else if let Ok(pos) = last.parse::<usize>() {
+                if pos < arr.len() {
+                    arr.insert(pos, v);
+                } else {
+                    arr.push(v);
+                }
+            } else {
+                return Err(format!("数组插入索引非法({raw_path}): '{last}'"));
+            }
+            Ok(())
+        }
+        Value::Object(map) => {
+            let coerced = coerce_value_for_slot(map.get(last), v);
+            map.insert(last.clone(), coerced);
+            Ok(())
+        }
+        other => {
+            if last == "-" || last.parse::<usize>().is_ok() {
+                *other = json!([v]);
+            } else {
+                let mut m = Map::new();
+                m.insert(last.clone(), v);
+                *other = Value::Object(m);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn path_get_mut<'a>(mut cur: &'a mut Value, segs: &[String]) -> Option<&'a mut Value> {
+    for s in segs {
+        match cur {
+            Value::Object(m) => cur = m.get_mut(s)?,
+            Value::Array(a) => {
+                let idx: usize = s.parse().ok()?;
+                cur = a.get_mut(idx)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
+fn deep_merge_object(target: &mut Map<String, Value>, incoming: Map<String, Value>) {
+    for (k, v) in incoming {
+        match (target.get_mut(&k), v) {
+            (Some(Value::Object(dst)), Value::Object(src)) => deep_merge_object(dst, src),
+            (_, val) => {
+                target.insert(k, val);
+            }
+        }
+    }
+}
+
+fn value_as_nonneg_int(v: &Value) -> Option<usize> {
+    match v {
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                usize::try_from(u).ok()
+            } else if let Some(f) = n.as_f64() {
+                if f.is_finite() && f >= 0.0 && f.fract() == 0.0 {
+                    Some(f as usize)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn json_values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(na), Value::Number(nb)) => match (na.as_f64(), nb.as_f64()) {
+            (Some(fa), Some(fb)) => fa == fb,
+            _ => na == nb,
+        },
+        _ => a == b,
+    }
+}
+
+fn key_value_to_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => "null".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// MagVarUpdate `_.assign` / `_.insert` 执行(2 参或 3 参,绝不用标量覆写数组/对象)
+fn apply_assign(
+    root: &mut Value,
+    path: &str,
+    key_or_index: Option<&Value>,
+    value: Value,
+) -> Result<(), String> {
+    let segs = split_path(path);
+    match key_or_index {
+        None => {
+            if let Some(target) = path_get_mut(root, &segs) {
+                match target {
+                    Value::Array(arr) => {
+                        arr.push(value);
+                        Ok(())
+                    }
+                    Value::Object(map) => {
+                        if let Value::Object(inc) = value {
+                            deep_merge_object(map, inc);
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "assign/insert 拒绝用非对象覆写对象容器({path})"
+                            ))
+                        }
+                    }
+                    _ => Err(format!("assign/insert 目标不是数组或对象({path})")),
+                }
+            } else if segs.is_empty() {
+                Err("禁止用非对象覆写根变量树".to_string())
+            } else if value.is_object() {
+                path_set(root, &segs, value);
+                Ok(())
+            } else {
+                path_set(root, &segs, Value::Array(vec![value]));
+                Ok(())
+            }
+        }
+        Some(k) => {
+            if let Some(target) = path_get_mut(root, &segs) {
+                match target {
+                    Value::Array(arr) => {
+                        if k.as_str() == Some("-") {
+                            arr.push(value);
+                            Ok(())
+                        } else if let Some(pos) = value_as_nonneg_int(k)
+                            .or_else(|| k.as_str().and_then(|s| s.trim().parse::<usize>().ok()))
+                        {
+                            if pos < arr.len() {
+                                arr.insert(pos, value);
+                            } else {
+                                arr.push(value);
+                            }
+                            Ok(())
+                        } else {
+                            Err(format!("assign/insert 数组索引非法({path}): {k}"))
+                        }
+                    }
+                    Value::Object(map) => {
+                        let key_str = key_value_to_string(k);
+                        let coerced = coerce_value_for_slot(map.get(&key_str), value);
+                        map.insert(key_str, coerced);
+                        Ok(())
+                    }
+                    _ => Err(format!("assign/insert 目标不是数组或对象({path})")),
+                }
+            } else if segs.is_empty() {
+                if let Some(map) = root.as_object_mut() {
+                    map.insert(key_value_to_string(k), value);
+                    Ok(())
+                } else {
+                    Err("根变量树不是对象".to_string())
+                }
+            } else if k.as_str() == Some("-") || value_as_nonneg_int(k).is_some() {
+                path_set(root, &segs, Value::Array(vec![value]));
+                Ok(())
+            } else {
+                let mut m = Map::new();
+                m.insert(key_value_to_string(k), value);
+                path_set(root, &segs, Value::Object(m));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// MagVarUpdate 2/3 参 `_.remove` / `_.unset` / `_.delete`:绝不删除整个容器!
+fn apply_remove_item(root: &mut Value, path: &str, target: &Value) {
+    let segs = split_path(path);
+    let Some(container) = path_get_mut(root, &segs) else {
+        return;
+    };
+    match container {
+        Value::Array(arr) => {
+            if let Some(idx) = value_as_nonneg_int(target) {
+                if idx < arr.len() {
+                    arr.remove(idx);
+                    return;
+                }
+            }
+            if let Some(pos) = arr.iter().position(|item| json_values_equal(item, target)) {
+                arr.remove(pos);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(k) = target.as_str() {
+                map.remove(k);
+            } else if let Some(idx) = value_as_nonneg_int(target) {
+                let num_key = idx.to_string();
+                if map.contains_key(&num_key) {
+                    map.remove(&num_key);
+                } else if let Some(nth_key) = map.keys().nth(idx).cloned() {
+                    map.remove(&nth_key);
+                }
+            } else {
+                map.remove(&key_value_to_string(target));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn remove_path(root: &mut Value, segs: &[String]) {
@@ -509,5 +776,51 @@ mod tests {
         assert_eq!(vars.get_value("金币"), Some(&json!(70.0)));
         assert_eq!(vars.get_value("心情"), Some(&json!("愉快")));
         assert!(vars.tree().is_object());
+    }
+
+    #[test]
+    fn rfc6902_insert_splices_arrays_appends_dash_and_sets_object_key_without_delta() {
+        let mut vars = AssistantVars::from_value(json!({
+            "items": ["a", "b", "c"],
+            "hp": 10
+        }));
+        let ops = vec![
+            PatchOp::Insert {
+                path: "/items/1".into(),
+                value: json!("inserted"),
+                reason: None,
+            },
+            PatchOp::Insert {
+                path: "/items/-".into(),
+                value: json!("tail"),
+                reason: None,
+            },
+            PatchOp::Insert {
+                path: "/items/99".into(),
+                value: json!("oob_tail"),
+                reason: None,
+            },
+            PatchOp::Insert {
+                path: "/hp".into(),
+                value: json!(50),
+                reason: None,
+            },
+            PatchOp::Insert {
+                path: "/meta/tag".into(),
+                value: json!("new"),
+                reason: None,
+            },
+        ];
+        vars.apply_patches(&ops).unwrap();
+        assert_eq!(
+            vars.get_value("items"),
+            Some(&json!(["a", "inserted", "b", "c", "tail", "oob_tail"]))
+        );
+        assert_eq!(
+            vars.get_value("hp"),
+            Some(&json!(50)),
+            "RFC 6902 add/insert 设值 50,绝非增量 10+50"
+        );
+        assert_eq!(vars.get_value("meta.tag"), Some(&json!("new")));
     }
 }

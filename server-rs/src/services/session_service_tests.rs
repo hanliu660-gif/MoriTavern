@@ -328,3 +328,53 @@ fn delete_message_and_import_chat_invalidate_stale_compactions() {
         "导入新聊天记录后不得残留旧压缩摘要"
     );
 }
+
+#[test]
+fn delete_assistant_message_recalculates_session_assistant_vars() {
+    let (_dir, svc) = service();
+    let a1 = svc
+        .add_message(
+            "s1",
+            "assistant",
+            "楼层1",
+            serde_json::json!({ "mvu": { "stat_data": { "hp": 100, "gold": 10 } } }),
+        )
+        .unwrap();
+    let u1 = svc
+        .add_message("s1", "user", "战斗", serde_json::json!({}))
+        .unwrap();
+    let a2 = svc
+        .add_message(
+            "s1",
+            "assistant",
+            "楼层2",
+            serde_json::json!({ "mvu": { "stat_data": { "hp": 65, "gold": 50 } } }),
+        )
+        .unwrap();
+    svc.save_assistant_vars(
+        "s1",
+        &crate::parsing::assistant::AssistantVars::from_value(serde_json::json!({
+            "hp": 65,
+            "gold": 50
+        })),
+    )
+    .unwrap();
+
+    // 删除 user 消息不应改动 assistant vars
+    assert!(svc.delete_message("s1", u1.id));
+    assert_eq!(
+        svc.load_assistant_vars("s1").tree(),
+        &serde_json::json!({ "hp": 65, "gold": 50 })
+    );
+
+    // 删除最新 assistant 消息 a2 → 自动回滚到 a1 的 stat_data
+    assert!(svc.delete_message("s1", a2.id));
+    assert_eq!(
+        svc.load_assistant_vars("s1").tree(),
+        &serde_json::json!({ "hp": 100, "gold": 10 })
+    );
+
+    // 再删除最后的 assistant 消息 a1 → 清空为 {}
+    assert!(svc.delete_message("s1", a1.id));
+    assert_eq!(svc.load_assistant_vars("s1").tree(), &serde_json::json!({}));
+}

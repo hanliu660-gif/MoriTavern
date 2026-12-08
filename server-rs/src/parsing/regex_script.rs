@@ -593,6 +593,80 @@ where
     out
 }
 
+/// 对文本中内嵌推理/思考标签块(`<think>`/`<thinking>`/`<reasoning>`/`<thought>`)的内部正文
+/// 应用 `PLACEMENT_REASONING` (6) 提示词正则,标签外正文保持原样;支持按单条正则动态计算深度。
+pub fn apply_reasoning_regex_in_content_with_depth<F>(
+    text: &str,
+    scripts: &[RegexScript],
+    mut depth_for: F,
+    macros: Option<RegexMacroCtx<'_>>,
+) -> String
+where
+    F: FnMut(Option<u32>, Option<u32>) -> u32,
+{
+    let has_reasoning_rule = scripts.iter().any(|s| {
+        s.enabled
+            && (s.prompt_only || !s.markdown_only)
+            && s.placement.contains(&PLACEMENT_REASONING)
+    });
+    if !has_reasoning_rule || !text.contains('<') {
+        return text.to_string();
+    }
+    static OPEN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let open_re = OPEN_RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)<\s*(think|thinking|reasoning|thought)\b[^>]*>")
+            .expect("reasoning 开标签正则为常量,编译必然成功")
+    });
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(cap) = open_re.captures(&text[cursor..]) {
+        let Some(open_m) = cap.get(0) else { break };
+        let Some(tag_m) = cap.get(1) else { break };
+        let inner_start = cursor + open_m.end();
+        let tag_lower = tag_m.as_str().to_ascii_lowercase();
+        let close_pat = format!(r"(?i)</\s*{tag_lower}\s*>");
+        let Ok(close_re) = regex::Regex::new(&close_pat) else {
+            break;
+        };
+        let Some(close_m) = close_re.find(&text[inner_start..]) else {
+            break;
+        };
+        let inner_end = inner_start + close_m.start();
+        let close_end = inner_start + close_m.end();
+        let inner = &text[inner_start..inner_end];
+        let replaced = apply_prompt_regex_scripts_with_depth(
+            inner,
+            scripts,
+            PLACEMENT_REASONING,
+            &mut depth_for,
+            macros,
+        );
+        out.push_str(&text[cursor..inner_start]);
+        out.push_str(&replaced);
+        out.push_str(&text[inner_end..close_end]);
+        if replaced != inner {
+            changed = true;
+        }
+        cursor = close_end;
+    }
+    if !changed {
+        return text.to_string();
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// 固定深度的推理标签块提示词正则入口(供测试与简单调用方使用)。
+pub fn apply_reasoning_regex_in_content(
+    text: &str,
+    scripts: &[RegexScript],
+    depth: u32,
+    macros: Option<RegexMacroCtx<'_>>,
+) -> String {
+    apply_reasoning_regex_in_content_with_depth(text, scripts, |_, _| depth, macros)
+}
+
 /// 导出为 SillyTavern 原生 camelCase 正则脚本 JSON 对象。
 pub fn to_st_regex_json(s: &RegexScript) -> Value {
     let mut m = serde_json::Map::new();

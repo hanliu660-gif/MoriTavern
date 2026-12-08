@@ -729,7 +729,7 @@ async fn upload_converts_variant_entries() {
     assert_eq!(e1["keys"], json!(["火车站"]));
     assert_eq!(e1["constant"], json!(false), "数字 0 转布尔");
     let e2 = arr.iter().find(|e| e["comment"] == "缺失constant").unwrap();
-    assert_eq!(e2["constant"], json!(true), "无关键词无正则 → 常驻");
+    assert_eq!(e2["constant"], json!(false), "无关键词缺失 constant → 默认 false");
     assert!(
         e2["role"].is_null() || e2.get("role").is_none(),
         "role 缺失 → 自动"

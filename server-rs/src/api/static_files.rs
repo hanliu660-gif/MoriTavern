@@ -571,6 +571,33 @@ mod resource_frame_tests {
             );
         }
     }
+
+    #[test]
+    fn template_fixes_replace_variables_unifies_store_and_rewrites_min_height_vh() {
+        assert!(
+            !TEMPLATE.contains("window.replaceVariables = updateVars"),
+            "window.replaceVariables 不得再误别名为要求回调函数的 updateVars"
+        );
+        assert!(
+            TEMPLATE.contains("function replaceVars(vars, _opts)")
+                && TEMPLATE.contains("window.replaceVariables = replaceVars;")
+                && TEMPLATE.contains("window.TavernHelper.replaceVariables = replaceVars;")
+                && TEMPLATE.contains("window.TavernHelper.getVariables = getVars;")
+                && TEMPLATE.contains("window.TavernHelper.insertOrAssignVariables = insertOrAssignVars;"),
+            "window.* 与 TavernHelper.* 必须共享同一变量视图与纯对象 replaceVariables 实现"
+        );
+        assert!(
+            TEMPLATE.contains("function __kdRewriteMinHeightVh(content)")
+                && TEMPLATE.contains("calc(var(--TH-viewport-height, 100vh) * ")
+                && TEMPLATE.contains("rawHtml = __kdRewriteMinHeightVh(rawHtml);"),
+            "mountHtmlDocument 必须改写 min-height: Nvh → calc(var(--TH-viewport-height, 100vh) * N / 100)"
+        );
+        assert!(
+            TEMPLATE.contains("d.type === 'viewport' && typeof d.height === 'number'")
+                && TEMPLATE.contains("document.documentElement.style.setProperty('--TH-viewport-height'"),
+            "必须监听 viewport 消息并更新 --TH-viewport-height CSS 变量"
+        );
+    }
 }
 
 #[cfg(test)]

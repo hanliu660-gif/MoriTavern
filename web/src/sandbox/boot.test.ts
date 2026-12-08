@@ -45,6 +45,34 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
     expect(MVU_TAVERN_SCRIPT).toContain('6ccd4bda787e');
     expect(MVU_TAVERN_SCRIPT).toContain('__kdUnwrap');
     expect(MVU_TAVERN_SCRIPT).toContain('TavernHelper');
+    // Phase 1: Mvu.isDuringExtraAnalysis 必须是返回 false 的函数，且 getAudioSettings 读取音频缓存而非默认常量
+    expect(MVU_TAVERN_SCRIPT).toContain('isDuringExtraAnalysis:()=>false');
+    expect(MVU_TAVERN_SCRIPT).toContain('__kdAudioCache.settings[t]||__kdAudioDefaults[t]');
+    const audioSettingsFnMatch = MVU_TAVERN_SCRIPT.match(
+      /getAudioSettings:function\(type\)\{[^\r\n]+\},/,
+    );
+    expect(audioSettingsFnMatch).toBeTruthy();
+    const runGetAudioSettings = new Function(
+      '__kdAudioCache',
+      '__kdAudioDefaults',
+      `const o = { ${audioSettingsFnMatch?.[0] ?? ''} }; return o.getAudioSettings;`,
+    ) as (
+      cache: { settings: Record<string, unknown> },
+      defaults: Record<string, unknown>,
+    ) => (type?: string) => Record<string, unknown>;
+    const defaults = {
+      bgm: { enabled: true, mode: 'repeat_all', muted: false, volume: 50 },
+      ambient: { enabled: true, mode: 'play_one_and_stop', muted: false, volume: 50 },
+    };
+    const cache = {
+      settings: {
+        bgm: { enabled: false, mode: 'repeat_one', muted: true, volume: 20 },
+        ambient: undefined,
+      },
+    };
+    const getAudioSettings = runGetAudioSettings(cache, defaults);
+    expect(getAudioSettings('bgm')).toEqual({ enabled: false, mode: 'repeat_one', muted: true, volume: 20 });
+    expect(getAudioSettings('ambient')).toEqual(defaults.ambient);
     // 确认模板字符串内正则反斜杠未被 JS 解析吞掉，且运行时支持带空格宏如 {{ user }}
     expect(MVU_TAVERN_SCRIPT).toContain('/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g');
     const fnMatch = MVU_TAVERN_SCRIPT.match(
@@ -85,8 +113,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       display_data: {},
     });
     const hashX = crypto.createHash('sha256').update(codeX, 'utf8').digest('hex').slice(0, 16);
-    expect(codeX.length).toBe(131997);
-    expect(hashX).toBe('ae78dae01e11951f');
+    expect(codeX.length).toBe(132007);
+    expect(hashX).toBe('08e36f9eb4c19050');
 
     // 3. 多段基准长度与 SHA-256 前 16 位锚点
     const multiCode = sandboxScript(
@@ -98,7 +126,7 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       { stat_data: {} } as MvuVariables,
     );
     const multiHash = crypto.createHash('sha256').update(multiCode, 'utf8').digest('hex').slice(0, 16);
-    expect(multiCode.length).toBe(133252);
-    expect(multiHash).toBe('a736471ae1f0d8c0');
+    expect(multiCode.length).toBe(133262);
+    expect(multiHash).toBe('008f6356fb913d9b');
   });
 });

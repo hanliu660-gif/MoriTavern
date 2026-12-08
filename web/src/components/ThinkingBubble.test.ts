@@ -42,4 +42,23 @@ describe('ThinkingBubble', () => {
     expect(btn.attributes('aria-expanded')).toBe('false');
     expect(wrapper.find('.sv-thinking-body').exists()).toBe(false);
   });
+
+  it('传入 placement=6 净化后的 html 时渲染 .sv-thinking-html，缺省或 null 仍回退 <pre>', async () => {
+    const withHtml = mount(ThinkingBubble, {
+      props: {
+        text: '第一步：分析局势',
+        html: '<div class="cot-step"><strong>第一步</strong>：分析局势</div>',
+        streaming: true,
+        hasContent: false,
+      },
+    });
+    expect(withHtml.find('.sv-thinking-html').exists()).toBe(true);
+    expect(withHtml.find('.sv-thinking-html strong').text()).toBe('第一步');
+    expect(withHtml.find('.sv-thinking-pre').exists()).toBe(false);
+    expect(withHtml.find('.sv-thinking-meta').text()).toContain('8 字');
+
+    await withHtml.setProps({ html: null });
+    expect(withHtml.find('.sv-thinking-html').exists()).toBe(false);
+    expect(withHtml.find('.sv-thinking-pre').text()).toBe('第一步：分析局势');
+  });
 });

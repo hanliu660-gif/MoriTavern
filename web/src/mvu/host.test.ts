@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { createLodashShim } from './host';
+import { describe, it, expect, vi } from 'vitest';
+import { createLodashShim, installMvuGlobals } from './host';
 
 /** createLodashShim 返回 Record<string, unknown>(src 故意宽松:动态挂 window._ 的酒馆生态 shim,
  *  不适合在 src 固化签名);测试侧窄化为本套件用到的方法签名集合,断言行为不变 */
@@ -64,5 +64,20 @@ describe('createLodashShim', () => {
     expect(_.isObject(null)).toBe(false);
     expect(_.isNil(null)).toBe(true);
     expect(_.isNil(0)).toBe(false);
+  });
+});
+
+describe('installMvuGlobals', () => {
+  it('挂载的 Mvu.isDuringExtraAnalysis 是返回 false 的函数（对齐 MagVarUpdate 契约）', () => {
+    const winStub: Record<string, unknown> = {};
+    vi.stubGlobal('window', winStub);
+    try {
+      installMvuGlobals();
+      const mvu = winStub.Mvu as { isDuringExtraAnalysis: unknown };
+      expect(typeof mvu.isDuringExtraAnalysis).toBe('function');
+      expect((mvu.isDuringExtraAnalysis as () => boolean)()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

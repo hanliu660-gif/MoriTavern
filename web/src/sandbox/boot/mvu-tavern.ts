@@ -84,7 +84,7 @@ const Mvu=Object.freeze({
   waitGlobalInitialized,
   replaceMvuData:(data)=>{if(!data||typeof data!=='object')return;const stat=data.stat_data&&typeof data.stat_data==='object'?data.stat_data:{};variables.stat_data=stat;variables.display_data=(data.display_data&&typeof data.display_data==='object')?data.display_data:stat;__kdPushVars();},
   parseMessage:(text)=>{try{const raw=String(text??'');let cleaned=raw;const m=/<(?:UpdateVariable|VariableUpdate)\\b[^>]*>[\\s\\S]*?<\\/(?:UpdateVariable|VariableUpdate)>/gi.exec(cleaned);if(m)cleaned=cleaned.slice(0,m.index)+cleaned.slice(m.index+m[0].length);return{cleaned,commands:[]};}catch{return{cleaned:String(text??''),commands:[]};}},
-  isDuringExtraAnalysis:false,
+  isDuringExtraAnalysis:()=>false,
   // 全部 6 个公共事件名常量(对齐 MagVarUpdate 生态)+ 订阅 API
   events:__kdMvuEvents,
   on:eventOn,
@@ -217,7 +217,7 @@ const TavernHelper=Object.freeze({
   getAudioList:function(type){const t=type==='ambient'?'ambient':'bgm';return (__kdAudioCache.list[t]||[]).map(function(x){return {title:(x&&x.title)||'',url:(x&&x.url)||''};});},
   replaceAudioList:function(type,audioList){send('audio',{op:'replaceAudioList',args:[type,Array.isArray(audioList)?audioList:[]]});},
   appendAudioList:function(type,audioList){send('audio',{op:'appendAudioList',args:[type,Array.isArray(audioList)?audioList:[]]});},
-  getAudioSettings:function(type){const t=type==='ambient'?'ambient':'bgm';return Object.assign({},__kdAudioDefaults[t]||__kdAudioDefaults[t]);},
+  getAudioSettings:function(type){const t=type==='ambient'?'ambient':'bgm';return Object.assign({},__kdAudioCache.settings[t]||__kdAudioDefaults[t]);},
   setAudioSettings:function(type,settings){send('audio',{op:'setAudioSettings',args:[type,settings&&typeof settings==='object'?settings:{}]});},
   getCurrentAudio:function(type){const t=type==='ambient'?'ambient':'bgm';const c=__kdAudioCache.current[t]||__kdAudioEmpty();return {src:c.src||'',title:c.title||'',playing:!!c.playing,progress:typeof c.progress==='number'?c.progress:0};},
   errorCatched:errorCatched,
