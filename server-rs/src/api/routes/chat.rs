@@ -48,6 +48,10 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
             put(sessions::update_message).delete(sessions::delete_message),
         )
         .route(
+            "/api/sessions/{id}/messages/{mid}",
+            put(sessions::update_session_message),
+        )
+        .route(
             "/api/chat/messages/{id}/variables",
             axum::routing::patch(sessions::save_variables),
         )

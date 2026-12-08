@@ -1,20 +1,46 @@
-// mvu 变量树:stat_data(逻辑值,叶子为 [新值, 更新条件])与 display_data(展示值,叶子为 "老->新(原因)")
+// mvu 变量树:stat_data(逻辑值,叶子为 [新值, 更新条件])、display_data(展示值,叶子为 "老->新(原因)")、
+// delta_data(本轮变更叶子 diff)、schema(约束与模板)与 initialized_lorebooks(世界书去重表)。
 // 与 MagVarUpdate 的存储约定一致(原作者:MagicalAstrogy,github.com/MagicalAstrogy/MagVarUpdate,
-// MIT),支持嵌套点路径与 _.set 更新。Kedai 为独立兼容实现。
+// MIT),支持嵌套点/括号路径、RFC 6901 JSON Pointer 分段、js-yaml 解析与 _.set 更新。
+import { load as yamlLoad } from 'js-yaml';
 import type { JsonValue, UpdateCommand } from './parser';
-import { parseSetStatement } from './parser';
-import { displayChange, unwrapStatLeaf, wrapStatTree } from './unwrap';
+import { parseSetStatement, repairJson5 } from './parser';
+import { cleanUpMetadata, generateMvuSchema, type MvuObjectSchemaNode } from './schema';
+import { displayChange, isStatLeafArray, unwrapStatLeaf, unwrapStatTree, wrapStatTree } from './unwrap';
 
 export interface MvuVariables {
   stat_data: Record<string, unknown>;
   display_data: Record<string, unknown>;
+  delta_data?: Record<string, unknown>;
+  schema?: MvuObjectSchemaNode;
+  initialized_lorebooks?: Record<string, unknown[]>;
+}
+
+export interface ApplyCommandOptions {
+  onVariableUpdated?: (
+    statData: Record<string, unknown>,
+    path: string,
+    oldValue: unknown,
+    newValue: unknown,
+  ) => void;
+}
+
+export interface InitVarParseResult {
+  statData: Record<string, unknown>;
+  schema?: MvuObjectSchemaNode;
 }
 
 export function emptyVariables(): MvuVariables {
-  return { stat_data: {}, display_data: {} };
+  return {
+    stat_data: {},
+    display_data: {},
+    delta_data: {},
+    schema: { type: 'object', properties: {} },
+    initialized_lorebooks: {},
+  };
 }
 
-/** 危险段:LLM 输出不可信,禁止经点路径访问/写入这些键,防原型污染 */
+/** 危险段:LLM 输出不可信,禁止经路径访问/写入这些键,防原型污染 */
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** 路径是否含危险段(任意一段命中即拒绝) */
@@ -23,7 +49,7 @@ function hasForbiddenSegment(segs: string[]): boolean {
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+  return typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Date);
 }
 
 /** 是否为 statPair 包装的数组叶子: `[JsonValue[], reasonString]` */
@@ -46,8 +72,8 @@ function isRawArrayContainer(v: unknown): v is JsonValue[] {
   return Array.isArray(v) && !isWrappedArrayLeaf(v) && !isWrappedPrimitiveLeaf(v);
 }
 
-/** JSON 值深度相等判定(用于 _.remove(arr, value) 匹配对象/数组元素) */
-function jsonEqual(a: unknown, b: unknown): boolean {
+/** JSON 值深度相等判定(用于 _.remove(arr, value) 与 RFC 6902 test) */
+export function jsonEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -63,6 +89,20 @@ function jsonEqual(a: unknown, b: unknown): boolean {
     return aKeys.every((k) => Object.prototype.hasOwnProperty.call(bo, k) && jsonEqual(ao[k], bo[k]));
   }
   return false;
+}
+
+/** 路径字符串拆分为段数组（支持点路径 `a.b.c` 与括号路径 `NPC["Dr. Smith"].hp` / `list[0].name`） */
+export function parsePathSegments(path: string): string[] {
+  if (!path) return [];
+  if (!path.includes('[')) return path.split('.');
+  const segs: string[] = [];
+  const re = /[^.[\]]+|\[(?:'([^']*)'|"([^"]*)"|([^\]]*))\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(path)) !== null) {
+    const seg = m[1] ?? m[2] ?? m[3] ?? m[0];
+    if (seg !== '') segs.push(seg);
+  }
+  return segs;
 }
 
 /** 深度合并并按 stat_data 约定将标量/数组叶子包装为 [value, reason](保留既有未触及键) */
@@ -88,29 +128,26 @@ function deepMergeWrapped(
   }
 }
 
-/** lodash 子集:按点路径取值(危险段返回 undefined) */
-export function pathGet(obj: unknown, path: string): unknown {
-  if (path === '') return obj;
-  const segs = path.split('.');
+/** 按精确分段数组取值(保留含字面量 `.` 的键,危险段返回 undefined) */
+export function pathGetSegments(obj: unknown, segs: string[]): unknown {
+  if (segs.length === 0) return obj;
   if (hasForbiddenSegment(segs)) return undefined;
   let cur: unknown = obj;
   for (const seg of segs) {
-    if (cur === null || cur === undefined) return undefined;
-    if (typeof cur !== 'object') return undefined;
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
     cur = (cur as Record<string, unknown>)[seg];
   }
   return cur;
 }
 
-/** lodash 子集:按点路径设值(自动创建中间对象;数组下标支持 `a.0.b`;危险段静默跳过) */
-export function pathSet(obj: Record<string, unknown>, path: string, value: unknown): void {
-  if (path === '') {
+/** 按精确分段数组设值(自动创建中间对象;数组下标支持数字段;危险段静默跳过) */
+export function pathSetSegments(obj: Record<string, unknown>, segs: string[], value: unknown): void {
+  if (segs.length === 0) {
     if (typeof value === 'object' && value !== null) {
       Object.assign(obj, value);
     }
     return;
   }
-  const segs = path.split('.');
   if (hasForbiddenSegment(segs)) return;
   let cur: Record<string, unknown> = obj;
   for (let i = 0; i < segs.length - 1; i++) {
@@ -128,21 +165,9 @@ export function pathSet(obj: Record<string, unknown>, path: string, value: unkno
   cur[segs[segs.length - 1]] = value;
 }
 
-/** stat_data 叶子是 [新值, 原因] 数组 → 取其 [0] 作为实际值(实现见 unwrap.ts) */
-export function statValue(stat: unknown): JsonValue | undefined {
-  return unwrapStatLeaf(stat) as JsonValue | undefined;
-}
-
-/** 把普通值包装为 [value, reason] 存储对 */
-export function statPair(value: JsonValue, reason: string): [JsonValue, string] {
-  return [value, reason];
-}
-
-/** 按点路径删除键或数组元素(与后端 remove_path 语义一致:数组用 splice 避免稀疏空洞;危险段静默跳过) */
-export function pathDelete(obj: Record<string, unknown>, path: string): void {
-  if (path === '') return;
-  const segs = path.split('.');
-  if (hasForbiddenSegment(segs)) return;
+/** 按精确分段数组删除键或数组元素(数组用 splice 避免稀疏空洞;危险段静默跳过) */
+export function pathDeleteSegments(obj: Record<string, unknown>, segs: string[]): void {
+  if (segs.length === 0 || hasForbiddenSegment(segs)) return;
   let cur: unknown = obj;
   for (let i = 0; i < segs.length - 1; i++) {
     if (cur === null || cur === undefined || typeof cur !== 'object') return;
@@ -164,49 +189,129 @@ export function pathDelete(obj: Record<string, unknown>, path: string): void {
   delete (cur as Record<string, unknown>)[last];
 }
 
-/** 写入 stat_data 与 display_data 的常规赋值逻辑(对象递归包装,标量/数组按叶子对写入) */
-function applySetValue(vars: MvuVariables, path: string, oldFallback: JsonValue, newValue: JsonValue, reason: string): void {
-  const oldActual = pathGet(vars.stat_data, path);
-  const oldVal = statValue(oldActual) ?? oldFallback;
-  if (newValue !== null && typeof newValue === 'object' && !Array.isArray(newValue)) {
-    // 对象补丁(如 JSONPatch replace /NPC状态 {...})按子树递归包装叶子对,
-    // 既让 unwrapStatTree 还原完整对象,又保证后续深层路径(/NPC状态/某人/信仰值)可继续寻址。
-    pathSet(vars.stat_data, path, wrapStatTree(newValue, oldActual));
-    pathSet(vars.display_data, path, JSON.parse(JSON.stringify(newValue)));
-    return;
-  }
-  pathSet(vars.stat_data, path, statPair(newValue, reason));
-  pathSet(vars.display_data, path, displayChange(oldVal ?? '', newValue, reason));
+/** lodash 子集:按点/括号路径取值(危险段返回 undefined) */
+export function pathGet(obj: unknown, path: string): unknown {
+  if (path === '') return obj;
+  return pathGetSegments(obj, parsePathSegments(path));
 }
 
-/** 应用一条更新命令到变量树(容错:old 不匹配仍按 new 生效) */
-export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
-  if (cmd.path && hasForbiddenSegment(cmd.path.split('.'))) return;
-  if (cmd.from && hasForbiddenSegment(cmd.from.split('.'))) return;
+/** lodash 子集:按点/括号路径设值(自动创建中间对象;数组下标支持 `a.0.b`;危险段静默跳过) */
+export function pathSet(obj: Record<string, unknown>, path: string, value: unknown): void {
+  if (path === '') {
+    if (typeof value === 'object' && value !== null) {
+      Object.assign(obj, value);
+    }
+    return;
+  }
+  pathSetSegments(obj, parsePathSegments(path), value);
+}
+
+/** stat_data 叶子是 [新值, 原因] 数组 → 取其 [0] 作为实际值(实现见 unwrap.ts) */
+export function statValue(stat: unknown): JsonValue | undefined {
+  return unwrapStatLeaf(stat) as JsonValue | undefined;
+}
+
+/** 把普通值包装为 [value, reason] 存储对 */
+export function statPair(value: JsonValue, reason: string): [JsonValue, string] {
+  return [value, reason];
+}
+
+/** 按点/括号路径删除键或数组元素(与后端 remove_path 语义一致:数组用 splice 避免稀疏空洞;危险段静默跳过) */
+export function pathDelete(obj: Record<string, unknown>, path: string): void {
+  if (path === '') return;
+  pathDeleteSegments(obj, parsePathSegments(path));
+}
+
+/** 写入 stat_data 与 display_data 的常规赋值逻辑(对象递归包装,标量/数组按叶子对写入) */
+function applySetValueSegments(
+  vars: MvuVariables,
+  segs: string[],
+  displayPath: string,
+  oldFallback: JsonValue,
+  newValue: JsonValue,
+  reason: string,
+  opts?: ApplyCommandOptions,
+): void {
+  const oldActual = pathGetSegments(vars.stat_data, segs);
+  const oldVal = statValue(oldActual) ?? oldFallback;
+  if (newValue !== null && typeof newValue === 'object' && !Array.isArray(newValue)) {
+    pathSetSegments(vars.stat_data, segs, wrapStatTree(newValue, oldActual));
+    pathSetSegments(vars.display_data, segs, JSON.parse(JSON.stringify(newValue)));
+    opts?.onVariableUpdated?.(vars.stat_data, displayPath, oldVal, newValue);
+    return;
+  }
+  pathSetSegments(vars.stat_data, segs, statPair(newValue, reason));
+  pathSetSegments(vars.display_data, segs, displayChange(oldVal ?? '', newValue, reason));
+  opts?.onVariableUpdated?.(vars.stat_data, displayPath, oldVal, newValue);
+}
+
+/** 应用一条更新命令到变量树(支持精确 segments、copy 与 test;返回 true 表示成功/断言通过) */
+export function applyUpdate(
+  vars: MvuVariables,
+  cmd: UpdateCommand,
+  opts?: ApplyCommandOptions,
+): boolean {
+  const segs = cmd.segments && cmd.segments.length > 0 ? cmd.segments : parsePathSegments(cmd.path);
+  const fromSegs =
+    cmd.fromSegments && cmd.fromSegments.length > 0
+      ? cmd.fromSegments
+      : cmd.from
+        ? parsePathSegments(cmd.from)
+        : [];
+  const labelPath = cmd.path || segs.join('.');
+
+  if (segs.length > 0 && hasForbiddenSegment(segs)) return false;
+  if (fromSegs.length > 0 && hasForbiddenSegment(fromSegs)) return false;
+
+  if (cmd.op === 'test') {
+    const raw = pathGetSegments(vars.stat_data, segs);
+    if (raw === undefined) return false;
+    const logical = unwrapStatTree(raw);
+    return jsonEqual(logical, cmd.newValue);
+  }
+
+  if (cmd.op === 'copy') {
+    if (fromSegs.length === 0 || segs.length === 0) return false;
+    const rawFrom = pathGetSegments(vars.stat_data, fromSegs);
+    if (rawFrom === undefined) return false;
+    const cloned = JSON.parse(JSON.stringify(rawFrom)) as unknown;
+    if (isPlainObject(cloned)) {
+      const oldActual = pathGetSegments(vars.stat_data, segs);
+      pathSetSegments(vars.stat_data, segs, cloned);
+      const disp = unwrapStatTree(cloned);
+      pathSetSegments(vars.display_data, segs, JSON.parse(JSON.stringify(disp)));
+      opts?.onVariableUpdated?.(vars.stat_data, labelPath, oldActual, disp);
+      return true;
+    }
+    const val = (isStatLeafArray(cloned) ? cloned[0] : cloned) as JsonValue;
+    applySetValueSegments(vars, segs, labelPath, null, val, cmd.reason || '复制', opts);
+    return true;
+  }
 
   if (cmd.op === 'delta') {
     const isNumericDelta =
       typeof cmd.newValue === 'number' ||
       (typeof cmd.newValue === 'string' && cmd.newValue.trim() !== '' && Number.isFinite(Number(cmd.newValue)));
-    if (!isNumericDelta) return;
-    const oldActual = pathGet(vars.stat_data, cmd.path);
+    if (!isNumericDelta) return false;
+    const oldActual = pathGetSegments(vars.stat_data, segs);
     const oldVal = statValue(oldActual);
     const base = typeof oldVal === 'number' ? oldVal : Number(oldVal ?? 0);
     const delta = typeof cmd.newValue === 'number' ? cmd.newValue : Number(cmd.newValue);
     if (Number.isFinite(base) && Number.isFinite(delta)) {
       const newVal = parseFloat((base + delta).toPrecision(12));
-      pathSet(vars.stat_data, cmd.path, statPair(newVal, cmd.reason));
-      pathSet(vars.display_data, cmd.path, displayChange(base, newVal, cmd.reason));
+      pathSetSegments(vars.stat_data, segs, statPair(newVal, cmd.reason));
+      pathSetSegments(vars.display_data, segs, displayChange(base, newVal, cmd.reason));
+      opts?.onVariableUpdated?.(vars.stat_data, labelPath, base, newVal);
+      return true;
     }
-    return;
+    return false;
   }
 
   if (cmd.op === 'insert') {
-    if (!cmd.path) return;
-    const segs = cmd.path.split('.');
+    if (segs.length === 0) return false;
     const last = segs[segs.length - 1];
-    const parentPath = segs.slice(0, -1).join('.');
-    const parent = parentPath === '' ? vars.stat_data : pathGet(vars.stat_data, parentPath);
+    const parentSegs = segs.slice(0, -1);
+    const parent = parentSegs.length === 0 ? vars.stat_data : pathGetSegments(vars.stat_data, parentSegs);
     if (isWrappedArrayLeaf(parent)) {
       const next = [...parent[0]];
       if (last === '-') {
@@ -214,80 +319,92 @@ export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
       } else if (/^\d+$/.test(last)) {
         next.splice(Math.min(Number(last), next.length), 0, cmd.newValue);
       } else {
-        return;
+        return false;
       }
-      pathSet(vars.stat_data, parentPath, statPair(next, cmd.reason || parent[1]));
-      pathSet(vars.display_data, parentPath, displayChange(JSON.stringify(parent[0]), JSON.stringify(next), cmd.reason));
-      return;
+      pathSetSegments(vars.stat_data, parentSegs, statPair(next, cmd.reason || parent[1]));
+      pathSetSegments(vars.display_data, parentSegs, displayChange(JSON.stringify(parent[0]), JSON.stringify(next), cmd.reason));
+      opts?.onVariableUpdated?.(vars.stat_data, parentSegs.join('.'), parent[0], next);
+      return true;
     }
     if (isRawArrayContainer(parent)) {
       const before = JSON.stringify(parent);
+      const beforeCopy = [...parent];
       if (last === '-') {
         parent.push(cmd.newValue);
       } else if (/^\d+$/.test(last)) {
         parent.splice(Math.min(Number(last), parent.length), 0, cmd.newValue);
       } else {
-        return;
+        return false;
       }
-      pathSet(vars.display_data, parentPath, displayChange(before, JSON.stringify(parent), cmd.reason));
-      return;
+      pathSetSegments(vars.display_data, parentSegs, displayChange(before, JSON.stringify(parent), cmd.reason));
+      opts?.onVariableUpdated?.(vars.stat_data, parentSegs.join('.'), beforeCopy, [...parent]);
+      return true;
     }
     if (last === '-' && (parent === undefined || parent === null)) {
       const next: JsonValue[] = [cmd.newValue];
-      pathSet(vars.stat_data, parentPath, statPair(next, cmd.reason));
-      pathSet(vars.display_data, parentPath, displayChange('[]', JSON.stringify(next), cmd.reason));
-      return;
+      pathSetSegments(vars.stat_data, parentSegs, statPair(next, cmd.reason));
+      pathSetSegments(vars.display_data, parentSegs, displayChange('[]', JSON.stringify(next), cmd.reason));
+      opts?.onVariableUpdated?.(vars.stat_data, parentSegs.join('.'), [], next);
+      return true;
     }
-    applySetValue(vars, cmd.path, cmd.oldValue, cmd.newValue, cmd.reason);
-    return;
+    applySetValueSegments(vars, segs, labelPath, cmd.oldValue, cmd.newValue, cmd.reason, opts);
+    return true;
   }
 
   if (cmd.op === 'assign') {
-    const existing = cmd.path === '' ? vars.stat_data : pathGet(vars.stat_data, cmd.path);
+    const existing = segs.length === 0 ? vars.stat_data : pathGetSegments(vars.stat_data, segs);
     if (isWrappedArrayLeaf(existing)) {
       const next = [...existing[0], cmd.newValue];
-      pathSet(vars.stat_data, cmd.path, statPair(next, cmd.reason || existing[1]));
-      pathSet(vars.display_data, cmd.path, displayChange(JSON.stringify(existing[0]), JSON.stringify(next), cmd.reason));
-      return;
+      pathSetSegments(vars.stat_data, segs, statPair(next, cmd.reason || existing[1]));
+      pathSetSegments(vars.display_data, segs, displayChange(JSON.stringify(existing[0]), JSON.stringify(next), cmd.reason));
+      opts?.onVariableUpdated?.(vars.stat_data, labelPath, existing[0], next);
+      return true;
     }
     if (isRawArrayContainer(existing)) {
       const before = JSON.stringify(existing);
+      const beforeCopy = [...existing];
       existing.push(cmd.newValue);
-      pathSet(vars.display_data, cmd.path, displayChange(before, JSON.stringify(existing), cmd.reason));
-      return;
+      pathSetSegments(vars.display_data, segs, displayChange(before, JSON.stringify(existing), cmd.reason));
+      opts?.onVariableUpdated?.(vars.stat_data, labelPath, beforeCopy, [...existing]);
+      return true;
     }
     if (isPlainObject(existing)) {
       if (isPlainObject(cmd.newValue)) {
         deepMergeWrapped(existing, cmd.newValue as Record<string, unknown>, cmd.reason);
         const cloned = JSON.parse(JSON.stringify(cmd.newValue)) as Record<string, unknown>;
-        if (cmd.path === '') {
+        if (segs.length === 0) {
           deepMerge(vars.display_data, cloned);
         } else {
-          const dispCur = pathGet(vars.display_data, cmd.path);
+          const dispCur = pathGetSegments(vars.display_data, segs);
           if (isPlainObject(dispCur)) deepMerge(dispCur, cloned);
-          else pathSet(vars.display_data, cmd.path, cloned);
+          else pathSetSegments(vars.display_data, segs, cloned);
         }
+        opts?.onVariableUpdated?.(vars.stat_data, labelPath, existing, cmd.newValue);
+        return true;
       }
-      return;
+      return false;
     }
     if (existing === undefined || existing === null) {
       if (isPlainObject(cmd.newValue)) {
         const wrapped: Record<string, unknown> = {};
         deepMergeWrapped(wrapped, cmd.newValue as Record<string, unknown>, cmd.reason);
-        pathSet(vars.stat_data, cmd.path, wrapped);
-        pathSet(vars.display_data, cmd.path, JSON.parse(JSON.stringify(cmd.newValue)));
+        pathSetSegments(vars.stat_data, segs, wrapped);
+        pathSetSegments(vars.display_data, segs, JSON.parse(JSON.stringify(cmd.newValue)));
+        opts?.onVariableUpdated?.(vars.stat_data, labelPath, undefined, cmd.newValue);
       } else {
         const next: JsonValue[] = [cmd.newValue];
-        pathSet(vars.stat_data, cmd.path, statPair(next, cmd.reason));
-        pathSet(vars.display_data, cmd.path, displayChange('[]', JSON.stringify(next), cmd.reason));
+        pathSetSegments(vars.stat_data, segs, statPair(next, cmd.reason));
+        pathSetSegments(vars.display_data, segs, displayChange('[]', JSON.stringify(next), cmd.reason));
+        opts?.onVariableUpdated?.(vars.stat_data, labelPath, [], next);
       }
+      return true;
     }
-    return;
+    return false;
   }
 
   if (cmd.op === 'removeItem') {
-    if (!cmd.path) return;
-    const target = pathGet(vars.stat_data, cmd.path);
+    if (segs.length === 0) return false;
+    const target = pathGetSegments(vars.stat_data, segs);
     const item = cmd.newValue;
     if (isWrappedArrayLeaf(target)) {
       const next = [...target[0]];
@@ -297,10 +414,12 @@ export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
           : next.findIndex((el) => jsonEqual(el, item));
       if (idx >= 0) {
         next.splice(idx, 1);
-        pathSet(vars.stat_data, cmd.path, statPair(next, cmd.reason || target[1]));
-        pathSet(vars.display_data, cmd.path, displayChange(JSON.stringify(target[0]), JSON.stringify(next), cmd.reason));
+        pathSetSegments(vars.stat_data, segs, statPair(next, cmd.reason || target[1]));
+        pathSetSegments(vars.display_data, segs, displayChange(JSON.stringify(target[0]), JSON.stringify(next), cmd.reason));
+        opts?.onVariableUpdated?.(vars.stat_data, labelPath, target[0], next);
+        return true;
       }
-      return;
+      return false;
     }
     if (isRawArrayContainer(target)) {
       const idx =
@@ -309,14 +428,17 @@ export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
           : target.findIndex((el) => jsonEqual(el, item));
       if (idx >= 0) {
         const before = JSON.stringify(target);
+        const beforeCopy = [...target];
         target.splice(idx, 1);
-        pathSet(vars.display_data, cmd.path, displayChange(before, JSON.stringify(target), cmd.reason));
+        pathSetSegments(vars.display_data, segs, displayChange(before, JSON.stringify(target), cmd.reason));
+        opts?.onVariableUpdated?.(vars.stat_data, labelPath, beforeCopy, [...target]);
+        return true;
       }
-      return;
+      return false;
     }
     if (isPlainObject(target)) {
       const keyStr = String(item);
-      if (FORBIDDEN_SEGMENTS.has(keyStr)) return;
+      if (FORBIDDEN_SEGMENTS.has(keyStr)) return false;
       let keyToDelete: string | null = null;
       if (Object.prototype.hasOwnProperty.call(target, keyStr)) {
         keyToDelete = keyStr;
@@ -327,38 +449,113 @@ export function applyUpdate(vars: MvuVariables, cmd: UpdateCommand): void {
         }
       }
       if (keyToDelete !== null) {
+        const prevVal = statValue(target[keyToDelete]);
         delete target[keyToDelete];
-        pathSet(vars.display_data, `${cmd.path}.${keyToDelete}`, displayChange('', null, cmd.reason));
+        pathSetSegments(vars.display_data, [...segs, keyToDelete], displayChange('', null, cmd.reason));
+        opts?.onVariableUpdated?.(vars.stat_data, `${labelPath}.${keyToDelete}`, prevVal, undefined);
+        return true;
       }
     }
-    return;
+    return false;
   }
 
   if (cmd.op === 'remove') {
-    // 与后端 remove_path 一致:stat_data 删键/数组 splice(逻辑值消失);
-    // display_data 保留展示记录(回放时展示"曾删除"),缺失时回放镜像 stat_data
-    pathDelete(vars.stat_data, cmd.path);
-    pathSet(vars.display_data, cmd.path, displayChange('', null, cmd.reason));
-    return;
+    const oldVal = statValue(pathGetSegments(vars.stat_data, segs));
+    pathDeleteSegments(vars.stat_data, segs);
+    pathSetSegments(vars.display_data, segs, displayChange('', null, cmd.reason));
+    opts?.onVariableUpdated?.(vars.stat_data, labelPath, oldVal, undefined);
+    return true;
   }
 
-  if (cmd.op === 'move' && cmd.from) {
-    // 与后端 apply_patches 一致:源缺失则整条跳过(不置 null、不设目标)
-    const fromVal = statValue(pathGet(vars.stat_data, cmd.from));
+  if (cmd.op === 'move' && fromSegs.length > 0) {
+    const rawFrom = pathGetSegments(vars.stat_data, fromSegs);
+    const fromVal = statValue(rawFrom);
     if (fromVal !== undefined) {
-      pathSet(vars.stat_data, cmd.path, statPair(fromVal, cmd.reason));
-      pathSet(vars.display_data, cmd.path, displayChange(fromVal, fromVal, cmd.reason));
-      pathDelete(vars.stat_data, cmd.from);
+      pathSetSegments(vars.stat_data, segs, statPair(fromVal, cmd.reason));
+      pathSetSegments(vars.display_data, segs, displayChange(fromVal, fromVal, cmd.reason));
+      pathDeleteSegments(vars.stat_data, fromSegs);
+      opts?.onVariableUpdated?.(vars.stat_data, labelPath, undefined, fromVal);
+      return true;
     }
-    return;
+    return false;
   }
 
-  applySetValue(vars, cmd.path, cmd.oldValue, cmd.newValue, cmd.reason);
+  applySetValueSegments(vars, segs, labelPath, cmd.oldValue, cmd.newValue, cmd.reason, opts);
+  return true;
 }
 
-/** 批量应用命令 */
-export function applyCommands(vars: MvuVariables, cmds: UpdateCommand[]): void {
-  for (const c of cmds) applyUpdate(vars, c);
+/** 批量应用命令；含 RFC 6902 `test` 断言失败时原子回滚整批并返回 false */
+export function applyCommands(
+  vars: MvuVariables,
+  cmds: UpdateCommand[],
+  opts?: ApplyCommandOptions,
+): boolean {
+  const hasTest = cmds.some((c) => c.op === 'test');
+  const beforeStat = hasTest ? (JSON.parse(JSON.stringify(vars.stat_data)) as Record<string, unknown>) : null;
+  const beforeDisp = hasTest ? (JSON.parse(JSON.stringify(vars.display_data)) as Record<string, unknown>) : null;
+  for (const c of cmds) {
+    const ok = applyUpdate(vars, c, opts);
+    if (c.op === 'test' && !ok) {
+      if (beforeStat) vars.stat_data = beforeStat;
+      if (beforeDisp) vars.display_data = beforeDisp;
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 计算 before.stat_data 与 after.stat_data 之间的真实叶子变更 diff（供 MvuData.delta_data） */
+export function computeDeltaData(
+  beforeStat: Record<string, unknown> | undefined,
+  afterStat: Record<string, unknown> | undefined,
+  afterDisplay?: Record<string, unknown>,
+): Record<string, unknown> {
+  const delta: Record<string, unknown> = {};
+  const before = isPlainObject(beforeStat) ? beforeStat : {};
+  const after = isPlainObject(afterStat) ? afterStat : {};
+  const disp = isPlainObject(afterDisplay) ? afterDisplay : {};
+
+  for (const k of Object.keys(after)) {
+    if (FORBIDDEN_SEGMENTS.has(k)) continue;
+    const av = after[k];
+    const bv = before[k];
+    const dv = disp[k];
+    if (isPlainObject(av)) {
+      const sub = computeDeltaData(
+        isPlainObject(bv) ? bv : {},
+        av,
+        isPlainObject(dv) ? dv : undefined,
+      );
+      if (Object.keys(sub).length > 0) delta[k] = sub;
+      continue;
+    }
+    const aVal = unwrapStatLeaf(av);
+    const bVal = bv === undefined ? undefined : unwrapStatLeaf(bv);
+    if (bv === undefined || !jsonEqual(aVal, bVal)) {
+      if (typeof dv === 'string') {
+        delta[k] = dv;
+      } else {
+        const reason = isStatLeafArray(av) ? av[1] : '更新';
+        delta[k] = displayChange(bVal ?? '', aVal, reason);
+      }
+    }
+  }
+
+  for (const k of Object.keys(before)) {
+    if (FORBIDDEN_SEGMENTS.has(k) || k in after) continue;
+    const bv = before[k];
+    const dv = disp[k];
+    if (typeof dv === 'string') {
+      delta[k] = dv;
+    } else if (isPlainObject(bv)) {
+      const sub = computeDeltaData(bv, {}, isPlainObject(dv) ? dv : undefined);
+      delta[k] = Object.keys(sub).length > 0 ? sub : displayChange('', null, '删除');
+    } else {
+      delta[k] = displayChange(unwrapStatLeaf(bv) ?? '', null, '删除');
+    }
+  }
+
+  return delta;
 }
 
 /** 深度合并(对象递归,标量覆盖),用于快照回放与初始化叠加 */
@@ -367,6 +564,7 @@ export function deepMerge(target: Record<string, unknown>, patch: unknown): void
     return;
   }
   for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+    if (FORBIDDEN_SEGMENTS.has(k)) continue;
     const tv = target[k];
     if (
       typeof v === 'object' &&
@@ -383,141 +581,145 @@ export function deepMerge(target: Record<string, unknown>, patch: unknown): void
   }
 }
 
-/** 从 [InitVar] 世界书条目文本提取初始变量:
- *  优先解析 `_.set(...)` 语句(可带 "初始"/"初始化" 原因);
- *  否则尝试整体 JSON 对象,叶子包装为 [value, '初始']。 */
-export function collectFromInitVarContent(content: string): Record<string, unknown> {
+/** 剥离可选 `<initvar>...</initvar>` 外壳与 Markdown 代码围栏 */
+function unwrapInitVarEnvelope(raw: string): string {
+  let s = raw.trim();
+  const xmlMatch = /<\s*initvar\b[^>]*>([\s\S]*?)<\/\s*initvar\s*>/i.exec(s);
+  if (xmlMatch) s = xmlMatch[1].trim();
+  const fenceMatch = /^```(?:ya?ml|json5?)?[ \t]*\r?\n([\s\S]*?)\r?\n?```$/i.exec(s);
+  if (fenceMatch) s = fenceMatch[1].trim();
+  return s;
+}
+
+/** 把 js-yaml 解析产物归一化为纯 JSON 安全对象（Date → ISO 字符串，过滤原型污染键） */
+function sanitizeYamlValue(v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'string' || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (Array.isArray(v)) return v.map((item) => sanitizeYamlValue(item));
+  if (typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (FORBIDDEN_SEGMENTS.has(k)) continue;
+      out[k] = sanitizeYamlValue(val);
+    }
+    return out;
+  }
+  return String(v);
+}
+
+/** 使用真实 js-yaml + JSON/JSON5 容错回退解析 [InitVar] 文本为原始对象 */
+function parseRawInitVarObject(body: string): Record<string, unknown> | null {
+  if (!body) return null;
+  const tryJson5 = (src: string): Record<string, unknown> | null => {
+    try {
+      const parsed = JSON.parse(src) as unknown;
+      if (isPlainObject(parsed)) return sanitizeYamlValue(parsed) as Record<string, unknown>;
+    } catch {
+      try {
+        const repaired = JSON.parse(repairJson5(src)) as unknown;
+        if (isPlainObject(repaired)) return sanitizeYamlValue(repaired) as Record<string, unknown>;
+      } catch {
+        /* 非 JSON/JSON5 */
+      }
+    }
+    return null;
+  };
+  // 1. 若以 `{...}` 包裹，优先按 JSON/JSON5 解析（避免 `//` 注释被 YAML 流映射误拼进键名）
+  if (body.startsWith('{') && body.endsWith('}')) {
+    const jsonHit = tryJson5(body);
+    if (jsonHit) return jsonHit;
+  }
+  // 2. 用真实 js-yaml 解析 YAML 1.2（原生覆盖序列、内联数组、块标量 |/>、注释、JSON 子集）
+  const tryYaml = (src: string): Record<string, unknown> | null => {
+    try {
+      const loaded = yamlLoad(src);
+      if (isPlainObject(loaded)) return sanitizeYamlValue(loaded) as Record<string, unknown>;
+    } catch {
+      /* 尝试缩进规范化或 JSON5 回退 */
+    }
+    return null;
+  };
+  const direct = tryYaml(body);
+  if (direct) return direct;
+
+  if (/^\t/m.test(body)) {
+    const tabFixed = tryYaml(body.replace(/^\t+/gm, (m) => '  '.repeat(m.length)));
+    if (tabFixed) return tabFixed;
+  }
+
+  // 3. 兜底 JSON / JSON5 容错回退
+  return tryJson5(body);
+}
+
+/** 是否为作者在 YAML 中显式书写的标量 VWD 二元组（如 `好感度: [0, "初始"]` / `存活: [true, "初始"]`） */
+function isExplicitPrimitiveVwdTuple(v: unknown): v is [number | boolean | null, string] {
+  return (
+    Array.isArray(v) &&
+    v.length === 2 &&
+    typeof v[1] === 'string' &&
+    (typeof v[0] === 'number' || typeof v[0] === 'boolean' || v[0] === null)
+  );
+}
+
+/**
+ * 完整解析 [InitVar] 内容：同时产出包装后的 stat_data 与提取出的 MvuObjectSchemaNode，
+ * 并递归清理 `$meta` / `$arrayMeta` / `$__META_EXTENSIBLE__$`。
+ */
+export function parseInitVarContent(content: string): InitVarParseResult {
   const out: Record<string, unknown> = {};
+  const body = unwrapInitVarEnvelope(content);
+  if (!body) return { statData: out };
+
+  // 1. 优先识别 `_.set(...)` 初始化语句
   const setRe = /[_.]\s*set\s*\(/g;
   const bodies: string[] = [];
-  while (setRe.exec(content) !== null) {
-    // 注意:lastIndex 在正则对象上,不在 exec 返回的数组上
+  while (setRe.exec(body) !== null) {
     const openIdx = setRe.lastIndex - 1;
-    const depth = scanParen(content, openIdx);
+    const depth = scanParen(body, openIdx);
     if (depth > openIdx) {
-      bodies.push(content.slice(openIdx + 1, depth));
+      bodies.push(body.slice(openIdx + 1, depth));
     }
   }
   if (bodies.length > 0) {
-    // 逐条应用
-    for (const body of bodies) {
-      const cmd = parseSetStatement(body);
+    for (const stmt of bodies) {
+      const cmd = parseSetStatement(stmt);
       if (cmd) {
         pathSet(out, cmd.path, statPair(cmd.newValue, cmd.reason || '初始'));
       }
     }
-    return out;
+    return { statData: out };
   }
-  // JSON 对象整体
-  try {
-    const obj = JSON.parse(content) as unknown;
-    if (typeof obj === 'object' && obj !== null && !Array.isArray(obj)) {
-      wrapLeaves(out, obj as Record<string, unknown>);
-      return out;
-    }
-  } catch {
-    /* 非 JSON 跳过 */
-  }
-  // YAML 风格缩进键值对(社区 [InitVar] 常见格式):
-  //   世界:
-  //     年分: 2024
-  //     时间: "14:30"
-  const indented = parseIndentedYaml(content);
-  if (Object.keys(indented).length > 0) {
-    wrapLeaves(out, indented);
-  }
-  return out;
+
+  // 2. js-yaml + JSON5 容错解析对象，提取 $meta/$arrayMeta/$__META_EXTENSIBLE__$ schema 后清理元数据
+  const rawObj = parseRawInitVarObject(body);
+  if (!rawObj) return { statData: out };
+
+  const schemaNode = generateMvuSchema(rawObj);
+  cleanUpMetadata(rawObj);
+  wrapLeaves(out, rawObj);
+  return {
+    statData: out,
+    schema: schemaNode.type === 'object' ? schemaNode : undefined,
+  };
 }
 
-/** YAML 块标量标记(`>-` / `>` / `|` / `|-` / `>+` / 带缩进指示数字):返回折叠型 or 字面型 */
-function blockScalarKind(raw: string): 'folded' | 'literal' | null {
-  const m = /^([|>])([+-]?\d*)$/.exec(raw.trim());
-  if (!m) return null;
-  return m[1] === '>' ? 'folded' : 'literal';
-}
-
-/** 组装 YAML 块标量表:`>` 折叠(相邻非空行以空格连接、空行变换行),`|` 字面保留换行;chomping 去尾部空白 */
-function foldBlockScalar(body: string[], kind: 'folded' | 'literal'): string {
-  const joined =
-    kind === 'literal'
-      ? body.join('\n')
-      : body.reduce((acc, piece) => {
-          if (piece === '') return `${acc}\n`;
-          if (acc === '' || acc.endsWith('\n')) return acc + piece;
-          return `${acc} ${piece}`;
-        }, '');
-  return joined.replace(/\s+$/, '');
-}
-
-/** 解析 YAML 风格缩进键值对(只支持字符串/数字/布尔/null/块标量,忽略注释与列表) */
-function parseIndentedYaml(content: string): Record<string, unknown> {
-  const lines = content
-    .split(/\r?\n/)
-    .map((l) => l.replace(/\t/g, '  '))
-    .map((l) => ({ indent: (l.match(/^ */)?.[0].length ?? 0), raw: l.trim() }))
-    .filter((l) => l.raw && !l.raw.startsWith('#'));
-  if (lines.length === 0) return {};
-  const root: Record<string, unknown> = {};
-  const stack: Array<{ indent: number; obj: Record<string, unknown> }> = [{ indent: -1, obj: root }];
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    const colon = line.raw.indexOf(':');
-    if (colon <= 0) continue;
-    const key = line.raw.slice(0, colon).trim().replace(/^['"]|['"]$/g, '');
-    const valueRaw = line.raw.slice(colon + 1).trim();
-    // 弹出缩进更深的祖先
-    while (stack.length > 1 && line.indent <= stack[stack.length - 1].indent) {
-      stack.pop();
-    }
-    const parent = stack[stack.length - 1].obj;
-    // YAML 块标量(`key: >-` 后面缩进更深的行属于该值)。
-    // 社区整页卡(露出日记-0615 等)的**每一件衣物描述**都是 `>-` 折叠标量:
-    // 不认它会把描述行当成新的键值对(键名变成 `>-`、描述被拆成半截键),
-    // 整页卡「着装」展开后拿到的全是垃圾键 → 界面上一条都显示不出来。
-    const blockKind = blockScalarKind(valueRaw);
-    if (blockKind) {
-      const body: string[] = [];
-      while (i + 1 < lines.length && lines[i + 1].indent > line.indent) {
-        i += 1;
-        body.push(lines[i].raw);
-      }
-      parent[key] = foldBlockScalar(body, blockKind);
-      continue;
-    }
-    if (valueRaw === '') {
-      // 子节点
-      const child: Record<string, unknown> = {};
-      parent[key] = child;
-      stack.push({ indent: line.indent, obj: child });
-    } else {
-      parent[key] = parseYamlScalar(valueRaw);
-    }
-  }
-  return root;
-}
-
-/** 解析 YAML 标量:去引号、数字、布尔、null、空对象/空数组 */
-function parseYamlScalar(raw: string): JsonValue {
-  const t = raw.trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
-  }
-  if (t === 'true') return true;
-  if (t === 'false') return false;
-  if (t === 'null' || t === '~') return null;
-  if (t === '{}') return {};
-  if (t === '[]') return [];
-  if (/^-?\d+$/.test(t)) return parseInt(t, 10);
-  if (/^-?\d*\.\d+$/.test(t)) return parseFloat(t);
-  return t;
+/** 从 [InitVar] 世界书条目文本提取初始变量（叶子包装为 [value, '初始']，清理 $meta 标记） */
+export function collectFromInitVarContent(content: string): Record<string, unknown> {
+  return parseInitVarContent(content).statData;
 }
 
 function wrapLeaves(target: Record<string, unknown>, src: Record<string, unknown>): void {
   for (const [k, v] of Object.entries(src)) {
-    if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+    if (FORBIDDEN_SEGMENTS.has(k)) continue;
+    if (isPlainObject(v)) {
       const next: Record<string, unknown> = {};
       target[k] = next;
-      wrapLeaves(next, v as Record<string, unknown>);
+      wrapLeaves(next, v);
+    } else if (isExplicitPrimitiveVwdTuple(v)) {
+      // 作者在 YAML 中直接写了 `好感度: [0, "初始"]`：保留其值与描述，不二次嵌套包装
+      target[k] = [v[0], v[1]];
     } else {
       target[k] = statPair(v as JsonValue, '初始');
     }

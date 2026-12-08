@@ -7,6 +7,11 @@ use serde_json::{json, Map, Value};
 use super::ejs;
 use super::json5_repair::parse_json_tolerant;
 use super::patch::PatchOp;
+pub use super::vars_path::{
+    compute_delta_data, escape_json_pointer_segment, format_json_pointer, split_path,
+    unescape_json_pointer_segment,
+};
+use super::vars_path::json_values_equal;
 
 // ===================== 变量树 =====================
 
@@ -134,7 +139,8 @@ impl AssistantVars {
     }
 
     /// 宽容逐条应用补丁（面向 LLM 正文自动更新）：单条失败（如对非数字做 delta 或非法根覆写）
-    /// 仅回滚该条并记录警告，不拖垮同楼其余合法补丁；返回 `(成功条数, 警告清单)`。
+    /// 仅回滚该条并记录警告，不拖垮同楼其余合法补丁；若 RFC 6902 `test` 断言失败则立即中止后续补丁。
+    /// 返回 `(成功条数, 警告清单)`。
     pub fn apply_patches_lenient(&mut self, ops: &[PatchOp]) -> (usize, Vec<String>) {
         let mut applied = 0usize;
         let mut warnings = Vec::new();
@@ -145,6 +151,9 @@ impl AssistantVars {
                 Err(e) => {
                     self.tree = snap;
                     warnings.push(e);
+                    if matches!(op, PatchOp::Test { .. }) {
+                        break;
+                    }
                 }
             }
         }
@@ -205,6 +214,31 @@ impl AssistantVars {
                 remove_path(&mut self.tree, &segs);
                 Ok(())
             }
+            PatchOp::Copy { from, to, .. } => {
+                let from_segs = split_path(from);
+                let Some(v) = path_get(&self.tree, &from_segs).cloned() else {
+                    return Err(format!("copy 源路径不存在: {from}"));
+                };
+                let to_segs = split_path(to);
+                if to_segs.is_empty() {
+                    if !v.is_object() {
+                        return Err("禁止将非对象复制为根变量树".to_string());
+                    }
+                    self.tree = v;
+                    return Ok(());
+                }
+                path_insert(&mut self.tree, &to_segs, v, to)
+            }
+            PatchOp::Test { path, value, .. } => {
+                let segs = split_path(path);
+                match path_get(&self.tree, &segs) {
+                    Some(actual) if json_values_equal(actual, value) => Ok(()),
+                    Some(actual) => Err(format!(
+                        "test 断言失败({path}): 期望 {value}, 实际 {actual}"
+                    )),
+                    None => Err(format!("test 断言失败({path}): 路径不存在")),
+                }
+            }
         }
     }
 }
@@ -232,40 +266,7 @@ fn coerce_value_for_slot(existing: Option<&Value>, incoming: Value) -> Value {
     incoming
 }
 
-// ===================== 路径工具 =====================
-
-/// 拆分变量路径:剥 stat_data 前缀;支持点分隔与斜杠分隔(/心之所向/好感度),
-/// 斜杠段按 RFC 6901 还原 `~1` → `/` 与 `~0` → `~`。
-/// 危险段(__proto__/constructor/prototype)被过滤,与前端 pathGet/pathSet 语义一致
-/// (LLM 输出不可信,防御原型污染;serde_json::Value 无原型但保持路径行为一致)。
-pub fn split_path(path: &str) -> Vec<String> {
-    let mut p = path.trim();
-    if p == "stat_data" {
-        return Vec::new();
-    }
-    if let Some(rest) = p.strip_prefix("stat_data.") {
-        p = rest;
-    }
-    let p = p.trim_start_matches('/').trim_start_matches('.');
-    if p.is_empty() {
-        return Vec::new();
-    }
-    let safe = |s: &str| {
-        let t = s.trim();
-        !t.is_empty() && !matches!(t, "__proto__" | "constructor" | "prototype")
-    };
-    if p.contains('/') {
-        p.split('/')
-            .map(|s| s.trim().replace("~1", "/").replace("~0", "~"))
-            .filter(|s| safe(s))
-            .collect()
-    } else {
-        p.split('.')
-            .map(|s| s.trim().to_string())
-            .filter(|s| safe(s))
-            .collect()
-    }
-}
+// ===================== 路径读写工具 =====================
 
 pub fn path_get<'a>(mut cur: &'a Value, segs: &[String]) -> Option<&'a Value> {
     for s in segs {
@@ -450,16 +451,6 @@ fn value_as_nonneg_int(v: &Value) -> Option<usize> {
             }
         }
         _ => None,
-    }
-}
-
-fn json_values_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(na), Value::Number(nb)) => match (na.as_f64(), nb.as_f64()) {
-            (Some(fa), Some(fb)) => fa == fb,
-            _ => na == nb,
-        },
-        _ => a == b,
     }
 }
 

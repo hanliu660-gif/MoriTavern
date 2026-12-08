@@ -131,6 +131,11 @@ export interface TavernRuntimeSnapshot {
   mvu: {
     stat_data: Record<string, unknown>;
     display_data: Record<string, unknown>;
+    delta_data?: Record<string, unknown>;
+    schema?: Record<string, unknown>;
+    initialized_lorebooks?: Record<string, unknown[]>;
+    /** 为 true 时表示宿主已完成 unwrapStatTree，帧内无需二次解包（防双元素数组被误拆） */
+    mvuUnwrapped?: boolean;
   };
   worldbooks: {
     all: string[];
@@ -160,6 +165,10 @@ export interface TavernRuntimeDelta {
   mvu?: {
     stat_data: Record<string, unknown>;
     display_data: Record<string, unknown>;
+    delta_data?: Record<string, unknown>;
+    schema?: Record<string, unknown>;
+    initialized_lorebooks?: Record<string, unknown[]>;
+    mvuUnwrapped?: boolean;
   };
   worldbooks?: Partial<TavernRuntimeSnapshot['worldbooks']>;
   chatMetadata?: Record<string, unknown>;

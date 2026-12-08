@@ -254,13 +254,12 @@ describe('collectFromInitVarContent', () => {
     expect(statValue(pathGet(out, '主角.衣柜.上装.白色宽大T恤'))).toBe(
       '纯棉,厚0.8mm,低弹.设计基准:胸围差13/腰围68.圆领,口深8cm宽20cm.(暴露值:5)',
     );
-    // `>` 折叠:相邻非空行以空格连接
+    // `>` 折叠（YAML 1.2 clip 语义）:相邻非空行以空格连接并保留单个尾换行；`>-` 为 strip 去尾换行
     expect(statValue(pathGet(out, '主角.衣柜.上装.霖州大学校服衬衫'))).toBe(
-      '涤棉混纺(65/35),厚0.5mm,低弹 翻领,长袖.(暴露值:2)',
+      '涤棉混纺(65/35),厚0.5mm,低弹 翻领,长袖.(暴露值:2)\n',
     );
-    // 块标量内容不得再被解析成键:该层只剩 $meta 与两件衣服
+    // 块标量内容不得再被解析成键，且 $meta 元数据键被递归剥离（移入 schema）
     expect(Object.keys((pathGet(out, '主角.衣柜.上装') as Record<string, unknown>) ?? {})).toEqual([
-      '$meta',
       '白色宽大T恤',
       '霖州大学校服衬衫',
     ]);

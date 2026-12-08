@@ -25,6 +25,9 @@ vi.mock('../api', () => ({
   streamChat: vi.fn(),
   stopChat: vi.fn(),
   deleteMessage: vi.fn(),
+  updateMessage: vi.fn(),
+  saveMessageVariables: vi.fn(),
+  saveAssistantVars: vi.fn(),
 }));
 
 vi.mock('../utils/sandboxBroadcast', () => ({
@@ -579,5 +582,50 @@ describe('RP 核心修复回归(防串台 + 重生成清缓存 + 取消不锁死
       startStream: vi.fn().mockResolvedValue({ accepted: false }),
     });
     await expect(msgOps.forkFromMessage()).resolves.toBeNull();
+  });
+
+  it('Phase 3: updateMessage 编辑 assistant 消息中的 <Update>/<UpdateVariable> 时立即重算并广播 MVU 变量', async () => {
+    const store = useChatStore();
+    mocked.fetchHistory.mockResolvedValue([
+      {
+        id: 31,
+        role: 'assistant',
+        content: '第一轮\n<UpdateVariable>_.set("好感度", 0, 20); // 初遇</UpdateVariable>',
+        extra: { mvu: { stat_data: { 好感度: [20, '初遇'] }, display_data: { 好感度: '0->20(初遇)' } } },
+      },
+      {
+        id: 32,
+        role: 'assistant',
+        content: '第二轮\n<Update>_.add("好感度", 5); // 聊天</Update>',
+        extra: { mvu: { stat_data: { 好感度: [25, '聊天'] }, display_data: { 好感度: '20->25(聊天)' } } },
+      },
+    ]);
+    mocked.updateMessage.mockResolvedValue({
+      id: 31,
+      role: 'assistant',
+      content: '第一轮(已改)\n<Update>_.set("好感度", 0, 50); // 改写</Update>',
+      extra: { mvu: { stat_data: { 好感度: [20, '初遇'] }, display_data: { 好感度: '0->20(初遇)' } } },
+    });
+    mocked.saveMessageVariables.mockResolvedValue(undefined);
+    mocked.saveAssistantVars.mockResolvedValue(undefined);
+
+    store.initVarEntries = { '[InitVar]基础': '基础称呼: "旅人"' };
+    await store.switchSession('s-edit-mvu');
+    expect(store.mvuVariables.stat_data.好感度).toEqual([25, '聊天']);
+    mockedBroadcastMvu.mockClear();
+    mocked.saveMessageVariables.mockClear();
+    mocked.saveAssistantVars.mockClear();
+
+    // 编辑第 31 楼的 <Update>：把好感度从 20 改成 50 → 后续 32 楼 +5 随之重算为 55，并立即广播
+    await store.updateMessage(31, '第一轮(已改)\n<Update>_.set("好感度", 0, 50); // 改写</Update>');
+    expect(store.mvuVariables.stat_data.好感度).toEqual([55, '聊天']);
+    expect(store.mvuVariables.stat_data.基础称呼).toEqual(['旅人', '初始']);
+    expect(store.mvuVariables.delta_data?.好感度).toBeTruthy();
+    expect(mockedBroadcastMvu).toHaveBeenCalledTimes(1);
+    const [afterVars, beforeVars] = mockedBroadcastMvu.mock.calls[0];
+    expect((afterVars as { stat_data: Record<string, unknown> }).stat_data.好感度).toEqual([55, '聊天']);
+    expect((beforeVars as { stat_data: Record<string, unknown> }).stat_data.好感度).toEqual([25, '聊天']);
+    expect(mocked.saveMessageVariables).toHaveBeenCalled();
+    expect(mocked.saveAssistantVars).toHaveBeenCalled();
   });
 });

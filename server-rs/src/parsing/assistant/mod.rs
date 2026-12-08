@@ -27,6 +27,7 @@ mod patch_ops;
 mod plugins;
 mod render;
 mod vars;
+mod vars_path;
 
 pub use ctx::*;
 pub use initvar::*;
@@ -36,6 +37,10 @@ pub use patch::*;
 pub use plugins::*;
 pub use render::*;
 pub use vars::*;
+
+#[cfg(test)]
+#[path = "mvu_phase3_tests.rs"]
+mod mvu_phase3_tests;
 
 // ===================== 测试 =====================
 

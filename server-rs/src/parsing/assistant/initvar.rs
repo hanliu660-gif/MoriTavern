@@ -1,7 +1,9 @@
 // [InitVar] 初始变量收集(L1 老层 · parsing/assistant):
 // 世界书条目 comment 含 [InitVar]/[InitialVariables] 的初始变量收集与深度合并;
-// 内容支持 _.set(...) 语句 / 整体 JSON / YAML 风格缩进(兼容 ST-Prompt-Template)。
+// 内容支持 _.set(...) 语句 / 完整 YAML 1.2(serde_yml:序列/行内数组/VWD 元组/merge key `<<:`/多行块标量)
+// / JSON & JSON5 容错回退(兼容 MagVarUpdate 与 ST-Prompt-Template)。
 use serde_json::{json, Map, Value};
+use std::sync::OnceLock;
 
 use crate::parsing::world_book::WorldEntry;
 
@@ -14,6 +16,14 @@ use super::vars::AssistantVars;
 /// MVU 数组可扩展魔法标记(初始化清理阶段移除,不占 token)。
 pub const MVU_EXTENSIBLE_SENTINEL: &str = "$__META_EXTENSIBLE__$";
 
+fn initvar_tag_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"(?is)<\s*initvar\b[^>]*>([\s\S]*?)</\s*initvar\s*>")
+            .expect("initvar 标签正则为常量,编译必然成功")
+    })
+}
+
 /// [InitVar] 条目判定(大小写不敏感,兼容 [InitialVariables] 别名)。
 /// 社区卡标签大小写随意(如碧蓝卡 `[initvar]变量初始化` 全小写),
 /// init-vars 端点与引擎收集必须走同一谓词,否则前端与提示词两侧变量源分叉。
@@ -22,9 +32,18 @@ pub fn is_init_var_comment(comment: &str) -> bool {
     upper.contains("[INITVAR]") || upper.contains("[INITIALVARIABLES]")
 }
 
+/// 从任意文本(如开场白 message 0)中提取全部 `<initvar>...</initvar>` 块内容。
+pub fn extract_initvar_blocks(text: &str) -> Vec<String> {
+    initvar_tag_re()
+        .captures_iter(text)
+        .filter_map(|cap| cap.get(1).map(|m| strip_code_fence(m.as_str()).to_string()))
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 /// 从世界书条目(角色卡内嵌 + 独立世界书)收集 [InitVar] 初始变量。
 /// 与前端 initvar.ts 约定一致:只看 comment 含 [InitVar] 的条目(不要求 enabled),
-/// 条目内容支持 _.set(...) 语句 / 整体 JSON & JSON5 / YAML 风格缩进;
+/// 条目内容支持 _.set(...) 语句 / 真实 YAML / JSON & JSON5;
 /// 同书多条目按顺序深度合并(对象深合并,数组整体替换),并清理声明期 `$meta` 标记。
 pub fn collect_init_vars(entries: &[WorldEntry]) -> AssistantVars {
     let mut tree = json!({});
@@ -38,6 +57,45 @@ pub fn collect_init_vars(entries: &[WorldEntry]) -> AssistantVars {
     }
     clean_mvu_metadata(&mut tree);
     AssistantVars { tree }
+}
+
+/// 按世界书名收集 `[InitVar]` 并追踪 `initialized_lorebooks`(对齐 MagVarUpdate `loadInitVarData`):
+/// - 已出现在 `initialized_lorebooks` 中的世界书名会被跳过,避免重跑初始化重复覆写;
+/// - 未初始化的世界书按顺序收集其 `[InitVar]` 条目深度合并后,以「已有顶层键胜出」合并进 `stat_data`,
+///   并在 `initialized_lorebooks` 记录该书名(`[]`);
+/// - 最终清理 `stat_data` 中的 `$meta` / `$arrayMeta` / `$__META_EXTENSIBLE__$` 声明期标记。
+/// 返回本次是否至少初始化了一本新世界书。
+pub fn collect_init_vars_for_lorebooks(
+    stat_data: &mut Value,
+    initialized_lorebooks: &mut Map<String, Value>,
+    lorebooks: &[(&str, &[WorldEntry])],
+) -> bool {
+    if !stat_data.is_object() {
+        *stat_data = json!({});
+    }
+    let mut updated = false;
+    for (book_name, entries) in lorebooks {
+        if initialized_lorebooks.contains_key(*book_name) {
+            continue;
+        }
+        initialized_lorebooks.insert((*book_name).to_string(), Value::Array(Vec::new()));
+        let mut merged = json!({});
+        for e in *entries {
+            if !is_init_var_comment(&e.comment) || e.content.trim().is_empty() {
+                continue;
+            }
+            if let Some(parsed) = parse_init_var_content(&e.content) {
+                merge_deep(&mut merged, &parsed);
+            }
+        }
+        clean_mvu_metadata(&mut merged);
+        *stat_data = merge_init_vars_existing_wins(stat_data, &merged);
+        updated = true;
+    }
+    if updated {
+        clean_mvu_metadata(stat_data);
+    }
+    updated
 }
 
 /// ST/MVU 顶层浅展开「已有值赢」合并:
@@ -57,11 +115,13 @@ pub fn merge_init_vars_existing_wins(existing: &Value, init: &Value) -> Value {
     Value::Object(out)
 }
 
-/// 清理 MVU 声明期元数据(`$meta` 对象键、`$arrayMeta` 数组元素与可扩展哨兵元素)。
+/// 清理 MVU 声明期元数据(`$meta` / `$arrayMeta` / `$__META_EXTENSIBLE__$` 键与数组哨兵元素)。
 pub fn clean_mvu_metadata(v: &mut Value) {
     match v {
         Value::Object(map) => {
             map.remove("$meta");
+            map.remove("$arrayMeta");
+            map.remove(MVU_EXTENSIBLE_SENTINEL);
             for val in map.values_mut() {
                 clean_mvu_metadata(val);
             }
@@ -88,25 +148,23 @@ pub fn clean_mvu_metadata(v: &mut Value) {
     }
 }
 
-/// 剥离世界书 [InitVar] 条目外层可选的 `<initvar>\n...\n</initvar>` 与 Markdown 代码围栏。
+/// 剥离世界书 `[InitVar]` 条目外层可选的 Markdown 代码围栏与 `<initvar>...</initvar>` 标签。
 fn preprocess_init_var_content(raw: &str) -> String {
-    let mut text = raw.trim().to_string();
-    if let Ok(re) =
-        regex::Regex::new(r"(?is)^\s*<\s*initvar\b[^>]*>\r?\n([\s\S]*?)\r?\n</\s*initvar\s*>\s*$")
-    {
-        if let Some(cap) = re.captures(&text) {
-            if let Some(inner) = cap.get(1) {
-                text = inner.as_str().trim().to_string();
-            }
+    let mut text = strip_code_fence(raw.trim()).to_string();
+    if let Some(cap) = initvar_tag_re().captures(&text) {
+        if let Some(inner) = cap.get(1) {
+            text = strip_code_fence(inner.as_str()).to_string();
         }
     }
-    strip_code_fence(&text).to_string()
+    text.trim().to_string()
 }
 
-/// 链一(通用文本四段回退):
-///   - 像 JSON(`{`/`[` 开头):先试 JSON / JSON5 修复,失败再试缩进 YAML
-///   - 不像 JSON:先试 _.set 与缩进 YAML,失败再试 JSON / JSON5 修复
-fn parse_init_var_content(raw: &str) -> Option<Value> {
+/// 解析单段 `[InitVar]` / `<initvar>` 文本为 JSON 对象:
+///   1. 优先识别 `_.set` / `_.assign` / `_.insert` 命令序列;
+///   2. 像 JSON / JSON5(`{`/`[`/`//`/`/*` 开头):优先 `parse_json_tolerant`,失败回退真实 YAML;
+///   3. 其他文本:优先真实 YAML(`serde_yml`,支持序列/行内数组/VWD 元组/merge key `<<:`/块标量),
+///      失败回退 `parse_json_tolerant`。
+pub fn parse_init_var_content(raw: &str) -> Option<Value> {
     let content = preprocess_init_var_content(raw);
     if content.is_empty() {
         return None;
@@ -118,24 +176,19 @@ fn parse_init_var_content(raw: &str) -> Option<Value> {
         let _ = vars.apply_patches_lenient(&ops);
         return Some(vars.tree().clone());
     }
-    let looks_json = content.starts_with('{') || content.starts_with('[');
+    let looks_json = content.starts_with('{')
+        || content.starts_with('[')
+        || content.starts_with("//")
+        || content.starts_with("/*");
     if looks_json {
-        // 像 JSON:JSON / JSON5 修复优先,失败回落 YAML
         if let Ok(v) = parse_json_tolerant(&content) {
             if v.is_object() {
                 return Some(v);
             }
         }
-        let y = parse_indented_yaml(&content);
-        return y
-            .as_object()
-            .map(|m| !m.is_empty())
-            .unwrap_or(false)
-            .then_some(y);
+        return parse_yaml_object(&content);
     }
-    // 不像 JSON:YAML 优先,失败回落 JSON / JSON5 修复
-    let y = parse_indented_yaml(&content);
-    if y.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
+    if let Some(y) = parse_yaml_object(&content) {
         return Some(y);
     }
     if let Ok(v) = parse_json_tolerant(&content) {
@@ -146,161 +199,125 @@ fn parse_init_var_content(raw: &str) -> Option<Value> {
     None
 }
 
-/// 解析 YAML 风格缩进键值对(字符串/数字/布尔/null;忽略注释与列表)
-fn parse_indented_yaml(content: &str) -> Value {
-    let lines: Vec<(usize, String)> = content
-        .split('\n')
-        .map(|l| l.replace('\t', "  "))
-        .map(|l| {
-            let indent = l.chars().take_while(|c| *c == ' ').count();
-            (indent, l.trim().to_string())
-        })
-        .filter(|(_, raw)| !raw.is_empty() && !raw.starts_with('#'))
-        .collect();
-    if lines.is_empty() {
-        return json!({});
-    }
-    let mut idx = 0usize;
-    let root_indent = lines[0].0;
-    Value::Object(parse_yaml_block(&lines, &mut idx, root_indent))
-}
-
-/// 递归解析同一缩进层的键值对;更深缩进作为子对象递归
-fn parse_yaml_block(
-    lines: &[(usize, String)],
-    idx: &mut usize,
-    indent: usize,
-) -> Map<String, Value> {
-    let mut obj = Map::new();
-    while *idx < lines.len() {
-        let (ind, raw) = &lines[*idx];
-        if *ind < indent {
-            break; // 缩进变浅,返回上层
-        }
-        if *ind > indent {
-            // 防御:深层行应由递归消费,跳过避免死循环
-            *idx += 1;
-            continue;
-        }
-        let Some(colon) = raw.find(':') else {
-            *idx += 1;
-            continue;
-        };
-        if colon == 0 {
-            *idx += 1;
-            continue;
-        }
-        let key = raw[..colon]
-            .trim()
-            .trim_matches('"')
-            .trim_matches('\'')
-            .to_string();
-        let value_raw = raw[colon + 1..].trim().to_string();
-        *idx += 1;
-        // YAML 块标量(`key: >-` / `key: |`):后续缩进更深的行都属于这个值。
-        // 社区整页卡(露出日记-0615 等)的衣物/物品描述全是折叠标量;不认它会把
-        // 描述行当新的键值对,key 变成 `>-`、描述被拆成半截键,变量树整层错乱。
-        // 前端镜像实现:web/src/mvu/variables.ts(blockScalarKind/foldBlockScalar)。
-        if let Some(folded) = block_scalar_marker(&value_raw) {
-            let base_indent = *ind;
-            let mut body: Vec<String> = Vec::new();
-            while *idx < lines.len() && lines[*idx].0 > base_indent {
-                body.push(lines[*idx].1.clone());
-                *idx += 1;
-            }
-            obj.insert(key, Value::String(fold_block_scalar(&body, folded)));
-            continue;
-        }
-        if value_raw.is_empty() {
-            // 子节点:下一行缩进更深则递归
-            if *idx < lines.len() && lines[*idx].0 > indent {
-                let child_indent = lines[*idx].0;
-                let child = parse_yaml_block(lines, idx, child_indent);
-                obj.insert(key, Value::Object(child));
-            } else {
-                obj.insert(key, Value::Object(Map::new()));
-            }
+/// 用 `serde_yml` 解析 YAML 映射为 `serde_json::Value::Object`:
+/// - 先解析为 `serde_yml::Value` 并调用 `apply_merge()` 展开 `<<:` 合并键;
+/// - 若原文含前导制表符缩进导致严格 YAML 解析失败,将行首 `\t` 转为两空格后重试一次;
+/// - 仅接受顶层非空对象(避免把 JSON5 注释块或纯文本误判为合法 YAML)。
+fn parse_yaml_object(content: &str) -> Option<Value> {
+    let parsed = parse_yaml_value(content).or_else(|| {
+        if content.contains('\t') {
+            let detabbed = replace_leading_tabs(content);
+            parse_yaml_value(&detabbed)
         } else {
-            obj.insert(key, parse_yaml_scalar(&value_raw));
+            None
         }
-    }
-    obj
+    })?;
+    let json = yaml_value_to_json(parsed);
+    json.as_object()
+        .map(|m| !m.is_empty())
+        .unwrap_or(false)
+        .then_some(json)
 }
 
-/// YAML 块标量标记(`>` 折叠 / `|` 字面,允许 `-`/`+` chomp 与缩进指示数字)。
-/// 返回 `Some(true)` = 折叠型,`Some(false)` = 字面型,`None` = 普通标量。
-fn block_scalar_marker(raw: &str) -> Option<bool> {
-    let t = raw.trim();
-    let mut chars = t.chars();
-    let head = chars.next()?;
-    if head != '>' && head != '|' {
-        return None;
-    }
-    let rest = chars.as_str();
-    if !rest
-        .chars()
-        .all(|c| c == '-' || c == '+' || c.is_ascii_digit())
-    {
-        return None;
-    }
-    Some(head == '>')
+fn parse_yaml_value(input: &str) -> Option<serde_yml::Value> {
+    let mut val = serde_yml::from_str::<serde_yml::Value>(input).ok()?;
+    let _ = val.apply_merge();
+    Some(val)
 }
 
-/// 组装块标量:`>` 折叠(相邻非空行以空格连接、空行变换行),`|` 字面保留换行;
-/// 末尾 chomp 掉尾部空白(与 YAML clip chomping 一致,不保留末尾空行)。
-fn fold_block_scalar(body: &[String], folded: bool) -> String {
-    let joined = if folded {
-        let mut out = String::new();
-        for piece in body {
-            if piece.is_empty() {
-                out.push('\n');
-            } else if out.is_empty() || out.ends_with('\n') {
-                out.push_str(piece);
-            } else {
+/// 仅替换每行前导 `\t` 为两空格(保留行内字符串内容中的 `\t`)。
+fn replace_leading_tabs(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for (idx, line) in input.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        let mut chars = line.chars().peekable();
+        while let Some(&c) = chars.peek() {
+            if c == '\t' {
+                out.push_str("  ");
+                chars.next();
+            } else if c == ' ' {
                 out.push(' ');
-                out.push_str(piece);
+                chars.next();
+            } else {
+                break;
             }
         }
-        out
-    } else {
-        body.join("\n")
-    };
-    joined.trim_end().to_string()
+        out.extend(chars);
+    }
+    out
 }
 
-fn parse_yaml_scalar(raw: &str) -> Value {
-    let t = raw.trim();
-    if (t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')) {
-        return Value::String(t[1..t.len() - 1].to_string());
+/// 递归将 `serde_yml::Value` 转为 `serde_json::Value`(支持数字/布尔等非字符串映射键与 Tagged 值)。
+fn yaml_value_to_json(v: serde_yml::Value) -> Value {
+    match v {
+        serde_yml::Value::Null => Value::Null,
+        serde_yml::Value::Bool(b) => Value::Bool(b),
+        serde_yml::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Value::Number(i.into())
+            } else if let Some(u) = n.as_u64() {
+                Value::Number(u.into())
+            } else if let Some(f) = n.as_f64() {
+                serde_json::Number::from_f64(f)
+                    .map(Value::Number)
+                    .unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            }
+        }
+        serde_yml::Value::String(s) => Value::String(s),
+        serde_yml::Value::Sequence(seq) => {
+            Value::Array(seq.into_iter().map(yaml_value_to_json).collect())
+        }
+        serde_yml::Value::Mapping(map) => {
+            let mut obj = Map::new();
+            let mut deferred_merges: Vec<Map<String, Value>> = Vec::new();
+            for (k, val) in map {
+                let key = yaml_key_to_string(k);
+                let jv = yaml_value_to_json(val);
+                if key == "<<" {
+                    match jv {
+                        Value::Object(m) => deferred_merges.push(m),
+                        Value::Array(arr) => {
+                            for item in arr {
+                                if let Value::Object(m) = item {
+                                    deferred_merges.push(m);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                obj.insert(key, jv);
+            }
+            // 兜底:若 apply_merge 未展开某些 `<<:` 映射,按显式键优先补齐缺省键
+            for merge_map in deferred_merges {
+                for (mk, mv) in merge_map {
+                    obj.entry(mk).or_insert(mv);
+                }
+            }
+            Value::Object(obj)
+        }
+        serde_yml::Value::Tagged(tagged) => yaml_value_to_json(tagged.value),
     }
-    // 空容器标量(与前端 variables.ts parseYamlScalar 对齐):
-    // initvar 常见 `shipgirls: {}` 形态,解析成字符串会污染变量树
-    if t == "{}" {
-        return json!({});
+}
+
+fn yaml_key_to_string(k: serde_yml::Value) -> String {
+    match k {
+        serde_yml::Value::String(s) => s,
+        serde_yml::Value::Bool(b) => b.to_string(),
+        serde_yml::Value::Number(n) => n.to_string(),
+        serde_yml::Value::Null => "null".to_string(),
+        serde_yml::Value::Tagged(t) => yaml_key_to_string(t.value),
+        other => yaml_value_to_json(other).to_string(),
     }
-    if t == "[]" {
-        return json!([]);
-    }
-    if t == "true" {
-        return json!(true);
-    }
-    if t == "false" {
-        return json!(false);
-    }
-    if t == "null" || t == "~" {
-        return Value::Null;
-    }
-    if let Ok(n) = t.parse::<i64>() {
-        return json!(n);
-    }
-    if let Ok(f) = t.parse::<f64>() {
-        return json!(f);
-    }
-    Value::String(t.to_string())
 }
 
 /// 深度合并(对象递归,标量/数组覆盖)
-fn merge_deep(target: &mut Value, patch: &Value) {
+pub fn merge_deep(target: &mut Value, patch: &Value) {
     if let (Value::Object(t), Value::Object(p)) = (target, patch) {
         for (k, v) in p {
             match t.get_mut(k) {

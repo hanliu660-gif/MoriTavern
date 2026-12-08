@@ -1,4 +1,5 @@
-// variables.ts — JSR v4.13.0 同步 7 作用域变量镜像与 MVU 兼容层代码生成
+// variables.ts — JSR v4.13.0 同步 7 作用域变量镜像与完整 MVU 兼容层代码生成
+import { MVU_INLINE_ENGINE_JS, MVU_SCHEMA_ENGINE_JS } from '../mvu-inline-engine';
 
 /**
  * 生成 7 作用域同步变量 API JS 源码段：
@@ -85,6 +86,7 @@ var __kdVarSchemas={};
 function registerVariableSchema(schema,opt){
   if(opt&&opt.type)__kdVarSchemas[opt.type]=schema;
 }
+${MVU_SCHEMA_ENGINE_JS}
 function __kdResolveMsgForVar(mid){
   var msgs=__kdState.messages||[];
   if(msgs.length===0)return null;
@@ -145,13 +147,19 @@ function __kdCanPushMvu(stat){
   for(var i=0;i<__kdBootMvuKeys.length;i++){if(!(__kdBootMvuKeys[i] in stat))return false;}
   return true;
 }
-function __kdPushMvuToHost(stat,disp){
+function __kdPushMvuToHost(stat,disp,delta,schema,books){
   if(!__kdCanPushMvu(stat))return;
-  var cleanStat=__kdUnwrapStat(__kdClone(stat));
-  var cleanDisp=__kdUnwrapStat(__kdClone(__kdIsPlain(disp)?disp:stat));
+  var cleanStat=__kdClone(stat);
+  var cleanDisp=__kdClone(__kdIsPlain(disp)?disp:stat);
+  var cleanDelta=__kdIsPlain(delta)?__kdClone(delta):{};
+  var cleanSchema=__kdIsPlain(schema)?__kdClone(schema):(__kdState.mvu.schema||{type:'object',properties:{}});
+  var cleanBooks=__kdIsPlain(books)?__kdClone(books):(__kdState.mvu.initialized_lorebooks||{});
   __kdState.mvu.stat_data=cleanStat;
   __kdState.mvu.display_data=cleanDisp;
-  __kdThPost('mvu-replace',{data:{stat_data:cleanStat,display_data:cleanDisp}});
+  __kdState.mvu.delta_data=cleanDelta;
+  __kdState.mvu.schema=cleanSchema;
+  __kdState.mvu.initialized_lorebooks=cleanBooks;
+  __kdThPost('mvu-replace',{data:{stat_data:cleanStat,display_data:cleanDisp,delta_data:cleanDelta,schema:cleanSchema,initialized_lorebooks:cleanBooks}});
 }
 function __kdPersistScope(opt,nextObj){
   var o=opt&&typeof opt==='object'?opt:{type:'chat'};
@@ -270,38 +278,75 @@ function deleteVariable(path,opt){
   },o);
   return {variables:vars,delete_occurred:occurred};
 }
-var __kdMvuEvents=Object.freeze({
-  VARIABLE_INITIALIZED:'mag_variable_initialized',
-  VARIABLE_UPDATE_STARTED:'mag_variable_update_started',
-  COMMAND_PARSED:'mag_command_parsed',
-  VARIABLE_UPDATE_ENDED:'mag_variable_update_ended',
-  BEFORE_MESSAGE_UPDATE:'mag_before_message_update',
-  SINGLE_VARIABLE_UPDATED:'mag_variable_updated',
-});
-function __kdMvuSnapshotView(){
+${MVU_INLINE_ENGINE_JS}
+var __kdMvuEvents=__kdMeEvents;
+function __kdMvuSnapshotView(opt){
+  if(opt&&opt.type==='message'){
+    var msg=__kdResolveMsgForVar(opt.message_id);
+    if(msg){
+      var sw=typeof msg.swipe_id==='number'?msg.swipe_id:0;
+      var md=(Array.isArray(msg.swipes_data)&&__kdIsPlain(msg.swipes_data[sw]))?msg.swipes_data[sw]:(__kdIsPlain(msg.data)?msg.data:null);
+      if(md&&__kdIsPlain(md.stat_data))return __kdMeNormMvu(md,__kdState.mvu);
+    }
+  }
   var c=getVariables({type:'chat'});
   var st=__kdIsPlain(c.stat_data)?c.stat_data:__kdClone(__kdState.mvu.stat_data||{});
   var dp=__kdIsPlain(c.display_data)?c.display_data:__kdClone(__kdState.mvu.display_data||st);
-  return Object.assign({},c,{stat_data:st,display_data:dp,delta_data:{}});
+  var dl=__kdIsPlain(c.delta_data)?c.delta_data:__kdClone(__kdState.mvu.delta_data||{});
+  var sc=__kdIsPlain(c.schema)?c.schema:__kdClone(__kdState.mvu.schema||{type:'object',properties:{}});
+  var bk=__kdIsPlain(c.initialized_lorebooks)?c.initialized_lorebooks:__kdClone(__kdState.mvu.initialized_lorebooks||{});
+  return Object.assign({},c,{stat_data:st,display_data:dp,delta_data:dl,schema:sc,initialized_lorebooks:bk});
 }
+function __kdReplaceMvu(data,opt){
+  if(!data||typeof data!=='object')return Promise.resolve();
+  var before=__kdMvuSnapshotView(opt);
+  var next=__kdMeNormMvu(data);
+  if(__kdMeSchemas.length>0||__kdMeHasConstraints(next.schema)){
+    next.stat_data=__kdMeApplySchemas(next.stat_data,before.stat_data,next.schema);
+  }
+  if(!__kdIsPlain(data.delta_data)||Object.keys(next.delta_data).length===0){
+    next.delta_data=__kdMeDelta(before.stat_data,next.stat_data,next.display_data);
+  }
+  if(opt&&opt.type==='message'){
+    var msg=__kdResolveMsgForVar(opt.message_id);
+    if(msg){
+      var sw=typeof msg.swipe_id==='number'?msg.swipe_id:0;
+      if(!Array.isArray(msg.swipes_data))msg.swipes_data=[];
+      msg.swipes_data[sw]=__kdClone(next);
+      msg.data=__kdClone(next);
+    }
+  }else{
+    var c=getVariables({type:'chat'});
+    c.stat_data=next.stat_data;c.display_data=next.display_data;c.delta_data=next.delta_data;
+    c.schema=next.schema;c.initialized_lorebooks=next.initialized_lorebooks;
+    __kdState.variables.chat=c;
+    __kdPushMvuToHost(next.stat_data,next.display_data,next.delta_data,next.schema,next.initialized_lorebooks);
+  }
+  eventEmit(__kdMvuEvents.VARIABLE_UPDATE_ENDED,next,before);
+  return Promise.resolve();
+}
+function __kdThFire(ev,args){eventEmit.apply(null,[ev].concat(args));}
 var Mvu=Object.freeze({
   getVariables:__kdMvuSnapshotView,
   getMvuData:__kdMvuSnapshotView,
-  replaceMvuData:function(data){
-    if(!data||typeof data!=='object')return Promise.resolve();
-    var st=__kdIsPlain(data.stat_data)?__kdUnwrapStat(__kdClone(data.stat_data)):{};
-    var dp=__kdIsPlain(data.display_data)?__kdUnwrapStat(__kdClone(data.display_data)):__kdClone(st);
-    var c=getVariables({type:'chat'});
-    c.stat_data=st;c.display_data=dp;c.delta_data={};
-    __kdState.variables.chat=c;
-    __kdPushMvuToHost(st,dp);
-    eventEmit(__kdMvuEvents.VARIABLE_UPDATE_ENDED,__kdMvuSnapshotView());
-    return Promise.resolve();
-  },
-  parseMessage:function(text){
-    var raw=String(text==null?'':text);
-    var cleaned=raw.replace(/<(?:UpdateVariable|VariableUpdate)\\b[^>]*>[\\s\\S]*?<\\/(?:UpdateVariable|VariableUpdate)>/gi,'');
-    return {cleaned:cleaned,commands:[]};
+  replaceMvuData:__kdReplaceMvu,
+  parseMessage:function(text,oldData){return __kdMeParseMsg(text,oldData,__kdMvuSnapshotView,__kdThFire,__kdThFire);},
+  getMvuVariable:__kdMeGetVar,
+  setMvuVariable:function(mvuData,path,newValue,opts){return __kdMeSetVar(mvuData,path,newValue,opts,__kdThFire);},
+  getRecordFromMvuData:__kdMeGetRecord,
+  getCurrentMvuData:function(){return __kdMvuSnapshotView({type:'message',message_id:getCurrentMessageId()});},
+  replaceCurrentMvuData:function(data){return __kdReplaceMvu(data,{type:'message',message_id:getCurrentMessageId()});},
+  reloadInitVar:function(mvuData){
+    var target=mvuData&&typeof mvuData==='object'?mvuData:__kdMvuSnapshotView();
+    return __kdThCallHost('mvu-reload-initvar',[]).then(function(res){
+      if(res&&__kdIsPlain(res.stat_data)){
+        if(!__kdIsPlain(target.stat_data))target.stat_data={};
+        __kdMergeReplace(target.stat_data,res.stat_data);
+        eventEmit(__kdMvuEvents.VARIABLE_INITIALIZED,target,0);
+        return true;
+      }
+      return false;
+    }).catch(function(){return false;});
   },
   isDuringExtraAnalysis:function(){return false;},
   events:__kdMvuEvents,

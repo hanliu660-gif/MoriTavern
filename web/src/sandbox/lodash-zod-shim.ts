@@ -1,9 +1,11 @@
-// lodash-zod-shim.ts — 沙箱内联 Lodash 扩展子集 + MVU Schema / Zod 轻桩源码字符串
+// lodash-zod-shim.ts — 沙箱内联 Lodash 扩展子集 + MVU Schema / Zod 校验强转引擎源码字符串
 // 独立成兄弟模块,保持 boot-script.ts < 1000 行;用 String.raw 保证正则反斜杠不被模板字面量吃掉。
-// 注意:_.get 的 stat_data 叶子解包(Array.isArray(v)&&v.length>=1 → v[0])与 mvu/unwrap.ts 的
-// unwrapStatLeaf 语义同步,改动必须双侧同改。
+// 注意:_.get 的 stat_data 叶子解包(Array.isArray(v)&&v.length===2&&typeof v[1]==='string' → v[0])
+// 与 mvu/unwrap.ts 的 unwrapStatLeaf 语义同步,绝不截断真实数组,改动必须双侧同改。
 
-export const LODASH_ZOD_SHIM_JS: string = String.raw`
+import { MVU_SCHEMA_ENGINE_JS } from './mvu-inline-engine';
+
+const LODASH_PART_JS: string = String.raw`
 // ---- lodash 扩展子集(保留 stat_data 叶子 [新值,原因] 自动取 [0]) ----
 const __kdToPath=(p)=>{
   if(Array.isArray(p))return p.map(String).filter((s)=>s.length>0);
@@ -66,7 +68,8 @@ const __kdPathHas=(obj,path)=>{
 const __kdIsPlainObject=(v)=>{
   if(v===null||typeof v!=='object'||Array.isArray(v))return false;
   const proto=Object.getPrototypeOf(v);
-  return proto===null||proto===Object.prototype;
+  if(proto===null)return true;
+  return Object.prototype.toString.call(v)==='[object Object]'&&Object.getPrototypeOf(proto)===null;
 };
 const __kdCloneDeep=(v,seen)=>{
   if(v===null||typeof v!=='object')return v;
@@ -245,7 +248,7 @@ const __kdChain=(initial,explicit)=>{
 };
 const _=Object.assign(function(val){return __kdChain(val,false);},{
   chain:(val)=>__kdChain(val,true),
-  get:(obj,path,def)=>{let v=__kdPathRead(obj,path);if(Array.isArray(v)&&v.length>=1)v=v[0];return v===undefined||v===null?def:v;},
+  get:(obj,path,def)=>{let v=__kdPathRead(obj,path);if(Array.isArray(v)&&v.length===2&&typeof v[1]==='string')v=v[0];return v===undefined||v===null?def:v;},
   set:(obj,path,value)=>__kdPathWrite(obj,path,value),
   update:(obj,path,updater)=>{const cur=__kdPathRead(obj,path);const next=typeof updater==='function'?updater(cur):cur;return __kdPathWrite(obj,path,next);},
   unset:(obj,path)=>__kdPathUnset(obj,path),
@@ -355,12 +358,15 @@ const _=Object.assign(function(val){return __kdChain(val,false);},{
     return wrapped;
   },
 });
-// ---- MVU Schema 注册与轻量链式 Zod 桩(兼容 WuWa/小兔子/碧蓝航线 MVU Zod 脚本) ----
-const __kdMvuSchemas=[];
-const registerMvuSchema=function(schema){__kdMvuSchemas.push(schema);return schema;};
+`;
+
+const ZOD_PART_JS: string = String.raw`
+const __kdMvuSchemas=__kdMeSchemas;
+const __kdApplyMvuSchemas=__kdMeApplySchemas;
+const z=(()=>{
 const __kdMakeZod=(kind,meta)=>{
-  const cfg=Object.assign({kind,transforms:[],hasDefault:false,defaultVal:undefined,hasCatch:false,catchVal:undefined,coerce:null,shape:null,optional:false,nullable:false,minVal:null,maxVal:null,intOnly:false,nonEmpty:false},meta||{});
-  const derive=(patch)=>__kdMakeZod(cfg.kind,Object.assign({},cfg,{transforms:cfg.transforms.slice()},patch));
+  const cfg=Object.assign({kind,transforms:[],refines:[],hasDefault:false,defaultVal:undefined,hasCatch:false,catchVal:undefined,coerce:null,shape:null,optional:false,nullable:false,minVal:null,maxVal:null,intOnly:false,nonEmpty:false,extensible:undefined,strict:false,pipeTarget:null},meta||{});
+  const derive=(patch)=>__kdMakeZod(cfg.kind,Object.assign({},cfg,{transforms:cfg.transforms.slice(),refines:cfg.refines.slice()},patch));
   const evalVal=(v)=>{
     let val=v;
     if(val===undefined&&cfg.hasDefault)val=typeof cfg.defaultVal==='function'?cfg.defaultVal():__kdCloneDeep(cfg.defaultVal);
@@ -388,6 +394,10 @@ const __kdMakeZod=(kind,meta)=>{
       if(!cfg.options.includes(val))throw new Error('Invalid enum value');
     }else if(cfg.kind==='literal'){
       if(val!==cfg.value)throw new Error('Expected literal '+String(cfg.value));
+    }else if(cfg.kind==='union'&&Array.isArray(cfg.options)){
+      let ok=false;
+      for(const opt of cfg.options){if(opt&&typeof opt.safeParse==='function'){const r=opt.safeParse(val);if(r&&r.success){val=r.data;ok=true;break;}}}
+      if(!ok)throw new Error('Invalid union value');
     }else if(cfg.kind==='array'){
       if(!Array.isArray(val))throw new Error('Expected array');
       if(cfg.nonEmpty&&val.length===0)throw new Error('Array must not be empty');
@@ -396,24 +406,38 @@ const __kdMakeZod=(kind,meta)=>{
       if(cfg.item&&typeof cfg.item.parse==='function')val=val.map((it)=>cfg.item.parse(it));
     }else if(cfg.kind==='object'&&cfg.shape){
       if(!val||typeof val!=='object'||Array.isArray(val))throw new Error('Expected object');
-      const res=Object.assign({},val);
+      const allowUnknown=cfg.extensible===true||(cfg.meta&&cfg.meta.extensible===true);
+      const tpl=cfg.meta&&cfg.meta.template;
+      const res={};
+      for(const k of Object.keys(val)){
+        if(FORBIDDEN.has(k)||k in cfg.shape)continue;
+        if(cfg.strict)throw new Error('Unrecognized key: '+k);
+        if(allowUnknown)res[k]=tpl!==undefined?__kdMeApplyTpl(val[k],tpl):val[k];
+      }
       for(const k of Object.keys(cfg.shape)){
         const sub=cfg.shape[k];
-        if(sub&&typeof sub.parse==='function'&&(k in res||sub._def&&sub._def.hasDefault)){
-          res[k]=sub.parse(res[k]);
+        if(sub&&typeof sub.parse==='function'&&(k in val||sub._def&&sub._def.hasDefault)){
+          res[k]=sub.parse(val[k]);
         }
       }
       val=res;
     }else if(cfg.kind==='record'){
       if(!val||typeof val!=='object'||Array.isArray(val))throw new Error('Expected record object');
       const valSchema=cfg.val||cfg.key;
+      const tpl=cfg.meta&&cfg.meta.template;
       const res={};
       for(const k of Object.keys(val)){
-        res[k]=(valSchema&&typeof valSchema.parse==='function')?valSchema.parse(val[k]):val[k];
+        if(FORBIDDEN.has(k))continue;
+        const item=tpl!==undefined?__kdMeApplyTpl(val[k],tpl):val[k];
+        res[k]=(valSchema&&typeof valSchema.parse==='function')?valSchema.parse(item):item;
       }
       val=res;
+    }else if(cfg.kind==='lazy'&&typeof cfg.getter==='function'){
+      const inner=cfg.getter();if(inner&&typeof inner.parse==='function')val=inner.parse(val);
     }
     for(const tf of cfg.transforms)val=tf(val);
+    for(const rf of cfg.refines)if(!rf(val))throw new Error('Refinement failed');
+    if(cfg.pipeTarget&&typeof cfg.pipeTarget.parse==='function')val=cfg.pipeTarget.parse(val);
     return val;
   };
   const node={
@@ -442,12 +466,12 @@ const __kdMakeZod=(kind,meta)=>{
     toUpperCase:()=>derive({transforms:cfg.transforms.concat([(x)=>typeof x==='string'?x.toUpperCase():x])}),
     transform:(fn)=>derive({transforms:typeof fn==='function'?cfg.transforms.concat([fn]):cfg.transforms}),
     describe:(d)=>derive({description:d}),
-    meta:(m)=>derive({meta:m}),
+    meta:(m)=>derive(Object.assign({meta:Object.assign({},cfg.meta||{},m||{})},m&&typeof m.extensible==='boolean'?{extensible:m.extensible}:{})),
     brand:()=>derive({}),
     readonly:()=>derive({}),
-    refine:()=>derive({}),
+    refine:(fn)=>derive({refines:typeof fn==='function'?cfg.refines.concat([fn]):cfg.refines}),
     superRefine:()=>derive({}),
-    pipe:(other)=>other&&typeof other.parse==='function'?other:derive({}),
+    pipe:(other)=>derive({pipeTarget:other&&typeof other.parse==='function'?other:null}),
     catch:(c)=>derive({hasCatch:true,catchVal:c}),
     or:()=>derive({}),
     and:()=>derive({}),
@@ -457,8 +481,8 @@ const __kdMakeZod=(kind,meta)=>{
     pick:(mask)=>{const s={};if(cfg.shape&&mask)for(const k of Object.keys(mask))if(mask[k]&&k in cfg.shape)s[k]=cfg.shape[k];return derive({shape:s});},
     omit:(mask)=>{const s=Object.assign({},cfg.shape||{});if(mask)for(const k of Object.keys(mask))if(mask[k])delete s[k];return derive({shape:s});},
     partial:()=>derive({}),
-    passthrough:()=>derive({}),
-    strict:()=>derive({}),
+    passthrough:()=>derive({extensible:true,strict:false}),
+    strict:()=>derive({extensible:false,strict:true}),
     catchall:()=>derive({}),
     parse:(v)=>{
       try{return evalVal(v);}
@@ -475,8 +499,8 @@ const __kdMakeZod=(kind,meta)=>{
 };
 const __kdZodRaw={
   object:(shape)=>__kdMakeZod('object',{shape:shape||{}}),
-  strictObject:(shape)=>__kdMakeZod('object',{shape:shape||{}}),
-  looseObject:(shape)=>__kdMakeZod('object',{shape:shape||{}}),
+  strictObject:(shape)=>__kdMakeZod('object',{shape:shape||{},extensible:false,strict:true}),
+  looseObject:(shape)=>__kdMakeZod('object',{shape:shape||{},extensible:true,strict:false}),
   string:()=>__kdMakeZod('string'),
   number:()=>__kdMakeZod('number'),
   int:()=>__kdMakeZod('number',{intOnly:true}),
@@ -507,5 +531,8 @@ const __kdZodRaw={
   }),
 };
 __kdZodRaw.z=__kdZodRaw;
-const z=Object.freeze(__kdZodRaw);
+return Object.freeze(__kdZodRaw);
+})();
 `;
+
+export const LODASH_ZOD_SHIM_JS: string = LODASH_PART_JS + MVU_SCHEMA_ENGINE_JS + ZOD_PART_JS;

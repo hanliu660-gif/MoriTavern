@@ -3,7 +3,7 @@
 // 作者脚本用 `typeof v === 'string'` 过滤衣物名;Kedai 内部按 MagVarUpdate 约定
 // 存成 [值, 原因] 对,若原样下发给帧内脚本,过滤后全空(实测 8 个衣柜类别 0 项)。
 import { describe, expect, it } from 'vitest';
-import { unwrapStatTree, wrapStatTree } from './unwrap';
+import { isValueWithDescription, unwrapStatLeaf, unwrapStatTree, wrapStatTree } from './unwrap';
 
 describe('unwrapStatTree / wrapStatTree', () => {
   it('整树解包:叶子对取 [0],真实数组/对象递归保留', () => {
@@ -48,5 +48,40 @@ describe('unwrapStatTree / wrapStatTree', () => {
     expect((wrapped.新世界 as Record<string, unknown>)['年分']).toEqual([2026, '界面写入']);
     // 解包 → 反解包 往返,值不丢
     expect(unwrapStatTree(wrapped)).toEqual(bare);
+  });
+
+  it('CORE-P0-3: unwrapStatLeaf / unwrapStatTree 绝不截断真实数组（0/1/3+ 元素、[1,2] 与已包裹 2 元素数组）', () => {
+    expect(isValueWithDescription([100, '生命值'])).toBe(true);
+    expect(isValueWithDescription(['剑', '药水', '钥匙'])).toBe(false);
+    expect(isValueWithDescription(['剑'])).toBe(false);
+    expect(isValueWithDescription([])).toBe(false);
+    expect(isValueWithDescription([1, 2])).toBe(false);
+
+    // 单点解包：真实数组原样返回，绝不退化成首元素 "剑"
+    expect(unwrapStatLeaf(['剑', '药水', '钥匙'])).toEqual(['剑', '药水', '钥匙']);
+    expect(unwrapStatLeaf(['剑'])).toEqual(['剑']);
+    expect(unwrapStatLeaf([])).toEqual([]);
+    expect(unwrapStatLeaf([1, 2])).toEqual([1, 2]);
+    // 经 wrapStatTree 包裹的 2 元素字符串数组 [["剑","盾"], ""] 解包回 ["剑","盾"]
+    expect(unwrapStatLeaf([['剑', '盾'], ''])).toEqual(['剑', '盾']);
+    expect(unwrapStatLeaf([100, '生命值'])).toBe(100);
+
+    // 整树解包保留全部真实数组
+    const tree = {
+      背包: ['剑', '药水', '钥匙'],
+      单件: ['剑'],
+      空袋: [],
+      坐标: [1, 2],
+      包裹双项: [['剑', '盾'], '初始'],
+      血量: [100, '满血'],
+    };
+    expect(unwrapStatTree(tree)).toEqual({
+      背包: ['剑', '药水', '钥匙'],
+      单件: ['剑'],
+      空袋: [],
+      坐标: [1, 2],
+      包裹双项: ['剑', '盾'],
+      血量: 100,
+    });
   });
 });

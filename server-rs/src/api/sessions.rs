@@ -142,6 +142,7 @@ pub async fn create_session(
     }
     let svc = state.sessions.clone();
     let characters = state.characters.clone();
+    let world_books = state.world_books.clone();
     let title = body.title.clone();
     let greeting_index = body.greeting_index.unwrap_or(0);
     match state
@@ -149,7 +150,14 @@ pub async fn create_session(
             let s = svc.create(&cid, title.as_deref())?;
             // 角色带开场白时,作为会话第一条 assistant 消息写入,
             // 使聊天窗口自动显示开场白,且引擎上下文天然包含它
-            seed_first_message(&characters, &svc, &s.id, &s.character_id, greeting_index);
+            seed_first_message(
+                &characters,
+                &svc,
+                Some(&world_books),
+                &s.id,
+                &s.character_id,
+                greeting_index,
+            );
             Ok::<_, String>(s)
         })
         .await
@@ -176,10 +184,13 @@ fn collect_greetings(rec: &crate::models::types::CharacterRecord) -> Vec<String>
 }
 
 /// 若角色有开场且会话尚无任何消息,把指定序号的开场(越界回退 0)作为首条
-/// assistant 消息写入。供 create_session、chat/send(ensure_session)与 regreet 复用。
+/// assistant 消息写入;若开场含 `<initvar>` 或 `<UpdateVariable>`/`<Update>`,
+/// 同步初始化 `session_assistant_vars` 与首楼 `extra.mvu`。
+/// 供 create_session、chat/send(ensure_session)与 regreet 复用。
 pub(crate) fn seed_first_message(
     characters: &crate::services::character_service::CharacterService,
     sessions: &crate::services::session_service::SessionService,
+    world_books: Option<&crate::services::world_book_service::WorldBookService>,
     session_id: &str,
     character_id: &str,
     greeting_index: usize,
@@ -196,12 +207,22 @@ pub(crate) fn seed_first_message(
     }
     let idx = greeting_index.min(greetings.len() - 1);
     let fm = &greetings[idx];
-    let _ = sessions.add_message(
+    if let Ok(msg) = sessions.add_message(
         session_id,
         "assistant",
         fm,
         json!({ "ts": chrono::Utc::now().timestamp_millis(), "first_mes": true }),
-    );
+    ) {
+        crate::services::session_mvu::init_greeting_mvu(
+            sessions,
+            characters,
+            world_books,
+            session_id,
+            character_id,
+            msg.id,
+            fm,
+        );
+    }
 }
 
 /// 并发守卫(P0-3):检查会话是否有活跃或排队中的生成任务,用于写操作返回 409 Conflict。
@@ -227,6 +248,7 @@ pub async fn regreet(
     }
     let svc = state.sessions.clone();
     let characters = state.characters.clone();
+    let world_books = state.world_books.clone();
     let sid = session_id.clone();
     let greeting_index = body.greeting_index;
     let found = state
@@ -236,6 +258,7 @@ pub async fn regreet(
             seed_first_message(
                 &characters,
                 &svc,
+                Some(&world_books),
                 &sid,
                 &session.character_id,
                 greeting_index,
@@ -569,6 +592,42 @@ pub async fn history(
     Json(json!({ "messages": values })).into_response()
 }
 
+async fn update_message_inner(
+    state: Arc<AppState>,
+    sid: String,
+    id: i64,
+    content: String,
+) -> Response {
+    if sid.trim().is_empty() {
+        return err_status("缺少 session_id 或 id", StatusCode::BAD_REQUEST);
+    }
+    if is_session_generating(&state, &sid) {
+        return err_status("该会话正在生成中", StatusCode::CONFLICT);
+    }
+    let svc = state.sessions.clone();
+    let characters = state.characters.clone();
+    let world_books = state.world_books.clone();
+    match state
+        .db_call(move || {
+            let updated = svc.update_message(&sid, id, &content)?;
+            let synced = crate::services::session_mvu::reparse_edited_assistant_mvu(
+                &svc,
+                &characters,
+                Some(&world_books),
+                &sid,
+                &updated,
+            )
+            .unwrap_or(updated);
+            Some(synced)
+        })
+        .await
+    {
+        Err(e) => db_err(&e),
+        Ok(Some(m)) => Json(m).into_response(),
+        Ok(None) => err_status("消息不存在", StatusCode::NOT_FOUND),
+    }
+}
+
 pub async fn update_message(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -581,21 +640,19 @@ pub async fn update_message(
     let Some(content) = body.content else {
         return err_status("缺少 content", StatusCode::BAD_REQUEST);
     };
-    if sid.trim().is_empty() {
-        return err_status("缺少 session_id 或 id", StatusCode::BAD_REQUEST);
-    }
-    if is_session_generating(&state, &sid) {
-        return err_status("该会话正在生成中", StatusCode::CONFLICT);
-    }
-    let svc = state.sessions.clone();
-    match state
-        .db_call(move || svc.update_message(&sid, id, &content))
-        .await
-    {
-        Err(e) => db_err(&e),
-        Ok(Some(m)) => Json(m).into_response(),
-        Ok(None) => err_status("消息不存在", StatusCode::NOT_FOUND),
-    }
+    update_message_inner(state, sid, id, content).await
+}
+
+/// PUT /api/sessions/{id}/messages/{mid}:按路径参数编辑消息(与 /api/chat/messages/{id} 共用重算逻辑)
+pub async fn update_session_message(
+    State(state): State<Arc<AppState>>,
+    Path((sid, mid)): Path<(String, i64)>,
+    JsonBody(body): JsonBody<UpdateMessageBody>,
+) -> Response {
+    let Some(content) = body.content else {
+        return err_status("缺少 content", StatusCode::BAD_REQUEST);
+    };
+    update_message_inner(state, sid, mid, content).await
 }
 
 /// POST /api/chat/messages/{id}/swipe — 切换消息的 swipe 版本。

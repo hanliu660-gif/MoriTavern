@@ -400,6 +400,7 @@ impl AgentEngine {
                     route_triggered_wb_to_tail: cache_guard.enabled
                         && cache_guard.route_triggered_wb_to_tail,
                     stabilize_at_depth: cache_guard.enabled && cache_guard.stabilize_at_depth,
+                    is_extra_analysis: false,
                 },
             )
         };

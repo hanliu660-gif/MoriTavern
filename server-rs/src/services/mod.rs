@@ -78,6 +78,7 @@ pub mod runtime_prompt_service;
 // 平台凭据加密存储(DPAPI/Keystore；已拆至独立 crate mori-secrets)
 pub use mori_secrets::secret_store;
 pub mod session_fork;
+pub mod session_mvu;
 pub mod session_service;
 pub mod settings_service;
 pub mod skill_service;

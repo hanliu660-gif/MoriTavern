@@ -190,4 +190,94 @@ describe('C3 沙箱 Lodash 扩展子集 + registerMvuSchema / Zod 桩', () => {
       hasEventOnButton: true,
     });
   });
+
+  it('Phase 3: 沙箱 _.get 绝不截断真实数组；registerMvuSchema 真强转/transform/extensible:false/template 播种；完整 Mvu API + 2 参 VARIABLE_UPDATE_ENDED', async () => {
+    const code = `
+      const out = {};
+      // 1. 真实数组不截断
+      const sample = {
+        bag3: ['剑', '药水', '钥匙'],
+        bag1: ['剑'],
+        bag0: [],
+        nums: [1, 2],
+        wrapped2: [['剑', '盾'], ''],
+        vwd: [88, '好感'],
+      };
+      out.bag3 = _.get(sample, 'bag3');
+      out.bag1 = _.get(sample, 'bag1');
+      out.bag0 = _.get(sample, 'bag0');
+      out.nums = _.get(sample, 'nums');
+      out.wrapped2 = _.get(sample, 'wrapped2');
+      out.vwd = _.get(sample, 'vwd');
+
+      // 2. registerMvuSchema 真校验/强转/transform/extensible:false/template
+      const Schema = z.strictObject({
+        hp: z.coerce.number().transform((v) => Math.max(0, Math.min(100, v))),
+        npcs: z.record(z.string(), z.object({
+          affection: z.coerce.number(),
+          mood: z.string(),
+        })).meta({ template: { affection: 10, mood: '平静' } }),
+      });
+      registerMvuSchema(Schema);
+
+      const events = [];
+      let endedPair = null;
+      eventOn(Mvu.events.VARIABLE_UPDATE_STARTED, () => events.push('started'));
+      eventOn(Mvu.events.COMMAND_PARSED, () => events.push('parsed'));
+      eventOn(Mvu.events.SINGLE_VARIABLE_UPDATED, () => events.push('single'));
+      eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, (after, before) => {
+        events.push('ended');
+        endedPair = {
+          afterHp: after && after.stat_data && after.stat_data.hp,
+          beforeHp: before && before.stat_data && before.stat_data.hp,
+        };
+      });
+
+      const repPromise = Mvu.replaceMvuData({
+        stat_data: { hp: '120', hacker: 1, npcs: { 艾莉丝: { mood: '微笑' } } },
+      });
+      out.isPromise = Boolean(repPromise && typeof repPromise.then === 'function');
+      await repPromise;
+      const afterRep = Mvu.getMvuData();
+      out.coercedHp = afterRep.stat_data.hp;
+      out.strippedUnknown = !('hacker' in afterRep.stat_data);
+      out.seededNpc = afterRep.stat_data.npcs['艾莉丝'];
+      out.endedPair = endedPair;
+
+      // 3. Mvu.parseMessage 支持 <Update> + test/replace + real delta_data + getMvuVariable/setMvuVariable/getRecordFromMvuData
+      const customBase = { stat_data: { hp: 50, npcs: { '艾莉丝': { affection: 10, mood: '微笑' } } }, display_data: {}, delta_data: {} };
+      const parsed = await Mvu.parseMessage(
+        '<Update><JSONPatch>[{"op":"test","path":"/hp","value":50},{"op":"replace","path":"/hp","value":"75"}]</JSONPatch></Update>',
+        customBase,
+      );
+      out.parsedHp = parsed && parsed.stat_data && parsed.stat_data.hp;
+      out.parsedDelta = parsed && parsed.delta_data;
+      out.getVar = Mvu.getMvuVariable(parsed, 'hp');
+      await Mvu.setMvuVariable(parsed, 'hp', 66, { reason: '喝药' });
+      out.afterSetVar = Mvu.getMvuVariable(parsed, 'hp');
+      out.statRec = Mvu.getRecordFromMvuData(parsed, 'stat');
+      out.events = events;
+      globalThis.__p3 = out;
+    `;
+    const { messages, ctx } = await runInSandbox(code, { hp: [40, '初始'], npcs: {} });
+    expect(messages.filter((m) => m.type === 'error')).toHaveLength(0);
+    const out = ctx.__p3 as Record<string, unknown>;
+    expect(out.bag3).toEqual(['剑', '药水', '钥匙']);
+    expect(out.bag1).toEqual(['剑']);
+    expect(out.bag0).toEqual([]);
+    expect(out.nums).toEqual([1, 2]);
+    expect(out.wrapped2).toEqual(['剑', '盾']);
+    expect(out.vwd).toBe(88);
+    expect(out.isPromise).toBe(true);
+    expect(out.coercedHp).toBe(100);
+    expect(out.strippedUnknown).toBe(true);
+    expect(out.seededNpc).toEqual({ affection: 10, mood: '微笑' });
+    expect(out.endedPair).toEqual({ afterHp: 100, beforeHp: 40 });
+    expect(out.parsedHp).toBe(75);
+    expect((out.parsedDelta as Record<string, unknown>).hp).toBeTruthy();
+    expect(out.getVar).toBe(75);
+    expect(out.afterSetVar).toBe(66);
+    expect((out.statRec as Record<string, unknown>).hp).toBe(66);
+    expect(out.events).toEqual(expect.arrayContaining(['started', 'parsed', 'single', 'ended']));
+  });
 });

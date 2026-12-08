@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::field::MergeRule;
 use super::Confidence;
 
-/// op 种类(§7-PatchOp 方言:replace/delta/add/remove/move)。
+/// op 种类(§7-PatchOp 方言:replace/delta/add/remove/move/copy/test)。
 /// add 语义与 replace 相同(写入目标值),此处保留独立变体以对齐文档 DSL。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +19,8 @@ pub enum OpKind {
     Add,
     Remove,
     Move,
+    Copy,
+    Test,
 }
 
 /// 契约层 op(§7-PatchOp):带可选 confidence 与 rationale。
@@ -260,8 +262,19 @@ pub fn apply_ops(tree: &mut Value, ops: &[PatchOp]) -> Result<(), String> {
 /// 供契约门控把模型工具/文本协议产出的补丁送入 validate_ops。
 pub fn from_assistant_patch(p: &crate::parsing::assistant::PatchOp) -> PatchOp {
     // 契约 updateRules 键与所有权校验用点分路径;解析层协议(JSON Patch 工具调用/
-    // <JSONPatch> 文本)允许斜杠路径,在此统一归一化,避免 /a/b 全部落 unknown_field。
-    let norm = |path: &str| crate::parsing::assistant::split_path(path).join(".");
+    // <JSONPatch> 文本)允许斜杠路径。若任一段含字面 `.`/`/`/`~`/`[`,保留 RFC 6901
+    // JSON Pointer 编码以防往返转换时把 `"Dr. Smith"` 拆成两段。
+    let norm = |path: &str| {
+        let segs = crate::parsing::assistant::split_path(path);
+        if segs
+            .iter()
+            .any(|s| s.contains('.') || s.contains('/') || s.contains('~') || s.contains('['))
+        {
+            crate::parsing::assistant::format_json_pointer(&segs)
+        } else {
+            segs.join(".")
+        }
+    };
     use crate::parsing::assistant::PatchOp as AP;
     match p {
         AP::Replace {
@@ -355,6 +368,26 @@ pub fn from_assistant_patch(p: &crate::parsing::assistant::PatchOp) -> PatchOp {
             path: norm(to),
             from: Some(norm(from)),
             value: None,
+            confidence: None,
+            rationale: reason.clone(),
+        },
+        AP::Copy { from, to, reason } => PatchOp {
+            op: OpKind::Copy,
+            path: norm(to),
+            from: Some(norm(from)),
+            value: None,
+            confidence: None,
+            rationale: reason.clone(),
+        },
+        AP::Test {
+            path,
+            value,
+            reason,
+        } => PatchOp {
+            op: OpKind::Test,
+            path: norm(path),
+            from: None,
+            value: Some(value.clone()),
             confidence: None,
             rationale: reason.clone(),
         },
@@ -483,6 +516,19 @@ fn convert_to_assistant_patch(op: &PatchOp) -> Result<crate::parsing::assistant:
                 .clone()
                 .ok_or_else(|| format!("move 缺 from: {}", op.path))?,
             to: op.path.clone(),
+            reason,
+        },
+        OpKind::Copy => AP::Copy {
+            from: op
+                .from
+                .clone()
+                .ok_or_else(|| format!("copy 缺 from: {}", op.path))?,
+            to: op.path.clone(),
+            reason,
+        },
+        OpKind::Test => AP::Test {
+            path: op.path.clone(),
+            value: op.value.clone().unwrap_or(Value::Null),
             reason,
         },
     })

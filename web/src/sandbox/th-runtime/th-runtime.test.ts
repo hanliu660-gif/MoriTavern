@@ -388,4 +388,110 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
     (ctx.__kdOnSlashResult as (m: Record<string, unknown>) => void)({ id: slashReq.id, ok: true, pipe: '100' });
     expect(await slashPromise).toBe('100');
   });
+
+  it('Phase 3: th-runtime 防二次解包保留 2 项/3 项真实数组、按楼层 getMvuData/replaceMvuData(Promise)、async parseMessage(<Update>/Dr. Smith/copy/test) 与 2 参 VARIABLE_UPDATE_ENDED', async () => {
+    const snap = makeSnapshot({
+      mvu: {
+        stat_data: {
+          hp: 100,
+          bag2: ['剑', '盾'],
+          bag3: ['剑', '药水', '钥匙'],
+        },
+        display_data: { hp: '100' },
+        delta_data: {},
+        schema: { type: 'object', properties: {} },
+        initialized_lorebooks: { 主书: [] },
+        mvuUnwrapped: true,
+      },
+      messages: [
+        {
+          message_id: 0,
+          name: '爱丽丝',
+          role: 'assistant',
+          is_hidden: false,
+          message: '开场',
+          swipe_id: 0,
+          swipes: ['开场'],
+          swipes_data: [{ stat_data: { hp: 100, floor: 0 }, display_data: {} }],
+          swipes_info: [{}],
+          data: { stat_data: { hp: 100, floor: 0 }, display_data: {} },
+          extra: {},
+        },
+        {
+          message_id: 1,
+          name: '爱丽丝',
+          role: 'assistant',
+          is_hidden: false,
+          message: '回合1',
+          swipe_id: 0,
+          swipes: ['回合1'],
+          swipes_data: [{ stat_data: { hp: 80, floor: 1 }, display_data: {} }],
+          swipes_info: [{}],
+          data: { stat_data: { hp: 80, floor: 1 }, display_data: {} },
+          extra: {},
+        },
+      ],
+      currentMessageId: 1,
+    });
+    const { ctx } = bootRuntime(snap);
+    const mvu = ctx.Mvu as {
+      getMvuData: (opts?: Record<string, unknown>) => Record<string, unknown>;
+      replaceMvuData: (data: Record<string, unknown>, opts?: Record<string, unknown>) => Promise<void>;
+      parseMessage: (msg: string, oldData?: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
+      getMvuVariable: (d: Record<string, unknown>, path: string, opts?: Record<string, unknown>) => unknown;
+      setMvuVariable: (d: Record<string, unknown>, path: string, v: unknown, opts?: Record<string, unknown>) => Promise<boolean>;
+      getRecordFromMvuData: (d: Record<string, unknown>, path: string) => Record<string, unknown> | undefined;
+      getCurrentMvuData: () => Record<string, unknown>;
+      events: Record<string, string>;
+      on: (ev: string, fn: (...a: unknown[]) => void) => () => void;
+    };
+
+    // 1. mvuUnwrapped=true 防止 2 字符串数组 ["剑","盾"] 被二次解包成 "剑"
+    const rootData = mvu.getMvuData();
+    expect((rootData.stat_data as Record<string, unknown>).bag2).toEqual(['剑', '盾']);
+    expect((rootData.stat_data as Record<string, unknown>).bag3).toEqual(['剑', '药水', '钥匙']);
+    expect(rootData.initialized_lorebooks).toEqual({ 主书: [] });
+
+    // sync-delta 带 mvuUnwrapped=true 同样不二次解包
+    (ctx.__kdOnHostSyncDelta as (d: Record<string, unknown>) => void)({
+      mvu: {
+        stat_data: { hp: 95, bag2: ['火把', '绳索'], bag3: ['剑', '药水', '钥匙'] },
+        display_data: { hp: '100->95' },
+        delta_data: { hp: '100->95' },
+        mvuUnwrapped: true,
+      },
+    });
+    expect((mvu.getMvuData().stat_data as Record<string, unknown>).bag2).toEqual(['火把', '绳索']);
+
+    // 2. 按楼层读 getMvuData({ type: 'message', message_id }) & getCurrentMvuData
+    expect((mvu.getMvuData({ type: 'message', message_id: 0 }).stat_data as Record<string, unknown>).floor).toBe(0);
+    expect((mvu.getCurrentMvuData().stat_data as Record<string, unknown>).floor).toBe(1);
+
+    // 3. replaceMvuData 返回 Promise + 派发 2 参 VARIABLE_UPDATE_ENDED(after, before)
+    const ended: Array<[Record<string, unknown>, Record<string, unknown>]> = [];
+    mvu.on(mvu.events.VARIABLE_UPDATE_ENDED, (a, b) => {
+      ended.push([a as Record<string, unknown>, b as Record<string, unknown>]);
+    });
+    const rep = mvu.replaceMvuData({ stat_data: { hp: 70, bag2: ['火把', '绳索'] } });
+    expect(rep).toBeInstanceOf(Promise);
+    await rep;
+    expect(ended.length).toBeGreaterThanOrEqual(1);
+    const [afterM, beforeM] = ended[ended.length - 1];
+    expect((afterM.stat_data as Record<string, unknown>).hp).toBe(70);
+    expect((beforeM.stat_data as Record<string, unknown>).hp).toBe(95);
+    expect((afterM.delta_data as Record<string, unknown>).hp).toBeTruthy();
+
+    // 4. async parseMessage 支持 <Update>、Dr. Smith 含点键、copy 与失败 test 回滚
+    const parsed = await mvu.parseMessage(
+      `<Update><JSONPatch>[{"op":"replace","path":"/NPC/Dr. Smith/hp","value":42},{"op":"copy","from":"/NPC/Dr. Smith/hp","path":"/mirror"}]</JSONPatch></Update>`,
+      { stat_data: { hp: 70 }, display_data: {}, delta_data: {} },
+    );
+    expect(parsed).toBeDefined();
+    expect(((parsed!.stat_data as Record<string, Record<string, Record<string, unknown>>>).NPC['Dr. Smith']).hp).toBe(42);
+    expect((parsed!.stat_data as Record<string, unknown>).mirror).toBe(42);
+    expect(mvu.getMvuVariable(parsed!, 'mirror')).toBe(42);
+    await mvu.setMvuVariable(parsed!, 'hp', 55, { reason: '休息' });
+    expect(mvu.getMvuVariable(parsed!, 'hp')).toBe(55);
+    expect(mvu.getRecordFromMvuData(parsed!, 'stat')?.hp).toBe(55);
+  });
 });

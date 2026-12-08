@@ -32,6 +32,7 @@ mod literary_pack_flows;
 mod log_level_runtime;
 mod macros;
 mod memory_embedding;
+mod mvu_phase3;
 mod prompt_inject;
 mod rp_core_fixes;
 mod rp_phase2;

@@ -97,10 +97,13 @@ export interface StMessage {
   extra?: Record<string, unknown>;
 }
 
-/** mvu 变量快照(消息级) */
+/** mvu 变量快照(消息级,对齐 MagVarUpdate MvuData 完整字段) */
 export interface MvuSnapshot {
   stat_data?: Record<string, unknown>;
   display_data?: Record<string, unknown>;
+  delta_data?: Record<string, unknown>;
+  schema?: Record<string, unknown>;
+  initialized_lorebooks?: Record<string, unknown[]>;
 }
 
 /** 消息记录(含 extra,可含 mvu 快照) */

@@ -66,11 +66,23 @@ addEventListener('message',(event)=>{
     }catch(e){send('warn',{message:'内联事件代码解析失败: '+(e&&e.message?e.message:e)});}
   } else if(m.type==='mvu-event'){
     try{
+      const prevSnap=m.before&&typeof m.before==='object'
+        ? {stat_data:__kdUnwrap(structuredClone(m.before.stat_data||{})),display_data:structuredClone(m.before.display_data||{}),delta_data:structuredClone(m.before.delta_data||{}),schema:structuredClone(m.before.schema||{type:'object',properties:{}}),initialized_lorebooks:structuredClone(m.before.initialized_lorebooks||{})}
+        : Mvu.getMvuData();
       if(m.variables&&typeof m.variables==='object'){
         variables.stat_data=m.variables.stat_data&&typeof m.variables.stat_data==='object'?m.variables.stat_data:{};
         variables.display_data=m.variables.display_data&&typeof m.variables.display_data==='object'?m.variables.display_data:variables.stat_data;
+        variables.delta_data=m.variables.delta_data&&typeof m.variables.delta_data==='object'?m.variables.delta_data:{};
+        if(m.variables.schema&&typeof m.variables.schema==='object')variables.schema=m.variables.schema;
+        if(m.variables.initialized_lorebooks&&typeof m.variables.initialized_lorebooks==='object')variables.initialized_lorebooks=m.variables.initialized_lorebooks;
+        __kdVarsBare=false;
+        if(__kdMvuSchemas.length>0){
+          variables.stat_data=__kdApplyMvuSchemas(__kdUnwrap(structuredClone(variables.stat_data)),prevSnap.stat_data,variables.schema);
+          __kdVarsBare=true;
+        }
       }
-      __kdFireEvent(m.event,[m.payload]);
+      const afterSnap=Mvu.getMvuData();
+      __kdFireEvent(m.event,[afterSnap,prevSnap]);
     }catch(_e){}
   } else if(m.type==='card-event'){
     try{

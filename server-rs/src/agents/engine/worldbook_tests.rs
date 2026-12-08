@@ -790,3 +790,80 @@ fn macro_keys_trigger_entries_in_worldbook_collection_and_recursion() {
     assert!(all_text.contains("拔刀设定"), "char 正则宏关键词应触发: {all_text}");
     assert!(all_text.contains("暗道深处设定"), "递归轮 globalvar 宏关键词应触发: {all_text}");
 }
+
+/// Phase 3:对齐 MagVarUpdate filter_entries.ts:
+/// - 常规剧情装配(is_extra_analysis = false)排除仅含 `[mvu_update]` 的条目(常量与关键词触发均排除),
+///   保留 `[mvu_plot]`、双标 `[mvu_plot][mvu_update]` 与普通条目,且不影响 `[InitVar]` 收集;
+/// - 额外分析阶段(is_extra_analysis = true)反过来保留 `[mvu_update]` 并排除仅含 `[mvu_plot]` 的条目。
+#[test]
+fn filters_mvu_update_and_mvu_plot_entries_by_stage_while_preserving_initvar() {
+    let mut e_update_const = entry("[mvu_update]变量更新规则", vec![], "仅供更新阶段规则", true, true);
+    e_update_const.id = 1;
+    let mut e_update_trig = entry("[MVU_UPDATE]触发更新规则", vec!["触发词"], "触发更新规则", false, true);
+    e_update_trig.id = 2;
+    let mut e_plot = entry("[mvu_plot]剧情设定", vec![], "正文剧情核心设定", true, true);
+    e_plot.id = 3;
+    let mut e_both = entry("[mvu_plot][mvu_update]共享状态", vec![], "双阶段共享内容", true, true);
+    e_both.id = 4;
+    let mut e_normal = entry("普通设定", vec![], "常规世界观", true, true);
+    e_normal.id = 5;
+    let mut e_initvar = entry("[InitVar]", vec![], "hp: 100", false, false);
+    e_initvar.id = 6;
+
+    let entries = vec![
+        e_update_const,
+        e_update_trig,
+        e_plot,
+        e_both,
+        e_normal,
+        e_initvar,
+    ];
+    let history = vec![message("user", "提到触发词")];
+
+    // 1. [InitVar] 收集不受影响
+    let init = crate::parsing::assistant::collect_init_vars(&entries);
+    assert_eq!(init.get_value("hp"), Some(&json!(100)));
+
+    // 2. 常规剧情装配(默认 is_extra_analysis = false):排除 [mvu_update] 专用条目
+    let mut vars_story = AssistantVars::new();
+    let story = collect_world_text_grouped(&entries, &history, &mut vars_story);
+    let story_all: String = story
+        .constant
+        .iter()
+        .chain(story.triggered.iter())
+        .map(|i| i.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!story_all.contains("仅供更新阶段规则"), "常规剧情应排除常驻 [mvu_update]: {story_all}");
+    assert!(!story_all.contains("触发更新规则"), "常规剧情应排除触发 [MVU_UPDATE]: {story_all}");
+    assert!(story_all.contains("正文剧情核心设定"), "常规剧情应保留 [mvu_plot]");
+    assert!(story_all.contains("双阶段共享内容"), "常规剧情应保留双标条目");
+    assert!(story_all.contains("常规世界观"), "常规剧情应保留普通条目");
+    let bucket_joined = story.st_buckets.before_char.join("\n");
+    assert!(!bucket_joined.contains("仅供更新阶段规则"));
+    assert!(bucket_joined.contains("正文剧情核心设定"));
+
+    // 3. 额外分析阶段(is_extra_analysis = true):保留 [mvu_update] 与双标,排除仅含 [mvu_plot] 的条目
+    let mut vars_extra = AssistantVars::new();
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut vars_extra);
+    let extra = collect_world_text_grouped_with_opts(
+        &entries,
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            is_extra_analysis: true,
+            ..Default::default()
+        },
+    );
+    let extra_all: String = extra
+        .constant
+        .iter()
+        .chain(extra.triggered.iter())
+        .map(|i| i.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(extra_all.contains("仅供更新阶段规则"), "额外分析应保留 [mvu_update]");
+    assert!(extra_all.contains("触发更新规则"), "额外分析应保留触发 [MVU_UPDATE]");
+    assert!(!extra_all.contains("正文剧情核心设定"), "额外分析应排除仅含 [mvu_plot] 的条目");
+    assert!(extra_all.contains("双阶段共享内容"), "额外分析应保留双标条目");
+}

@@ -178,7 +178,7 @@ fn mvu_status_tools() -> Vec<ToolDefinition> {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": { "type": "string", "enum": ["replace", "delta", "insert", "remove", "move"] },
+                                "op": { "type": "string", "enum": ["replace", "delta", "insert", "remove", "move", "copy", "test"] },
                                 "path": { "type": "string", "description": "变量路径,如 /心之所向/好感度" },
                                 "value": { "description": "新值(delta 时为数值增量)" },
                                 "from": { "type": "string", "description": "move 操作的来源路径" }

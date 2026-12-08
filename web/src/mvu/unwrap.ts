@@ -20,21 +20,26 @@ export function displayChange(oldValue: unknown, newValue: unknown, reason: stri
 }
 
 /**
- * 宽松叶子对判定:任意长度 ≥1 的数组即视为 [值, 原因] 叶子对。
- * 与 MagVarUpdate 生态的 _.get 约定一致(历史实现 variables.statValue / host _.get
- * 均用此判定);比 unwrapStatTree 的严格判定(长度=2 且 [1] 为字符串)更宽容——
- * 点路径已定位到叶子时,非空数组按约定就是成对存储,直接取 [0]。
+ * MagVarUpdate ValueWithDescription 判定:仅 `[value, descriptionString]` 二元组视为叶子对。
+ * 长度不为 2(空数组 / 单元素数组 / 3+ 元素真实数组)或第二元素非字符串时一律返回 false,
+ * 绝不把真实数组(如 `["剑", "药水", "钥匙"]`)截断成首元素。
+ * 镜像:sandbox/lodash-zod-shim.ts 内联 _.get 的解包段与本函数语义同步,改动必须双侧同改。
  */
-export function isStatLeafArray(v: unknown): v is unknown[] {
-  return Array.isArray(v) && v.length >= 1;
+export function isValueWithDescription(v: unknown): v is [unknown, string] {
+  return Array.isArray(v) && v.length === 2 && typeof v[1] === 'string';
+}
+
+/** 叶子对判定:严格对齐 MagVarUpdate `isValueWithDescription`,不再把任意非空数组误判为叶子对 */
+export function isStatLeafArray(v: unknown): v is [unknown, string] {
+  return isValueWithDescription(v);
 }
 
 /**
- * 宽松叶子解包(单点,不递归):[值, 原因] 叶子对 → [0];其余原样返回。
+ * 叶子解包(单点,不递归):仅 `[值, 原因字符串]` 叶子对 → `[0]`;其余(含真实数组)原样返回。
  * 用于已知「此处应是叶子」的点解包场景:
  *   - variables.statValue(命令应用时读旧值);
  *   - host 与沙箱两侧 _.get 的自动解包(MagVarUpdate 生态约定)。
- * 镜像:sandbox/boot-script.ts 内联 _.get 的解包段与本函数语义同步,改动必须双侧同改。
+ * 镜像:sandbox/lodash-zod-shim.ts 内联 _.get 的解包段与本函数语义同步,改动必须双侧同改。
  */
 export function unwrapStatLeaf(v: unknown): unknown {
   return isStatLeafArray(v) ? v[0] : v;

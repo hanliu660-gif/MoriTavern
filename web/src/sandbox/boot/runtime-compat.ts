@@ -6,8 +6,8 @@ export function getRuntimeCompatScript(initialGeo: string): string {
 const FORBIDDEN=new Set(['__proto__','constructor','prototype']);
 const pathGet=(obj,path)=>{if(path==='')return obj;const segs=path.split('.');if(segs.some(s=>FORBIDDEN.has(s)))return undefined;let cur=obj;for(const seg of segs){if(cur===null||cur===undefined)return undefined;if(typeof cur!=='object')return undefined;cur=cur[seg];}return cur;};
 const pathSet=(obj,path,value)=>{if(path===''){if(typeof value==='object'&&value!==null)Object.assign(obj,value);return;}const segs=path.split('.');if(segs.some(s=>FORBIDDEN.has(s)))return;let cur=obj;for(let i=0;i<segs.length-1;i++){const seg=segs[i];const next=cur[seg];const isIndex=/^\\d+$/.test(segs[i+1]);if(typeof next!=='object'||next===null){const created=isIndex?[]:{};cur[seg]=created;cur=created;}else{cur=next;}}cur[segs[segs.length-1]]=value;};
-// 镜像:_.get 的解包段(Array.isArray(v)&&v.length>=1 → v[0])与
-// mvu/unwrap.ts 的 unwrapStatLeaf 语义同步,改动必须双侧同改。
+// 镜像:_.get 的解包段(Array.isArray(v)&&v.length===2&&typeof v[1]==='string' → v[0])与
+// mvu/unwrap.ts 的 unwrapStatLeaf 语义同步,绝不截断真实数组,改动必须双侧同改。
 ${LODASH_ZOD_SHIM_JS}
 
 // ---- 兼容 API ----

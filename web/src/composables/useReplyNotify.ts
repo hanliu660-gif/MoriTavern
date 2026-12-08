@@ -11,7 +11,7 @@ const DEFAULT_TITLE = 'MoriTavern';
 /** 清洗思考标签与 HTML，提取通知预览摘要 */
 export function buildReplyPreview(raw: string, maxChars = 60): string {
   const stripped = raw
-    .replace(/<(?:think|thinking|reasoning|analysis|UpdateVariable)[\s\S]*?<\/(?:think|thinking|reasoning|analysis|UpdateVariable)>/gi, '')
+    .replace(/<(think|thinking|reasoning|analysis|UpdateVariable|VariableUpdate|Update)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

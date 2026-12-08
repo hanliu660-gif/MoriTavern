@@ -53,6 +53,18 @@ pub enum PatchOp {
         to: String,
         reason: Option<String>,
     },
+    /// RFC 6902 `"copy"`:将 `from` 处的值深拷贝并按 `"add"` 语义写入 `to`
+    Copy {
+        from: String,
+        to: String,
+        reason: Option<String>,
+    },
+    /// RFC 6902 `"test"`:断言 `path` 处的值等于 `value`;失败则中止后续补丁
+    Test {
+        path: String,
+        value: Value,
+        reason: Option<String>,
+    },
 }
 
 impl PatchOp {
@@ -65,7 +77,9 @@ impl PatchOp {
             | PatchOp::Delta { reason, .. }
             | PatchOp::Remove { reason, .. }
             | PatchOp::RemoveItem { reason, .. }
-            | PatchOp::Move { reason, .. } => reason.as_deref(),
+            | PatchOp::Move { reason, .. }
+            | PatchOp::Copy { reason, .. }
+            | PatchOp::Test { reason, .. } => reason.as_deref(),
         }
     }
 }
@@ -82,7 +96,7 @@ fn mask_thinking_tags(text: &str) -> String {
         .into_owned()
 }
 
-/// 从 AI 输出中提取 `<UpdateVariable>` / `<VariableUpdate>` 块:
+/// 从 AI 输出中提取 `<UpdateVariable>` / `<VariableUpdate>` / `<Update>` 块:
 /// 返回 (剥离块后的文本, 解析出的补丁操作)。
 /// 兼容两种块内格式:
 ///   1. assistant 格式:<Analysis>…</Analysis><JSONPatch>[{...}]</JSONPatch>(兼容 `<json_patch>` 与 JSON5)
@@ -97,8 +111,9 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
     let scan_text = outer_re
         .replace_all(text, |caps: &regex::Captures| " ".repeat(caps[0].len()))
         .into_owned();
+    // 兼容 <UpdateVariable> / <VariableUpdate> / <Update> 三种标签别名(对齐 MagVarUpdate structured_update.ts)
     let re = regex::Regex::new(
-        r"(?is)<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>([\s\S]*?)</\s*(?:UpdateVariable|VariableUpdate)\s*>",
+        r"(?is)<\s*(?:UpdateVariable|VariableUpdate|Update)\b[^>]*>([\s\S]*?)</\s*(?:UpdateVariable|VariableUpdate|Update)\s*>",
     )
     .expect("UpdateVariable 块正则为常量,编译必然成功");
     let mut remove_ranges: Vec<(usize, usize)> = Vec::new();
@@ -114,14 +129,16 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
             ops.extend(parse_set_statements(&masked_block));
         }
     }
-    // 截断容错:尾部出现未闭合的 <UpdateVariable>（如达 max_tokens 被拦腰截断）时，
+    // 截断容错:尾部出现未闭合的 <UpdateVariable>/<VariableUpdate>/<Update>（如达 max_tokens 被拦腰截断）时，
     // 仍抢救已完整输出的前序补丁，并从正文剥离残缺标签，避免原始标签泄入气泡。
-    // 注意跳过行内代码反引号包裹的 `<UpdateVariable>` 说明文本，防止正常正文或系统提示词回显被误截断。
+    // 注意跳过行内代码反引号包裹的 `<UpdateVariable>` 说明文本，以及不含协议特征的孤立 `<Update>` 正文。
     let tail_from = remove_ranges.last().map(|(_, e)| *e).unwrap_or(0);
-    let open_re = regex::Regex::new(r"(?is)<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>")
+    let open_re = regex::Regex::new(r"(?is)<\s*(UpdateVariable|VariableUpdate|Update)\b[^>]*>")
         .expect("未闭合 UpdateVariable 起点正则为常量,编译必然成功");
     let bytes = scan_text.as_bytes();
-    for m in open_re.find_iter(&scan_text[tail_from..]) {
+    for cap in open_re.captures_iter(&scan_text[tail_from..]) {
+        let Some(m) = cap.get(0) else { continue };
+        let tag_name = cap.get(1).map(|g| g.as_str()).unwrap_or("");
         let abs_start = tail_from + m.start();
         let abs_body_start = tail_from + m.end();
         let in_inline_code = abs_start > 0
@@ -131,12 +148,27 @@ pub fn parse_update_variable(text: &str) -> (String, Vec<PatchOp>) {
             continue;
         }
         let tail_block = &scan_text[abs_body_start..];
+        let mut tail_ops = Vec::new();
         if let Some(p) = extract_json_patch(tail_block) {
-            ops.extend(p);
+            tail_ops.extend(p);
         } else {
             let masked_block = mask_thinking_tags(tail_block);
-            ops.extend(parse_set_statements(&masked_block));
+            tail_ops.extend(parse_set_statements(&masked_block));
         }
+        // 对于短标签别名 <Update>,未闭合时仅当尾部确实包含补丁或协议特征才截断剥离,防止误伤普通正文
+        if tag_name.eq_ignore_ascii_case("update") && tail_ops.is_empty() {
+            let lower_tail = tail_block.to_ascii_lowercase();
+            let looks_mvu = lower_tail.contains("<jsonpatch")
+                || lower_tail.contains("<json_patch")
+                || lower_tail.contains("<analysis")
+                || lower_tail.contains("_.")
+                || lower_tail.contains("```")
+                || lower_tail.trim_start().starts_with('[');
+            if !looks_mvu {
+                continue;
+            }
+        }
+        ops.extend(tail_ops);
         remove_ranges.push((abs_start, text.len()));
         break;
     }
@@ -311,12 +343,64 @@ pub fn parse_patch_array(v: &Value) -> Option<Vec<PatchOp>> {
                     .map(str::trim)
                     .unwrap_or("")
                     .to_string();
-                if from.is_empty() || path.is_empty() {
+                let target_path = if path.is_empty() {
+                    obj.get("to")
+                        .and_then(|x| x.as_str())
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    path
+                };
+                if from.is_empty() || target_path.is_empty() {
                     continue;
                 }
                 ops.push(PatchOp::Move {
                     from,
-                    to: path,
+                    to: target_path,
+                    reason: None,
+                });
+            }
+            "copy" => {
+                let from = obj
+                    .get("from")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                let target_path = if path.is_empty() {
+                    obj.get("to")
+                        .and_then(|x| x.as_str())
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    path
+                };
+                if from.is_empty() || target_path.is_empty() {
+                    continue;
+                }
+                ops.push(PatchOp::Copy {
+                    from,
+                    to: target_path,
+                    reason: None,
+                });
+            }
+            "test" => {
+                if path.is_empty() {
+                    continue;
+                }
+                let Some(val) = obj.get("value").cloned() else {
+                    tracing::warn!(
+                        op = op.as_str(),
+                        path = path.as_str(),
+                        "MVU test 补丁缺少 value,已跳过"
+                    );
+                    continue;
+                };
+                ops.push(PatchOp::Test {
+                    path,
+                    value: val,
                     reason: None,
                 });
             }
@@ -697,6 +781,18 @@ mod tests {
             }),
             PatchOp::Move { from, to, reason } => json!({
                 "op": "move", "path": to, "from": from, "new": Value::Null,
+                "reason": reason.as_deref(),
+            }),
+            PatchOp::Copy { from, to, reason } => json!({
+                "op": "copy", "path": to, "from": from, "new": Value::Null,
+                "reason": reason.as_deref(),
+            }),
+            PatchOp::Test {
+                path,
+                value,
+                reason,
+            } => json!({
+                "op": "test", "path": path, "new": value,
                 "reason": reason.as_deref(),
             }),
         }

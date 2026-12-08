@@ -140,11 +140,19 @@ pub async fn send(
             // 无会话直接发消息的路径:ensure_session + 补开场白一并挪进阻塞线程(DB 并发改造)
             let svc = state.sessions.clone();
             let characters = state.characters.clone();
+            let world_books = state.world_books.clone();
             let cid = cid.clone();
             match state
                 .db_call(move || {
                     let s = svc.ensure_session(&cid)?;
-                    crate::api::sessions::seed_first_message(&characters, &svc, &s.id, &cid, 0);
+                    crate::api::sessions::seed_first_message(
+                        &characters,
+                        &svc,
+                        Some(&world_books),
+                        &s.id,
+                        &cid,
+                        0,
+                    );
                     Ok::<_, String>(s)
                 })
                 .await

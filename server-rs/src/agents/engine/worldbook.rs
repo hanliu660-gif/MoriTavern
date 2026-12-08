@@ -155,6 +155,10 @@ pub(crate) struct WorldScanOptions<'a> {
     /// 缓存护盾：稳定 @D(pos=4) 与作者注邻位(ANTop=2/ANBottom=3) 深度注入——
     /// 纯静态蓝灯常驻条目自动提到 after_char 静态前缀，动态或深层 @D>=2 锚定历史末尾 @D0
     pub stabilize_at_depth: bool,
+    /// MVU 阶段过滤(对齐 MagVarUpdate `filter_entries.ts`):
+    /// false(默认·常规剧情装配)排除仅含 `[mvu_update]` 的条目;
+    /// true(额外变量分析阶段)排除仅含 `[mvu_plot]` 的条目。
+    pub is_extra_analysis: bool,
 }
 
 impl Default for WorldScanOptions<'_> {
@@ -169,7 +173,32 @@ impl Default for WorldScanOptions<'_> {
             session_vars: None,
             route_triggered_wb_to_tail: false,
             stabilize_at_depth: false,
+            is_extra_analysis: false,
         }
+    }
+}
+
+/// 判定世界书条目 comment 是否含 `[mvu_update]` 标签(大小写不敏感,对齐 MagVarUpdate `UPDATE_REGEX`)。
+pub(crate) fn is_mvu_update_entry(comment: &str) -> bool {
+    comment.to_ascii_lowercase().contains("[mvu_update]")
+}
+
+/// 判定世界书条目 comment 是否含 `[mvu_plot]` 标签(大小写不敏感,对齐 MagVarUpdate `PLOT_REGEX`)。
+pub(crate) fn is_mvu_plot_entry(comment: &str) -> bool {
+    comment.to_ascii_lowercase().contains("[mvu_plot]")
+}
+
+/// 按 MVU 请求阶段判定是否排除世界书条目(对齐 MagVarUpdate `filter_entries.ts:126-133`):
+/// - 常规剧情装配(`is_extra_analysis = false`):排除仅含 `[mvu_update]` 且不含 `[mvu_plot]` 的条目;
+/// - 额外变量分析(`is_extra_analysis = true`):排除仅含 `[mvu_plot]` 且不含 `[mvu_update]` 的条目;
+/// - 同时含两个标签或均不含标签的条目(含 `[InitVar]`)不受本规则排除。
+pub(crate) fn should_exclude_mvu_stage_entry(comment: &str, is_extra_analysis: bool) -> bool {
+    let is_update = is_mvu_update_entry(comment);
+    let is_plot = is_mvu_plot_entry(comment);
+    if is_extra_analysis {
+        is_plot && !is_update
+    } else {
+        is_update && !is_plot
     }
 }
 
@@ -361,6 +390,11 @@ pub(crate) fn collect_world_text_grouped_with_opts(
     let mut round0_candidates: Vec<super::worldbook_group::GroupCandidate> = Vec::new();
     for (idx, e) in entries.iter().enumerate() {
         if !e.enabled {
+            continue;
+        }
+        // MVU 阶段条目过滤(对齐 MagVarUpdate filter_entries.ts):
+        // 常规剧情装配排除 `[mvu_update]` 专用条目,额外变量分析排除 `[mvu_plot]` 专用条目
+        if should_exclude_mvu_stage_entry(&e.comment, opts.is_extra_analysis) {
             continue;
         }
         // ST 核心装饰器(第 11/12 关,优先于第 14 关 constant!):

@@ -24,8 +24,8 @@ describe('sandboxScript', () => {
   it('正则字面量的反斜杠必须保留到生成物中', () => {
     // 数字索引判定:模板转义丢失会退化成 /^d+$/
     expect(script).toContain(String.raw`/^\d+$/`);
-    // UpdateVariable / VariableUpdate 剥离:`\/` 丢失会提前闭合正则
-    expect(script).toContain(String.raw`[\s\S]*?<\/(?:UpdateVariable|VariableUpdate)>`);
+    // UpdateVariable / VariableUpdate / Update 剥离:`\/` 丢失会提前闭合正则
+    expect(script).toContain(String.raw`(UpdateVariable|VariableUpdate|Update)\b[^>]*>([\s\S]*?)<\/\s*\1\s*>`);
     expect(script).not.toContain('[sS]*?');
   });
 

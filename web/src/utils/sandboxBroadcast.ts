@@ -18,7 +18,7 @@ export interface SandboxSink {
 /** 统一运行态 Hub 监听口（L2 useTavernRuntimeHub 挂载后接收所有 L2 store 广播的生命周期事件与 MVU 更新） */
 export interface RuntimeHubListener {
   onLifecycleEvent?: (name: string, args: unknown[]) => void;
-  onMvuUpdate?: (variables: MvuVariables) => void;
+  onMvuUpdate?: (variables: MvuVariables, before?: MvuVariables) => void;
 }
 
 /** 存活沙箱注册表(nonce → contentWindow):MVU 变量更新时向全部在跑的状态栏脚本广播 */
@@ -45,23 +45,36 @@ export function unregisterSandboxSink(nonce: string): void {
 
 /**
  * 向全部存活沙箱广播最新变量树(消息落库应用 UpdateVariable 后由 chat store 调用)。
- * 沙箱内合并变量并触发 eventOn 订阅(Mvu.events.VARIABLE_UPDATE_ENDED),状态栏随之重渲染。
+ * 沙箱内合并变量并触发 2 参 eventOn 订阅(Mvu.events.VARIABLE_UPDATE_ENDED(variables, before)),状态栏随之重渲染。
  */
-export function broadcastMvuUpdate(variables: MvuVariables): void {
+export function broadcastMvuUpdate(variables: MvuVariables, before?: MvuVariables): void {
   for (const listener of runtimeHubListeners) {
     try {
-      listener.onMvuUpdate?.(variables);
+      listener.onMvuUpdate?.(variables, before);
     } catch {
       /* 单个 Hub 监听器异常不阻断广播 */
     }
   }
   if (liveSandboxes.size === 0) return;
-  let payload: { stat_data: Record<string, unknown>; display_data: Record<string, unknown> };
+  let payload: Record<string, unknown>;
+  let beforePayload: Record<string, unknown> | undefined;
   try {
     payload = {
       stat_data: cloneData((variables.stat_data ?? {}) as Record<string, unknown>),
       display_data: cloneData((variables.display_data ?? {}) as Record<string, unknown>),
+      delta_data: cloneData((variables.delta_data ?? {}) as Record<string, unknown>),
+      schema: cloneData((variables.schema ?? { type: 'object', properties: {} }) as Record<string, unknown>),
+      initialized_lorebooks: cloneData((variables.initialized_lorebooks ?? {}) as Record<string, unknown>),
     };
+    if (before) {
+      beforePayload = {
+        stat_data: cloneData((before.stat_data ?? {}) as Record<string, unknown>),
+        display_data: cloneData((before.display_data ?? {}) as Record<string, unknown>),
+        delta_data: cloneData((before.delta_data ?? {}) as Record<string, unknown>),
+        schema: cloneData((before.schema ?? { type: 'object', properties: {} }) as Record<string, unknown>),
+        initialized_lorebooks: cloneData((before.initialized_lorebooks ?? {}) as Record<string, unknown>),
+      };
+    }
     if (utf8Bytes(payload) > MAX_MESSAGE_BYTES) return; // 变量树超大时跳过广播,重渲染自取新快照
   } catch {
     return;
@@ -69,7 +82,15 @@ export function broadcastMvuUpdate(variables: MvuVariables): void {
   for (const [nonce, win] of liveSandboxes) {
     try {
       win.postMessage(
-        { channel: CHANNEL, nonce, type: 'mvu-event', event: 'mag_variable_update_ended', payload, variables: payload },
+        {
+          channel: CHANNEL,
+          nonce,
+          type: 'mvu-event',
+          event: 'mag_variable_update_ended',
+          payload,
+          variables: payload,
+          ...(beforePayload ? { before: beforePayload } : {}),
+        },
         '*',
       );
     } catch {

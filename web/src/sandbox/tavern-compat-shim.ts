@@ -49,13 +49,14 @@ const replaceScriptButtons=function(param1,param2){return __kdReplaceBtnsFor(glo
 const updateVariablesWith=function(updater,opts){
   const cur=getVariables(opts);
   if(typeof updater!=='function')return cur;
+  const beforeSnap=Mvu.getMvuData(opts);
   const finish=function(next){
     const finalVars=(next&&typeof next==='object')?next:cur;
     replaceVariables(finalVars,opts);
     if(!(opts&&opts.type==='global')){
-      const snap=getVariables();
+      const snap=Mvu.getMvuData(opts);
       __kdFireEvent('mag_variable_updated',[snap]);
-      __kdFireEvent('mag_variable_update_ended',[snap]);
+      __kdFireEvent('mag_variable_update_ended',[snap,beforeSnap]);
     }
     return getVariables(opts);
   };
@@ -227,6 +228,10 @@ globalThis.__kdOnHostSyncDelta=function(delta){
   if(delta.mvu&&typeof delta.mvu==='object'){
     if(delta.mvu.stat_data&&typeof delta.mvu.stat_data==='object')variables.stat_data=delta.mvu.stat_data;
     if(delta.mvu.display_data&&typeof delta.mvu.display_data==='object')variables.display_data=delta.mvu.display_data;
+    if(delta.mvu.delta_data&&typeof delta.mvu.delta_data==='object')variables.delta_data=delta.mvu.delta_data;
+    if(delta.mvu.schema&&typeof delta.mvu.schema==='object')variables.schema=delta.mvu.schema;
+    if(delta.mvu.initialized_lorebooks&&typeof delta.mvu.initialized_lorebooks==='object')variables.initialized_lorebooks=delta.mvu.initialized_lorebooks;
+    if(delta.mvu.mvuUnwrapped)__kdVarsBare=true;
   }
   if(delta.variables&&typeof delta.variables==='object'&&delta.variables.global&&typeof delta.variables.global==='object'){
     for(const k of Object.keys(__kdGlobals))delete __kdGlobals[k];

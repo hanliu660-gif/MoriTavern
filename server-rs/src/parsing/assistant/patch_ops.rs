@@ -4,7 +4,24 @@
 // 支持完整 1/2/3 参数语义与行注释(//) / 块注释(/* */)原因提取。
 use super::json5_repair::parse_json_tolerant;
 use super::patch::PatchOp;
+use super::vars::escape_json_pointer_segment;
 use serde_json::Value;
+
+/// 拼接 3 参命令的父路径与子键,保护子键中含 `.` / `/` / `[` 的字面量不被误拆。
+fn join_cmd_subpath(base: &str, sub: &str) -> String {
+    if sub.is_empty() {
+        return base.to_string();
+    }
+    if base.starts_with('/') {
+        let trimmed = base.trim_end_matches('/');
+        format!("{trimmed}/{}", escape_json_pointer_segment(sub))
+    } else if sub.contains('.') || sub.contains('/') || sub.contains('[') || sub.contains(']') {
+        let escaped = sub.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("{base}[\"{escaped}\"]")
+    } else {
+        format!("{base}.{sub}")
+    }
+}
 
 /// 宽容解析数值增量(支持数字或 "+2" / "-1.5" 数值字符串)
 pub(super) fn parse_numeric_delta(v: Option<&Value>) -> Option<f64> {
@@ -121,11 +138,7 @@ fn parse_command_body(cmd: &str, body: &str) -> Option<PatchOp> {
                 })
             } else {
                 let sub = strip_quotes(parts[1].trim());
-                let path = if sub.is_empty() {
-                    base
-                } else {
-                    format!("{base}.{sub}")
-                };
+                let path = join_cmd_subpath(&base, &sub);
                 let target = parse_js_value(&parts[2]);
                 Some(PatchOp::RemoveItem {
                     path,
@@ -159,11 +172,7 @@ fn parse_command_body(cmd: &str, body: &str) -> Option<PatchOp> {
                 base
             } else {
                 let sub = strip_quotes(parts[1].trim());
-                if sub.is_empty() {
-                    base
-                } else {
-                    format!("{base}.{sub}")
-                }
+                join_cmd_subpath(&base, &sub)
             };
             Some(PatchOp::Delta {
                 path,

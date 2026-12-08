@@ -20,6 +20,8 @@ axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "signal", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 纯 Rust YAML 解析器(CORE-P0-4):替换手工缩进解析，完整支持序列/行内数组/VWD 元组/merge key(<<:)/多行块标量
+serde_yml = "0.0.12"
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # reqwest 的 TLS 后端按目标平台分离(见文件末尾 target 依赖块):
 # Windows 保持 Schannel(native-tls) 现有证书行为;非 Windows(Android/Linux/macOS/iOS/OHOS) 统一纯 Rust rustls-tls 以消除系统 OpenSSL 依赖。

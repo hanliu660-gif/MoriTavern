@@ -30,7 +30,7 @@ import { getCharacterWorldEntries } from '../api/worldbooks';
 import type { UiMessage } from '../sseReducer';
 import ChatInput from './ChatInput.vue';
 import ChatMessageItem from './ChatMessageItem.vue';
-import DeferredHtmlBar from './DeferredHtmlBar.vue';
+const DeferredHtmlBar = defineAsyncComponent(() => import('./DeferredHtmlBar.vue'));
 import ChatTopbar from './ChatTopbar.vue';
 import ChatEmptyStage from './ChatEmptyStage.vue';
 import RenderPanelHost from './RenderPanelHost.vue';

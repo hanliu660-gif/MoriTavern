@@ -31,10 +31,13 @@ export interface UseResourceFramesOptions {
   buildCompatScript?: (snapshot: TavernRuntimeSnapshot, nonce: string) => Promise<string> | string;
 }
 
-/** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层) */
+/** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层,含 delta_data/schema/initialized_lorebooks) */
 export interface MvuVarsSnapshot {
   stat_data: Record<string, unknown>;
   display_data: Record<string, unknown>;
+  delta_data?: Record<string, unknown>;
+  schema?: Record<string, unknown>;
+  initialized_lorebooks?: Record<string, unknown[]>;
 }
 
 export interface ResourceEntry {

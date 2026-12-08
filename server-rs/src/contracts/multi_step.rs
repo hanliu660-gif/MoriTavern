@@ -21,6 +21,8 @@ pub fn op_hash(op: &PatchOp) -> u64 {
         super::OpKind::Add => "add",
         super::OpKind::Remove => "remove",
         super::OpKind::Move => "move",
+        super::OpKind::Copy => "copy",
+        super::OpKind::Test => "test",
     };
     for b in tag.bytes() {
         h ^= u64::from(b);

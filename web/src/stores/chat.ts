@@ -11,6 +11,7 @@ import { broadcastCardEvent, broadcastMvuUpdate } from '../utils/sandboxBroadcas
 import { idleAgent, reduceSseEvent } from '../sseReducer';
 import { replayMvuVariables, withInitVarSeed } from '../mvu/mvuStore';
 import type { MvuVars } from '../mvu/mvuStore';
+import { emptyVariables } from '../mvu/variables';
 import type { AgentActivity, UiMessage } from '../sseReducer';
 import { createChatStreamService } from '../chatStreamService';
 import { saveExportFile } from '../exportFile';
@@ -67,11 +68,8 @@ export const useChatStore = defineStore('app.chat', () => {
   const sessionTotalTokens = ref(0);
   /** 全局累计 token(后端接口返回) */
   const globalTotalTokens = ref(0);
-  /** mvu 变量树(stat_data/display_data),随历史回放与消息更新 */
-  const mvuVariables = ref<MvuVars>({
-    stat_data: {},
-    display_data: {},
-  });
+  /** mvu 变量树(stat_data/display_data/delta_data/schema/initialized_lorebooks),随历史回放与消息更新 */
+  const mvuVariables = ref<MvuVars>(emptyVariables());
   /** 当前角色 [InitVar] 初始变量(按条目 comment 保存原文,由 mvu 模块收集) */
   const initVarEntries = ref<Record<string, string>>({});
   /** SSE 事件日志(前端采集,cap 500 丢最旧;事件监控面板数据源) */
@@ -154,7 +152,7 @@ export const useChatStore = defineStore('app.chat', () => {
     cacheZeroStreak.value = 0;
     lastUsage.value = null;
     lastError.value = null;
-    mvuVariables.value = { stat_data: {}, display_data: {} };
+    mvuVariables.value = emptyVariables();
     agent.value = idleAgent();
     // 新会话恢复自动展开语义
     useUiPrefsStore().resetAgentPanelAutoSuppress();
@@ -176,7 +174,7 @@ export const useChatStore = defineStore('app.chat', () => {
     cacheZeroStreak.value = 0;
     lastUsage.value = null;
     lastError.value = null;
-    mvuVariables.value = { stat_data: {}, display_data: {} };
+    mvuVariables.value = emptyVariables();
     agent.value = idleAgent();
     await loadHistory(sid);
     if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
@@ -284,7 +282,7 @@ export const useChatStore = defineStore('app.chat', () => {
     }
   }
 
-  const { applyMvuUpdate, replaceMvuVariables, rollbackMvuToMessages } = createChatMvuOps({
+  const { applyMvuUpdate, recalculateMvuAfterEdit, replaceMvuVariables, rollbackMvuToMessages } = createChatMvuOps({
     currentSessionId,
     messages,
     mvuVariables,
@@ -636,8 +634,7 @@ export const useChatStore = defineStore('app.chat', () => {
       // 清除旧的宏展开显示文本:PUT 端点不重新生成 content_display,
       // 保留旧值会导致气泡继续显示编辑前的文本(下次 loadHistory 才会刷新)
       delete messages.value[idx].content_display;
-      mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
-      broadcastMvuUpdate(mvuVariables.value);
+      await recalculateMvuAfterEdit(sid, idx);
       broadcastCardEvent('message_edited', idx);
       broadcastCardEvent('message_updated', idx);
     }
@@ -656,7 +653,7 @@ export const useChatStore = defineStore('app.chat', () => {
     lastUsage.value = null;
     lastError.value = null;
     agent.value = idleAgent();
-    mvuVariables.value = { stat_data: {}, display_data: {} };
+    mvuVariables.value = emptyVariables();
     broadcastMvuUpdate(mvuVariables.value);
     // 清空即回到空会话状态:恢复自动展开语义
     useUiPrefsStore().resetAgentPanelAutoSuppress();

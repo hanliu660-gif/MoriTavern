@@ -11,14 +11,19 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [k: s
 export interface UpdateCommand {
   /**
    * set=赋值(默认) / delta=数值加 / insert=插入(数组 -/下标 或对象设键) /
-   * assign=集合追加或对象深合并 / remove=删除路径 / removeItem=移除集合元素或对象键 / move=移动
+   * assign=集合追加或对象深合并 / remove=删除路径 / removeItem=移除集合元素或对象键 /
+   * move=移动 / copy=复制 / test=RFC 6902 断言
    */
-  op?: 'set' | 'delta' | 'insert' | 'assign' | 'remove' | 'removeItem' | 'move';
+  op?: 'set' | 'delta' | 'insert' | 'assign' | 'remove' | 'removeItem' | 'move' | 'copy' | 'test';
   path: string;
-  /** move 命令的源路径 */
+  /** RFC 6901 JSON Pointer 解码后的精确路径段（含字面量点号如 `Dr. Smith` 不会被拆开） */
+  segments?: string[];
+  /** move / copy 命令的源路径 */
   from?: string;
+  /** move / copy 命令的精确源路径段 */
+  fromSegments?: string[];
   oldValue: JsonValue;
-  /** 新值;removeItem 时为待移除的元素值/下标/键名 */
+  /** 新值;removeItem 时为待移除的元素值/下标/键名;test 时为断言期望值 */
   newValue: JsonValue;
   reason: string;
 }
@@ -37,8 +42,8 @@ export interface UpdateVariableParse {
   initvar?: string;
 }
 
-/** 提取全部 `<UpdateVariable>` / `<VariableUpdate>` 块(不区分大小写,容忍属性/空白) */
-const BLOCK_RE = /<\s*(?:UpdateVariable|VariableUpdate)\b[^>]*>([\s\S]*?)<\/\s*(?:UpdateVariable|VariableUpdate)\s*>/gi;
+/** 提取全部 `<UpdateVariable>` / `<VariableUpdate>` / `<Update>` 块(不区分大小写,同名配对,容忍属性/空白) */
+const BLOCK_RE = /<\s*(UpdateVariable|VariableUpdate|Update)\b[^>]*>([\s\S]*?)<\/\s*\1\s*>/gi;
 
 /** 屏蔽思考标签(`<think>`/`<thinking>`/`<reasoning>`)内容,避免思考区示例污染变量 */
 function maskOuterThinking(text: string): string {
@@ -452,7 +457,7 @@ export function parseUpdateVariable(text: string): UpdateVariableParse {
   BLOCK_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = BLOCK_RE.exec(scanText)) !== null) {
-    blocks.push(m[1]);
+    blocks.push(m[2]);
     removeRanges.push([m.index, m.index + m[0].length]);
   }
   let initvar: string | undefined;
@@ -522,44 +527,88 @@ function parseJsonPatchBlock(block: string): UpdateCommand[] | null {
   return cmds.length > 0 ? cmds : null;
 }
 
-/** 单条 JSON Patch 操作 → UpdateCommand(/心之所向/好感度 → 心之所向.好感度) */
+/** 解析单块正文（或无标签包裹的裸命令/JSONPatch，供 Mvu.parseMessage 复用） */
+export function parseBareMvuCommands(text: string): UpdateCommand[] {
+  const masked = maskOuterThinking(text);
+  const jsonPatch = parseJsonPatchBlock(masked);
+  if (jsonPatch) return jsonPatch;
+  const cmds: UpdateCommand[] = [];
+  const inner = maskInnerThinking(masked);
+  for (const { cmd: cmdName, body } of findCommandCalls(inner)) {
+    const cmd = parseMvuStatement(cmdName, body);
+    if (cmd) cmds.push(cmd);
+  }
+  return cmds;
+}
+
+/** RFC 6901 JSON Pointer 解码为精确段数组（保留含字面量 `.` 的键，顺序为先 `~1` → `/` 再 `~0` → `~`） */
+export function pointerToSegments(p: string): string[] {
+  if (!p) return [];
+  const stripped = p.startsWith('/') ? p.slice(1) : p;
+  if (!stripped) return [];
+  return stripped
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+}
+
+/** 单条 JSON Patch 操作 → UpdateCommand(/NPC/Dr. Smith/hp 保留 segments 不被点号拆开) */
 function jsonPatchToCommand(item: Record<string, unknown>): UpdateCommand | null {
   const op = String(item.op ?? '').trim().toLowerCase();
-  // move 用 from/to;move 外操作用 path(与后端 extract_json_patch 一致)
-  const rawPath = op === 'move' ? item.to ?? item.path ?? item.from ?? '' : item.path ?? item.from ?? '';
-  const path = pathToDots(String(rawPath));
-  if (!path) return null;
+  // move/copy 支持 path 或 to 别名;其他操作取 path(与后端 extract_json_patch 一致)
+  const rawPath =
+    op === 'move' || op === 'copy'
+      ? (item.to ?? item.path ?? '')
+      : (item.path ?? item.from ?? '');
+  const segments = pointerToSegments(String(rawPath));
+  if (segments.length === 0) return null;
+  const path = segments.join('.');
   const reason = '更新';
   switch (op) {
     case 'replace':
     case 'set':
-      return { op: 'set', path, oldValue: null, newValue: item.value as JsonValue, reason };
+      return { op: 'set', path, segments, oldValue: null, newValue: item.value as JsonValue, reason };
     case 'add':
     case 'insert':
-      return { op: 'insert', path, oldValue: null, newValue: item.value as JsonValue, reason };
+      return { op: 'insert', path, segments, oldValue: null, newValue: item.value as JsonValue, reason };
     case 'delta':
     case 'addvar':
-      return { op: 'delta', path, oldValue: null, newValue: item.value as JsonValue, reason };
+      return { op: 'delta', path, segments, oldValue: null, newValue: item.value as JsonValue, reason };
     case 'remove':
-      return { op: 'remove', path, oldValue: null, newValue: null, reason };
+      return { op: 'remove', path, segments, oldValue: null, newValue: null, reason };
     case 'move': {
-      const from = pathToDots(String(item.from ?? ''));
-      if (!from) return null;
-      return { op: 'move', path, from, oldValue: null, newValue: null, reason };
+      const fromSegments = pointerToSegments(String(item.from ?? ''));
+      if (fromSegments.length === 0) return null;
+      return {
+        op: 'move',
+        path,
+        segments,
+        from: fromSegments.join('.'),
+        fromSegments,
+        oldValue: null,
+        newValue: null,
+        reason,
+      };
     }
+    case 'copy': {
+      const fromSegments = pointerToSegments(String(item.from ?? ''));
+      if (fromSegments.length === 0) return null;
+      return {
+        op: 'copy',
+        path,
+        segments,
+        from: fromSegments.join('.'),
+        fromSegments,
+        oldValue: null,
+        newValue: null,
+        reason,
+      };
+    }
+    case 'test':
+      return { op: 'test', path, segments, oldValue: null, newValue: item.value as JsonValue, reason };
     default:
       return null;
   }
-}
-
-/** /a/b/c → a.b.c (支持 RFC 6901 ~1 → / 与 ~0 → ~) */
-function pathToDots(p: string): string {
-  return p
-    .replace(/^\//, '')
-    .split('/')
-    .filter((s) => s.length > 0)
-    .map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'))
-    .join('.');
 }
 
 /** 是否包含 UpdateVariable 块(快速判断) */

@@ -113,12 +113,18 @@ ${buildChatWorldbookRuntimeJs()}
 ${buildGlobalsUtilRuntimeJs()}
 ${buildDomViewportRuntimeJs()}
 if(__kdState.mvu&&__kdIsPlain(__kdState.mvu.stat_data)&&Object.keys(__kdState.mvu.stat_data).length>0){
-  __kdState.mvu.stat_data=__kdUnwrapStat(__kdClone(__kdState.mvu.stat_data));
-  __kdState.mvu.display_data=__kdUnwrapStat(__kdClone(__kdIsPlain(__kdState.mvu.display_data)?__kdState.mvu.display_data:__kdState.mvu.stat_data));
+  var __kdPreUnwrapped=Boolean(__kdState.mvu.mvuUnwrapped);
+  __kdState.mvu.stat_data=__kdPreUnwrapped?__kdClone(__kdState.mvu.stat_data):__kdUnwrapStat(__kdClone(__kdState.mvu.stat_data));
+  __kdState.mvu.display_data=__kdPreUnwrapped?__kdClone(__kdIsPlain(__kdState.mvu.display_data)?__kdState.mvu.display_data:__kdState.mvu.stat_data):__kdUnwrapStat(__kdClone(__kdIsPlain(__kdState.mvu.display_data)?__kdState.mvu.display_data:__kdState.mvu.stat_data));
+  if(!__kdIsPlain(__kdState.mvu.delta_data))__kdState.mvu.delta_data={};
+  if(!__kdIsPlain(__kdState.mvu.schema))__kdState.mvu.schema={type:'object',properties:{}};
+  if(!__kdIsPlain(__kdState.mvu.initialized_lorebooks))__kdState.mvu.initialized_lorebooks={};
   if(!__kdIsPlain(__kdState.variables.chat.stat_data)){
     __kdState.variables.chat.stat_data=__kdClone(__kdState.mvu.stat_data);
     __kdState.variables.chat.display_data=__kdClone(__kdState.mvu.display_data);
-    __kdState.variables.chat.delta_data={};
+    __kdState.variables.chat.delta_data=__kdClone(__kdState.mvu.delta_data);
+    __kdState.variables.chat.schema=__kdClone(__kdState.mvu.schema);
+    __kdState.variables.chat.initialized_lorebooks=__kdClone(__kdState.mvu.initialized_lorebooks);
   }
 }
 var __kdUnifiedTh=Object.assign({},__kdPrevTh,{
@@ -145,6 +151,7 @@ var __kdUnifiedTh=Object.assign({},__kdPrevTh,{
   insertVariables:insertVariables,
   deleteVariable:deleteVariable,
   registerVariableSchema:registerVariableSchema,
+  registerMvuSchema:registerMvuSchema,
   getChatMessages:getChatMessages,
   setChatMessages:setChatMessages,
   setChatMessage:setChatMessage,
@@ -214,6 +221,7 @@ var __kdExports={
   insertVariables:insertVariables,
   deleteVariable:deleteVariable,
   registerVariableSchema:registerVariableSchema,
+  registerMvuSchema:registerMvuSchema,
   getChatMessages:getChatMessages,
   setChatMessages:setChatMessages,
   setChatMessage:setChatMessage,

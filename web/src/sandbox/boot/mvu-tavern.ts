@@ -1,6 +1,7 @@
 // mvu-tavern.ts — MVU 变量视图、JSR v4.13.0 事件总线与酒馆 API（从 boot-script.ts 拆出）
 // 源函数 SHA-256 短哈希校验点保留在注释中(6ccd4bda787e 见 mvu/unwrap.ts 与 boot.test.ts)。
 import { IFRAME_EVENTS, TAVERN_EVENTS } from '../../utils/tavernRuntimeTypes';
+import { MVU_INLINE_ENGINE_JS } from '../mvu-inline-engine';
 import { TAVERN_COMPAT_SHIM_JS } from '../tavern-compat-shim';
 
 const EXTRA_TAVERN_KEYS = Object.keys(TAVERN_EVENTS).filter((k) => k !== 'MESSAGE_SWIPED');
@@ -18,7 +19,8 @@ const __kdUnwrap=function(v){
   if(v&&typeof v==='object'){const o={};for(const k of Object.keys(v))o[k]=__kdUnwrap(v[k]);return o;}
   return v;
 };
-const __kdStatView=()=>__kdUnwrap(structuredClone(variables.stat_data));
+let __kdVarsBare=false;
+const __kdStatView=()=>__kdVarsBare?structuredClone(variables.stat_data||{}):__kdUnwrap(structuredClone(variables.stat_data||{}));
 const __kdBootStatKeys=(function(){
   try{
     const s=variables&&variables.stat_data;
@@ -37,7 +39,11 @@ const __kdPushVars=function(){
       if(Object.keys(stat).length===0)return;
     }
     const disp=(raw&&typeof raw.display_data==='object'&&raw.display_data!==null)?raw.display_data:stat;
-    send('mvu-replace',{data:{stat_data:__kdUnwrap(structuredClone(stat)),display_data:structuredClone(disp)}});
+    const bareStat=__kdVarsBare?structuredClone(stat):__kdUnwrap(structuredClone(stat));
+    const delta=(raw&&typeof raw.delta_data==='object'&&raw.delta_data!==null)?structuredClone(raw.delta_data):{};
+    const schema=(raw&&typeof raw.schema==='object'&&raw.schema!==null)?structuredClone(raw.schema):{type:'object',properties:{}};
+    const books=(raw&&typeof raw.initialized_lorebooks==='object'&&raw.initialized_lorebooks!==null)?structuredClone(raw.initialized_lorebooks):{};
+    send('mvu-replace',{data:{stat_data:bareStat,display_data:structuredClone(disp),delta_data:delta,schema:schema,initialized_lorebooks:books}});
   }catch(e){
     try{warn('变量写回上送失败: '+(e&&e.message?e.message:e));}catch(_e){}
   }
@@ -100,20 +106,79 @@ const eventClearListener=function(cb){__kdEventBus.forEach(function(_l,ev){event
 const eventClearAll=function(){__kdEventBus.clear();};
 globalThis.__kdOnHostCrossEvent=function(name,args){return __kdFireEvent(name,Array.isArray(args)?args:(args===undefined?[]:[args]));};
 try{if(typeof addEventListener==='function')addEventListener('pagehide',eventClearAll);}catch(_e){}
-const __kdMvuEvents=Object.freeze({
-  VARIABLE_INITIALIZED:'mag_variable_initialized',
-  VARIABLE_UPDATE_STARTED:'mag_variable_update_started',
-  COMMAND_PARSED:'mag_command_parsed',
-  VARIABLE_UPDATE_ENDED:'mag_variable_update_ended',
-  BEFORE_MESSAGE_UPDATE:'mag_before_message_update',
-  SINGLE_VARIABLE_UPDATED:'mag_variable_updated',
-});
+${MVU_INLINE_ENGINE_JS}
+const __kdMvuEvents=__kdMeEvents;
+const __kdGetMvuData=(opts)=>{
+  if(opts&&opts.type==='message'){
+    const m=__kdResolveMsgVar(opts.message_id);
+    if(m){
+      const sw=typeof m.swipe_id==='number'?m.swipe_id:0;
+      const md=(Array.isArray(m.swipes_data)&&__kdIsPlainObject(m.swipes_data[sw]))?m.swipes_data[sw]:(__kdIsPlainObject(m.data)?m.data:null);
+      if(md&&__kdIsPlainObject(md.stat_data))return __kdMeNormMvu(md);
+    }
+  }
+  return {
+    stat_data:__kdStatView(),
+    display_data:structuredClone(variables.display_data||{}),
+    delta_data:structuredClone(variables.delta_data||{}),
+    schema:structuredClone(variables.schema||{type:'object',properties:{}}),
+    initialized_lorebooks:structuredClone(variables.initialized_lorebooks||{}),
+  };
+};
+const __kdReplaceMvuData=(data,opts)=>{
+  if(!data||typeof data!=='object')return Promise.resolve();
+  const before=__kdGetMvuData(opts);
+  const next=__kdMeNormMvu(data);
+  if(__kdMeSchemas.length>0||__kdMeHasConstraints(next.schema)){
+    next.stat_data=__kdMeApplySchemas(next.stat_data,before.stat_data,next.schema);
+  }
+  if(!__kdIsPlainObject(data.delta_data)||Object.keys(next.delta_data).length===0){
+    next.delta_data=__kdMeDelta(before.stat_data,next.stat_data,next.display_data);
+  }
+  if(opts&&opts.type==='message'){
+    const m=__kdResolveMsgVar(opts.message_id);
+    if(m){
+      const sw=typeof m.swipe_id==='number'?m.swipe_id:0;
+      if(!Array.isArray(m.swipes_data))m.swipes_data=[];
+      m.swipes_data[sw]=structuredClone(next);
+      m.data=structuredClone(next);
+    }
+  }
+  if(!opts||opts.type!=='message'||!(__kdRuntimeSnap&&Array.isArray(__kdRuntimeSnap.messages)&&__kdRuntimeSnap.messages.length)){
+    variables.stat_data=next.stat_data;
+    variables.display_data=next.display_data;
+    variables.delta_data=next.delta_data;
+    variables.schema=next.schema;
+    variables.initialized_lorebooks=next.initialized_lorebooks;
+    __kdVarsBare=true;
+    __kdPushVars();
+  }
+  return __kdFireEvent(__kdMvuEvents.VARIABLE_UPDATE_ENDED,[next,before]);
+};
 const Mvu=Object.freeze({
-  getVariables:()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data),delta_data:{}}),
-  getMvuData:()=>({stat_data:__kdStatView(),display_data:structuredClone(variables.display_data),delta_data:{}}),
+  getVariables:__kdGetMvuData,
+  getMvuData:__kdGetMvuData,
   waitGlobalInitialized,
-  replaceMvuData:(data)=>{if(!data||typeof data!=='object')return;const stat=data.stat_data&&typeof data.stat_data==='object'?data.stat_data:{};variables.stat_data=stat;variables.display_data=(data.display_data&&typeof data.display_data==='object')?data.display_data:stat;__kdPushVars();},
-  parseMessage:(text)=>{try{const raw=String(text??'');let cleaned=raw;const m=/<(?:UpdateVariable|VariableUpdate)\\b[^>]*>[\\s\\S]*?<\\/(?:UpdateVariable|VariableUpdate)>/gi.exec(cleaned);if(m)cleaned=cleaned.slice(0,m.index)+cleaned.slice(m.index+m[0].length);return{cleaned,commands:[]};}catch{return{cleaned:String(text??''),commands:[]};}},
+  replaceMvuData:__kdReplaceMvuData,
+  parseMessage:(text,oldData)=>__kdMeParseMsg(text,oldData,__kdGetMvuData,__kdFireEvent,__kdFireEventSync),
+  getMvuVariable:__kdMeGetVar,
+  setMvuVariable:(mvuData,path,newValue,opts)=>__kdMeSetVar(mvuData,path,newValue,opts,__kdFireEvent),
+  getRecordFromMvuData:__kdMeGetRecord,
+  getCurrentMvuData:()=>__kdGetMvuData({type:'message',message_id:globalThis.getCurrentMessageId()}),
+  replaceCurrentMvuData:(data)=>__kdReplaceMvuData(data,{type:'message',message_id:globalThis.getCurrentMessageId()}),
+  reloadInitVar:async (mvuData)=>{
+    const target=mvuData&&typeof mvuData==='object'?mvuData:__kdGetMvuData();
+    try{
+      const res=await rpc('mvu-reload-initvar');
+      if(res&&__kdIsPlainObject(res.stat_data)){
+        if(!__kdIsPlainObject(target.stat_data))target.stat_data={};
+        __kdMergeArrReplace(target.stat_data,res.stat_data);
+        await __kdFireEvent(__kdMvuEvents.VARIABLE_INITIALIZED,[target,0]);
+        return true;
+      }
+    }catch(_e){}
+    return false;
+  },
   isDuringExtraAnalysis:()=>false,
   events:__kdMvuEvents,
   on:eventOn,
@@ -189,6 +254,7 @@ const replaceVariables=function(vars,opts){
   }else{
     for(const k of Object.keys(variables))delete variables[k];
     Object.assign(variables,next);
+    __kdVarsBare=true;
     __kdPushVars();
   }
   send('vars-sync',{scope:t,variables:next});

@@ -138,8 +138,11 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       ? {
           stat_data: sanitizePlaneObject(unwrapStatTree(mvuRaw.stat_data ?? {})),
           display_data: sanitizePlaneObject(unwrapStatTree(mvuRaw.display_data ?? mvuRaw.stat_data ?? {})),
+          delta_data: sanitizePlaneObject(mvuRaw.delta_data ?? {}),
+          schema: sanitizePlaneObject(mvuRaw.schema ?? { type: 'object', properties: {} }),
+          initialized_lorebooks: sanitizePlaneObject(mvuRaw.initialized_lorebooks ?? {}),
         }
-      : { stat_data: {}, display_data: {} };
+      : { stat_data: {}, display_data: {}, delta_data: {}, schema: { type: 'object', properties: {} }, initialized_lorebooks: {} };
 
     return list.map((msg, idx) => {
       const role: 'system' | 'assistant' | 'user' =
@@ -170,6 +173,9 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
         ? {
             stat_data: sanitizePlaneObject(unwrapStatTree(msgMvuRaw.stat_data ?? {})),
             display_data: sanitizePlaneObject(unwrapStatTree(msgMvuRaw.display_data ?? msgMvuRaw.stat_data ?? {})),
+            delta_data: sanitizePlaneObject(msgMvuRaw.delta_data ?? {}),
+            schema: sanitizePlaneObject(msgMvuRaw.schema ?? { type: 'object', properties: {} }),
+            initialized_lorebooks: sanitizePlaneObject(msgMvuRaw.initialized_lorebooks ?? {}),
           }
         : safePlain(mvuPlain);
       return {
@@ -233,6 +239,10 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     const mvu = {
       stat_data: sanitizePlaneObject(unwrapStatTree(rawMvu?.stat_data ?? {})),
       display_data: sanitizePlaneObject(unwrapStatTree(rawMvu?.display_data ?? rawMvu?.stat_data ?? {})),
+      delta_data: sanitizePlaneObject(rawMvu?.delta_data ?? {}),
+      schema: sanitizePlaneObject(rawMvu?.schema ?? { type: 'object', properties: {} }),
+      initialized_lorebooks: sanitizePlaneObject(rawMvu?.initialized_lorebooks ?? {}) as Record<string, unknown[]>,
+      mvuUnwrapped: true,
     };
     const storedGlobal = cid ? readStoredGlobals(cid) : {};
     const mergedGlobal = { ...storedGlobal, ...scopeVars.global };
@@ -473,12 +483,26 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     onLifecycleEvent: (name, args) => {
       relayCrossEvent(name, args, undefined, (rec) => rec.kind !== 'sandbox');
     },
-    onMvuUpdate: (vars) => {
+    onMvuUpdate: (vars, before) => {
       const mvu = {
         stat_data: sanitizePlaneObject(unwrapStatTree(vars.stat_data ?? {})),
         display_data: sanitizePlaneObject(unwrapStatTree(vars.display_data ?? vars.stat_data ?? {})),
+        delta_data: sanitizePlaneObject(vars.delta_data ?? {}),
+        schema: sanitizePlaneObject(vars.schema ?? { type: 'object', properties: {} }),
+        initialized_lorebooks: sanitizePlaneObject(vars.initialized_lorebooks ?? {}) as Record<string, unknown[]>,
+        mvuUnwrapped: true,
       };
       pushSyncDelta({ mvu });
+      const beforeMvu = before
+        ? {
+            stat_data: sanitizePlaneObject(unwrapStatTree(before.stat_data ?? {})),
+            display_data: sanitizePlaneObject(unwrapStatTree(before.display_data ?? before.stat_data ?? {})),
+            delta_data: sanitizePlaneObject(before.delta_data ?? {}),
+            schema: sanitizePlaneObject(before.schema ?? { type: 'object', properties: {} }),
+            initialized_lorebooks: sanitizePlaneObject(before.initialized_lorebooks ?? {}),
+          }
+        : mvu;
+      relayCrossEvent('mag_variable_update_ended', [mvu, beforeMvu], undefined, (rec) => rec.kind !== 'sandbox');
     },
   });
 

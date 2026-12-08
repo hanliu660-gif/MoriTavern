@@ -57,9 +57,28 @@ describe('sandboxBroadcast', () => {
       type: 'mvu-event',
       event: 'mag_variable_update_ended',
     });
-    expect(message.payload).toEqual({ stat_data: { hp: 5 }, display_data: { label: '雨' } });
+    expect(message.payload).toEqual({
+      stat_data: { hp: 5 },
+      display_data: { label: '雨' },
+      delta_data: {},
+      schema: { type: 'object', properties: {} },
+      initialized_lorebooks: {},
+    });
     // variables 与 payload 同值（沙箱内两套字段名兼容）
     expect(message.variables).toEqual(message.payload);
+  });
+
+  it('传入第二参数 before 时随广播携带 before 快照以供 2 参 VARIABLE_UPDATE_ENDED 订阅使用', () => {
+    const a = sink();
+    register('n-before', a.win);
+    broadcastMvuUpdate(
+      { stat_data: { hp: 8 }, display_data: { hp: '5->8(回复)' }, delta_data: { hp: '5->8(回复)' } },
+      { stat_data: { hp: 5 }, display_data: { hp: '5' } },
+    );
+    expect(a.posted).toHaveLength(1);
+    const { message } = a.posted[0];
+    expect((message.payload as { delta_data: Record<string, unknown> }).delta_data).toEqual({ hp: '5->8(回复)' });
+    expect((message.before as { stat_data: Record<string, unknown> }).stat_data).toEqual({ hp: 5 });
   });
 
   it('payload 是深拷贝：广播后修改源变量不影响已投递消息', () => {
