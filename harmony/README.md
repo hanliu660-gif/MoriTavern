@@ -61,16 +61,25 @@ MORI_CHANNEL=canary bash tools/ci/build-harmony-hap.sh
 
 ---
 
-## 方式二：DevEco Studio NEXT 本地开发与真机调试
+## 方式二：Windows DevEco Studio NEXT 本地模拟器 / 真机 3 步跑起来
 
-1. 先按上方步骤编译前端（`npm run build -w web`）与 Rust 原生库（`aarch64-unknown-linux-ohos`），并将生成的 `libmori_ohos.so` 放入：
-   ```text
-   harmony/app/entry/libs/arm64-v8a/libmori_ohos.so
+适用于在 Windows 电脑上使用官方免费的 **DevEco Studio** 本地模拟器（`x86_64`）或华为远程真机 / USB 真机（`arm64-v8a`）直接运行调试：
+
+1. 安装 Windows 版 **DevEco Studio 5.0+（API 12）** 并通过内置 Device Manager 创建一个本地 HarmonyOS NEXT 模拟器（或登录华为账号使用免费远程真机）。
+2. 在仓库根目录打开 PowerShell，一行命令检查环境并自动交叉编译 Rust 原生内核 `libmori_ohos.so`：
+   ```powershell
+   # 先核对 DevEco NDK / libclang / Rust 目标是否就绪
+   .\tools\build-harmony-so.ps1 -CheckEnv
+
+   # 给 Windows 本地模拟器（x86_64）编原生库（产物自动落入 harmony/app/entry/libs/x86_64/）
+   .\tools\build-harmony-so.ps1 -Arch x86_64
+
+   # 如需连真机或华为远程真机（arm64-v8a），或一次编双架构：
+   .\tools\build-harmony-so.ps1 -Arch both
    ```
-2. 使用 **DevEco Studio 5.0+ (API 12)** 打开 `harmony/app` 目录。
-3. 在 **File → Project Structure → Signing Configs** 中登录个人华为开发者账号，勾选 **Automatically generate signature** 自动生成调试签名。
-4. 连接开启 USB 调试的 HarmonyOS NEXT 真机（或模拟器），点击 **Run** 即可安装调试。
-5. 若需导出安装包，使用菜单 **Build → Build Hap(s)/APP(s) → Build Hap(s)**。
+3. 用 **DevEco Studio** 打开 `harmony/app` 目录：
+   - 仅跑本地模拟器：直接选中 Local Emulator 点顶部绿色 **Run** 即可启动；
+   - 连真机或打包签名：在 **File → Project Structure → Signing Configs** 登录个人华为账号，勾选 **Automatically generate signature** 后点 **Run**（或 **Build → Build Hap(s)** 导出安装包）。
 
 > **本地主机单元测试（无需 HarmonyOS NDK）：**
 > `napi-ohos` 与 `napi-derive-ohos` 严格门控在 `target_env = "ohos"` 下，因此可在 Windows / Linux / macOS 本机直接运行：

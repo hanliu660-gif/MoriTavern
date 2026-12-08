@@ -193,8 +193,9 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
           sudo apt-get update -qq && sudo apt-get install -y -qq libclang-dev
           PREBUILT="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-          CLANG_VER="$(ls -d "$PREBUILT"/lib/clang/* | sort -V | tail -1)"
-          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=-isystem $PREBUILT/sysroot/usr/include/aarch64-linux-android -isystem $PREBUILT/sysroot/usr/include -isystem $CLANG_VER/include" >> "$GITHUB_ENV"
+          # NDK 30+ 要求带 API 级别的版本化 triple（--target=aarch64-linux-android30），
+          # 并显式传入 --sysroot 屏蔽宿主 /usr/include，避免 rquickjs-sys bindgen 误扫 glibc limits.h。
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--target=aarch64-linux-android30 --sysroot=$PREBUILT/sysroot -isystem $PREBUILT/sysroot/usr/include/aarch64-linux-android -isystem $PREBUILT/sysroot/usr/include" >> "$GITHUB_ENV"
 
       - name: Decode Android release keystore (if configured)
         id: keystore
