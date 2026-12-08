@@ -45,6 +45,13 @@ opt-level = 3
 
 [profile.dist]
 inherits = "release"
-opt-level = 3
-lto = "thin"
+# 正式发布包体积优化：size-opt + 全量 LTO + 单代码生成单元 + abort 裁剪栈展开表，显著缩小双端/全平台二进制体积
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
 incremental = false
+
+[profile.dist.package."*"]
+opt-level = "s"
