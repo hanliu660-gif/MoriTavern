@@ -12,3 +12,5 @@ app/entry/build/
 app/entry/oh_modules/
 app/entry/.cxx/
 app/entry/libs/
+app/oh-package-lock.json5
+app/entry/oh-package-lock.json5
