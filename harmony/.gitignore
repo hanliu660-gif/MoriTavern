@@ -1,0 +1,14 @@
+# Rust bridge build output
+rust-bridge/target/
+
+# HarmonyOS / DevEco Studio / Hvigor / OHPM build artifacts
+app/.hvigor/
+app/.idea/
+app/.cxx/
+app/build/
+app/oh_modules/
+app/local.properties
+app/entry/build/
+app/entry/oh_modules/
+app/entry/.cxx/
+app/entry/libs/

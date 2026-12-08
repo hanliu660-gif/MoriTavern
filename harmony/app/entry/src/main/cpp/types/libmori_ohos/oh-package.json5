@@ -1,0 +1,6 @@
+{
+  "name": "libmori_ohos.so",
+  "types": "./index.d.ts",
+  "version": "0.4.11",
+  "description": "MoriTavern Rust embedded server NAPI bridge for HarmonyOS NEXT"
+}

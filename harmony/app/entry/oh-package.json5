@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.4.11",
+  "description": "MoriTavern HarmonyOS NEXT entry HAP module",
+  "main": "",
+  "author": "MoriTavern",
+  "license": "MIT",
+  "dependencies": {
+    "libmori_ohos.so": "file:./src/main/cpp/types/libmori_ohos"
+  }
+}

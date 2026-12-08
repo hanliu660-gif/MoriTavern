@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "io.moritavern.client",
+    "vendor": "MoriTavern",
+    "versionCode": 4013,
+    "versionName": "0.4.11",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

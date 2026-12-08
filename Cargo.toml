@@ -17,8 +17,8 @@ members = [
     "server-rs",
     "src-tauri",
 ]
-# launcher 与 sync-server 为独立二进制包，排除在桌面客户端 workspace 之外
-exclude = ["launcher", "sync-server"]
+# launcher、sync-server 与 harmony/rust-bridge 为独立包，排除在桌面客户端 workspace 之外
+exclude = ["launcher", "sync-server", "harmony/rust-bridge"]
 
 [profile.dev]
 # 仅保留行号表（比完整 DWARF/PDB 体积缩小 60%~80%，防止 target/debug 膨胀到数十 GB，同时保留完整 panic 源码行号）

@@ -1,0 +1,32 @@
+[package]
+name = "mori-ohos"
+version = "0.4.11"
+edition = "2021"
+description = "MoriTavern HarmonyOS NEXT ArkTS NAPI bridge embedding mori-server and mori-assets"
+license = "MIT"
+
+[lib]
+name = "mori_ohos"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mori-server = { path = "../../server-rs" }
+mori-assets = { path = "../../crates/mori-assets" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+napi-ohos = { version = "1.2", features = ["napi8"] }
+napi-derive-ohos = "1.2"
+
+# NOTE: Cargo evaluates `[target.'cfg(...)'.build-dependencies]` against the HOST platform,
+# not the cross-compilation target. Keep `napi-build-ohos` under `[build-dependencies]` and
+# gate `napi_build_ohos::setup()` at runtime via `CARGO_CFG_TARGET_ENV == "ohos"` in `build.rs`
+# so cross-compiling from Linux/macOS/Windows to `aarch64-unknown-linux-ohos` invokes setup(),
+# while host builds/tests stay a clean no-op.
+[build-dependencies]
+napi-build-ohos = "1.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
