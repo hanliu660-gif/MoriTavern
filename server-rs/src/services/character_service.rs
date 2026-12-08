@@ -511,6 +511,19 @@ impl CharacterService {
         first_mes: Option<&str>,
         alternate_greetings: Option<&[String]>,
     ) -> Option<CharacterRecord> {
+        self.update_with_tags(id, chara_name, description, first_mes, alternate_greetings, None)
+    }
+
+    /// 原子更新角色名称/设定/开场白/备用开场/标签，同步回写 data_raw（含 V3 data 子对象标签）。
+    pub fn update_with_tags(
+        &self,
+        id: &str,
+        chara_name: Option<&str>,
+        description: Option<&str>,
+        first_mes: Option<&str>,
+        alternate_greetings: Option<&[String]>,
+        tags: Option<&[String]>,
+    ) -> Option<CharacterRecord> {
         // ===== 事务内:读旧值 → 合并 → 回写(含列更新) =====
         let (new_first_mes, new_alternate_greetings) = {
             let mut conn = self.db.write();
@@ -548,6 +561,24 @@ impl CharacterService {
                         obj.remove("alternate_greetings");
                     } else {
                         obj.insert("alternate_greetings".into(), Value::Array(arr));
+                    }
+                }
+                if let Some(raw_tags) = tags {
+                    let mut clean_tags: Vec<Value> = Vec::new();
+                    for t in raw_tags {
+                        let s: String = t.trim().chars().take(24).collect();
+                        if !s.is_empty()
+                            && !clean_tags.iter().any(|v| v.as_str() == Some(s.as_str()))
+                        {
+                            clean_tags.push(Value::String(s));
+                            if clean_tags.len() >= 20 {
+                                break;
+                            }
+                        }
+                    }
+                    obj.insert("tags".into(), Value::Array(clean_tags.clone()));
+                    if let Some(data_obj) = obj.get_mut("data").and_then(|v| v.as_object_mut()) {
+                        data_obj.insert("tags".into(), Value::Array(clean_tags));
                     }
                 }
             }
@@ -637,6 +668,79 @@ impl CharacterService {
         changed.then_some(())
     }
 
+    /// 复制角色卡（深拷贝 data_raw、头像与文件，名称自动追加 `（副本）`，落库新 UUID）。
+    pub fn duplicate(&self, id: &str) -> Option<Result<CharacterRecord, String>> {
+        let src = self.get(id)?;
+        let new_id = Uuid::new_v4().to_string();
+        let base_name = if src.chara_name.trim().is_empty() {
+            src.name.trim()
+        } else {
+            src.chara_name.trim()
+        };
+        let new_chara_name = format!("{base_name}（副本）");
+        let mut data_raw = src.data_raw.unwrap_or_else(|| {
+            serde_json::json!({
+                "spec": "chara_card_v2",
+                "spec_version": "1.0",
+                "name": new_chara_name,
+                "description": src.description,
+            })
+        });
+        if let Some(obj) = data_raw.as_object_mut() {
+            obj.insert("name".into(), Value::String(new_chara_name.clone()));
+            if let Some(data_obj) = obj.get_mut("data").and_then(|v| v.as_object_mut()) {
+                data_obj.insert("name".into(), Value::String(new_chara_name.clone()));
+            }
+        }
+
+        let file_path = self
+            .data_dir
+            .join("characters")
+            .join(format!("{new_id}.json"));
+        let json_str = serde_json::to_string_pretty(&data_raw).unwrap_or_else(|_| "{}".into());
+        if let Err(e) = std::fs::write(&file_path, json_str.as_bytes()) {
+            return Some(Err(format!("写入副本角色文件失败: {e}")));
+        }
+
+        let new_avatar_path = src
+            .avatar_path
+            .as_deref()
+            .and_then(|av| resolve_existing_file(&self.data_dir, "avatars", av))
+            .and_then(|src_path| {
+                let ext = src_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or("png");
+                let dst = self.data_dir.join("avatars").join(format!("{new_id}.{ext}"));
+                std::fs::copy(&src_path, &dst)
+                    .ok()
+                    .map(|_| dst.to_string_lossy().to_string())
+            });
+
+        let created_at = now_iso();
+        let derived = character_derived::compute_derived_json(&data_raw);
+        let raw_compact = serde_json::to_string(&data_raw).unwrap_or_else(|_| "{}".into());
+        let insert_res = self.db.write().execute(
+            "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at, derived_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                new_id,
+                new_chara_name,
+                new_chara_name,
+                src.description,
+                file_path.to_string_lossy(),
+                new_avatar_path.as_deref(),
+                raw_compact,
+                created_at,
+                derived
+            ],
+        );
+        if let Err(e) = insert_res {
+            return Some(Err(format!("写入副本数据库失败: {e}")));
+        }
+        Some(self.get(&new_id).ok_or_else(|| "读取角色副本失败".to_string()))
+    }
+
     /// 删除:删库记录 + 删原文件与头像文件,级联删会话/消息
     pub fn delete(&self, id: &str) -> bool {
         let Some(rec) = self.get(id) else {
@@ -669,6 +773,22 @@ impl CharacterService {
             false
         }
     }
+}
+
+fn resolve_existing_file(data_dir: &Path, subdir: &str, stored_path: &str) -> Option<PathBuf> {
+    if stored_path.trim().is_empty() {
+        return None;
+    }
+    let direct = Path::new(stored_path);
+    if direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    let name = stored_path
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")?;
+    let relocated = data_dir.join(subdir).join(name);
+    relocated.is_file().then_some(relocated)
 }
 
 /// 删除角色卡关联文件:优先尝试库中记录路径;不存在时提取跨平台 basename 回退到
@@ -741,5 +861,37 @@ mod tests {
         assert!(svc.delete("c1"));
         assert!(!card_file.exists(), "搬移后的角色卡文件应按 basename 清理");
         assert!(!avatar_file.exists(), "搬移后的头像文件应按 basename 清理");
+    }
+
+    #[test]
+    fn update_with_tags_and_duplicate_preserve_card_and_avatar() {
+        let dir = TempDataDir::new("char-tags-dup");
+        let db = Arc::new(Db::open(&dir.join("kedai.db"), &dir).unwrap());
+        let svc = CharacterService::new(db.clone(), dir.path().to_path_buf());
+        let av_file = dir.join("avatars").join("c1.png");
+        std::fs::write(&av_file, b"fake-png").unwrap();
+
+        db.write()
+            .execute(
+                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at) \
+                 VALUES ('c1', 'siren', '塞壬', '海之歌者', 'c1.json', ?1, '{\"name\":\"塞壬\",\"description\":\"海之歌者\",\"data\":{\"name\":\"塞壬\"}}', '2026-12-04')",
+                params![av_file.to_string_lossy()],
+            )
+            .unwrap();
+
+        let tags = vec!["奇幻".into(), "  深海  ".into(), "奇幻".into(), "".into()];
+        let updated = svc
+            .update_with_tags("c1", None, None, None, None, Some(&tags))
+            .unwrap();
+        let raw = updated.data_raw.unwrap();
+        assert_eq!(raw["tags"], serde_json::json!(["奇幻", "深海"]));
+        assert_eq!(raw["data"]["tags"], serde_json::json!(["奇幻", "深海"]));
+
+        let copied = svc.duplicate("c1").unwrap().unwrap();
+        assert_ne!(copied.id, "c1");
+        assert_eq!(copied.chara_name, "塞壬（副本）");
+        assert_eq!(copied.description, "海之歌者");
+        let copied_av = copied.avatar_path.expect("副本应继承头像文件");
+        assert!(Path::new(&copied_av).is_file());
     }
 }

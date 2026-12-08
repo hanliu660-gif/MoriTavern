@@ -36,6 +36,7 @@ const CONFIG_FILES: &[&str] = &[
     "memory_tables.json",
     "tts.json",
     "branch_meta.json",
+    "character_playtime.json",
     "group_chats.json",
     "image_gen.json",
     "sync.json",

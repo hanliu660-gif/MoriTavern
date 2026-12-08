@@ -52,6 +52,7 @@ export const useAppStore = defineStore('app', () => {
     revokeCharacterScripts: character.revokeCharacterScripts,
     isCharacterScriptAuthorized: character.isCharacterScriptAuthorized,
     updateCharacterPrompt: character.updateCharacterPrompt,
+    duplicateCharacter: character.duplicateCharacter,
     fetchCharacterDetail: character.fetchCharacterDetail,
     // 会话与消息
     loadSessions: chat.loadSessions,
@@ -181,6 +182,8 @@ export const useAppStore = defineStore('app', () => {
     closeBranchTree: uiPrefs.closeBranchTree,
     openBookshelf: uiPrefs.openBookshelf,
     closeBookshelf: uiPrefs.closeBookshelf,
+    openCharacterHub: uiPrefs.openCharacterHub,
+    closeCharacterHub: uiPrefs.closeCharacterHub,
     openGroupChat: uiPrefs.openGroupChat,
     closeGroupChat: uiPrefs.closeGroupChat,
     openPhoneSim: uiPrefs.openPhoneSim,

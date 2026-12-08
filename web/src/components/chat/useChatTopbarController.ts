@@ -137,7 +137,7 @@ export function useChatTopbarController() {
   function openSessionSheet(): void {
     if (!currentCharacterId.value) return;
     moreOpen.value = false;
-    sessionSheetOpen.value = true;
+    store.openCharacterHub(currentCharacterId.value, 'stats');
   }
 
   /** 两条提示共用的判定输入(真值表见 renderHints.ts 与其测试) */

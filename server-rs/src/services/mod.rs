@@ -28,6 +28,7 @@ pub mod cache_guard;
 pub(crate) mod character_data;
 pub mod character_extract;
 pub mod character_service;
+pub mod character_stats_service;
 pub mod compaction_prefs;
 pub mod connection_fallback_service;
 pub mod contract_changelog_service;

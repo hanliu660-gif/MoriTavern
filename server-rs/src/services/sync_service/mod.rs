@@ -57,6 +57,7 @@ pub const SYNCABLE_CONFIG_FILES: &[&str] = &[
     "author_notes.json",
     "memory_tables.json",
     "branch_meta.json",
+    "character_playtime.json",
     "compaction_prefs.json",
     "group_chats.json",
     "phone_sim_config.json",

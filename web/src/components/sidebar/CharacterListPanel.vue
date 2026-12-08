@@ -283,6 +283,11 @@ function openPromptEditor(c: CharacterRecord): void {
   closeCtx();
 }
 
+function openCharacterHubFor(c: CharacterRecord): void {
+  closeCtx();
+  store.openCharacterHub(c.id, 'stats');
+}
+
 function openExtractModal(c: CharacterRecord): void {
   extractingChar.value = c;
   closeCtx();
@@ -453,6 +458,12 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
       <div v-if="ctxMenu" class="sv-ctx-mask" @click="closeCtx" @contextmenu.prevent="closeCtx">
         <div class="sv-ctx-menu" :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }" @click.stop>
           <div class="sv-ctx-title">{{ ctxMenu.char.chara_name }}</div>
+          <button class="sv-ctx-item" @click="openCharacterHubFor(ctxMenu.char)">
+            <svg viewBox="0 0 24 24">
+              <path d="M18 20V10M12 20V4M6 20v-6" />
+            </svg>
+            角色档案与统计
+          </button>
           <button class="sv-ctx-item" @click="openPromptEditor(ctxMenu.char)">
             <svg viewBox="0 0 24 24">
               <path d="M12 20h9" />
@@ -474,7 +485,7 @@ async function deleteChar(c: CharacterRecord): Promise<void> {
               <path d="M12 17v5" />
               <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
             </svg>
-            {{ pinnedSet.has(ctxMenu.char.id) ? '取消置顶' : '置顶角色' }}
+            {{ pinnedSet.has(ctxMenu.char.id) ? '取消收藏（置顶）' : '收藏并置顶' }}
           </button>
           <button class="sv-ctx-item danger" @click="deleteChar(ctxMenu.char)">
             <svg viewBox="0 0 24 24">

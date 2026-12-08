@@ -22,6 +22,16 @@ pub struct UpdateBody {
     /// 备用开场列表(空数组 = 清空)
     #[serde(default)]
     pub alternate_greetings: Option<Vec<String>>,
+    /// 角色卡标签列表（空数组 = 清空）
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+pub struct PlaytimeBody {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub delta_seconds: u64,
 }
 
 pub async fn list(State(state): State<Arc<AppState>>) -> Response {
@@ -251,6 +261,78 @@ pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> 
     }
 }
 
+/// GET /api/characters/{id}/overview — 单角色档案聚合统计（游玩时长/角色与用户字数占比/全部存档摘录与体积/标签）
+pub async fn overview(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let db = state.db.clone();
+    let playtime_entry = state
+        .character_playtime
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id);
+    let branch_meta_ref = state.branch_meta.clone();
+    let res = state
+        .db_call(move || {
+            let guard = branch_meta_ref.lock().unwrap_or_else(|e| e.into_inner());
+            crate::services::character_stats_service::compute_character_overview(
+                &db,
+                &id,
+                &playtime_entry,
+                &guard,
+            )
+        })
+        .await;
+    match res {
+        Ok(Some(ov)) => Json(json!({ "ok": true, "overview": ov })).into_response(),
+        Ok(None) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
+        Err(e) => db_err(&e),
+    }
+}
+
+/// POST /api/characters/{id}/playtime — 上报前台活跃游玩心跳增量（单次封顶 180 秒，零 SQLite 写锁）
+pub async fn record_playtime(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    JsonBody(body): JsonBody<PlaytimeBody>,
+) -> Response {
+    let svc = state.characters.clone();
+    let id_check = id.clone();
+    match state.db_call(move || svc.get(&id_check).is_some()).await {
+        Ok(true) => {}
+        Ok(false) => return err_status("角色卡不存在", StatusCode::NOT_FOUND),
+        Err(e) => return db_err(&e),
+    }
+    let pt_ref = state.character_playtime.clone();
+    let sid = body.session_id.clone();
+    let delta = body.delta_seconds;
+    let res = state
+        .db_call(move || {
+            let mut guard = pt_ref.lock().unwrap_or_else(|e| e.into_inner());
+            guard.record(&id, sid.as_deref(), delta)
+        })
+        .await;
+    match res {
+        Ok(Ok(entry)) => Json(json!({
+            "ok": true,
+            "tracked_seconds": entry.tracked_seconds,
+            "updated_at": entry.updated_at,
+        }))
+        .into_response(),
+        Ok(Err(e)) => err_status(e, StatusCode::INTERNAL_SERVER_ERROR),
+        Err(e) => db_err(&e),
+    }
+}
+
+/// POST /api/characters/{id}/duplicate — 复制角色卡（含头像与完整设定）
+pub async fn duplicate(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let svc = state.characters.clone();
+    match state.db_call(move || svc.duplicate(&id)).await {
+        Err(e) => db_err(&e),
+        Ok(None) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
+        Ok(Some(Err(e))) => err_status(e, StatusCode::INTERNAL_SERVER_ERROR),
+        Ok(Some(Ok(c))) => (StatusCode::CREATED, Json(c)).into_response(),
+    }
+}
+
 pub async fn update(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -259,12 +341,13 @@ pub async fn update(
     let svc = state.characters.clone();
     let updated = state
         .db_call(move || {
-            svc.update(
+            svc.update_with_tags(
                 &id,
                 body.chara_name.as_deref(),
                 body.description.as_deref(),
                 body.first_mes.as_deref(),
                 body.alternate_greetings.as_deref(),
+                body.tags.as_deref(),
             )
         })
         .await;
@@ -285,6 +368,16 @@ pub async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
         Err(e) => db_err(&e),
         Ok(true) => {
             state.invalidate_contracts_for_character(&id);
+            let pt_ref = state.character_playtime.clone();
+            let pt_id = id.clone();
+            let _ = state
+                .db_call(move || {
+                    pt_ref
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove_character(&pt_id);
+                })
+                .await;
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => err_status("角色卡不存在", StatusCode::NOT_FOUND),

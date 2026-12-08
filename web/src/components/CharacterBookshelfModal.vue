@@ -14,6 +14,7 @@ const { characters, currentCharacterId, pinnedCharacterIds } = storeToRefs(store
 const modalMask = ref<HTMLElement | null>(null);
 const query = ref('');
 const selectedTag = ref('');
+const onlyFavorites = ref(false);
 const sortBy = ref<'recent' | 'words' | 'name'>('recent');
 const statsMap = ref<Record<string, CharacterBookshelfStat>>({});
 const loading = ref(false);
@@ -54,6 +55,9 @@ const allTags = computed<string[]>(() => {
 const visibleCharacters = computed<CharacterRecord[]>(() => {
   const q = query.value.trim().toLowerCase();
   const list = characters.value.filter((c) => {
+    if (onlyFavorites.value && !pinnedSet.value.has(c.id)) {
+      return false;
+    }
     if (selectedTag.value && !statsMap.value[c.id]?.tags.includes(selectedTag.value)) {
       return false;
     }
@@ -86,6 +90,10 @@ const visibleCharacters = computed<CharacterRecord[]>(() => {
 async function pickCharacter(c: CharacterRecord): Promise<void> {
   await store.selectCharacter(c.id);
   close();
+}
+
+function openCharacterDetail(c: CharacterRecord): void {
+  store.openCharacterHub(c.id, 'stats');
 }
 
 onMounted(async () => {
@@ -124,6 +132,12 @@ onMounted(async () => {
             aria-label="搜索角色书架"
           />
           <div class="kd-bs-sorts" role="group" aria-label="排序方式">
+            <button
+              type="button"
+              class="kd-bs-pill"
+              :class="{ active: onlyFavorites }"
+              @click="onlyFavorites = !onlyFavorites"
+            >★ 收藏</button>
             <button
               type="button"
               class="kd-bs-pill"
@@ -178,11 +192,18 @@ onMounted(async () => {
             <div class="kd-bs-cover">
               <img v-if="c.avatar_path" :src="`/api/avatars/${avatarFile(c.avatar_path)}`" :alt="c.chara_name" />
               <span v-else class="kd-bs-initial">{{ c.chara_name.charAt(0) }}</span>
-              <span v-if="pinnedSet.has(c.id)" class="kd-bs-badge pin">置顶</span>
+              <span v-if="pinnedSet.has(c.id)" class="kd-bs-badge pin">★ 收藏</span>
               <span v-if="c.id === currentCharacterId" class="kd-bs-badge now">当前</span>
               <span class="kd-bs-badge stat">
                 {{ formatWords(statsMap[c.id]?.total_chars ?? 0) }} · {{ statsMap[c.id]?.session_count ?? 0 }}线
               </span>
+              <button
+                type="button"
+                class="kd-bs-detail-btn"
+                :title="`查看「${c.chara_name}」档案与统计`"
+                :aria-label="`查看「${c.chara_name}」档案与统计`"
+                @click.stop="openCharacterDetail(c)"
+              >档案</button>
             </div>
             <div class="kd-bs-info">
               <div class="kd-bs-name-row">
@@ -335,6 +356,26 @@ onMounted(async () => {
   bottom: var(--space-2);
   background: color-mix(in srgb, var(--sv-ink) 74%, transparent);
   color: var(--sv-white);
+}
+.kd-bs-detail-btn {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  border: var(--bw-thin) solid color-mix(in srgb, var(--sv-white) 45%, transparent);
+  background: color-mix(in srgb, var(--sv-ink) 78%, transparent);
+  color: var(--sv-white);
+  font-size: var(--text-2xs);
+  line-height: 1.8;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+.kd-bs-detail-btn:hover {
+  background: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
 }
 .kd-bs-info {
   display: flex;

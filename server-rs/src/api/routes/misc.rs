@@ -69,6 +69,15 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
                 .delete(characters::delete),
         )
         .route("/api/characters/{id}/export", get(characters::export_png))
+        .route("/api/characters/{id}/overview", get(characters::overview))
+        .route(
+            "/api/characters/{id}/playtime",
+            post(characters::record_playtime),
+        )
+        .route(
+            "/api/characters/{id}/duplicate",
+            post(characters::duplicate),
+        )
         .route(
             "/api/characters/{id}/extract-candidates",
             get(characters::extract_candidates),

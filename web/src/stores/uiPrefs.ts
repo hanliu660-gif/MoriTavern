@@ -91,6 +91,17 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   function closeBookshelf(): void {
     bookshelfOpen.value = false;
   }
+  function openCharacterHub(
+    characterId?: string | null,
+    tab: 'stats' | 'worldbook' | 'persona' | 'overview' = 'stats',
+  ): void {
+    characterHubTargetId.value = characterId ?? null;
+    characterHubTab.value = tab;
+    characterHubOpen.value = true;
+  }
+  function closeCharacterHub(): void {
+    characterHubOpen.value = false;
+  }
   function openGroupChat(): void {
     groupChatOpen.value = true;
   }
@@ -117,6 +128,12 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   const branchTreeOpen = ref(false);
   /** 宽屏角色书架展厅弹窗开关（Phase 3.3） */
   const bookshelfOpen = ref(false);
+  /** 角色档案与存档统计中心弹窗开关（Character Hub） */
+  const characterHubOpen = ref(false);
+  /** 角色档案中心目标角色 ID（null = 跟随当前选中角色） */
+  const characterHubTargetId = ref<string | null>(null);
+  /** 角色档案中心初始页签 */
+  const characterHubTab = ref<'stats' | 'worldbook' | 'persona' | 'overview'>('stats');
   /** 多角色群聊创建与管理弹窗开关（Phase 4.1） */
   const groupChatOpen = ref(false);
   /** 剧情联动小手机弹窗开关（Phase 4.2） */
@@ -164,6 +181,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     imageGalleryOpen,
     branchTreeOpen,
     bookshelfOpen,
+    characterHubOpen,
     groupChatOpen,
     phoneSimOpen,
     assetsOpen,
@@ -189,6 +207,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     'imageGalleryOpen',
     'branchTreeOpen',
     'bookshelfOpen',
+    'characterHubOpen',
     'groupChatOpen',
     'phoneSimOpen',
     'assetsOpen',
@@ -750,6 +769,8 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     closeBranchTree,
     openBookshelf,
     closeBookshelf,
+    openCharacterHub,
+    closeCharacterHub,
     openGroupChat,
     closeGroupChat,
     openPhoneSim,
@@ -761,6 +782,9 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     imageGalleryOpen,
     branchTreeOpen,
     bookshelfOpen,
+    characterHubOpen,
+    characterHubTargetId,
+    characterHubTab,
     groupChatOpen,
     phoneSimOpen,
     audioOpen,

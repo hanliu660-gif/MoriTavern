@@ -10,6 +10,7 @@
 export * from './types';
 export * from './health';
 export * from './characters';
+export * from './characterHub';
 export * from './sessions';
 export * from './worldbooks';
 export * from './plugins';

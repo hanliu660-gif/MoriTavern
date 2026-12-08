@@ -479,26 +479,26 @@ const {
    收紧桌面输入坞垂直占位与工具栏间距，释放正文/首屏可视空间，避免底部输入卡占满近半屏幕。 */
 @media (min-width: 768px) and (max-width: 1099px), (min-width: 768px) and (max-height: 780px) {
   .sv-inputbar {
-    padding: 6px var(--space-3) 8px;
+    padding: var(--space-1-5) var(--space-3) var(--space-2);
   }
   .sv-inputbox textarea {
     min-height: 36px;
     max-height: 112px;
-    padding: 7px 12px 4px;
+    padding: var(--space-1-5) var(--space-3) var(--space-1);
     line-height: 1.45;
   }
   .sv-composer-card .sv-input-toolbar {
-    padding: 4px 8px 6px;
-    gap: 6px;
+    padding: var(--space-1) var(--space-2) var(--space-1-5);
+    gap: var(--space-1-5);
   }
   .sv-mode button,
   .sv-auth-toggle button {
-    padding-left: 7px;
-    padding-right: 7px;
+    padding-left: var(--space-1-5);
+    padding-right: var(--space-1-5);
     font-size: 11.5px;
   }
   .sv-composer-actions {
-    gap: 5px;
+    gap: var(--space-1-5);
   }
   .sv-composer-actions .sv-think-pill,
   .sv-composer-actions .sv-btn-qbar-desktop,

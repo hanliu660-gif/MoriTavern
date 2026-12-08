@@ -322,3 +322,85 @@ async fn compaction_keep_recent_allows_floor_two() {
         "3 条历史 + compaction_keep_recent=2 必须能触发压缩(旧实现被锁死在 4)"
     );
 }
+
+#[tokio::test]
+async fn character_hub_overview_playtime_tags_and_duplicate_http_roundtrip() {
+    let _guard = test_lock().await;
+    let (app, state) = app_with_state();
+    let cid = upload_card(
+        app,
+        json!({
+            "name": "塞壬测试",
+            "description": "海雾中的歌者",
+            "first_mes": "你好，旅人。",
+            "tags": ["奇幻"]
+        }),
+    )
+    .await;
+    let sess = state.sessions.create(&cid, Some("灯塔初遇")).unwrap();
+    state
+        .sessions
+        .add_message(&sess.id, "user", "听见海浪声了吗", json!({}))
+        .unwrap();
+    state
+        .sessions
+        .add_message(
+            &sess.id,
+            "assistant",
+            "<think>先构思场景</think>潮水漫过台阶，她轻轻回过头。<UpdateVariable>_.set('mood','calm')</UpdateVariable>",
+            json!({}),
+        )
+        .unwrap();
+
+    // 1. 更新标签
+    let (st_put, put_v) = send_json(
+        app,
+        "PUT",
+        &format!("/api/characters/{cid}"),
+        json!({ "tags": ["深海", "治愈", "深海"] }),
+    )
+    .await;
+    assert_eq!(st_put, StatusCode::OK, "更新标签失败: {put_v}");
+
+    // 2. 上报前台游玩心跳
+    let (st_pt, pt_v) = send_json(
+        app,
+        "POST",
+        &format!("/api/characters/{cid}/playtime"),
+        json!({ "session_id": sess.id, "delta_seconds": 120 }),
+    )
+    .await;
+    assert_eq!(st_pt, StatusCode::OK, "上报游玩时长失败: {pt_v}");
+    assert_eq!(pt_v["tracked_seconds"], 120);
+
+    // 3. 拉取单角色深度档案概览
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/characters/{cid}/overview"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let ov_root: Value = serde_json::from_slice(&body).unwrap();
+    let ov = &ov_root["overview"];
+    assert_eq!(ov["tags"], json!(["深海", "治愈"]));
+    assert_eq!(ov["stats"]["message_count"], 2);
+    assert!(ov["stats"]["playtime_seconds"].as_u64().unwrap_or(0) >= 120);
+    assert_eq!(
+        ov["sessions"][0]["last_excerpt"],
+        "潮水漫过台阶，她轻轻回过头。"
+    );
+
+    // 4. 一键复制角色卡
+    let (st_dup, dup_v) = send_json(
+        app,
+        "POST",
+        &format!("/api/characters/{cid}/duplicate"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(st_dup, StatusCode::CREATED, "复制角色卡失败: {dup_v}");
+    assert_eq!(dup_v["chara_name"], "塞壬测试（副本）");
+    assert_ne!(dup_v["id"], cid);
+}

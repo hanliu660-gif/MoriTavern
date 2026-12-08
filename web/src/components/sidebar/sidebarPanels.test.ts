@@ -113,7 +113,9 @@ describe('C-2A 侧栏面板拆分', () => {
     await flushPromises();
     const menu = document.body.querySelector('.sv-ctx-menu');
     expect(menu).not.toBeNull();
-    const edit = document.body.querySelector<HTMLButtonElement>('.sv-ctx-item');
+    const items = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.sv-ctx-item'));
+    expect(items.some((b) => b.textContent?.includes('角色档案与统计'))).toBe(true);
+    const edit = items.find((b) => b.textContent?.includes('编辑提示词'));
     if (!edit) throw new Error('编辑提示词入口应存在');
     edit.click();
     await flushPromises();

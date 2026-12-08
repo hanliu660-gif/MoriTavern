@@ -69,7 +69,7 @@ const {
         type="button"
         class="sv-topbar-title-btn"
         :disabled="!currentCharacterId"
-        :title="currentCharacterId ? `${currentCharacterName}（点击查看与管理会话列表）` : currentCharacterName"
+        :title="currentCharacterId ? `${currentCharacterName}（点击打开角色档案、游玩统计与全部存档）` : currentCharacterName"
         @click="openSessionSheet"
       >
         <span class="sv-topbar-title truncate min-w-0">{{ currentCharacterName }}</span>
@@ -394,6 +394,15 @@ const {
             </button>
           </template>
           <div v-if="currentSessionId" class="sv-topbar-more-title">会话管理</div>
+          <button
+            v-if="currentCharacterId"
+            type="button"
+            class="sv-topbar-more-item"
+            role="menuitem"
+            @click="moreOpen = false; store.openCharacterHub(currentCharacterId, 'stats')"
+          >
+            <span>角色档案与统计</span><b>打开</b>
+          </button>
           <button
             v-if="currentCharacterId"
             type="button"

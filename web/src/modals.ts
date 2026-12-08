@@ -56,6 +56,7 @@ export const MODALS = [
   modal('imageGalleryOpen', '艺术画廊', () => import('./components/image-gen/ImageGalleryModal.vue')),
   modal('branchTreeOpen', '剧情分支树', () => import('./components/BranchTreeModal.vue')),
   modal('bookshelfOpen', '角色书架', () => import('./components/CharacterBookshelfModal.vue')),
+  modal('characterHubOpen', '角色档案', () => import('./components/character-hub/CharacterHubModal.vue')),
   modal('groupChatOpen', '多角色群聊', () => import('./components/GroupChatModal.vue')),
   modal('phoneSimOpen', '剧情小手机', () => import('./components/PhoneSimModal.vue')),
   // 任务执行者管理(独立执行者库:任务模式的执行者与角色扮演角色卡解耦)

@@ -16,6 +16,12 @@ function openModal(flag: ModalFlag): void {
   store[flag] = true;
 }
 
+function openCharacterHub(): void {
+  emit('close');
+  emit('before-open');
+  store.openCharacterHub(store.currentCharacterId, 'stats');
+}
+
 function openAuthorNote(): void {
   emit('close');
   emit('before-open');
@@ -43,6 +49,15 @@ function openAgentPanel(): void {
           <button type="button" class="sv-icon-btn" aria-label="关闭工具箱" @click="emit('close')">✕</button>
         </div>
         <div class="sv-tb-grid">
+          <button
+            type="button"
+            class="sv-tb-item"
+            :disabled="!store.currentCharacterId"
+            @click="openCharacterHub"
+          >
+            <b>角色档案</b>
+            <span>游玩统计与全部存档</span>
+          </button>
           <button type="button" class="sv-tb-item" @click="openModal('assetsOpen')">
             <b>扩展与插件</b>
             <span>皮肤、挂件与工具工坊</span>

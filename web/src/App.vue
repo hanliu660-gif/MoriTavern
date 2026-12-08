@@ -16,6 +16,7 @@ import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useReplyNotify } from './composables/useReplyNotify';
 import { useAutoSync } from './composables/useAutoSync';
+import { usePlaytimeTracker } from './composables/usePlaytimeTracker';
 import { initSafeModeGuard } from './composables/useSafeMode';
 import { useUserPersona } from './composables/useUserPersona';
 import { ensureTtsLoaded, toggleSpeakMessage, useTtsPlayer } from './composables/useTtsPlayer';
@@ -59,6 +60,7 @@ const quickWidgetId = ref<string | null>(null);
 initSafeModeGuard();
 useReplyNotify();
 useAutoSync();
+usePlaytimeTracker();
 
 /** 壳事件监听的注销句柄(listen 返回的 unlisten;未注册成功时为 null) */
 let unlistenCloseRequested: (() => void) | null = null;

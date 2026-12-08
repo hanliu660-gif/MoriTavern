@@ -19,7 +19,13 @@ export async function uploadCharacter(file: File): Promise<CharacterRecord> {
 
 export async function updateCharacter(
   id: string,
-  patch: { chara_name?: string; description?: string; first_mes?: string; alternate_greetings?: string[] },
+  patch: {
+    chara_name?: string;
+    description?: string;
+    first_mes?: string;
+    alternate_greetings?: string[];
+    tags?: string[];
+  },
 ): Promise<CharacterRecord> {
   return request(`/characters/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
 }

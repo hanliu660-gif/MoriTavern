@@ -347,15 +347,22 @@ export const useCharacterStore = defineStore('app.character', () => {
     return scriptAuthorizationStore.isAuthorized(characterId, scriptHash);
   }
 
-  /** 更新角色提示词/开场白(description/first_mes/alternate_greetings),并同步本地列表 */
+  /** 更新角色名称/提示词/开场白/标签，并同步本地列表 */
   async function updateCharacterPrompt(
     id: string,
-    patch: { description?: string; first_mes?: string; alternate_greetings?: string[] },
+    patch: {
+      chara_name?: string;
+      description?: string;
+      first_mes?: string;
+      alternate_greetings?: string[];
+      tags?: string[];
+    },
   ): Promise<void> {
     const updated = await api.updateCharacter(id, patch);
     characterDetails.delete(id);
     const idx = characters.value.findIndex((c) => c.id === id);
     if (idx !== -1) {
+      characters.value[idx].chara_name = updated.chara_name;
       characters.value[idx].description = updated.description;
       characters.value[idx].data_raw = updated.data_raw;
       if (updated.first_mes !== undefined) characters.value[idx].first_mes = updated.first_mes;
@@ -363,6 +370,13 @@ export const useCharacterStore = defineStore('app.character', () => {
         characters.value[idx].alternate_greetings = updated.alternate_greetings;
       }
     }
+  }
+
+  /** 复制角色卡（含头像与设定）并刷新角色列表 */
+  async function duplicateCharacter(id: string): Promise<api.CharacterRecord> {
+    const created = await api.duplicateCharacter(id);
+    await loadCharacters(false);
+    return created;
   }
 
   /** 角色搜索框写入(组件只读 + action 写入;纯 UI 草稿,无持久化)。 */
@@ -390,6 +404,7 @@ export const useCharacterStore = defineStore('app.character', () => {
     revokeCharacterScripts,
     isCharacterScriptAuthorized,
     updateCharacterPrompt,
+    duplicateCharacter,
     fetchCharacterDetail,
   };
 });

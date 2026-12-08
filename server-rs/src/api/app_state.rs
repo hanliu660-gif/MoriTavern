@@ -114,6 +114,8 @@ pub struct CoreServices {
     pub tts: Arc<Mutex<crate::services::tts_service::TtsService>>,
     /// 剧情分支树元数据服务(Phase 3.3; DATA_DIR/branch_meta.json)
     pub branch_meta: Arc<Mutex<crate::services::branch_meta_service::BranchMetaService>>,
+    /// 角色档案游玩时长追踪服务(DATA_DIR/character_playtime.json)
+    pub character_playtime: Arc<Mutex<crate::services::character_stats_service::CharacterPlaytimeService>>,
     /// 多角色群聊服务(Phase 4.1; DATA_DIR/group_chats.json)
     pub group_chat: Arc<Mutex<crate::services::group_chat_service::GroupChatService>>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
@@ -199,6 +201,11 @@ impl AppState {
         ));
         let branch_meta = Arc::new(Mutex::new(
             crate::services::branch_meta_service::BranchMetaService::load(&config.data_dir),
+        ));
+        let character_playtime = Arc::new(Mutex::new(
+            crate::services::character_stats_service::CharacterPlaytimeService::load(
+                &config.data_dir,
+            ),
         ));
         let group_chat = Arc::new(Mutex::new(
             crate::services::group_chat_service::GroupChatService::load(&config.data_dir),
@@ -577,6 +584,7 @@ impl AppState {
                 memory_tables,
                 tts,
                 branch_meta,
+                character_playtime,
                 group_chat,
                 data_location,
                 tasks,
