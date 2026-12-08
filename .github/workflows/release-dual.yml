@@ -218,6 +218,12 @@ jobs:
       - name: Build Android ARM64 APK
         env:
           RUSTC_WRAPPER: ''
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+          CARGO_PROFILE_RELEASE_INCREMENTAL: 'false'
           KEDAI_KEYSTORE_PASSWORD: ${{ secrets.KEDAI_KEYSTORE_PASSWORD }}
           KEDAI_KEY_ALIAS: ${{ secrets.KEDAI_KEY_ALIAS }}
           KEDAI_KEY_PASSWORD: ${{ secrets.KEDAI_KEY_PASSWORD }}
@@ -336,6 +342,12 @@ jobs:
         env:
           RUSTC_WRAPPER: ''
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+          CARGO_PROFILE_RELEASE_INCREMENTAL: 'false'
         run: npx --no-install @tauri-apps/cli build --bundles appimage,deb,rpm
 
       - name: Collect Linux packages & compute SHA-256
@@ -447,6 +459,12 @@ jobs:
         env:
           RUSTC_WRAPPER: ''
           CI: 'true'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+          CARGO_PROFILE_RELEASE_INCREMENTAL: 'false'
         run: npx --no-install @tauri-apps/cli build --bundles dmg --target ${{ matrix.target }}
 
       - name: Collect macOS DMG & compute SHA-256

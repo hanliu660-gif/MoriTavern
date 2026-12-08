@@ -55,11 +55,19 @@ android {
         }
         getByName("release") {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }
                     .plus(getDefaultProguardFile("proguard-android-optimize.txt"))
                     .toList().toTypedArray()
             )
+            // 极致安装包瘦身：以压缩态打包 16KB 页对齐的 Rust .so，安装时解压至原生库目录
+            // （同时保持 Android 15+ 16KB 页对齐兼容），大幅压缩 APK 下载体积。
+            packaging {
+                jniLibs {
+                    useLegacyPackaging = true
+                }
+            }
             // release 必须允许 loopback 明文:内嵌 axum 服务在 http://127.0.0.1:<port>/
             // 提供前端与 API,release 默认值 false 会让正式包白屏。
             // 真正的明文放行范围由 network_security_config.xml 限制为 loopback,

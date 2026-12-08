@@ -41,7 +41,8 @@ strip = true
 incremental = true
 
 [profile.release.package."*"]
-opt-level = 3
+# 第三方依赖统一用 size-opt（更小且更快编译；配合正式发版的 CARGO_PROFILE_RELEASE_* 实现全六平台同步瘦身）
+opt-level = "s"
 
 [profile.dist]
 inherits = "release"

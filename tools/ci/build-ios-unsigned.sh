@@ -72,6 +72,13 @@ export IPHONEOS_SDK
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-14.0}"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=${IPHONEOS_SDK} -target arm64-apple-ios14.0"
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-}"
+# 正式发布极致体积优化（与 [profile.dist] 保持同口径）
+export CARGO_PROFILE_RELEASE_OPT_LEVEL="s"
+export CARGO_PROFILE_RELEASE_LTO="true"
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1"
+export CARGO_PROFILE_RELEASE_PANIC="abort"
+export CARGO_PROFILE_RELEASE_STRIP="true"
+export CARGO_PROFILE_RELEASE_INCREMENTAL="false"
 echo "[ios-build] IPHONEOS_SDK=${IPHONEOS_SDK}"
 
 # 3. 初始化 Tauri iOS Xcode 工程（若已存在则干净跳过）
