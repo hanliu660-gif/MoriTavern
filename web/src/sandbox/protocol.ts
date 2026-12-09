@@ -194,6 +194,11 @@ export interface SandboxExecutionContext {
    * 由 iframe-lifecycle 在 iframe 就绪后填充,cardScriptHost 通过它把按钮点击送回沙箱。
    */
   sendToSandbox?: (request: Record<string, unknown>) => void;
+  /**
+   * 可选 boot 消息上限（字节）。缺省为 MAX_MESSAGE_BYTES（1MB，用于消息级短脚本）；
+   * 已由用户主动授权的长驻卡/预设级宿主（cardScriptHost）可放宽以承载内嵌 UI/图片资源的巨型预设脚本。
+   */
+  maxBootBytes?: number;
 }
 
 export interface SandboxEnvironment {

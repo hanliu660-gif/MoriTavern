@@ -294,7 +294,7 @@ const VALUE_RULES = {
   loop_guard_semantic_max_distinct: { kind: 'range', min: 1, max: 8 },
   loop_guard_semantic_min_calls: { kind: 'range', min: 4, max: 64, allowZero: true },
   loop_guard_semantic_window: { kind: 'range', min: 4, max: 64 },
-  max_context_tokens: { kind: 'range', min: 65536, max: 1048576 },
+  max_context_tokens: { kind: 'range', min: 65536, max: 2097152 },
   max_flow_call_depth: { kind: 'range', min: 1, max: 5 },
   max_flow_calls_per_task: { kind: 'range', min: 1, max: 64 },
   max_tool_rounds: { kind: 'range', min: 1, max: 200 },

@@ -38,10 +38,10 @@ pub(super) fn apply(
         apply_mode!(s, is_task, default_max_tokens, v);
     }
     if let Some(v) = body.max_context_tokens {
-        if !(65_536..=1_048_576).contains(&v) {
+        if !(65_536..=2_097_152).contains(&v) {
             return Err(PatchError::new(
                 "max_context_tokens",
-                "max_context_tokens 必须在 65536..=1048576(64K~1M)",
+                "max_context_tokens 必须在 65536..=2097152(64K~2M)",
             ));
         }
         apply_mode!(s, is_task, max_context_tokens, v);

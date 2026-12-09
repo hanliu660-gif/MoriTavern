@@ -451,11 +451,11 @@ pub async fn apply_preset_sampling(
                 applied.push("top_p");
             }
             if let Some(mt) = s.openai_max_tokens.filter(|v| *v > 0) {
-                guard.default_max_tokens = mt.clamp(16, 131072);
+                guard.default_max_tokens = mt.clamp(16, 131_072);
                 applied.push("max_tokens");
             }
             if let Some(mc) = s.openai_max_context.filter(|v| *v > 0) {
-                guard.max_context_tokens = mc.clamp(1024, 2_000_000);
+                guard.max_context_tokens = mc.clamp(65_536, 2_097_152);
                 applied.push("max_context_tokens");
             }
             guard.save(&data_dir)?;

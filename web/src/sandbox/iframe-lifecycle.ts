@@ -361,10 +361,11 @@ export async function executeSandboxedCharacterScript(
               bootSnap,
             ),
           });
+          const bootLimit = context.maxBootBytes ?? MAX_MESSAGE_BYTES;
           let boot = makeBoot(snap);
-          // 长对话或重型预设快照导致 boot 超 1MB 时逐级瘦身快照（保留核心变量与最近消息），
-          // 仅当脚本代码自身超 1MB 时才按安全上限拒绝。
-          if (utf8Bytes(boot) > MAX_MESSAGE_BYTES && snap) {
+          // 长对话或重型预设快照导致 boot 超上限时逐级瘦身快照（保留核心变量与最近消息），
+          // 仅当脚本代码自身超上限时才按安全上限拒绝。
+          if (utf8Bytes(boot) > bootLimit && snap) {
             const slimmedSnap: typeof snap = {
               ...snap,
               messages: (snap.messages ?? []).slice(-16).map((m) => ({
@@ -386,11 +387,11 @@ export async function executeSandboxedCharacterScript(
                 : {},
             };
             boot = makeBoot(slimmedSnap);
-            if (utf8Bytes(boot) > MAX_MESSAGE_BYTES) {
+            if (utf8Bytes(boot) > bootLimit) {
               boot = makeBoot(null);
             }
           }
-          if (utf8Bytes(boot) > MAX_MESSAGE_BYTES) throw new Error('角色卡脚本启动消息过大');
+          if (utf8Bytes(boot) > bootLimit) throw new Error('角色卡脚本启动消息过大');
           if (iframe.contentWindow) {
             registerSandboxSink(nonce, iframe.contentWindow);
             context.runtimeHub?.registerFrame({

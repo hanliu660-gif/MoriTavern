@@ -344,6 +344,23 @@ describe('ScriptRunner 强制授权与去重', () => {
     cleanup();
   });
 
+  it('显式配置 maxBootBytes 时允许已授权巨型预设脚本(>1MB)正常启动', async () => {
+    const harness = sandboxHarness();
+    const bigScript = `/*${'x'.repeat(1_200_000)}*/ console.log("mega-preset");`;
+    const execution = executeSandboxedCharacterScript(bigScript, {
+      container: { querySelector: vi.fn() } as unknown as HTMLElement,
+      variables: { stat_data: {}, display_data: {} },
+      maxBootBytes: 12 * 1024 * 1024,
+    }, harness.environment);
+
+    const boot = harness.boot();
+    expect(boot?.script).toContain('console.log("mega-preset");');
+    harness.dispatch({ channel: 'kedai-character-script-v1', nonce: boot?.nonce, type: 'done' });
+    const cleanup = await execution;
+    expect(typeof cleanup).toBe('function');
+    cleanup();
+  });
+
   it('接受 WebView2 source wrapper,但仍严格校验 channel 与 nonce', async () => {
     const harness = sandboxHarness();
     const execution = executeSandboxedCharacterScript('', {

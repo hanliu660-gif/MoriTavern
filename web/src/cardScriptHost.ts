@@ -32,6 +32,7 @@ import {
   stopGenerationById,
 } from './composables/useTavernPhase5Host';
 import type { TavernRuntimeHub } from './composables/useTavernRuntimeHub';
+import { clearScriptErrorNotices } from './render';
 import { cleanupHostScriptAttrs } from './sandbox/dom-rpc';
 import { clearCardScriptButtons, setStaticCardScriptButtons } from './utils/cardScriptButtons';
 import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
@@ -558,6 +559,9 @@ export function cleanupCardScriptSandbox(): void {
       }
       if (typeof container.removeAttribute === 'function') container.removeAttribute('data-kd-scope');
       cleanupHostScriptAttrs(container);
+      if (typeof Element !== 'undefined' && typeof container.querySelectorAll === 'function') {
+        clearScriptErrorNotices(container);
+      }
     } catch {
       /* 容器已被 Vue 重渲染移除:忽略 */
     }
@@ -597,6 +601,9 @@ async function ensureInner(opts: CardScriptHostOptions): Promise<void> {
   // force:历史就绪后的补跑——同键也重建,让读到空消息的 boot 重新执行一次
   if (active?.key === key && !opts.force) return;
   cleanupCardScriptSandbox();
+  if (typeof Element !== 'undefined' && typeof opts.container?.querySelectorAll === 'function') {
+    clearScriptErrorNotices(opts.container);
+  }
   const runnable = opts.scripts.filter((s) => {
     if (isEsmScript(s.content) && !canRunEsmScriptViaShim(s.content)) {
       console.warn(`[kedai-card-script] 跳过含不可解析外部模块的 ES 卡级脚本: ${s.name || s.id}`);
@@ -628,6 +635,8 @@ async function ensureInner(opts: CardScriptHostOptions): Promise<void> {
     onScriptButtons: opts.onScriptButtons,
     onMvuReplace: opts.onMvuReplace,
     runtimeHub: opts.runtimeHub,
+    // 已授权卡/预设级长驻沙箱：承载内嵌图片与完整控制台 UI 的巨型酒馆预设脚本（如 5MB+ 狐神抚）
+    maxBootBytes: 12 * 1024 * 1024,
   };
   active = { key, cleanups, container: opts.container, context };
   const segments = runnable.map((s) => ({

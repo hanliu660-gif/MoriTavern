@@ -139,6 +139,7 @@ const CONTEXT_PRESETS = [
   { label: '256k', value: 262144 },
   { label: '512k', value: 524288 },
   { label: '1M', value: 1048576 },
+  { label: '2M', value: 2097152 },
 ] as const;
 
 /** 勾选「不限」= 0;取消勾选回到可调上限(默认值),而不是回退到某个隐藏的旧值 */
@@ -244,13 +245,13 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
               v-model.number="maxContextTokens"
               type="range"
               min="65536"
-              max="1048576"
+              max="2097152"
               step="1024"
               class="sv-range"
             />
             <output class="kd-gp-pill-val">{{ (maxContextTokens ?? 0).toLocaleString() }}</output>
           </div>
-          <div class="sv-range-hints"><span>64k · 最低</span><span>1M · 上限</span></div>
+          <div class="sv-range-hints"><span>64k · 最低</span><span>2M · 上限</span></div>
           <p class="sv-note kd-gp-inline-note">超出上限时按时间裁剪最旧的历史消息（角色设定始终保留）。</p>
         </div>
       </div>

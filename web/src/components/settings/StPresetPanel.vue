@@ -174,6 +174,14 @@ async function onApplySampling(): Promise<void> {
     if (res.applied.length === 0) {
       setMsg('该预设未包含可同步的采样参数');
     } else {
+      // 兼容旧版原生后端（v0.5.0 发送校验上限 1M）：若后端尚未升级到 2M 上限，自动钳至 1M 防发送报生成参数超限
+      if (res.settings.max_context_tokens > 1_048_576) {
+        try {
+          await api.saveSettings({ max_context_tokens: res.settings.max_context_tokens });
+        } catch {
+          await api.saveSettings({ max_context_tokens: 1_048_576 }).catch(() => {});
+        }
+      }
       await store.loadSettings();
       setMsg(`已按需同步采样参数：${res.applied.join('、')}`);
     }

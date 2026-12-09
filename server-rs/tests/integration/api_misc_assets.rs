@@ -278,7 +278,7 @@ async fn generation_limits_return_bad_request() {
         app,
         "POST",
         "/api/chat/send",
-        json!({ "session_id": sid, "message": "hi", "max_tokens": 65537 }),
+        json!({ "session_id": sid, "message": "hi", "max_tokens": 131_073 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -286,7 +286,7 @@ async fn generation_limits_return_bad_request() {
         app,
         "PUT",
         "/api/settings",
-        json!({ "max_context_tokens": 1048577 }),
+        json!({ "max_context_tokens": 2_097_153 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

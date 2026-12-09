@@ -287,8 +287,8 @@ pub async fn send(
         };
     }
 
-    const MAX_GENERATION_TOKENS: u32 = 65_536;
-    const MAX_CONTEXT_TOKENS: u32 = 1_048_576;
+    const MAX_GENERATION_TOKENS: u32 = 131_072;
+    const MAX_CONTEXT_TOKENS: u32 = 2_097_152;
     if params.max_tokens == 0
         || params.max_tokens > MAX_GENERATION_TOKENS
         || max_context_tokens.is_some_and(|v| v == 0 || v > MAX_CONTEXT_TOKENS)
