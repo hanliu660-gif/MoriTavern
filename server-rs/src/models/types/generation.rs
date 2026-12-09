@@ -76,3 +76,81 @@ impl GenerationParams {
         self.focused_action && self.tool_choice == ToolChoice::Auto && !self.tools.is_empty()
     }
 }
+
+/// 动态注入提示词位置(对齐 ST `extension_prompt_types` 与 TavernHelper `injectPrompts`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InjectPromptPosition {
+    None,
+    BeforeChat,
+    InChat,
+    AfterChat,
+}
+
+/// 动态注入提示词条目(供 `/api/chat/send` 的 `injected_prompts` 与 `/api/chat/generate-raw` 的 `injects` 共用)
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
+pub struct InjectPromptItem {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub content: String,
+    /// 支持 `"system"|"user"|"assistant"` 或 ST 数字角色 `0|1|2`
+    #[serde(default)]
+    pub role: Option<serde_json::Value>,
+    /// 支持 `"before_chat"|"in_chat"|"after_chat"|"none"` / `"before"|"after"` 或 ST 数字 `-1|0|1|2`
+    #[serde(default)]
+    pub position: Option<serde_json::Value>,
+    #[serde(default)]
+    pub depth: Option<i64>,
+    #[serde(default)]
+    pub order: Option<i64>,
+    #[serde(default)]
+    pub should_scan: Option<bool>,
+}
+
+impl InjectPromptItem {
+    pub fn normalized_role(&self) -> &'static str {
+        match self.role.as_ref() {
+            Some(serde_json::Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+                "user" | "1" => "user",
+                "assistant" | "2" => "assistant",
+                _ => "system",
+            },
+            Some(serde_json::Value::Number(n)) => match n.as_i64() {
+                Some(1) => "user",
+                Some(2) => "assistant",
+                _ => "system",
+            },
+            _ => "system",
+        }
+    }
+
+    pub fn normalized_position(&self) -> InjectPromptPosition {
+        match self.position.as_ref() {
+            Some(serde_json::Value::Number(n)) => match n.as_i64() {
+                Some(-1) => InjectPromptPosition::None,
+                Some(0) => InjectPromptPosition::AfterChat,
+                Some(2) => InjectPromptPosition::BeforeChat,
+                _ => InjectPromptPosition::InChat,
+            },
+            Some(serde_json::Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+                "none" | "-1" => InjectPromptPosition::None,
+                "before" | "before_chat" | "before_prompt" | "2" => {
+                    InjectPromptPosition::BeforeChat
+                }
+                "after" | "after_chat" | "after_prompt" | "in_prompt" | "0" => {
+                    InjectPromptPosition::AfterChat
+                }
+                _ => InjectPromptPosition::InChat,
+            },
+            _ => InjectPromptPosition::InChat,
+        }
+    }
+
+    pub fn effective_depth(&self) -> usize {
+        self.depth.unwrap_or(0).max(0) as usize
+    }
+
+    pub fn effective_order(&self) -> i64 {
+        self.order.unwrap_or(100)
+    }
+}

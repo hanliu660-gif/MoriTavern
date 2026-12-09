@@ -22,6 +22,10 @@ fn ctx<'a>(history: &'a [(String, String)], vars: &'a mut HashMap<String, String
         vars,
         assistant_vars: None,
         scopes: None,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     }
 }
 
@@ -456,4 +460,222 @@ fn card_field_macros_expand_inner_char_user_with_cycle_guard() {
         !out.contains("{{char}}") && !out.contains("{{user}}"),
         "out: {out}"
     );
+}
+
+#[test]
+fn phase5_datetimeformat_moment_tokens_literals_and_chrono_fallback() {
+    use chrono::TimeZone;
+    let dt = chrono::FixedOffset::east_opt(8 * 3600)
+        .unwrap()
+        .with_ymd_and_hms(2026, 4, 7, 14, 5, 9)
+        .unwrap();
+    assert_eq!(
+        format_datetime_with(&dt, "YYYY-MM-DD HH:mm:ss"),
+        "2026-04-07 14:05:09"
+    );
+    assert_eq!(
+        format_datetime_with(&dt, "YY/M/D h:mm A a"),
+        "26/4/7 2:05 PM pm"
+    );
+    assert_eq!(
+        format_datetime_with(&dt, "MMMM MMM dddd ddd hh:mm Z ZZ"),
+        "April Apr Tuesday Tue 02:05 +08:00 +0800"
+    );
+    assert_eq!(
+        format_datetime_with(&dt, "YYYY-[Year]-MM [at] H:mm"),
+        "2026-Year-04 at 14:05"
+    );
+    // 兼容已有 chrono `%` 格式串
+    assert_eq!(
+        format_datetime_with(&dt, "%Y/%m/%d %H:%M"),
+        "2026/04/07 14:05"
+    );
+    // 经 expand_macros 端到端校验 {{datetimeformat::...}}
+    let history = vec![];
+    let mut vars = HashMap::new();
+    let mut c = ctx(&history, &mut vars);
+    let out = expand_macros("{{datetimeformat::YYYY-[fixed]-MM}}", &mut c);
+    assert!(out.contains("-fixed-"), "应展开字面量与年份: {out}");
+    assert!(!out.contains("YYYY") && !out.contains('['), "不应残留 Moment token: {out}");
+}
+
+#[test]
+fn phase5_scoped_trim_and_block_comments_preserve_inline_forms() {
+    let history = vec![];
+    let mut vars = HashMap::new();
+    let mut c = ctx(&history, &mut vars);
+
+    // Scoped trim: 不应泄漏 {{/trim}}
+    assert_eq!(
+        expand_macros("A[{{trim}}\n  hello {{char}}  \n{{/trim}}]B", &mut c),
+        "A[hello 林晚]B"
+    );
+    // Inline trim 仍 100% 保留(剥离两侧换行)
+    assert_eq!(expand_macros("A\n\n{{trim}}\n\nB", &mut c), "AB");
+
+    // Scoped block comment {{//}}...{{///}}: 整段清除且不泄漏正文或 {{///}}
+    assert_eq!(
+        expand_macros(
+            "前{{//}}秘密注释 {{setvar::leaked::1}} 嵌套{{/trim}} 后文{{///}}后",
+            &mut c
+        ),
+        "前后"
+    );
+    assert!(
+        !c.vars.contains_key("leaked"),
+        "注释块内部宏不应被求值产生副作用"
+    );
+    // Inline comment {{// inline}} 仍 100% 保留
+    assert_eq!(expand_macros("左{{// 单行注释}}右", &mut c), "左右");
+}
+
+#[test]
+fn phase5_random_and_pick_delimiters_escaping_and_numeric_ranges() {
+    let history = vec![];
+    let mut vars = HashMap::new();
+    let mut c = ctx(&history, &mut vars);
+
+    // 单冒号 `::` 分隔选项
+    for _ in 0..20 {
+        let r = expand_macros("{{random:甲::乙}}", &mut c);
+        assert!(r == "甲" || r == "乙", "single-colon :: split: {r}");
+    }
+    let p1 = expand_macros("{{pick:甲::乙::丙}}", &mut c);
+    let p2 = expand_macros("{{pick:甲::乙::丙}}", &mut c);
+    assert_eq!(p1, p2);
+    assert!(["甲", "乙", "丙"].contains(&p1.as_str()), "pick: {p1}");
+
+    // `\,` 转义逗号保留字面逗号
+    for _ in 0..20 {
+        let r = expand_macros("{{random:a\\,b,c}}", &mut c);
+        assert!(r == "a,b" || r == "c", "escaped comma: {r}");
+    }
+
+    // `{{random::1,10}}` (双冒号) 必须作为 2 候选列表 ["1", "10"]，绝不抽到 2..=9
+    for _ in 0..40 {
+        let r = expand_macros("{{random::1,10}}", &mut c);
+        assert!(
+            r == "1" || r == "10",
+            "double-colon {{random::1,10}} 应为二选一: {r}"
+        );
+    }
+
+    // 单冒号纯数字范围仍兼容保留(0..10 半开区间)
+    for _ in 0..20 {
+        let v: i64 = expand_macros("{{random:10}}", &mut c).parse().unwrap();
+        assert!((0..10).contains(&v), "got {v}");
+    }
+}
+
+#[test]
+fn phase5_missing_macros_avatars_quoted_vars_greeting_and_swipe_ids() {
+    let history = vec![
+        ("assistant".to_string(), "你好".to_string()),
+        ("user".to_string(), "嗨".to_string()),
+    ];
+    let mut vars = HashMap::new();
+    let mut avars = AssistantVars::from_value(json!({
+        "state": {
+            "name": "Alice \"Wonder\"",
+            "hp": 95,
+            "$meta": "secret_internal",
+            "nested": {
+                "$hidden": 1,
+                "label": "line1\nline2"
+            }
+        }
+    }));
+    let mut sv = ScopeVars::new();
+    sv.set_message_scope_id(Some("m1".to_string()));
+    sv.with_scope(
+        Scope::Message,
+        "m1",
+        json!({ "m": { "title": "Hello: World", "$skip": true } }),
+    );
+    sv.write(Scope::Chat, "c.city", json!("雾港"));
+    sv.write(Scope::Chat, "c.$tmp", json!(1));
+    sv.with_scope(
+        Scope::Character,
+        "",
+        json!({ "ch": { "role": "剑士" } }),
+    );
+    sv.with_scope(
+        Scope::Preset,
+        "",
+        json!({ "pr": { "style": "古典" } }),
+    );
+    sv.with_scope(
+        Scope::Global,
+        "",
+        json!({ "gl": { "ver": "5.0" } }),
+    );
+
+    let alts = vec!["备用开场1".to_string(), "备用开场2".to_string()];
+    let mut c = ctx(&history, &mut vars);
+    c.assistant_vars = Some(&mut avars);
+    c.scopes = Some(&mut sv);
+    c.user_avatar_path = "/api/avatars/user.png";
+    c.char_avatar_path = "/api/avatars/char.png";
+    c.current_swipe_id = Some(2);
+    c.last_swipe_id = Some(3);
+
+    let ext = MacroExt {
+        char_depth_prompt: Some("角色深度提示正文"),
+        char_first_message: Some("默认开场白"),
+        alternate_greetings: &alts,
+        last_generation_type: Some("regenerate"),
+        idle_duration: Some("5 minutes"),
+        first_displayed_message_id: Some(4),
+        ..Default::default()
+    };
+
+    let out = expand_macros_with_ext(
+        concat!(
+            "ua={{userAvatarPath}}|ca={{charAvatarPath}}|",
+            "ban=[{{banned::禁词}}]|dp={{charDepthPrompt}}|",
+            "g0={{greeting::0}}|g1={{greeting::1}}|g2={{greeting::2}}|g9={{greeting::9}}|",
+            "gen={{lastGenerationType}}|idle={{idleDuration}}|firstId={{firstDisplayedMessageId}}|",
+            "td={{timeDiff::2026-01-01T10:00:00Z::2026-01-01T12:00:00Z}}|",
+            "sw={{currentSwipeId}}/{{lastSwipeId}}"
+        ),
+        &mut c,
+        &ext,
+        false,
+    );
+    assert!(out.contains("ua=/api/avatars/user.png"), "{out}");
+    assert!(out.contains("ca=/api/avatars/char.png"), "{out}");
+    assert!(out.contains("ban=[]"), "{out}");
+    assert!(out.contains("dp=角色深度提示正文"), "{out}");
+    assert!(out.contains("g0=默认开场白"), "{out}");
+    assert!(out.contains("g1=备用开场1"), "{out}");
+    assert!(out.contains("g2=备用开场2"), "{out}");
+    assert!(out.contains("g9=|"), "{out}");
+    assert!(out.contains("gen=regenerate"), "{out}");
+    assert!(out.contains("idle=5 minutes"), "{out}");
+    assert!(out.contains("firstId=4"), "{out}");
+    assert!(out.contains("td=2 hours"), "{out}");
+    assert!(out.contains("sw=2/3"), "{out}");
+
+    // 5 个 format_*_variable_quoted 宏: YAML 双引号字符串 + 剔除 $ 键 + 保留行首缩进
+    let q_tpl = concat!(
+        "msg:\n  {{format_message_variable_quoted::m}}\n",
+        "chat:\n  {{format_chat_variable_quoted::c}}\n",
+        "char:\n  {{format_character_variable_quoted::ch}}\n",
+        "preset:\n  {{format_preset_variable_quoted::pr}}\n",
+        "global:\n  {{format_global_variable_quoted::gl}}\n",
+        "tree:\n  {{format_chat_variable_quoted::state}}"
+    );
+    let q_out = expand_macros_with_ext(q_tpl, &mut c, &ext, false);
+    assert!(q_out.contains("title: \"Hello: World\""), "{q_out}");
+    assert!(!q_out.contains("$skip") && !q_out.contains("$tmp") && !q_out.contains("$meta") && !q_out.contains("$hidden"), "应剔除 $ 前缀键: {q_out}");
+    assert!(q_out.contains("city: \"雾港\""), "{q_out}");
+    assert!(q_out.contains("role: \"剑士\""), "{q_out}");
+    assert!(q_out.contains("style: \"古典\""), "{q_out}");
+    assert!(q_out.contains("ver: \"5.0\""), "{q_out}");
+    assert!(q_out.contains("name: \"Alice \\\"Wonder\\\"\""), "双引号应转义: {q_out}");
+    assert!(q_out.contains("\n  hp: 95"), "后续行应继承行首 2 空格缩进: {q_out}");
+
+    // extract_swipe_ids_from_extra 1-based (last_swipe_id, current_swipe_id) 校验
+    let extra = json!({ "swipes": ["v1", "v2", "v3"], "swipe_id": 1 });
+    assert_eq!(extract_swipe_ids_from_extra(&extra), (Some(3), Some(2)));
 }

@@ -74,6 +74,9 @@ pub struct SendBody {
     /// 用户显式指定的思考强度（"low" | "medium" | "high"；留空/auto 走模型默认）
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// 前端脚本 `injectPrompts` 注册的会话级动态注入提示词（Phase 5 共享契约）
+    #[serde(default)]
+    pub injected_prompts: Option<Vec<crate::models::types::InjectPromptItem>>,
 }
 
 /// 一条聊天图像附件(前端读取 File 为 data URL 后提交;`mime` 为冗余提示,
@@ -473,6 +476,15 @@ pub async fn send(
         return err_status("生成已中断", StatusCode::CONFLICT);
     }
 
+    let injected_prompts = body.injected_prompts.unwrap_or_default();
+    if injected_prompts.len() > 64 {
+        return err_status("injected_prompts 过多(上限 64)", StatusCode::BAD_REQUEST);
+    }
+    let injected_bytes: usize = injected_prompts.iter().map(|p| p.content.len()).sum();
+    if injected_bytes > 128 * 1024 {
+        return err_status("injected_prompts 总长超限(128KB)", StatusCode::BAD_REQUEST);
+    }
+
     let character_id = session.character_id.clone();
     let engine = state.engine.clone();
 
@@ -492,6 +504,7 @@ pub async fn send(
         },
         regenerate_assistant_id: body.regenerate_assistant_id,
         continue_assistant_id: body.continue_assistant_id,
+        injected_prompts,
     };
 
     // 后台运行 Agent(assistant 落库在 Finish 前完成;若含延迟归档步,先释放会话锁再异步执行)。

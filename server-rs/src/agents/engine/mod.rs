@@ -62,6 +62,7 @@ pub(super) mod tool_loop;
 pub(super) mod types;
 pub(super) mod util;
 pub(crate) mod worldbook;
+pub(crate) mod worldbook_filters;
 pub(crate) mod worldbook_group;
 
 pub use self::archive::DeferredArchive;

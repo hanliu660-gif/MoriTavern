@@ -76,21 +76,51 @@ pub fn render_assistant_content_with(text: &str, ctx: &mut RenderCtx<'_>) -> Str
     }
 }
 
-/// {{format_message_variable::path}} / {{get_message_variable::path}} 宏展开(大小写不敏感;path 可省略)
+/// {{format_message_variable::path}} / {{format_message_variable_quoted::path}} /
+/// {{get_message_variable::path}} 宏展开(大小写不敏感;path 可省略,quoted 形态保留行前缩进并剥离 $ 键)
 fn expand_format_message_variable(text: &str, vars: &AssistantVars) -> String {
     // 正则为写死字面量,编译必然成功
     let re = regex::Regex::new(
-        r"(?i)\{\{\s*(?:format_message_variable|get_message_variable)\s*::\s*([^}]*?)\s*\}\}",
+        r"(?i)\{\{\s*(format_message_variable_quoted|format_message_variable|get_message_variable)(?:\s*::\s*([^}]*?))?\s*\}\}",
     )
     .expect("format_message_variable 宏正则为常量,编译必然成功");
-    re.replace_all(text, |caps: &regex::Captures| {
-        let p = caps
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    for caps in re.captures_iter(text) {
+        let Some(whole) = caps.get(0) else { continue };
+        out.push_str(&text[last..whole.start()]);
+        let name = caps
             .get(1)
+            .map(|m| m.as_str().to_ascii_lowercase())
+            .unwrap_or_default();
+        let p = caps
+            .get(2)
             .map(|m| m.as_str().trim())
             .filter(|s| !s.is_empty());
-        vars.format(p)
-    })
-    .to_string()
+        if name == "format_message_variable_quoted" {
+            let cur_line = out.rsplit_once('\n').map(|(_, tail)| tail).unwrap_or(&out);
+            let indent_len = cur_line
+                .bytes()
+                .take_while(|&b| b == b' ' || b == b'\t')
+                .count();
+            let line_indent = &cur_line[..indent_len];
+            let target = match p {
+                Some(path) => vars.get_value(path),
+                None => Some(vars.tree()),
+            };
+            if let Some(val) = target {
+                out.push_str(&crate::parsing::scopes::format_value_yaml_quoted(
+                    val,
+                    line_indent,
+                ));
+            }
+        } else {
+            out.push_str(&vars.format(p));
+        }
+        last = whole.end();
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 /// 剥离 <status_current_variable> 起止标签(大小写不敏感;内部内容保留)

@@ -282,7 +282,7 @@ fn scan_pool(messages: &[(&str, &str)]) -> (Vec<String>, Vec<bool>) {
 }
 
 #[test]
-fn triggered_entry_hits_scoped_windows_by_user_count_matches_all_roles() {
+fn triggered_entry_hits_scoped_windows_by_message_count_and_allows_greeting_only() {
     let entry = triggered_entry(&["触发词"], 100);
     let (in_span, roles_span) = scan_pool(&[
         ("user", "u1"),
@@ -291,7 +291,7 @@ fn triggered_entry_hits_scoped_windows_by_user_count_matches_all_roles() {
         ("assistant", "乙触发词"),
         ("user", "u3"),
     ]);
-    // 窗口=最近 2 条 user 消息 → 跨度起点 u2 → u2 之后的 assistant 文本命中
+    // Phase 5 按消息条数计:窗口=最近 2 条消息 → 覆盖 [assistant("乙触发词"), user("u3")] → 命中
     assert!(triggered_entry_hits_scoped(
         &entry,
         &in_span,
@@ -299,7 +299,7 @@ fn triggered_entry_hits_scoped_windows_by_user_count_matches_all_roles() {
         2,
         0
     ));
-    // 窗口=1 条 user 消息 → 起点即最后一条 user,含触发词的 assistant 全在跨度之外
+    // 窗口=1 条消息 → 仅看最后 1 条 user("u2"),前一条 assistant("甲触发词")滑出窗口
     let (tail_only, roles_tail) =
         scan_pool(&[("user", "u1"), ("assistant", "甲触发词"), ("user", "u2")]);
     assert!(!triggered_entry_hits_scoped(
@@ -309,7 +309,15 @@ fn triggered_entry_hits_scoped_windows_by_user_count_matches_all_roles() {
         1,
         0
     ));
-    // 窗口未被 user 消息撑满(会话尚短)→ 跨度自会话起点计,开场白入池
+    // 窗口=2 条消息 → 覆盖 [assistant("甲触发词"), user("u2")] → 命中
+    assert!(triggered_entry_hits_scoped(
+        &entry,
+        &tail_only,
+        &roles_tail,
+        2,
+        0
+    ));
+    // 会话尚短 → 跨度自会话起点计,开场白入池
     let (with_prologue, roles_prologue) =
         scan_pool(&[("assistant", "开场白含触发词"), ("user", "u1")]);
     assert!(triggered_entry_hits_scoped(
@@ -327,12 +335,21 @@ fn triggered_entry_hits_scoped_windows_by_user_count_matches_all_roles() {
         2,
         0
     ));
-    // 无 user 消息可锚定 → 空池不命中
-    let (no_user, roles_none) = scan_pool(&[("assistant", "开场白含触发词")]);
+    // Phase 5:仅含开场白的第 0 轮(user_total == 0, 1 条 assistant 消息)也可触发关键词条目
+    let (greeting_only, roles_greeting) = scan_pool(&[("assistant", "开场白含触发词")]);
+    assert!(triggered_entry_hits_scoped(
+        &entry,
+        &greeting_only,
+        &roles_greeting,
+        4,
+        0
+    ));
+    // 真正空历史([])才不命中
+    let (empty_texts, empty_roles) = scan_pool(&[]);
     assert!(!triggered_entry_hits_scoped(
         &entry,
-        &no_user,
-        &roles_none,
+        &empty_texts,
+        &empty_roles,
         4,
         0
     ));

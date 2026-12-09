@@ -790,6 +790,10 @@ impl<'a> StScriptEvaluator<'a> {
             vars: &mut local_map,
             assistant_vars: None,
             scopes: Some(self.vars),
+            user_avatar_path: "",
+            char_avatar_path: "",
+            last_swipe_id: None,
+            current_swipe_id: None,
         };
         let ext = MacroExt {
             pipe: Some(pipe),

@@ -103,87 +103,52 @@ pub fn triggered_entry_hits(
     entry_matches_texts(e, window) && entry_probability_pass(e, roll)
 }
 
-/// 引擎侧激发命中判定(WB-A,2026-10-11 决策 D1=B2):**窗口按「最近 N 条 user 消息」划定,
-/// 匹配池 = 该窗口跨度内的全部消息**(user + assistant)。
-///
-/// 与 [`triggered_entry_hits`] 的差别只在**池的构成**:旧实现引擎侧把池收窄成 user 消息子集,
-/// 于是只出现在开场白与 assistant 叙述里的触发词永不激活条目(实测:取证卡 6/6 轮零注入;
-/// 同一条目在 user 消息里出现时被完美遵循)。窗口长度 N 仍以 user 消息计数
-/// (`scan_depth`,未声明时兜底 `window_fallback`),使存量卡的窗口语义逐字不变:
-/// - N ≥ user 消息总数(会话尚短,窗口未被 user 消息撑满)→ 跨度自会话起点计,开场白随之入池;
-/// - 否则 → 跨度起点 = 倒数第 N 条 user 消息,其前的消息(含更早的 assistant 叙述)已滑出窗口;
+/// 引擎侧激发命中判定(Phase 5 对齐 ST `WorldInfoBuffer`):
+/// **窗口按「最近 N 条非 system 消息」划定**(不区分 user/assistant 角色),
+/// 使仅含开场白的第 0 轮(`user_total == 0`, 1 条 assistant 消息)也能正常触发关键词条目。
 /// - `scan_depth` 或兜底值 ≤0 → 不限制,全部消息入池;
-/// - 无 user 消息可锚定 → 空池不命中(与 [`triggered_entry_hits`] 同不变式)。
+/// - 空历史(`texts.is_empty()`) → 不命中。
 ///
-/// `texts` 为按时间从旧到新的扫描候选文本,**已由调用方剔除 system**(与消息数组侧跳过 system
-/// 消息同口径);`is_user` 与 `texts` 逐条对齐(窗口长度只按 user 消息计数,故角色必须随行)。
-/// 跨度以 `&texts[start..]` **借用**参与匹配,不逐条目复制文本池
-/// (每轮只由调用方克隆一次候选;大卡 × `scan_depth=0` 的长会话下这是 O(历史) 而非 O(历史×条目数))。
-/// 判定顺序与 [`triggered_entry_hits`] 同为「窗口 → 匹配 → 概率」。
+/// 保留 `_is_user` 参数以保持调用签名向后兼容。
 pub fn triggered_entry_hits_scoped(
     e: &WorldEntry,
     texts: &[String],
-    is_user: &[bool],
+    _is_user: &[bool],
     window_fallback: i64,
     roll: i64,
 ) -> bool {
     use crate::parsing::world_book::{
         entry_matches_texts, entry_probability_pass, scan_window_len,
     };
-    debug_assert_eq!(texts.len(), is_user.len(), "扫描文本与角色标记必须逐条对齐");
-    let user_total = is_user.iter().filter(|u| **u).count();
-    if user_total == 0 {
+    debug_assert_eq!(
+        texts.len(),
+        _is_user.len(),
+        "扫描文本与角色标记必须逐条对齐"
+    );
+    if texts.is_empty() {
         return false;
     }
-    let window_users = scan_window_len(e, user_total, window_fallback);
-    // 跨度起点:窗口撑满全部 user 消息时自会话起点计,否则落在倒数第 window_users 条 user 消息
-    let mut start = 0usize;
-    if window_users < user_total {
-        let mut seen = 0usize;
-        for (i, u) in is_user.iter().enumerate().rev() {
-            if *u {
-                seen += 1;
-                if seen == window_users {
-                    start = i;
-                    break;
-                }
-            }
-        }
-    }
+    let window_len = scan_window_len(e, texts.len(), window_fallback);
+    let start = texts.len().saturating_sub(window_len);
     entry_matches_texts(e, &texts[start..]) && entry_probability_pass(e, roll)
 }
 
-/// 世界书扫描池(ALGO-5,2026-11-04):每轮构建一次,供全部条目复用。
+/// 世界书扫描池(ALGO-5 + Phase 5 按消息条数计数):每轮构建一次,供全部条目复用。
 ///
-/// 旧实现每条目都做两件 O(历史) 的事:① `is_user` 全扫数 user 总数并反向找窗口起点;
-/// ② 大小写不敏感条目各自把整段历史 `to_lowercase()`。池化后两项都只做一次,
-/// 条目侧只剩匹配本身。窗口/概率语义与 [`triggered_entry_hits_scoped`] 逐字节一致
-/// (等价性由单测逐例对照)。
-///
-/// ALGO-6(2026-11-05):小写池改为**按需**构建。整本书全是常驻/大小写敏感/正则条目时,
-/// 旧实现仍会白扫一遍历史;现在由调用方经 [`Self::with_lowered`] 显式开启。
-/// 未开启时 `triggered_hits` 对确实需要小写的条目**本地现算**(见
-/// `entry_matches_texts_prepared` 的 `None` 分支),因此预判失误只影响性能、不影响正确性。
+/// 窗口长度直接按消息总条数 `texts.len()` 划定(对齐 SillyTavern `WorldInfoBuffer`),
+/// 并支持按需拼入条目级额外扫描字段(`match_*` / `should_scan` 注入文本)。
 pub struct WorldScanPool<'a> {
     texts: &'a [String],
     /// 与 `texts` 逐条对齐的小写池;`None` = 本轮没有条目需要(或调用方未预判到)
     lowered: Option<Vec<String>>,
-    /// user 消息在池中的下标(升序);`user_total = user_indices.len()`
-    user_indices: Vec<usize>,
 }
 
 impl<'a> WorldScanPool<'a> {
     pub fn new(texts: &'a [String], is_user: &[bool]) -> Self {
         debug_assert_eq!(texts.len(), is_user.len(), "扫描文本与角色标记必须逐条对齐");
-        let user_indices = is_user
-            .iter()
-            .enumerate()
-            .filter_map(|(i, is_user)| (*is_user).then_some(i))
-            .collect();
         Self {
             texts,
             lowered: None,
-            user_indices,
         }
     }
 
@@ -194,24 +159,51 @@ impl<'a> WorldScanPool<'a> {
         self
     }
 
-    /// 与 [`triggered_entry_hits_scoped`] 同语义的单条目判定。
+    /// 与 [`triggered_entry_hits_scoped`] 同语义的单条目判定(无额外扫描字段快路径)。
     pub fn triggered_hits(&self, e: &WorldEntry, window_fallback: i64, roll: i64) -> bool {
+        self.triggered_hits_with_extras(e, window_fallback, roll, &[])
+    }
+
+    /// 带条目级额外扫描文本(`match_persona_description` 等)的单条目判定:
+    /// - 历史消息按 `scan_window_len(e, texts.len(), window_fallback)` 截取最近 N 条;
+    /// - `extra_texts` 非空时追加到窗口文本后一并匹配(即使历史为空也可由额外字段触发)。
+    pub fn triggered_hits_with_extras(
+        &self,
+        e: &WorldEntry,
+        window_fallback: i64,
+        roll: i64,
+        extra_texts: &[String],
+    ) -> bool {
         use crate::parsing::world_book::{
             entry_matches_texts_prepared, entry_probability_pass, scan_window_len,
         };
-        let user_total = self.user_indices.len();
-        if user_total == 0 {
+        if self.texts.is_empty() && extra_texts.is_empty() {
             return false;
         }
-        let window_users = scan_window_len(e, user_total, window_fallback);
-        // 窗口撑满全部 user 消息 → 自会话起点计;否则 O(1) 取倒数第 window_users 条 user 下标。
-        let start = if window_users >= user_total {
+        let start = if self.texts.is_empty() {
             0
         } else {
-            self.user_indices[user_total - window_users]
+            let window_len = scan_window_len(e, self.texts.len(), window_fallback);
+            self.texts.len().saturating_sub(window_len)
         };
-        let lowered = self.lowered.as_deref().map(|pool| &pool[start..]);
-        entry_matches_texts_prepared(e, &self.texts[start..], lowered)
+        if extra_texts.is_empty() {
+            let lowered = self.lowered.as_deref().map(|pool| &pool[start..]);
+            return entry_matches_texts_prepared(e, &self.texts[start..], lowered)
+                && entry_probability_pass(e, roll);
+        }
+        let mut combined: Vec<String> =
+            Vec::with_capacity(self.texts.len().saturating_sub(start) + extra_texts.len());
+        combined.extend_from_slice(&self.texts[start..]);
+        combined.extend_from_slice(extra_texts);
+        let lowered_combined = self.lowered.as_deref().map(|pool| {
+            let mut lc = Vec::with_capacity(combined.len());
+            lc.extend_from_slice(&pool[start..]);
+            for t in extra_texts {
+                lc.push(t.to_lowercase());
+            }
+            lc
+        });
+        entry_matches_texts_prepared(e, &combined, lowered_combined.as_deref())
             && entry_probability_pass(e, roll)
     }
 }

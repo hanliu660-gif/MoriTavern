@@ -285,6 +285,30 @@ impl ScopeVars {
         tmp.format(path)
     }
 
+    /// YAML 双引号风格格式化(`{{format_*_variable_quoted::path}}`):
+    /// 递归剥离 `$` 开头内部元键(如 `$meta` / `$__META_EXTENSIBLE__`),
+    /// 字符串统一按 YAML 双引号转义输出,并在多行输出的后续行保留调用处行前缩进 `line_indent`。
+    pub fn format_scope_quoted(
+        &self,
+        scope: Scope,
+        path: Option<&str>,
+        line_indent: &str,
+    ) -> String {
+        let p = path.map(str::trim).unwrap_or("");
+        let target = if p.is_empty() {
+            match scope {
+                Scope::Chat => Some(self.chat_tree.tree().clone()),
+                _ => self.read_scope(scope, ""),
+            }
+        } else {
+            self.read_scope(scope, p)
+        };
+        let Some(val) = target else {
+            return String::new();
+        };
+        format_value_yaml_quoted(&val, line_indent)
+    }
+
     // ===================== 写 =====================
 
     /// 写目标作用域:chat 走树/扁平层(路径含点或已在树 → 树,否则扁平键);
@@ -389,6 +413,120 @@ fn remove_path_from_value(root: &mut Value, segs: &[String]) -> bool {
         Value::Object(map) => map.remove(last).is_some(),
         _ => false,
     }
+}
+
+/// 递归剥离所有以 `$` 开头的内部元键(如 `$meta` / `$__META_EXTENSIBLE__`)。
+fn strip_dollar_keys(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, val) in map {
+                if k.starts_with('$') {
+                    continue;
+                }
+                out.insert(k.clone(), strip_dollar_keys(val));
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(strip_dollar_keys).collect()),
+        other => other.clone(),
+    }
+}
+
+fn format_yaml_quoted_scalar(v: &Value) -> String {
+    match v {
+        Value::String(s) => serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\"")),
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+            Some(f) => format!("{f}"),
+            None => n.to_string(),
+        },
+        Value::Bool(b) => b.to_string(),
+        Value::Null => "null".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn format_yaml_quoted_inner(v: &Value, indent: usize, out: &mut String) {
+    let pad = "  ".repeat(indent);
+    match v {
+        Value::Object(map) => {
+            if map.is_empty() {
+                out.push_str(&pad);
+                out.push_str("{}\n");
+                return;
+            }
+            for (k, val) in map {
+                out.push_str(&pad);
+                out.push_str(k);
+                match val {
+                    Value::Object(m) if m.is_empty() => out.push_str(": {}\n"),
+                    Value::Array(a) if a.is_empty() => out.push_str(": []\n"),
+                    Value::Object(_) | Value::Array(_) => {
+                        out.push_str(":\n");
+                        format_yaml_quoted_inner(val, indent + 1, out);
+                    }
+                    _ => {
+                        out.push_str(": ");
+                        out.push_str(&format_yaml_quoted_scalar(val));
+                        out.push('\n');
+                    }
+                }
+            }
+        }
+        Value::Array(arr) => {
+            if arr.is_empty() {
+                out.push_str(&pad);
+                out.push_str("[]\n");
+                return;
+            }
+            for item in arr {
+                out.push_str(&pad);
+                match item {
+                    Value::Object(m) if m.is_empty() => out.push_str("- {}\n"),
+                    Value::Array(a) if a.is_empty() => out.push_str("- []\n"),
+                    Value::Object(_) | Value::Array(_) => {
+                        out.push_str("-\n");
+                        format_yaml_quoted_inner(item, indent + 1, out);
+                    }
+                    _ => {
+                        out.push_str("- ");
+                        out.push_str(&format_yaml_quoted_scalar(item));
+                        out.push('\n');
+                    }
+                }
+            }
+        }
+        _ => {
+            out.push_str(&format_yaml_quoted_scalar(v));
+        }
+    }
+}
+
+/// 将任意 JSON 值格式化为 YAML 双引号风格字符串:
+/// - 递归剔除 `$` 前缀元键;
+/// - 字符串全部双引号并正确转义内部引号与换行;
+/// - 若调用处存在行前缩进 `line_indent`,则在多行输出的每一后续非首行前补齐相同缩进。
+pub fn format_value_yaml_quoted(v: &Value, line_indent: &str) -> String {
+    let cleaned = strip_dollar_keys(v);
+    let mut raw = String::new();
+    format_yaml_quoted_inner(&cleaned, 0, &mut raw);
+    let trimmed = raw.trim_end_matches('\n');
+    if line_indent.is_empty() || !trimmed.contains('\n') {
+        return trimmed.to_string();
+    }
+    trimmed
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            if i == 0 || line.is_empty() {
+                line.to_string()
+            } else {
+                format!("{line_indent}{line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // ===================== 测试 =====================

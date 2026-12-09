@@ -1,4 +1,9 @@
 // 世界书注入:条目匹配与分组(常态·激发)、状态块构建与随机注入概率
+use super::worldbook_filters::{
+    collect_extra_scan_texts, entry_passes_character_filter, entry_passes_triggers,
+    insert_activated_groups, should_exclude_mvu_stage_entry, world_entry_has_dynamic_content,
+};
+pub(crate) use super::worldbook_filters::{WorldCharacterFilterCtx, WorldExtraScanFields};
 use super::*;
 
 /// 世界书条目匹配并拼接注入文本。
@@ -24,7 +29,7 @@ pub(crate) struct WorldInjection {
     pub at_depth: Option<i64>,
 }
 
-/// 会话级世界书条目粘性/冷却状态(按 user 消息轮次计数,重生成/回滚自动失效)
+/// 会话级世界书条目粘性/冷却状态(按非 system 消息条数计数,重生成/回滚自动失效)
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WorldTimingState {
     pub triggered_at: usize,
@@ -159,6 +164,12 @@ pub(crate) struct WorldScanOptions<'a> {
     /// false(默认·常规剧情装配)排除仅含 `[mvu_update]` 的条目;
     /// true(额外变量分析阶段)排除仅含 `[mvu_plot]` 的条目。
     pub is_extra_analysis: bool,
+    /// Phase 5:额外扫描字段(match_persona_description / match_character_description 等)
+    pub extra_scan: WorldExtraScanFields<'a>,
+    /// Phase 5:生成类型触发过滤(`normal` / `continue` / `swipe` / `regenerate` / `quiet`;None 视作 `normal`)
+    pub generation_type: Option<&'a str>,
+    /// Phase 5:角色过滤上下文(`characterFilter` names + tags + isExclude)
+    pub character_filter_ctx: WorldCharacterFilterCtx<'a>,
 }
 
 impl Default for WorldScanOptions<'_> {
@@ -174,62 +185,11 @@ impl Default for WorldScanOptions<'_> {
             route_triggered_wb_to_tail: false,
             stabilize_at_depth: false,
             is_extra_analysis: false,
+            extra_scan: WorldExtraScanFields::default(),
+            generation_type: None,
+            character_filter_ctx: WorldCharacterFilterCtx::default(),
         }
     }
-}
-
-/// 判定世界书条目 comment 是否含 `[mvu_update]` 标签(大小写不敏感,对齐 MagVarUpdate `UPDATE_REGEX`)。
-pub(crate) fn is_mvu_update_entry(comment: &str) -> bool {
-    comment.to_ascii_lowercase().contains("[mvu_update]")
-}
-
-/// 判定世界书条目 comment 是否含 `[mvu_plot]` 标签(大小写不敏感,对齐 MagVarUpdate `PLOT_REGEX`)。
-pub(crate) fn is_mvu_plot_entry(comment: &str) -> bool {
-    comment.to_ascii_lowercase().contains("[mvu_plot]")
-}
-
-/// 按 MVU 请求阶段判定是否排除世界书条目(对齐 MagVarUpdate `filter_entries.ts:126-133`):
-/// - 常规剧情装配(`is_extra_analysis = false`):排除仅含 `[mvu_update]` 且不含 `[mvu_plot]` 的条目;
-/// - 额外变量分析(`is_extra_analysis = true`):排除仅含 `[mvu_plot]` 且不含 `[mvu_update]` 的条目;
-/// - 同时含两个标签或均不含标签的条目(含 `[InitVar]`)不受本规则排除。
-pub(crate) fn should_exclude_mvu_stage_entry(comment: &str, is_extra_analysis: bool) -> bool {
-    let is_update = is_mvu_update_entry(comment);
-    let is_plot = is_mvu_plot_entry(comment);
-    if is_extra_analysis {
-        is_plot && !is_update
-    } else {
-        is_update && !is_plot
-    }
-}
-
-/// 判定世界书条目原文是否含每轮动态宏或 EJS 模板脚本（此类条目不可提到静态前缀，只能留在尾部）。
-fn world_entry_has_dynamic_content(raw: &str) -> bool {
-    if raw.contains("<%") {
-        return true;
-    }
-    let lower = raw.to_ascii_lowercase();
-    [
-        "{{getvar",
-        "{{xbgetvar",
-        "{{getglobalvar",
-        "{{xbgetglobalvar",
-        "{{format_message_variable",
-        "{{lastusermessage",
-        "{{lastmessage",
-        "{{lastcharmessage",
-        "{{input",
-        "{{time}}",
-        "{{date}}",
-        "{{weekday}}",
-        "{{isotime}}",
-        "{{isodate}}",
-        "{{idle_duration}}",
-        "{{random",
-        "{{roll",
-        "{{pick",
-    ]
-    .iter()
-    .any(|m| lower.contains(m))
 }
 
 /// 世界书收集结果(6 层规范 + ST 八档桶):按注入位置分为两组——
@@ -336,10 +296,10 @@ pub(crate) fn collect_world_text_grouped_with_opts(
             scan_is_user.push(false);
         }
     }
-    let user_turn = scan_is_user.iter().filter(|u| **u).count();
+    let msg_count = scan_texts.len();
     if let Some(timing) = opts.timing.as_deref_mut() {
-        // 历史回滚/重生成/清空时自动清理未来回合的残留粘性/冷却记录
-        timing.retain(|_, st| st.triggered_at <= user_turn);
+        // 历史回滚/重生成/清空时自动清理未来消息数的残留粘性/冷却记录
+        timing.retain(|_, st| st.triggered_at <= msg_count);
     }
 
     let needs_lowered = entries
@@ -422,6 +382,13 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         if should_exclude_mvu_stage_entry(&e.comment, opts.is_extra_analysis) {
             continue;
         }
+        // Phase 5:生成类型 triggers 过滤与 characterFilter 角色/标签过滤(对齐 ST world-info.js:4807-4843)
+        if !entry_passes_triggers(e, opts.generation_type) {
+            continue;
+        }
+        if !entry_passes_character_filter(e, &opts.character_filter_ctx, ctx) {
+            continue;
+        }
         // ST 核心装饰器(第 11/12 关,优先于第 14 关 constant!):
         // @@activate 压住 @@dont_activate 与无关键词;@@dont_activate 压住 constant!
         let dec = crate::parsing::world_book::parse_entry_decorators(e);
@@ -432,21 +399,27 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         if !apply_entry_decorators(e, ctx) {
             continue;
         }
-        // 初始延迟(ST delay):回合数未到时跳过(除非 @@activate 强制激活)
-        if !force_activate && e.st.delay > 0 && user_turn < (e.st.delay as usize) {
+        // 初始延迟(ST delay):消息条数未到时跳过(除非 @@activate 强制激活)
+        if !force_activate && e.st.delay > 0 && msg_count < (e.st.delay as usize) {
             continue;
         }
         allowed[idx] = true;
         if force_activate || e.constant {
+            // Phase 5:constant 条目在显式 use_probability=true 且 probability < 100 时遵守概率闸
+            if !force_activate
+                && e.use_probability
+                && e.probability < 100
+                && !entry_probability_pass(e, world_entry_roll())
+            {
+                continue;
+            }
             let rendered = render_assistant_content_with(&e.content, ctx);
             let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
             if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
                     recursion_sources.push(after_re.clone());
                 }
-                if !e.st.group.trim().is_empty() {
-                    already_activated_groups.insert(e.st.group.clone());
-                }
+                insert_activated_groups(&mut already_activated_groups, &e.st.group);
                 activated_is_constant[idx] = true;
                 activated_raw_for_buckets.push((idx, after_re.clone()));
                 let formatted = world_entry_text(&e.comment, &after_re, true);
@@ -473,16 +446,16 @@ pub(crate) fn collect_world_text_grouped_with_opts(
             continue;
         }
 
-        // 检查会话级粘性/冷却状态(仅在有 user 回合时生效)
+        // 检查会话级粘性/冷却状态(按消息条数计数,仅在有消息时生效)
         let mut sticky_hit = false;
         let mut cooldown_hit = false;
-        if user_turn > 0 {
+        if msg_count > 0 {
             if let Some(st) = opts.timing.as_deref().and_then(|t| t.get(&e.id)) {
-                if e.sticky > 0 && user_turn > st.triggered_at && user_turn <= st.sticky_until {
+                if e.sticky > 0 && msg_count > st.triggered_at && msg_count <= st.sticky_until {
                     sticky_hit = true;
                 } else if e.cooldown > 0
-                    && user_turn > st.triggered_at
-                    && user_turn <= st.cooldown_until
+                    && msg_count > st.triggered_at
+                    && msg_count <= st.cooldown_until
                 {
                     cooldown_hit = true;
                 }
@@ -503,15 +476,21 @@ pub(crate) fn collect_world_text_grouped_with_opts(
             key_macro_char,
             &mut local_session_vars,
         );
+        let extra_texts = collect_extra_scan_texts(e, &opts.extra_scan, ctx);
         // 先判关键词命中(不含概率:ST 契约要求包含组竞争在摇概率之前!)
-        let matched = sticky_hit || scan_pool.triggered_hits(&resolved, window_fallback, 0);
+        let matched = sticky_hit
+            || scan_pool.triggered_hits_with_extras(&resolved, window_fallback, 0, &extra_texts);
         if !matched {
             continue;
         }
         let score = if sticky_hit {
             resolved.keys.len().max(1)
-        } else {
+        } else if extra_texts.is_empty() {
             count_matched_keys(&resolved, &scan_texts)
+        } else {
+            let mut combined = scan_texts.clone();
+            combined.extend(extra_texts);
+            count_matched_keys(&resolved, &combined)
         };
         round0_candidates.push(super::worldbook_group::GroupCandidate {
             idx,
@@ -546,19 +525,17 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                 if !e.st.prevent_recursion {
                     recursion_sources.push(after_re.clone());
                 }
-                if !e.st.group.trim().is_empty() {
-                    already_activated_groups.insert(e.st.group.clone());
-                }
-                if !cand.sticky_active && user_turn > 0 && (e.sticky > 0 || e.cooldown > 0) {
+                insert_activated_groups(&mut already_activated_groups, &e.st.group);
+                if !cand.sticky_active && msg_count > 0 && (e.sticky > 0 || e.cooldown > 0) {
                     if let Some(timing) = opts.timing.as_deref_mut() {
                         let s = e.sticky.max(0) as usize;
                         let c = e.cooldown.max(0) as usize;
                         timing.insert(
                             e.id,
                             WorldTimingState {
-                                triggered_at: user_turn,
-                                sticky_until: user_turn + s,
-                                cooldown_until: user_turn + s + c,
+                                triggered_at: msg_count,
+                                sticky_until: msg_count + s,
+                                cooldown_until: msg_count + s + c,
                             },
                         );
                     }
@@ -570,7 +547,7 @@ pub(crate) fn collect_world_text_grouped_with_opts(
     }
 
     // 有界递归扫描(深度 1..=max_recursion_depth,同样支持包含组竞争与 placement=5 正则)
-    if user_turn > 0 && opts.max_recursion_depth > 0 {
+    if (msg_count > 0 || !recursion_sources.is_empty()) && opts.max_recursion_depth > 0 {
         for _step in 0..opts.max_recursion_depth {
             if recursion_sources.is_empty() {
                 break;
@@ -625,19 +602,17 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                         if !e.st.prevent_recursion {
                             next_sources.push(after_re.clone());
                         }
-                        if !e.st.group.trim().is_empty() {
-                            already_activated_groups.insert(e.st.group.clone());
-                        }
-                        if e.sticky > 0 || e.cooldown > 0 {
+                        insert_activated_groups(&mut already_activated_groups, &e.st.group);
+                        if msg_count > 0 && (e.sticky > 0 || e.cooldown > 0) {
                             if let Some(timing) = opts.timing.as_deref_mut() {
                                 let s = e.sticky.max(0) as usize;
                                 let c = e.cooldown.max(0) as usize;
                                 timing.insert(
                                     e.id,
                                     WorldTimingState {
-                                        triggered_at: user_turn,
-                                        sticky_until: user_turn + s,
-                                        cooldown_until: user_turn + s + c,
+                                        triggered_at: msg_count,
+                                        sticky_until: msg_count + s,
+                                        cooldown_until: msg_count + s + c,
                                     },
                                 );
                             }
@@ -841,6 +816,14 @@ fn expand_world_entry_keys<'a>(
         vars: session_vars,
         assistant_vars: Some(&mut *ctx.vars),
         scopes: ctx.data.scopes.as_deref_mut(),
+        user_avatar_path: "",
+        char_avatar_path: ctx
+            .data
+            .character
+            .and_then(|c| c.avatar_url.as_deref())
+            .unwrap_or(""),
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     crate::parsing::world_book_match::expand_entry_keys_with_macros(e, &mut mctx)
 }

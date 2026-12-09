@@ -42,6 +42,7 @@ import {
   type IsolatedCapture,
 } from './utils/regexRenderHelpers';
 import { sanitizeMessageHtml, sanitizeVisibleHtml } from './utils/htmlSanitizeRules';
+import { applyHostMacroLikes } from './utils/tavernMacroLike';
 
 export { stripEsmSyntax } from './utils/htmlCompat';
 export {
@@ -237,7 +238,8 @@ export function renderScriptedHtml(
 ): string {
   const nonce = makeRenderNonce();
   const placeholders: Array<{ ph: string; value: string }> = [];
-  let source = text;
+  const mlRole = macros?.placement === 1 ? 'user' : macros?.placement === 2 ? 'assistant' : 'system';
+  let source = applyHostMacroLikes(text, { role: mlRole });
   for (const script of scripts) {
     if (!shouldRunDisplayScript(script, depth, macros)) continue;
     const re = compileRegexScript(script.find_regex, script.substitute_regex, macros);
@@ -303,10 +305,11 @@ export function renderScopedScripts(
   framePages?: boolean,
 ): ScopedRenderResult | null {
   const { cleaned } = parseUpdateVariable(text);
-  let source = cleaned;
+  const mlRole = macros?.placement === 1 ? 'user' : macros?.placement === 2 ? 'assistant' : 'system';
+  let source = applyHostMacroLikes(cleaned, { role: mlRole });
   const nonce = makeRenderNonce();
   const placeholders: PlaceholderEntry[] = [];
-  let mutatedByRender = false;
+  let mutatedByRender = source !== cleaned;
 
   for (const script of scripts) {
     if (!shouldRunDisplayScript(script, depth, macros)) continue;

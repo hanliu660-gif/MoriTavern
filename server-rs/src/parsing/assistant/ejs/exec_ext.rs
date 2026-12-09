@@ -1,9 +1,12 @@
 // exec_ext.rs — EJS 执行扩展辅助(try/catch/finally、正则 String.replace、JSON.stringify 缩进)
 // 独立成兄弟模块,保持 exec.rs 不超基线行数。
+use std::rc::Rc;
+
 use serde::Serialize;
 
-use super::ast::Stmt;
+use super::ast::{Expr, Stmt};
 use super::env::{Env, Flow};
+use super::eval::{eval_expr, strict_eq};
 use super::exec::exec;
 use super::value::{js_to_json, js_to_string, JsValue};
 
@@ -74,8 +77,61 @@ pub(super) fn exec_try(
     outcome
 }
 
+/// 执行 switch (discriminant) { case expr: ... default: ... }（支持 JS fallthrough 与 break 消费）
+pub(super) fn exec_switch(
+    env: &mut Env,
+    discriminant: &Expr,
+    cases: &[(Option<Expr>, Vec<Stmt>)],
+) -> Result<Flow, String> {
+    let disc_val = eval_expr(env, discriminant)?;
+    let mut matched_idx: Option<usize> = None;
+    let mut default_idx: Option<usize> = None;
+    for (i, (test, _)) in cases.iter().enumerate() {
+        match test {
+            Some(expr) => {
+                let cv = eval_expr(env, expr)?;
+                if strict_eq(&disc_val, &cv) {
+                    matched_idx = Some(i);
+                    break;
+                }
+            }
+            None => {
+                if default_idx.is_none() {
+                    default_idx = Some(i);
+                }
+            }
+        }
+    }
+    let Some(start) = matched_idx.or(default_idx) else {
+        return Ok(Flow::Normal);
+    };
+    let saved = env.scopes.len();
+    env.push_scope();
+    let mut res = Ok(Flow::Normal);
+    'outer: for (_, stmts) in &cases[start..] {
+        for s in stmts {
+            match exec(env, s) {
+                Ok(Flow::Normal) => {}
+                Ok(Flow::Break) => {
+                    res = Ok(Flow::Normal);
+                    break 'outer;
+                }
+                other => {
+                    res = other;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    env.scopes.truncate(saved);
+    res
+}
+
 /// 展开 JS String.replace 替换串中的 `$$` / `$&` / `$1..$99`
-fn expand_js_replacement(caps: &regex::Captures<'_>, repl: &str) -> String {
+fn expand_js_replacement_with<'a, F>(get_group: F, repl: &str) -> String
+where
+    F: Fn(usize) -> Option<&'a str>,
+{
     let mut out = String::with_capacity(repl.len());
     let bytes = repl.as_bytes();
     let mut i = 0;
@@ -88,8 +144,8 @@ fn expand_js_replacement(caps: &regex::Captures<'_>, repl: &str) -> String {
                     continue;
                 }
                 b'&' => {
-                    if let Some(m) = caps.get(0) {
-                        out.push_str(m.as_str());
+                    if let Some(m) = get_group(0) {
+                        out.push_str(m);
                     }
                     i += 2;
                     continue;
@@ -101,8 +157,8 @@ fn expand_js_replacement(caps: &regex::Captures<'_>, repl: &str) -> String {
                     }
                     if let Ok(idx) = repl[i + 1..j].parse::<usize>() {
                         if idx > 0 {
-                            if let Some(m) = caps.get(idx) {
-                                out.push_str(m.as_str());
+                            if let Some(m) = get_group(idx) {
+                                out.push_str(m);
                             }
                             i = j;
                             continue;
@@ -119,7 +175,7 @@ fn expand_js_replacement(caps: &regex::Captures<'_>, repl: &str) -> String {
     out
 }
 
-/// String.prototype.replace:首参为 Regex 时按 flags(g/i/m/s)编译替换,否则按字面量替换首次命中
+/// String.prototype.replace:首参为 Regex 时按 flags(g/i/m/s)编译替换(含 fancy-regex 环视回退),否则按字面量替换首次命中
 pub(super) fn str_replace(
     recv: &str,
     needle: &JsValue,
@@ -127,27 +183,7 @@ pub(super) fn str_replace(
 ) -> Result<String, String> {
     if let JsValue::Regex(pattern, flags) = needle {
         let re = build_js_regex(pattern, flags)?;
-        let global = flags.contains('g');
-        let has_dollar = replacement.contains('$');
-        let out = if global {
-            if has_dollar {
-                re.replace_all(recv, |caps: &regex::Captures<'_>| {
-                    expand_js_replacement(caps, replacement)
-                })
-                .into_owned()
-            } else {
-                re.replace_all(recv, regex::NoExpand(replacement))
-                    .into_owned()
-            }
-        } else if has_dollar {
-            re.replace(recv, |caps: &regex::Captures<'_>| {
-                expand_js_replacement(caps, replacement)
-            })
-            .into_owned()
-        } else {
-            re.replace(recv, regex::NoExpand(replacement)).into_owned()
-        };
-        return Ok(out);
+        return Ok(re.replace_str(recv, replacement, flags.contains('g')));
     }
     let from = js_to_string(needle);
     Ok(recv.replacen(&from, replacement, 1))
@@ -214,13 +250,138 @@ pub(super) fn get_chat_message(
     String::new()
 }
 
-/// 统一编译 JS Regex（支持 i/m/s 标志；自动处理 `\/` 等常见 JS 转义；带线程本地编译缓存避免循环内重复编译）
-pub(super) fn build_js_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
+/// 统一封装标准 `regex::Regex` 与环视/反向引用回退 `fancy_regex::Regex`
+pub(super) enum CompiledJsRegex {
+    Standard(regex::Regex),
+    Fancy(fancy_regex::Regex),
+}
+
+impl CompiledJsRegex {
+    pub(super) fn is_match(&self, input: &str) -> bool {
+        match self {
+            Self::Standard(re) => re.is_match(input),
+            Self::Fancy(re) => re.is_match(input).unwrap_or(false),
+        }
+    }
+
+    pub(super) fn captures_vec(&self, input: &str) -> Option<Vec<JsValue>> {
+        match self {
+            Self::Standard(re) => re.captures(input).map(|caps| {
+                (0..caps.len())
+                    .map(|i| {
+                        caps.get(i)
+                            .map(|m| JsValue::Str(m.as_str().to_string()))
+                            .unwrap_or(JsValue::Undefined)
+                    })
+                    .collect()
+            }),
+            Self::Fancy(re) => re.captures(input).ok().flatten().map(|caps| {
+                (0..caps.len())
+                    .map(|i| {
+                        caps.get(i)
+                            .map(|m| JsValue::Str(m.as_str().to_string()))
+                            .unwrap_or(JsValue::Undefined)
+                    })
+                    .collect()
+            }),
+        }
+    }
+
+    pub(super) fn find_all(&self, input: &str) -> Vec<JsValue> {
+        match self {
+            Self::Standard(re) => re
+                .find_iter(input)
+                .map(|m| JsValue::Str(m.as_str().to_string()))
+                .collect(),
+            Self::Fancy(re) => re
+                .find_iter(input)
+                .flatten()
+                .map(|m| JsValue::Str(m.as_str().to_string()))
+                .collect(),
+        }
+    }
+
+    pub(super) fn split_vec(&self, input: &str) -> Vec<JsValue> {
+        match self {
+            Self::Standard(re) => re
+                .split(input)
+                .map(|s| JsValue::Str(s.to_string()))
+                .collect(),
+            Self::Fancy(re) => re
+                .split(input)
+                .flatten()
+                .map(|s| JsValue::Str(s.to_string()))
+                .collect(),
+        }
+    }
+
+    pub(super) fn replace_str(&self, input: &str, replacement: &str, global: bool) -> String {
+        let has_dollar = replacement.contains('$');
+        match self {
+            Self::Standard(re) => {
+                if global {
+                    if has_dollar {
+                        re.replace_all(input, |caps: &regex::Captures<'_>| {
+                            expand_js_replacement_with(
+                                |i| caps.get(i).map(|m| m.as_str()),
+                                replacement,
+                            )
+                        })
+                        .into_owned()
+                    } else {
+                        re.replace_all(input, regex::NoExpand(replacement))
+                            .into_owned()
+                    }
+                } else if has_dollar {
+                    re.replace(input, |caps: &regex::Captures<'_>| {
+                        expand_js_replacement_with(
+                            |i| caps.get(i).map(|m| m.as_str()),
+                            replacement,
+                        )
+                    })
+                    .into_owned()
+                } else {
+                    re.replace(input, regex::NoExpand(replacement)).into_owned()
+                }
+            }
+            Self::Fancy(re) => {
+                if global {
+                    if has_dollar {
+                        re.replace_all(input, |caps: &fancy_regex::Captures<'_>| {
+                            expand_js_replacement_with(
+                                |i| caps.get(i).map(|m| m.as_str()),
+                                replacement,
+                            )
+                        })
+                        .into_owned()
+                    } else {
+                        re.replace_all(input, fancy_regex::NoExpand(replacement))
+                            .into_owned()
+                    }
+                } else if has_dollar {
+                    re.replace(input, |caps: &fancy_regex::Captures<'_>| {
+                        expand_js_replacement_with(
+                            |i| caps.get(i).map(|m| m.as_str()),
+                            replacement,
+                        )
+                    })
+                    .into_owned()
+                } else {
+                    re.replace(input, fancy_regex::NoExpand(replacement))
+                        .into_owned()
+                }
+            }
+        }
+    }
+}
+
+/// 统一编译 JS Regex（支持 i/m/s 标志；自动处理 `\/`；`regex` 不支持环视/反向引用时自动回退 `fancy-regex`）
+pub(super) fn build_js_regex(pattern: &str, flags: &str) -> Result<Rc<CompiledJsRegex>, String> {
     use std::cell::RefCell;
     use std::collections::HashMap;
     const MAX_CACHE: usize = 256;
     thread_local! {
-        static CACHE: RefCell<HashMap<(String, String), regex::Regex>> =
+        static CACHE: RefCell<HashMap<(String, String), Rc<CompiledJsRegex>>> =
             RefCell::new(HashMap::new());
     }
     let key = (pattern.to_string(), flags.to_string());
@@ -229,29 +390,47 @@ pub(super) fn build_js_regex(pattern: &str, flags: &str) -> Result<regex::Regex,
     }
     let cleaned = pattern.replace("\\/", "/");
     let mut b = regex::RegexBuilder::new(&cleaned);
+    let mut inline_flags = String::new();
     for ch in flags.chars() {
         match ch {
             'i' => {
                 b.case_insensitive(true);
+                inline_flags.push('i');
             }
             'm' => {
                 b.multi_line(true);
+                inline_flags.push('m');
             }
             's' => {
                 b.dot_matches_new_line(true);
+                inline_flags.push('s');
             }
             _ => {}
         }
     }
-    let re = b.build().map_err(|e| format!("正则编译失败: {e}"))?;
+    let compiled = match b.build() {
+        Ok(re) => Rc::new(CompiledJsRegex::Standard(re)),
+        Err(std_err) => {
+            let fancy_pat = if inline_flags.is_empty() {
+                cleaned
+            } else {
+                format!("(?{inline_flags}){cleaned}")
+            };
+            let fre = fancy_regex::RegexBuilder::new(&fancy_pat)
+                .backtrack_limit(100_000)
+                .build()
+                .map_err(|fe| format!("正则编译失败: {std_err}; fancy-regex: {fe}"))?;
+            Rc::new(CompiledJsRegex::Fancy(fre))
+        }
+    };
     CACHE.with(|c| {
         let mut map = c.borrow_mut();
         if map.len() >= MAX_CACHE {
             map.clear();
         }
-        map.insert(key, re.clone());
+        map.insert(key, Rc::clone(&compiled));
     });
-    Ok(re)
+    Ok(compiled)
 }
 
 pub(super) fn regex_test(recv: Option<&JsValue>, input: &str) -> Result<JsValue, String> {
@@ -267,17 +446,7 @@ pub(super) fn regex_exec(recv: Option<&JsValue>, input: &str) -> Result<JsValue,
         return Ok(JsValue::Null);
     };
     let re = build_js_regex(pat, flags)?;
-    let Some(caps) = re.captures(input) else {
-        return Ok(JsValue::Null);
-    };
-    let arr: Vec<JsValue> = (0..caps.len())
-        .map(|i| {
-            caps.get(i)
-                .map(|m| JsValue::Str(m.as_str().to_string()))
-                .unwrap_or(JsValue::Undefined)
-        })
-        .collect();
-    Ok(JsValue::Arr(arr))
+    Ok(re.captures_vec(input).map(JsValue::Arr).unwrap_or(JsValue::Null))
 }
 
 pub(super) fn str_match(recv: &str, arg0: &JsValue) -> Result<JsValue, String> {
@@ -288,37 +457,21 @@ pub(super) fn str_match(recv: &str, arg0: &JsValue) -> Result<JsValue, String> {
     };
     let re = build_js_regex(pat, flags)?;
     if flags.contains('g') {
-        let hits: Vec<JsValue> = re
-            .find_iter(recv)
-            .map(|m| JsValue::Str(m.as_str().to_string()))
-            .collect();
+        let hits = re.find_all(recv);
         if hits.is_empty() {
             Ok(JsValue::Null)
         } else {
             Ok(JsValue::Arr(hits))
         }
-    } else if let Some(caps) = re.captures(recv) {
-        let arr: Vec<JsValue> = (0..caps.len())
-            .map(|i| {
-                caps.get(i)
-                    .map(|m| JsValue::Str(m.as_str().to_string()))
-                    .unwrap_or(JsValue::Undefined)
-            })
-            .collect();
-        Ok(JsValue::Arr(arr))
     } else {
-        Ok(JsValue::Null)
+        Ok(re.captures_vec(recv).map(JsValue::Arr).unwrap_or(JsValue::Null))
     }
 }
 
 pub(super) fn str_split(recv: &str, sep: &JsValue) -> Result<JsValue, String> {
     if let JsValue::Regex(pat, flags) = sep {
         let re = build_js_regex(pat, flags)?;
-        let parts: Vec<JsValue> = re
-            .split(recv)
-            .map(|s| JsValue::Str(s.to_string()))
-            .collect();
-        return Ok(JsValue::Arr(parts));
+        return Ok(JsValue::Arr(re.split_vec(recv)));
     }
     let sep_s = js_to_string(sep);
     let parts: Vec<JsValue> = if sep_s.is_empty() {
@@ -581,7 +734,7 @@ pub(super) fn call_ext_builtin(
     env: &mut Env,
     b: super::value::Builtin,
     recv: Option<&JsValue>,
-    args: &[JsValue],
+    args: &mut [JsValue],
 ) -> Result<JsValue, String> {
     use super::value::{js_to_num, loose_eq, truthy, Builtin};
     let arg = |i: usize| args.get(i).cloned().unwrap_or(JsValue::Undefined);
@@ -605,9 +758,15 @@ pub(super) fn call_ext_builtin(
         Builtin::ArrSlice => Ok(arr_slice(&recv_arr(), args)),
         Builtin::ArrSort => arr_sort(env, recv_arr(), args.first()),
         Builtin::ArrSome => {
+            let items = recv_arr();
             let cb = arg(0);
-            for (i, item) in recv_arr().iter().enumerate() {
-                let r = super::exec::call(env, &cb, None, &[item.clone(), JsValue::Num(i as f64)])?;
+            for (i, item) in items.iter().enumerate() {
+                let r = super::exec::call(
+                    env,
+                    &cb,
+                    None,
+                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                )?;
                 if truthy(&r) {
                     return Ok(JsValue::Bool(true));
                 }
@@ -615,9 +774,15 @@ pub(super) fn call_ext_builtin(
             Ok(JsValue::Bool(false))
         }
         Builtin::ArrEvery => {
+            let items = recv_arr();
             let cb = arg(0);
-            for (i, item) in recv_arr().iter().enumerate() {
-                let r = super::exec::call(env, &cb, None, &[item.clone(), JsValue::Num(i as f64)])?;
+            for (i, item) in items.iter().enumerate() {
+                let r = super::exec::call(
+                    env,
+                    &cb,
+                    None,
+                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                )?;
                 if !truthy(&r) {
                     return Ok(JsValue::Bool(false));
                 }
@@ -657,6 +822,13 @@ pub(super) fn call_ext_builtin(
         Builtin::ArrayIsArray => Ok(JsValue::Bool(matches!(arg(0), JsValue::Arr(_)))),
         Builtin::ArrayFrom => match arg(0) {
             JsValue::Arr(a) => Ok(JsValue::Arr(a)),
+            JsValue::Set(s) => Ok(JsValue::Arr(s.borrow().clone())),
+            JsValue::Map(m) => Ok(JsValue::Arr(
+                m.borrow()
+                    .iter()
+                    .map(|(k, v)| JsValue::Arr(vec![k.clone(), v.clone()]))
+                    .collect(),
+            )),
             JsValue::Str(s) => Ok(JsValue::Arr(
                 s.chars().map(|c| JsValue::Str(c.to_string())).collect(),
             )),
@@ -710,6 +882,6 @@ pub(super) fn call_ext_builtin(
             }
             _ => Ok(JsValue::Bool(false)),
         },
-        _ => Ok(JsValue::Undefined),
+        other => super::builtins_ext::call_builtins_ext(env, other, recv, args),
     }
 }

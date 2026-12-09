@@ -41,6 +41,8 @@ pub struct AgentRunRequest {
     /// 续写锚点(Phase 3 Continue):非 None 时跳过新增 user 消息,在目标末条
     /// assistant 回复后无缝续写并原地追加回该消息行。
     pub continue_assistant_id: Option<i64>,
+    /// 前端脚本 `injectPrompts` 注册的会话级动态注入提示词(Phase 5 共享契约)
+    pub injected_prompts: Vec<crate::models::types::InjectPromptItem>,
 }
 
 /// 运行中的句柄(runs map 的值)

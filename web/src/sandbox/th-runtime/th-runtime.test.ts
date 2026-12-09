@@ -2,6 +2,7 @@
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildEcosystemRuntimeJs,
   buildUnifiedCompatScript,
   IFRAME_EVENTS,
   TAVERN_EVENTS,
@@ -493,5 +494,144 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
     await mvu.setMvuVariable(parsed!, 'hp', 55, { reason: '休息' });
     expect(mvu.getMvuVariable(parsed!, 'hp')).toBe(55);
     expect(mvu.getRecordFromMvuData(parsed!, 'stat')?.hp).toBe(55);
+  });
+
+  it('Phase 5: TavernRegex / MacroLike / injectPrompts / generate / Preset / Audio / ChatWorldbook / Avatar & Display', async () => {
+    expect(buildEcosystemRuntimeJs()).toContain('formatAsTavernRegexedString');
+    const rpcCalls: Array<{ op: string; args: unknown[] }> = [];
+    const snap = makeSnapshot({
+      regexes: [
+        {
+          id: 'g1',
+          script_name: '全局替换',
+          enabled: true,
+          find_regex: '/\\[TAG\\](.*?)\\[\\/TAG\\]/g',
+          trim_strings: ['!'],
+          replace_string: '《$1》',
+          source: { user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false },
+          destination: { display: true, prompt: false },
+          run_on_edit: false,
+          min_depth: 0,
+          max_depth: 3,
+          scope: 'global',
+        },
+        {
+          id: 'c1',
+          script_name: '角色停用',
+          enabled: false,
+          find_regex: '/abc/g',
+          trim_strings: [],
+          replace_string: 'xyz',
+          source: { user_input: true, ai_output: true, slash_command: false, world_info: false, reasoning: false },
+          destination: { display: true, prompt: true },
+          run_on_edit: false,
+          min_depth: null,
+          max_depth: null,
+          scope: 'character',
+        },
+      ],
+      characterRegexEnabled: true,
+      presetName: 'Default',
+      presetNames: ['Default', 'Story'],
+      presets: {
+        in_use: { name: 'Default', settings: { temperature: 1 }, prompts: [{ id: 'main', role: 'system', content: 'sys', enabled: true }], prompts_unused: [], extensions: {} },
+        Default: { name: 'Default', settings: { temperature: 1 }, prompts: [], prompts_unused: [], extensions: {} },
+        Story: { name: 'Story', settings: { temperature: 0.7 }, prompts: [], prompts_unused: [], extensions: {} },
+      },
+      worldbooks: {
+        all: ['全局书', '主世界书', '附加书'],
+        global: ['全局书'],
+        char: { primary: '主世界书', additional: ['附加书'] },
+        chat: null,
+      },
+      characters: [{ id: 'char-1', name: '爱丽丝', avatar_path: '/api/avatars/alice.png' }],
+    });
+
+    const { ctx, posted } = bootRuntime(snap, {
+      rpcMock: (op, ...args) => {
+        rpcCalls.push({ op, args });
+        if (op === 'generate' || op === 'generate-raw') return Promise.resolve('生成回复');
+        if (op === 'stop-generation' || op === 'stop-all-generation') return Promise.resolve(true);
+        if (op === 'replace-tavern-regexes' || op === 'preset-replace') return Promise.resolve({ ok: true });
+        if (op === 'preset-load') return Promise.resolve({ ok: true, loaded: true });
+        if (op === 'chat-worldbook-get-or-create') return Promise.resolve('chat_sess-1');
+        if (op === 'lorebook-entries') return Promise.resolve([{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }]);
+        if (op === 'lorebook-create') return Promise.resolve({ created: 1, entries: [{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }, { uid: 2, comment: '条目2', content: '内容2', enabled: true, keys: [] }] });
+        if (op === 'lorebook-delete') return Promise.resolve({ ok: true, deleted: 1, entries: [{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }] });
+        return Promise.resolve(null);
+      },
+    });
+    const th = ctx.TavernHelper as Record<string, (...a: unknown[]) => unknown>;
+
+    // 1. TavernRegex + MacroLike
+    expect(th.isCharacterTavernRegexesEnabled()).toBe(true);
+    expect((th.getTavernRegexes({ scope: 'global', enable_state: 'enabled' }) as unknown[]).length).toBe(1);
+    expect((th.getTavernRegexes({ scope: 'character', enable_state: 'disabled' }) as unknown[]).length).toBe(1);
+    const reg = th.registerMacroLike(/\{\{HERO\}\}/g, '勇者') as { unregister: () => void };
+    expect(th.substitudeMacros('我是{{HERO}}')).toBe('我是勇者');
+    expect(th.formatAsTavernRegexedString('[TAG]hello![/TAG] {{HERO}}', 'ai_output', 'display', { depth: 1 })).toBe('《hello》 勇者');
+    reg.unregister();
+    expect(th.substitudeMacros('我是{{HERO}}')).toBe('我是{{HERO}}');
+
+    await th.updateTavernRegexesWith((list: unknown[]) => list, { scope: 'global' });
+    expect(rpcCalls.some((c) => c.op === 'replace-tavern-regexes')).toBe(true);
+
+    // 2. injectPrompts / uninjectPrompts
+    const inj = th.injectPrompts([{ id: 'inj-1', content: '提示', role: 'user', depth: 1 }], { once: true }) as { uninject: () => void };
+    expect(posted.some((m) => m.type === 'inject-prompts')).toBe(true);
+    inj.uninject();
+    expect(posted.some((m) => m.type === 'uninject-prompts')).toBe(true);
+
+    // 3. generate / generateRaw / stopGeneration + SSRF 拦截
+    expect(await th.generate({ user_input: '你好' })).toBe('生成回复');
+    expect(await th.generateRaw({ ordered_prompts: ['chat_history'] })).toBe('生成回复');
+    await expect(th.generateRaw({ custom_api: { apiurl: 'https://evil.test' } })).rejects.toThrow(/安全策略禁止/);
+    expect(await th.stopGenerationById('g1')).toBe(true);
+    expect(await th.stopAllGeneration()).toBe(true);
+
+    // 4. Preset API
+    expect(th.getLoadedPresetName()).toBe('Default');
+    expect(th.getPresetNames()).toEqual(['in_use', 'Default', 'Story']);
+    expect((th.getPreset('Story') as { settings: { temperature: number } }).settings.temperature).toBe(0.7);
+    await th.setPreset('in_use', { settings: { temperature: 0.5 } });
+    expect((th.getPreset('in_use') as { settings: { temperature: number } }).settings.temperature).toBe(0.5);
+    expect(th.loadPreset('Story')).toBe(true);
+    expect(th.getLoadedPresetName()).toBe('Story');
+
+    // 5. Audio API (8 modern + 5 legacy)
+    th.replaceAudioList('bgm', [{ title: 'Battle', url: '/bgm/battle.mp3' }]);
+    th.appendAudioList('bgm', [{ title: 'Town', url: '/bgm/town.mp3' }]);
+    expect((th.getAudioList('bgm') as unknown[]).length).toBe(2);
+    th.playAudio('bgm', { title: 'Battle', url: '/bgm/battle.mp3' });
+    expect((th.getCurrentAudio('bgm') as { playing: boolean }).playing).toBe(true);
+    th.pauseAudio('bgm');
+    expect((th.getCurrentAudio('bgm') as { playing: boolean }).playing).toBe(false);
+    th.setAudioSettings('bgm', { volume: 35, muted: true });
+    expect((th.getAudioSettings('bgm') as { volume: number; muted: boolean }).volume).toBe(35);
+    th.audioMode('bgm', 'repeat_one');
+    th.audioEnable('bgm', false);
+    th.audioImport('ambient', ['/amb/rain.mp3'], true);
+    th.audioSelect('ambient', '/amb/rain.mp3');
+    th.audioPlay('ambient', 'pause');
+    expect((th.getAudioSettings('bgm') as { mode: string; enabled: boolean })).toMatchObject({ mode: 'repeat_one', enabled: false });
+    expect((th.getAudioList('ambient') as Array<{ url: string }>)[0].url).toBe('/amb/rain.mp3');
+
+    // 6. Worldbook CRUD wrappers
+    expect(await th.getOrCreateChatWorldbook('chat_sess-1')).toBe('chat_sess-1');
+    expect(th.getLorebooks()).toContain('chat_sess-1');
+    const createdWb = (await th.createWorldbookEntries('主书', [{ comment: '条目2', content: '内容2' }])) as { new_entries: unknown[] };
+    expect(createdWb.new_entries).toHaveLength(1);
+    const delWb = (await th.deleteWorldbookEntries('主书', (e: { uid: number }) => e.uid === 1)) as { deleted_entries: unknown[] };
+    expect(delWb.deleted_entries).toHaveLength(1);
+    await th.updateLorebookEntriesWith('主书', (entries: unknown[]) => entries);
+
+    // 7. Character / Avatar / Display helpers (on both window.* and TavernHelper.*)
+    expect(ctx.getCharAvatarPath).toBe(th.getCharAvatarPath);
+    expect(th.getCharAvatarPath('爱丽丝')).toBe('/api/avatars/alice.png');
+    expect(th.getPersonaAvatarPath()).toBe('/api/avatars/user.png');
+    expect(th.getCurrentCharacterName()).toBe('爱丽丝');
+    expect(th.formatAsDisplayedMessage('**粗体** [TAG]展示[/TAG]', { message_id: 0 })).toContain('<strong>粗体</strong>');
+    await th.refreshOneMessage(0);
+    expect(posted.some((m) => m.type === 'refresh-message' && m.message_id === 0)).toBe(true);
   });
 });

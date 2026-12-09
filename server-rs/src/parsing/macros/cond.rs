@@ -266,7 +266,17 @@ fn resolve_cond_atom(
         if let Some(spec) = lookup_spec(&lower) {
             if spec.min_args == 0 && !spec.is_delayed && (!readonly || is_readonly_allowed(&lower))
             {
-                if let Ok(v) = invoke_builtin(&lower, &[], offset, source_full, ctx, ext, state) {
+                if let Ok(v) = invoke_builtin(
+                    &lower,
+                    &[],
+                    super::eval::ArgSep::None,
+                    offset,
+                    source_full,
+                    "",
+                    ctx,
+                    ext,
+                    state,
+                ) {
                     return v;
                 }
             }

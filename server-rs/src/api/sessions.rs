@@ -566,7 +566,13 @@ pub async fn history(
             .iter()
             .map(|m| (m.role.clone(), m.content.clone()))
             .collect();
+        let char_avatar = character
+            .as_ref()
+            .and_then(|c| c.avatar_path.as_deref())
+            .unwrap_or("");
         for (i, m) in messages.iter().enumerate() {
+            let (last_swipe_id, current_swipe_id) =
+                crate::parsing::macros::extract_swipe_ids_from_extra(&m.extra);
             let mut mctx = MacroCtx {
                 character_name: &name,
                 character_description: &description,
@@ -580,6 +586,10 @@ pub async fn history(
                 vars: &mut vars,
                 assistant_vars: Some(&mut assistant_vars),
                 scopes: Some(&mut scopes),
+                user_avatar_path: "",
+                char_avatar_path: char_avatar,
+                last_swipe_id,
+                current_swipe_id,
             };
             let display = expand_macros(&m.content, &mut mctx);
             let mut v = serde_json::to_value(m).unwrap_or_else(|_| json!({ "content": m.content }));

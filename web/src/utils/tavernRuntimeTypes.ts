@@ -106,6 +106,62 @@ export interface CharWorldbooks {
   additional: string[];
 }
 
+export type TavernRegexScope = 'global' | 'preset' | 'character';
+
+export interface TavernRegex {
+  id: string;
+  script_name: string;
+  enabled: boolean;
+  find_regex: string;
+  trim_strings: string[];
+  replace_string: string;
+  source: {
+    user_input: boolean;
+    ai_output: boolean;
+    slash_command: boolean;
+    world_info: boolean;
+    reasoning: boolean;
+  };
+  destination: {
+    display: boolean;
+    prompt: boolean;
+  };
+  run_on_edit: boolean;
+  min_depth: number | null;
+  max_depth: number | null;
+  scope?: TavernRegexScope;
+}
+
+export interface InjectedPromptWire {
+  id: string;
+  content: string;
+  role?: string;
+  position?: string;
+  depth?: number;
+  order?: number;
+  should_scan?: boolean;
+}
+
+export interface TavernPresetSnapshot {
+  name: string;
+  settings: Record<string, unknown>;
+  prompts: Array<Record<string, unknown>>;
+  prompts_unused?: Array<Record<string, unknown>>;
+  extensions?: Record<string, unknown>;
+}
+
+export interface TavernAudioSnapshot {
+  list: { bgm: Array<{ title: string; url: string }>; ambient: Array<{ title: string; url: string }> };
+  settings: {
+    bgm: { enabled: boolean; mode: string; muted: boolean; volume: number };
+    ambient: { enabled: boolean; mode: string; muted: boolean; volume: number };
+  };
+  current: {
+    bgm: { src: string; title: string; playing: boolean; progress: number };
+    ambient: { src: string; title: string; playing: boolean; progress: number };
+  };
+}
+
 export interface TavernRuntimeSnapshot {
   version: string;
   sessionId: string | null;
@@ -148,6 +204,11 @@ export interface TavernRuntimeSnapshot {
   characters?: Array<Record<string, unknown>>;
   chatMetadata?: Record<string, unknown>;
   presetName?: string;
+  presetNames?: string[];
+  presets?: Record<string, TavernPresetSnapshot>;
+  regexes?: TavernRegex[];
+  characterRegexEnabled?: boolean;
+  audio?: TavernAudioSnapshot;
 }
 
 export interface TavernRuntimeDelta {
@@ -172,6 +233,12 @@ export interface TavernRuntimeDelta {
   };
   worldbooks?: Partial<TavernRuntimeSnapshot['worldbooks']>;
   chatMetadata?: Record<string, unknown>;
+  presetName?: string;
+  presetNames?: string[];
+  presets?: Record<string, TavernPresetSnapshot>;
+  regexes?: TavernRegex[];
+  characterRegexEnabled?: boolean;
+  audio?: TavernAudioSnapshot;
 }
 
 export interface SlashExecResult {

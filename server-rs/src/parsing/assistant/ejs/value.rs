@@ -23,6 +23,12 @@ pub(crate) enum JsValue {
     Method(Builtin, Box<JsValue>),
     /// 正则字面量 `/pattern/flags`
     Regex(String, String),
+    /// JS Date 实例(UTC epoch 毫秒)
+    Date(i64),
+    /// JS Set 实例(保序、原地可变)
+    Set(Rc<RefCell<Vec<JsValue>>>),
+    /// JS Map 实例(保序、原地可变)
+    Map(Rc<RefCell<Vec<(JsValue, JsValue)>>>),
 }
 
 /// 用户函数(普通函数/箭头函数),持有定义处作用域链引用(闭包可见外部变量,
@@ -141,6 +147,50 @@ pub(crate) enum Builtin {
     LodashUniq,
     LodashClamp,
     LodashIncludes,
+    // ===== Phase 5: JS 构造器(Date/RegExp/Set/Map)与 Lodash 扩展 =====
+    DateCtor,
+    DateNow,
+    DateGetTime,
+    DateToIsoString,
+    DateGetFullYear,
+    DateGetMonth,
+    DateGetDate,
+    DateGetDay,
+    DateGetHours,
+    DateGetMinutes,
+    DateGetSeconds,
+    DateGetMilliseconds,
+    RegExpCtor,
+    SetCtor,
+    SetAdd,
+    SetHas,
+    SetDelete,
+    SetClear,
+    SetValues,
+    SetForEach,
+    MapCtor,
+    MapSet,
+    MapGet,
+    MapHas,
+    MapDelete,
+    MapClear,
+    MapKeys,
+    MapValues,
+    MapEntries,
+    MapForEach,
+    LodashSet,
+    LodashUnset,
+    LodashMerge,
+    LodashAssign,
+    LodashPick,
+    LodashOmit,
+    LodashMap,
+    LodashFilter,
+    LodashFind,
+    LodashSome,
+    LodashEvery,
+    LodashSumBy,
+    LodashIsNil,
 }
 
 pub(super) fn fmt_num(n: f64) -> String {
@@ -174,12 +224,18 @@ pub(super) fn js_to_string(v: &JsValue) -> String {
         JsValue::Fn(_) => "[function]".into(),
         JsValue::Builtin(_) | JsValue::Method(..) => "[function]".into(),
         JsValue::Regex(p, f) => format!("/{p}/{f}"),
+        JsValue::Date(ms) => chrono::DateTime::from_timestamp_millis(*ms)
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            .unwrap_or_else(|| "Invalid Date".into()),
+        JsValue::Set(_) => "[object Set]".into(),
+        JsValue::Map(_) => "[object Map]".into(),
     }
 }
 
 pub(super) fn js_to_num(v: &JsValue) -> f64 {
     match v {
         JsValue::Num(n) => *n,
+        JsValue::Date(ms) => *ms as f64,
         JsValue::Str(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
         JsValue::Bool(b) => {
             if *b {
@@ -222,6 +278,21 @@ pub(crate) fn js_to_json(v: &JsValue) -> serde_json::Value {
         }
         JsValue::Fn(_) | JsValue::Builtin(_) | JsValue::Method(..) => serde_json::Value::Null,
         JsValue::Regex(..) => serde_json::Value::Object(serde_json::Map::new()),
+        JsValue::Date(ms) => serde_json::Value::String(
+            chrono::DateTime::from_timestamp_millis(*ms)
+                .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                .unwrap_or_default(),
+        ),
+        JsValue::Set(s) => {
+            serde_json::Value::Array(s.borrow().iter().map(js_to_json).collect())
+        }
+        JsValue::Map(m) => {
+            let mut obj = serde_json::Map::new();
+            for (k, v) in m.borrow().iter() {
+                obj.insert(js_to_string(k), js_to_json(v));
+            }
+            serde_json::Value::Object(obj)
+        }
     }
 }
 

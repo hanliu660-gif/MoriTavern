@@ -7,6 +7,7 @@ import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import * as api from '../api';
 import { broadcastCardEvent, broadcastMvuUpdate } from '../utils/sandboxBroadcast';
+import { getActiveInjectedPromptsPayload, pruneOnceInjectedPrompts } from '../utils/tavernInjectedPrompts';
 // SSE 事件纯函数化 + mvu 状态纯函数(经 '../api' 类型依赖)
 import { idleAgent, reduceSseEvent } from '../sseReducer';
 import { replayMvuVariables, withInitVarSeed } from '../mvu/mvuStore';
@@ -357,6 +358,7 @@ export const useChatStore = defineStore('app.chat', () => {
 
     const genSettings = useGenSettingsStore();
     const effort = useUiPrefsStore().reasoningEffort;
+    const injectedPrompts = getActiveInjectedPromptsPayload();
     const streamSeq = ++activeStreamSeq;
     const streamSid = currentSessionId.value;
     const outcome = await chatStream.start(
@@ -374,6 +376,7 @@ export const useChatStore = defineStore('app.chat', () => {
         attachments: opts.attachments,
         group_trigger: opts.groupTrigger ? true : undefined,
         reasoning_effort: effort === 'auto' ? undefined : effort,
+        injected_prompts: injectedPrompts.length > 0 ? injectedPrompts : undefined,
       },
       (event) => {
         if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) return;
@@ -492,6 +495,7 @@ export const useChatStore = defineStore('app.chat', () => {
     if (event.type === 'finish' || event.type === 'interrupted' || event.type === 'error') {
       stopping.value = false;
       clearStopFallback();
+      pruneOnceInjectedPrompts();
     }
     // 失败可见性(SENDFIX-1):错误终态落错误条(对话区渲染 + 可重试入口),
     // 成功 finish 清掉上一轮错误;其余事件不动错误条。

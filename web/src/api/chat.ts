@@ -36,6 +36,16 @@ export interface ChatStreamPayload {
   group_trigger?: boolean;
   /** 用户显式指定的思考强度（留空/auto 时不下发，仅发 low/medium/high 防 400 Budget 0 报错）。 */
   reasoning_effort?: 'low' | 'medium' | 'high';
+  /** 脚本 injectPrompts 注册的会话级动态注入提示词（Phase 5 共享契约） */
+  injected_prompts?: Array<{
+    id: string;
+    content: string;
+    role?: string;
+    position?: string;
+    depth?: number;
+    order?: number;
+    should_scan?: boolean;
+  }>;
 }
 
 /** 通知后端中止指定会话的生成任务。 */

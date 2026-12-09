@@ -222,6 +222,10 @@ pub fn extract_preset_framing_sandwich(
         vars: &mut vars,
         assistant_vars: None,
         scopes: None,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
 
     let mut sandwich = PresetFramingSandwich::default();

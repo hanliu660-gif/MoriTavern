@@ -205,15 +205,21 @@ fn eval_slice_depth_inner(
                 let inner = &text[i + 2..end];
                 let macro_offset = base_offset + i;
 
-                // 1) {{//...}} 注释宏:整行仅空白+注释时吸收行尾换行,行内仅删自身
+                // 1) {{//}}...{{///}} 块级注释宏与 {{//...}} 行内注释宏:
+                // 整行仅空白+注释时吸收行尾换行,行内仅删自身(块级注释整体删除不泄漏正文或 {{///}})
                 if inner.trim_start().starts_with("//") {
+                    let close_end = if inner.trim() == "//" {
+                        find_matching_comment_close(text, end + 2).unwrap_or(end + 2)
+                    } else {
+                        end + 2
+                    };
                     let line_prefix_blank = out
                         .rsplit_once('\n')
                         .map(|(_, tail)| tail)
                         .unwrap_or(&out)
                         .chars()
                         .all(|c| c == ' ' || c == '\t');
-                    let mut j = end + 2;
+                    let mut j = close_end;
                     while j < bytes.len()
                         && (bytes[j] == b' ' || bytes[j] == b'\t' || bytes[j] == b'\r')
                     {
@@ -224,7 +230,7 @@ fn eval_slice_depth_inner(
                         out.truncate(keep_len);
                         i = j + 1;
                     } else {
-                        i = end + 2;
+                        i = close_end;
                     }
                     continue;
                 }
@@ -252,13 +258,20 @@ fn eval_slice_depth_inner(
                     continue;
                 }
 
-                // 3) 常规/块级/条件宏解析与求值
+                // 3) 常规/块级/条件宏解析与求值(提取当前行前导缩进供 format_*_variable_quoted 保齐)
+                let cur_line = out.rsplit_once('\n').map(|(_, tail)| tail).unwrap_or(&out);
+                let indent_len = cur_line
+                    .bytes()
+                    .take_while(|&b| b == b' ' || b == b'\t')
+                    .count();
+                let line_indent = cur_line[..indent_len].to_string();
                 let (rendered, next_pos, evaluated) = eval_macro_tag(
                     text,
                     i,
                     end,
                     base_offset,
                     source_full,
+                    &line_indent,
                     ctx,
                     ext,
                     state,
@@ -323,11 +336,58 @@ pub(super) fn find_balanced_macro_end(text: &str, from: usize) -> Option<usize> 
     None
 }
 
+/// 寻找与块注释 `{{//}}` 配对的闭标签 `{{///}}`(支持嵌套 `{{//}}...{{///}}`),返回闭标签后的字节位置。
+fn find_matching_comment_close(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = from;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 1 < bytes.len()
+            && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}')
+        {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            if i + 2 < bytes.len() && bytes[i + 2] == b'{' {
+                i += 1;
+                continue;
+            }
+            if let Some(end) = find_balanced_macro_end(text, i + 2) {
+                let inner_trim = text[i + 2..end].trim();
+                if inner_trim == "///" {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(end + 2);
+                    }
+                } else if inner_trim == "//" {
+                    depth += 1;
+                }
+                i = end + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 宏参数分隔形态(供 {{random::1,10}} vs {{random:1,10}} 区分候选列表与数值范围)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ArgSep {
+    None,
+    DoubleColon,
+    SingleColon,
+    Space,
+}
+
 /// 解析单个标签内文:提取标志位、宏名与原始参数(带相对偏移)。
 pub(super) struct ParsedTag<'a> {
     pub(super) preserve_whitespace: bool,
     pub(super) is_closing: bool,
     pub(super) name_lower: String,
+    pub(super) arg_sep: ArgSep,
     pub(super) raw_args: Vec<(&'a str, usize)>,
 }
 
@@ -393,6 +453,7 @@ pub(super) fn parse_tag<'a>(inner: &'a str, inner_offset: usize) -> Option<Parse
                 preserve_whitespace,
                 is_closing: true,
                 name_lower,
+                arg_sep: ArgSep::None,
                 raw_args: Vec::new(),
             });
         }
@@ -405,6 +466,7 @@ pub(super) fn parse_tag<'a>(inner: &'a str, inner_offset: usize) -> Option<Parse
             preserve_whitespace,
             is_closing: false,
             name_lower,
+            arg_sep: ArgSep::None,
             raw_args: Vec::new(),
         });
     }
@@ -420,6 +482,7 @@ pub(super) fn parse_tag<'a>(inner: &'a str, inner_offset: usize) -> Option<Parse
             preserve_whitespace,
             is_closing: false,
             name_lower,
+            arg_sep: ArgSep::DoubleColon,
             raw_args,
         });
     }
@@ -432,6 +495,7 @@ pub(super) fn parse_tag<'a>(inner: &'a str, inner_offset: usize) -> Option<Parse
             preserve_whitespace,
             is_closing: false,
             name_lower,
+            arg_sep: ArgSep::SingleColon,
             raw_args: vec![(arg, off)],
         });
     }
@@ -444,6 +508,7 @@ pub(super) fn parse_tag<'a>(inner: &'a str, inner_offset: usize) -> Option<Parse
             preserve_whitespace,
             is_closing: false,
             name_lower,
+            arg_sep: ArgSep::Space,
             raw_args: vec![(arg, off)],
         });
     }
@@ -551,6 +616,7 @@ fn eval_macro_tag(
     close_pos: usize,
     base_offset: usize,
     source_full: &str,
+    line_indent: &str,
     ctx: &mut MacroCtx<'_>,
     ext: &MacroExt<'_>,
     state: &mut EvalState,
@@ -676,8 +742,10 @@ fn eval_macro_tag(
     match invoke_builtin(
         &tag.name_lower,
         &eval_args,
+        tag.arg_sep,
         base_offset + open_pos,
         source_full,
+        line_indent,
         ctx,
         ext,
         state,

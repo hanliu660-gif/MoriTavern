@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use super::super::InjectedPrompt;
 use super::ast::*;
 use super::env::*;
 use super::eval::*;
@@ -26,12 +25,12 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
             Ok(Flow::Normal)
         }
         Stmt::Var(decls) => {
-            for (name, value) in decls {
+            for (pat, value) in decls {
                 let v = match value {
                     Some(e) => eval_expr(env, e)?,
                     None => JsValue::Undefined,
                 };
-                env.declare(name, v);
+                super::builtins_ext::bind_var_pattern(env, pat, v)?;
             }
             Ok(Flow::Normal)
         }
@@ -78,11 +77,12 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
                 charge_step()?;
                 env.push_scope();
                 let flow = exec(env, body)?;
-                if matches!(flow, Flow::Break | Flow::Return(_)) {
-                    env.pop_scope();
-                    return Ok(flow);
-                }
                 env.pop_scope();
+                match flow {
+                    Flow::Break => break,
+                    Flow::Return(v) => return Ok(Flow::Return(v)),
+                    Flow::Normal | Flow::Continue => {}
+                }
                 if let Some(u) = update {
                     eval_expr(env, u)?;
                 }
@@ -93,6 +93,12 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
             let it = eval_expr(env, iter)?;
             let items: Vec<JsValue> = match &it {
                 JsValue::Arr(a) => a.clone(),
+                JsValue::Set(s) => s.borrow().clone(),
+                JsValue::Map(m) => m
+                    .borrow()
+                    .iter()
+                    .map(|(k, v)| JsValue::Arr(vec![k.clone(), v.clone()]))
+                    .collect(),
                 JsValue::Str(s) => s.chars().map(|c| JsValue::Str(c.to_string())).collect(),
                 JsValue::Obj(fields) => fields
                     .iter()
@@ -128,14 +134,41 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
                     }
                 }
                 let flow = exec(env, body)?;
-                if matches!(flow, Flow::Break | Flow::Return(_)) {
-                    env.pop_scope();
-                    return Ok(flow);
-                }
                 env.pop_scope();
+                match flow {
+                    Flow::Break => break,
+                    Flow::Return(v) => return Ok(Flow::Return(v)),
+                    Flow::Normal | Flow::Continue => {}
+                }
             }
             Ok(Flow::Normal)
         }
+        Stmt::ForIn { name, iter, body } => {
+            let it = eval_expr(env, iter)?;
+            let keys: Vec<String> = match &it {
+                JsValue::Obj(fields) => fields.iter().map(|(k, _)| k.clone()).collect(),
+                JsValue::Arr(a) => (0..a.len()).map(|i| i.to_string()).collect(),
+                JsValue::Str(s) => (0..s.chars().count()).map(|i| i.to_string()).collect(),
+                _ => Vec::new(),
+            };
+            for k in keys {
+                charge_step()?;
+                env.push_scope();
+                env.declare(name, JsValue::Str(k));
+                let flow = exec(env, body)?;
+                env.pop_scope();
+                match flow {
+                    Flow::Break => break,
+                    Flow::Return(v) => return Ok(Flow::Return(v)),
+                    Flow::Normal | Flow::Continue => {}
+                }
+            }
+            Ok(Flow::Normal)
+        }
+        Stmt::Switch {
+            discriminant,
+            cases,
+        } => super::exec_ext::exec_switch(env, discriminant, cases),
         Stmt::While { cond, body } => {
             loop {
                 if !truthy(&eval_expr(env, cond)?) {
@@ -145,11 +178,12 @@ pub(super) fn exec(env: &mut Env, stmt: &Stmt) -> Result<Flow, String> {
                 charge_step()?;
                 env.push_scope();
                 let flow = exec(env, body)?;
-                if matches!(flow, Flow::Break | Flow::Return(_)) {
-                    env.pop_scope();
-                    return Ok(flow);
-                }
                 env.pop_scope();
+                match flow {
+                    Flow::Break => break,
+                    Flow::Return(v) => return Ok(Flow::Return(v)),
+                    Flow::Normal | Flow::Continue => {}
+                }
             }
             Ok(Flow::Normal)
         }
@@ -304,7 +338,7 @@ fn call_builtin(
     env: &mut Env,
     b: Builtin,
     recv: Option<&JsValue>,
-    args: &[JsValue],
+    args: &mut [JsValue],
 ) -> Result<JsValue, String> {
     let arg = |i: usize| args.get(i).cloned().unwrap_or(JsValue::Undefined);
     let arg_str = |i: usize| js_to_string(&arg(i));
@@ -508,9 +542,11 @@ fn call_builtin(
             Ok(JsValue::Str(chars[a..b].iter().collect()))
         }
         Builtin::ArrPush => {
-            // 值语义:返回追加后的新数组
+            // 支持多参数 push(...items)，由 eval.rs 原地回写并返回新长度
             let mut items = recv_arr();
-            items.push(arg(0));
+            for a in args.iter() {
+                items.push(a.clone());
+            }
             Ok(JsValue::Arr(items))
         }
         Builtin::ArrPop => {
@@ -539,8 +575,13 @@ fn call_builtin(
         Builtin::ArrForEach => {
             let items = recv_arr();
             let cb = arg(0);
-            for item in &items {
-                call(env, &cb, None, &[item.clone(), JsValue::Num(0.0)])?;
+            for (i, item) in items.iter().enumerate() {
+                call(
+                    env,
+                    &cb,
+                    None,
+                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                )?;
             }
             Ok(JsValue::Undefined)
         }
@@ -549,7 +590,12 @@ fn call_builtin(
             let cb = arg(0);
             let mut out = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
-                let r = call(env, &cb, None, &[item.clone(), JsValue::Num(i as f64)])?;
+                let r = call(
+                    env,
+                    &cb,
+                    None,
+                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                )?;
                 out.push(r);
             }
             Ok(JsValue::Arr(out))
@@ -558,8 +604,13 @@ fn call_builtin(
             let items = recv_arr();
             let cb = arg(0);
             let mut out = Vec::new();
-            for item in &items {
-                let r = call(env, &cb, None, &[item.clone(), JsValue::Num(0.0)])?;
+            for (i, item) in items.iter().enumerate() {
+                let r = call(
+                    env,
+                    &cb,
+                    None,
+                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                )?;
                 if truthy(&r) {
                     out.push(item.clone());
                 }
@@ -570,7 +621,12 @@ fn call_builtin(
             let items = recv_arr();
             let cb = arg(0);
             for (i, item) in items.iter().enumerate() {
-                let r = call(env, &cb, None, &[item.clone(), JsValue::Num(i as f64)])?;
+                let r = call(
+                    env,
+                    &cb,
+                    None,
+                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                )?;
                 if truthy(&r) {
                     return Ok(item.clone());
                 }
@@ -686,39 +742,10 @@ fn call_builtin(
                 .collect();
             Ok(JsValue::Arr(msgs))
         }
-        // injectPrompt(key, prompt, order?, sticky?, uid?):
-        // 登记到渲染上下文注入清单(渲染后由 engine 并入提示词流),返回空字符串
-        Builtin::InjectPrompt => {
-            // 缺参/Undefined 参数视为空串(避免登记 "undefined" 假条目)
-            let opt_str = |i: usize| match args.get(i) {
-                Some(v) if !matches!(v, JsValue::Undefined) => js_to_string(v),
-                _ => String::new(),
-            };
-            let key = opt_str(0);
-            let prompt = opt_str(1);
-            if key.trim().is_empty() && prompt.trim().is_empty() {
-                return Ok(JsValue::Str(String::new()));
-            }
-            let order = match args.get(2) {
-                Some(JsValue::Num(n)) => *n as i64,
-                _ => 100,
-            };
-            let sticky = match args.get(3) {
-                Some(JsValue::Bool(b)) => *b,
-                _ => false,
-            };
-            let uid = opt_str(4);
-            env.ctx.injected.push(InjectedPrompt {
-                key,
-                prompt,
-                order,
-                position: 0,
-                sticky,
-                uid,
-            });
-            Ok(JsValue::Str(String::new()))
-        }
-        // getPromptsInjected(key?):返回已登记注入的 JSON 数组字符串(key/prompt/order);
+        // injectPrompt(key, prompt, opts_or_order?, sticky?, uid?):
+        // 登记到渲染上下文注入清单(保留 position/depth/role/order)，返回空字符串
+        Builtin::InjectPrompt => super::builtins_ext::handle_inject_prompt(env, args),
+        // getPromptsInjected(key?):返回已登记注入的 JSON 数组字符串(key/prompt/order/position/depth/role);
         // 无登记返回空字符串
         Builtin::GetPromptsInjected => {
             let key = match args.first() {
@@ -735,6 +762,9 @@ fn call_builtin(
                         "key": p.key,
                         "prompt": p.prompt,
                         "order": p.order,
+                        "position": p.position,
+                        "depth": p.depth,
+                        "role": p.role,
                     })
                 })
                 .collect();
@@ -765,9 +795,8 @@ fn call_builtin(
                 Err(_) => Ok(JsValue::Str(s)),
             }
         }
-        // jsonPatch(dest, change):容错返回原对象(浅克隆),change 参数忽略
-        // (kedai 变量树更新走 getvar/setvar,无独立 patch 语义)
-        Builtin::JsonPatch => Ok(arg(0)),
+        // jsonPatch(target, patches):接入真实 RFC 6902 补丁引擎
+        Builtin::JsonPatch => super::builtins_ext::handle_json_patch(args),
         // evalTemplate(content):嵌套渲染(与 getwi/getqr/getpreset 同一深度受控通道,
         // 共享渲染上下文;嵌套登记的注入清单合并回父级)。深度超限或出错返回原文。
         Builtin::EvalTemplate => Ok(JsValue::Str(render_nested(env, &arg_str(0), &[]))),

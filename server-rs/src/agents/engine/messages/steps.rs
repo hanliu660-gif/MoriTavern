@@ -370,6 +370,10 @@ mod tests {
             vars: &mut vars,
             assistant_vars: Some(&mut assistant),
             scopes: None,
+            user_avatar_path: "",
+            char_avatar_path: "",
+            last_swipe_id: None,
+            current_swipe_id: None,
         };
         let mut run = |action: &str, generates: Option<bool>| {
             let step = PlanStep {

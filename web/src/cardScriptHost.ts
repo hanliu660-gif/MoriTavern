@@ -17,16 +17,25 @@ import {
   type SandboxScriptButton,
 } from './characterScriptSandbox';
 import { emptyVariables, type MvuVariables } from './mvu/variables';
-import { getCharacterWorldEntries, saveCharacterWorldEntries } from './api/worldbooks';
 import { getPromptInject, savePromptInject } from './api/settings';
-import type { WorldBookEntry } from './api/types';
+import type { RegexScript } from './api/types';
 import { visibleCardScriptButtonsOf, type CardScript } from './cardScripts';
+import {
+  createGenerateRateLimiter,
+  dispatchWorldbookRpc,
+  getOrCreateChatWorldbookHost,
+  loadPresetHost,
+  replacePresetHost,
+  replaceTavernRegexesHost,
+  runTavernGenerate,
+  stopAllGeneration,
+  stopGenerationById,
+} from './composables/useTavernPhase5Host';
 import type { TavernRuntimeHub } from './composables/useTavernRuntimeHub';
 import { cleanupHostScriptAttrs } from './sandbox/dom-rpc';
 import { clearCardScriptButtons, setStaticCardScriptButtons } from './utils/cardScriptButtons';
-import { broadcastCardEvent } from './utils/sandboxBroadcast';
 import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
-import { fromV3OrV2WorldbookPatch, toV3WorldbookEntry } from './utils/tavernRuntimeTypes';
+import type { TavernPresetSnapshot, TavernRegex } from './utils/tavernRuntimeTypes';
 
 /** 聊天消息视图(getChatMessages 的数据源;由调用方注入以便测试与解耦 store) */
 export interface CardChatMessage {
@@ -86,164 +95,13 @@ export interface CardScriptHostOptions {
     opts?: Record<string, unknown>,
   ) => Promise<void> | void;
   onDeleteChatMessages?: (ids: number[], opts?: Record<string, unknown>) => Promise<void> | void;
+  /** 可选当前会话 id（供 getOrCreateChatWorldbook 命名） */
+  sessionId?: string | null;
+  onSaveGlobalRegex?: (scripts: RegexScript[]) => Promise<void> | void;
+  onSaveCharacterRegex?: (scripts: RegexScript[]) => Promise<void> | void;
+  onSavePresetRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   /** 统一宿主运行时中枢（跨帧事件/同步增量/host-style/slash 桥） */
   runtimeHub?: TavernRuntimeHub;
-}
-
-// ---- 世界书条目形态映射:kedai WorldBookEntry → 酒馆助手条目(兼容 V2 + V3 字段) ----
-function toHelperEntry(e: WorldBookEntry): Record<string, unknown> {
-  const keys = Array.isArray(e.keys) ? e.keys : [];
-  const keysSecondary = Array.isArray(e.keys_secondary) ? e.keys_secondary : [];
-  const v3 = toV3WorldbookEntry(
-    {
-      uid: e.id,
-      comment: e.comment ?? '',
-      enabled: e.enabled !== false,
-      content: e.content ?? '',
-      keys,
-      keys_secondary: keysSecondary,
-      constant: e.constant === true,
-      position: e.position ?? 0,
-      depth: e.depth ?? 4,
-      order: e.order ?? 100,
-      probability: e.probability ?? 100,
-    },
-    e.id,
-  );
-  return {
-    uid: e.id,
-    name: v3.name,
-    comment: e.comment ?? '',
-    enabled: e.enabled !== false,
-    content: e.content ?? '',
-    key: keys,
-    keys,
-    keysecondary: keysSecondary,
-    keys_secondary: keysSecondary,
-    constant: e.constant === true,
-    position: e.position ?? 0,
-    depth: e.depth ?? 0,
-    order: e.order ?? 100,
-    probability: e.probability ?? null,
-    strategy: v3.strategy,
-    recursion: v3.recursion,
-    effect: v3.effect,
-  };
-}
-
-/**
- * lorebook-set:
- * - 默认模式:只应用 {uid, enabled} 白名单(防卡脚本借道改写世界书提示词)
- * - 高权限模式(用户显式开启高权限脚本写入):同时支持 V3 (name/strategy/position 对象/recursion/effect)
- *   与旧版 V2 (comment/key/keys/constant/position/depth/order/probability) 字段更新
- */
-async function applyLorebookSet(
-  characterId: string,
-  lorebookName: string,
-  list: unknown[],
-  highPrivilege: boolean,
-): Promise<{ updated: number; entries: Array<Record<string, unknown>> }> {
-  const patches = new Map<number, ReturnType<typeof fromV3OrV2WorldbookPatch>>();
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
-    const o = item as Record<string, unknown>;
-    const parsed = fromV3OrV2WorldbookPatch(o);
-    if (parsed.uid === undefined) continue;
-    if (!highPrivilege && typeof parsed.enabled !== 'boolean') continue;
-    patches.set(parsed.uid, parsed);
-  }
-  const current = await getCharacterWorldEntries(characterId);
-  let updated = 0;
-  const next = current.map((e) => {
-    const patch = patches.get(e.id);
-    if (!patch) return e;
-    if (!highPrivilege) {
-      const state = Boolean(patch.enabled);
-      if ((e.enabled !== false) === state) return e;
-      updated += 1;
-      return { ...e, enabled: state };
-    }
-    const merged: WorldBookEntry = { ...e };
-    let changed = false;
-    if (typeof patch.enabled === 'boolean' && (e.enabled !== false) !== patch.enabled) {
-      merged.enabled = patch.enabled;
-      changed = true;
-    }
-    if (typeof patch.comment === 'string' && patch.comment !== (e.comment ?? '')) {
-      merged.comment = patch.comment;
-      changed = true;
-    }
-    if (typeof patch.content === 'string' && patch.content !== (e.content ?? '')) {
-      merged.content = patch.content;
-      changed = true;
-    }
-    if (Array.isArray(patch.keys)) {
-      merged.keys = patch.keys;
-      changed = true;
-    }
-    if (Array.isArray(patch.keys_secondary)) {
-      merged.keys_secondary = patch.keys_secondary;
-      changed = true;
-    }
-    if (typeof patch.constant === 'boolean' && (e.constant === true) !== patch.constant) {
-      merged.constant = patch.constant;
-      changed = true;
-    }
-    if (typeof patch.position === 'number' && Number.isInteger(patch.position)) {
-      merged.position = patch.position;
-      changed = true;
-    }
-    if (typeof patch.depth === 'number' && Number.isInteger(patch.depth)) {
-      merged.depth = patch.depth;
-      changed = true;
-    }
-    if (typeof patch.order === 'number' && Number.isInteger(patch.order)) {
-      merged.order = patch.order;
-      changed = true;
-    }
-    if (typeof patch.probability === 'number' && Number.isFinite(patch.probability)) {
-      merged.probability = patch.probability;
-      changed = true;
-    }
-    if (changed) updated += 1;
-    return merged;
-  });
-  const saved = updated > 0 ? await saveCharacterWorldEntries(characterId, next) : current;
-  const helperEntries = saved.map(toHelperEntry);
-  if (updated > 0) broadcastCardEvent('worldinfo_updated', lorebookName, { entries: helperEntries });
-  return { updated, entries: helperEntries };
-}
-
-/** lorebook-create(需高权限脚本开关):向角色内嵌世界书追加新条目并落盘（兼容 V3 与 V2 输入） */
-async function applyLorebookCreate(
-  characterId: string,
-  lorebookName: string,
-  list: unknown[],
-): Promise<{ created: number; entries: Array<Record<string, unknown>> }> {
-  const current = await getCharacterWorldEntries(characterId);
-  let nextId = current.reduce((m, e) => Math.max(m, e.id ?? 0), -1) + 1;
-  const added: WorldBookEntry[] = [];
-  for (const raw of list) {
-    if (!raw || typeof raw !== 'object') continue;
-    const p = fromV3OrV2WorldbookPatch(raw as Record<string, unknown>);
-    added.push({
-      id: nextId++,
-      comment: p.comment ?? '',
-      content: p.content ?? '',
-      keys: p.keys ?? [],
-      keys_secondary: p.keys_secondary ?? [],
-      enabled: p.enabled !== false,
-      constant: p.constant === true,
-      position: p.position ?? 0,
-      depth: p.depth ?? 4,
-      order: p.order ?? 100,
-      ...(typeof p.probability === 'number' ? { probability: p.probability } : {}),
-    });
-  }
-  const saved = added.length > 0 ? await saveCharacterWorldEntries(characterId, [...current, ...added]) : current;
-  const helperEntries = saved.map(toHelperEntry);
-  if (added.length > 0) broadcastCardEvent('worldinfo_updated', lorebookName, { entries: helperEntries });
-  return { created: added.length, entries: helperEntries };
 }
 
 /**
@@ -403,38 +261,35 @@ export function makeCardScriptRpcExtensions(
     | 'onSetChatMessages'
     | 'onCreateChatMessages'
     | 'onDeleteChatMessages'
+    | 'sessionId'
+    | 'onSaveGlobalRegex'
+    | 'onSaveCharacterRegex'
+    | 'onSavePresetRegex'
+    | 'runtimeHub'
   >,
 ): NonNullable<SandboxExecutionContext['rpcExtensions']> {
+  const genLimiter = createGenerateRateLimiter();
   return async (op, args) => {
     switch (op) {
-      case 'lorebook-entries': {
-        const name = String(args[0] ?? '');
-        if (!opts.lorebookName || name !== opts.lorebookName) return { handled: true, value: null };
-        const entries = await getCharacterWorldEntries(opts.characterId);
-        return { handled: true, value: entries.map(toHelperEntry) };
-      }
-      case 'lorebook-set': {
-        const name = String(args[0] ?? '');
-        if (!opts.lorebookName || name !== opts.lorebookName) return { handled: true, value: false };
-        const list = Array.isArray(args[1]) ? args[1] : [];
+      case 'lorebook-entries':
+      case 'lorebook-set':
+      case 'lorebook-create':
+      case 'lorebook-delete': {
         return {
           handled: true,
-          value: await applyLorebookSet(opts.characterId, name, list, isHighPrivilegeScriptsEnabled()),
+          value: await dispatchWorldbookRpc(op, String(args[0] ?? ''), args[1], {
+            characterId: opts.characterId,
+            primaryName: opts.lorebookName,
+            runtimeHub: opts.runtimeHub,
+          }),
         };
       }
-      case 'lorebook-create': {
-        if (!isHighPrivilegeScriptsEnabled()) {
-          return {
-            handled: true,
-            value: { ok: false, created: 0, reason: '未开启「高权限脚本写入」安全开关，已拒绝创建世界书条目' },
-          };
-        }
-        const name = String(args[0] ?? '');
-        if (!opts.lorebookName || name !== opts.lorebookName) {
-          return { handled: true, value: { ok: false, created: 0, entries: [] } };
-        }
-        const list = Array.isArray(args[1]) ? args[1] : [];
-        return { handled: true, value: await applyLorebookCreate(opts.characterId, name, list) };
+      case 'chat-worldbook-get-or-create': {
+        const preferred = typeof args[0] === 'string' ? args[0] : undefined;
+        return {
+          handled: true,
+          value: getOrCreateChatWorldbookHost(preferred, opts.sessionId, opts.runtimeHub),
+        };
       }
       case 'chat-messages': {
         const msgs = opts.readMessages();
@@ -529,23 +384,50 @@ export function makeCardScriptRpcExtensions(
         await opts.onDeleteChatMessages(ids, optObj);
         return { handled: true, value: { ok: true } };
       }
+      case 'generate':
       case 'generate-raw': {
         if (!isHighPrivilegeScriptsEnabled()) {
           return {
             handled: true,
-            value: {
-              ok: false,
-              error: '未开启「高权限脚本写入」安全开关，已拒绝 generateRaw 调用',
-            },
+            value: { ok: false, error: '未开启「高权限脚本写入」安全开关，已拒绝 generateRaw 调用' },
           };
         }
+        const slot = genLimiter.consume();
+        if (!slot.ok) throw new Error(slot.error ?? '生成调用过于频繁(已限流)');
+        const result = await runTavernGenerate(args[0], {
+          characterId: opts.characterId,
+          readMessages: opts.readMessages,
+          runtimeHub: opts.runtimeHub,
+          mode: op === 'generate' ? 'generate' : 'generateRaw',
+        });
+        return { handled: true, value: result.text };
+      }
+      case 'stop-generation': {
+        return { handled: true, value: stopGenerationById(String(args[0] ?? ''), opts.runtimeHub) };
+      }
+      case 'stop-all-generation': {
+        return { handled: true, value: stopAllGeneration(opts.runtimeHub) };
+      }
+      case 'replace-tavern-regexes': {
+        const list = (Array.isArray(args[0]) ? args[0] : []) as TavernRegex[];
+        const optObj = args[1] && typeof args[1] === 'object' ? (args[1] as Record<string, unknown>) : undefined;
         return {
           handled: true,
-          value: {
-            ok: false,
-            error: '当前隔离沙箱未绑定宿主代理生成通道（密钥绝不下发给沙箱）',
-          },
+          value: await replaceTavernRegexesHost(list, optObj, {
+            runtimeHub: opts.runtimeHub,
+            onSaveGlobalRegex: opts.onSaveGlobalRegex,
+            onSaveCharacterRegex: opts.onSaveCharacterRegex,
+            onSavePresetRegex: opts.onSavePresetRegex,
+          }),
         };
+      }
+      case 'preset-replace': {
+        const name = typeof args[0] === 'string' ? args[0] : 'in_use';
+        const preset = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as TavernPresetSnapshot;
+        return { handled: true, value: await replacePresetHost(name, preset, opts.runtimeHub) };
+      }
+      case 'preset-load': {
+        return { handled: true, value: await loadPresetHost(String(args[0] ?? ''), opts.runtimeHub) };
       }
       case 'floors-get': {
         return { handled: true, value: await readFloorSummaries() };

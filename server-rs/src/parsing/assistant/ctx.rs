@@ -39,20 +39,24 @@ pub struct PresetPromptCtx {
     pub content: String,
 }
 
-/// injectPrompt(key, prompt, order?, sticky?, uid?) 登记的注入提示词
-/// (渲染完成后由 engine 按 order 排序并入提示词流)
+/// injectPrompt(key, prompt, order?, sticky?, uid?) / injectPrompt(key, prompt, options) 登记的注入提示词
+/// (渲染完成后由 engine 按 order/position/depth/role 并入提示词流)
 #[derive(Debug, Clone)]
 pub struct InjectedPrompt {
     pub key: String,
     pub prompt: String,
     /// 注入顺序(数值小者在前;缺省 100)
     pub order: i64,
-    /// 注入位置权重(0-4,对齐酒馆 injection position;当前统一并入 system 尾部)
+    /// 注入位置权重(0=before/system, 1=in_chat/@D, 2=after, 4=@D)
     pub position: i64,
     /// 是否粘性(本轮之后持续注入;当前仅登记,由 engine 决定消费策略)
     pub sticky: bool,
     /// 唯一标识(缺省空串)
     pub uid: String,
+    /// 可选插入深度(ST `@D` / `in_chat` 深度;None 表示按 position 默认)
+    pub depth: Option<i64>,
+    /// 可选注入消息角色("system" | "user" | "assistant")
+    pub role: Option<String>,
 }
 
 /// 渲染上下文中「借用数据 + 可变注入清单」部分:

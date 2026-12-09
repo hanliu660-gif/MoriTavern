@@ -38,6 +38,10 @@ pub(super) fn step_messages(
             vars: &mut *rctx.session_vars,
             assistant_vars: Some(&mut *rctx.assistant_vars),
             scopes: Some(&mut *scopes_guard),
+            user_avatar_path: &ctx.macro_meta.user_avatar_path,
+            char_avatar_path: &ctx.macro_meta.char_avatar_path,
+            last_swipe_id: ctx.macro_meta.last_swipe_id,
+            current_swipe_id: ctx.macro_meta.current_swipe_id,
         };
         let anchor = current_pov_anchor(ctx);
         step_msgs = with_step_prompt(rctx.llm_messages, step, &mut mctx, Some(&anchor));
@@ -86,6 +90,12 @@ pub(super) fn current_inject_requirements(rctx: &mut RunContext<'_>, ctx: &Colle
         vars: rctx.session_vars,
         assistant_vars: Some(rctx.assistant_vars),
         scopes: Some(&mut *scopes_guard),
+        user_avatar_path: &ctx.macro_meta.user_avatar_path,
+        char_avatar_path: &ctx.macro_meta.char_avatar_path,
+        last_swipe_id: ctx.macro_meta.last_swipe_id,
+        current_swipe_id: ctx.macro_meta.current_swipe_id,
     };
-    crate::parsing::macros::expand_macros(&text, &mut mctx)
+    let mut ext = crate::parsing::macros::MacroExt::default();
+    ctx.macro_meta.apply_to_ext(&mut ext);
+    crate::parsing::macros::expand_macros_with_ext(&text, &mut mctx, &ext, false)
 }

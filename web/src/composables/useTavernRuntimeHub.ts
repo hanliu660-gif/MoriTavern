@@ -6,7 +6,15 @@
 //  4. 接收 L1 sandboxBroadcast 发出的宿主生命周期 tavern_events 并广播给全量框架；
 //  5. 安全处理 host-style / host-chat-attr / vars-sync / tavern-slash 上行消息。
 import { getCurrentInstance, onBeforeUnmount, watch, type Ref } from 'vue';
-import type { CharacterRecord, WorldBookRecord } from '../api/types';
+import type {
+  AudioChannelSettings,
+  AudioChannelType,
+  CharacterRecord,
+  RegexScript,
+  StPresetDocument,
+  WorldBookRecord,
+} from '../api/types';
+import { getAudioController } from '../audioController';
 import { unwrapStatTree } from '../mvu/unwrap';
 import {
   applyHostChatDataAttr,
@@ -14,10 +22,25 @@ import {
   upsertHostScopedStyle,
 } from '../utils/hostStyleBridge';
 import { registerRuntimeHubListener } from '../utils/sandboxBroadcast';
+import {
+  clearOwnerInjectedPrompts,
+  injectHostPrompts,
+  uninjectHostPrompts,
+} from '../utils/tavernInjectedPrompts';
+import {
+  clearOwnerMacroLikes,
+  registerHostMacroLike,
+  toTavernRegex,
+  unregisterHostMacroLike,
+} from '../utils/tavernMacroLike';
 import type {
   CharWorldbooks,
   SlashExecResult,
   SnapshotChatMessage,
+  TavernAudioSnapshot,
+  TavernPresetSnapshot,
+  TavernRegex,
+  TavernRegexScope,
   TavernRuntimeDelta,
   TavernRuntimeSnapshot,
 } from '../utils/tavernRuntimeTypes';
@@ -46,8 +69,14 @@ export interface TavernRuntimeHubOptions {
   generating?: Ref<boolean>;
   worldBooks?: Ref<WorldBookRecord[]>;
   presetName?: Ref<string>;
+  presetNames?: Ref<string[]>;
+  activePreset?: Ref<StPresetDocument | null | undefined>;
+  globalRegexScripts?: Ref<RegexScript[]>;
+  presetRegexScripts?: Ref<RegexScript[]>;
+  characterRegexEnabled?: Ref<boolean>;
   executeSlash?: (command: string) => Promise<SlashExecResult>;
   onMvuReplace?: (data: { stat_data?: unknown; display_data?: unknown }) => void;
+  onRefreshMessage?: (messageId: number) => void;
 }
 
 const MAX_RELAY_DEPTH = 8;
@@ -87,6 +116,69 @@ function writeStoredGlobals(characterId: string, obj: Record<string, unknown>): 
   }
 }
 
+function readAudioSnapshot(): TavernAudioSnapshot {
+  const c = getAudioController();
+  const mk = (t: AudioChannelType) =>
+    c
+      ? { l: c.getAudioList(t), s: c.getAudioSettings(t), u: c.getCurrentAudio(t) }
+      : { l: [], s: { enabled: true, mode: t === 'bgm' ? 'repeat_all' : 'play_one_and_stop', muted: false, volume: 50 }, u: { src: '', title: '', playing: false, progress: 0 } };
+  const b = mk('bgm');
+  const a = mk('ambient');
+  return { list: { bgm: b.l, ambient: a.l }, settings: { bgm: b.s, ambient: a.s }, current: { bgm: b.u, ambient: a.u } };
+}
+
+function applyHubAudioOp(op: string, args: unknown[]): void {
+  const c = getAudioController();
+  if (!c) return;
+  const type = (args[0] === 'ambient' ? 'ambient' : 'bgm') as AudioChannelType;
+  const v = args[1];
+  if (op === 'playAudio') {
+    const a = v && typeof v === 'object' ? (v as { title?: unknown; url?: unknown }) : undefined;
+    c.playAudio(type, a && typeof a.url === 'string' ? { title: typeof a.title === 'string' ? a.title : undefined, url: a.url } : undefined);
+  } else if (op === 'pauseAudio') c.pauseAudio(type);
+  else if (op === 'replaceAudioList' || op === 'appendAudioList') {
+    c[op](type, Array.isArray(v) ? (v as Array<{ title?: string; url: string }>) : []);
+  } else if (op === 'setAudioSettings') {
+    c.setAudioSettings(type, (v && typeof v === 'object' ? v : {}) as Partial<AudioChannelSettings>);
+  }
+}
+
+function presetDocToSnapshot(doc: StPresetDocument | null | undefined, fallbackName: string): TavernPresetSnapshot {
+  const s = doc?.sampling;
+  return {
+    name: doc?.name || fallbackName || 'default',
+    settings: {
+      max_context: s?.openai_max_context ?? 200000,
+      max_completion_tokens: s?.openai_max_tokens ?? 2048,
+      reply_count: 1,
+      should_stream: false,
+      temperature: s?.temperature ?? 1,
+      frequency_penalty: s?.frequency_penalty ?? 0,
+      presence_penalty: s?.presence_penalty ?? 0,
+      repetition_penalty: s?.repetition_penalty ?? 1,
+      top_p: s?.top_p ?? 1,
+      min_p: s?.min_p ?? 0,
+      top_k: s?.top_k ?? 0,
+      top_a: 0,
+      seed: -1,
+      squash_system_messages: Boolean(s?.squash_system_messages),
+    },
+    prompts: (doc?.prompts ?? []).map((p) => ({
+      id: p.identifier,
+      name: p.name,
+      enabled: p.enabled !== false,
+      position: p.injection_position === 1
+        ? { type: 'in_chat', depth: p.injection_depth ?? 4, order: p.injection_order ?? 100 }
+        : { type: 'relative' },
+      role: p.role ?? 'system',
+      ...(p.marker ? {} : { content: p.content ?? '' }),
+      ...(p.extra ? { extra: safePlain(p.extra) } : {}),
+    })),
+    prompts_unused: [],
+    extensions: safePlain((doc?.raw_extra?.extensions as Record<string, unknown> | undefined) ?? { tavern_helper: { scripts: [], variables: {} } }),
+  };
+}
+
 export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
   const frames = new Map<string, RegisteredHubFrame>();
   const sharedGlobals: Record<string, unknown> = {};
@@ -98,14 +190,26 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     script: {},
     extension: {},
   };
+  const regexOverrides: Partial<Record<TavernRegexScope, TavernRegex[] | null>> = {};
+  const presetStore = new Map<string, TavernPresetSnapshot>();
+  let activePresetNameOverride: string | null = null;
+  let chatWorldbookName: string | null = null;
   let relayDepth = 0;
   let disposed = false;
 
   const keyOf = (channel: string, nonce: string): string => `${channel}::${nonce}`;
 
+  function cleanupFrameOwnership(key: string): void {
+    clearOwnerInjectedPrompts(key);
+    clearOwnerMacroLikes(key);
+  }
+
   function pruneDisconnected(): void {
     for (const [k, rec] of frames) {
-      if (rec.frame && !rec.frame.isConnected) frames.delete(k);
+      if (rec.frame && !rec.frame.isConnected) {
+        frames.delete(k);
+        cleanupFrameOwnership(k);
+      }
     }
   }
 
@@ -113,17 +217,25 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     const key = keyOf(rec.channel, rec.nonce);
     frames.set(key, rec);
     return () => {
-      if (frames.get(key) === rec) frames.delete(key);
+      if (frames.get(key) === rec) {
+        frames.delete(key);
+        cleanupFrameOwnership(key);
+      }
     };
   }
 
   function unregisterFrame(channel: string, nonce: string): void {
-    frames.delete(keyOf(channel, nonce));
+    const key = keyOf(channel, nonce);
+    frames.delete(key);
+    cleanupFrameOwnership(key);
   }
 
   function unregisterByWindow(win: unknown): void {
     for (const [k, rec] of frames) {
-      if (rec.win === win) frames.delete(k);
+      if (rec.win === win) {
+        frames.delete(k);
+        cleanupFrameOwnership(k);
+      }
     }
   }
 
@@ -220,13 +332,100 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       primary: embeddedName,
       additional: additionalList,
     };
+    if (chatWorldbookName) allSet.add(chatWorldbookName);
     return {
       all: Array.from(allSet),
       global: globalList,
       char: charBooks,
-      chat: null,
+      chat: chatWorldbookName,
     };
   }
+
+  function buildRegexSnapshot(): TavernRegex[] {
+    const globalList = regexOverrides.global ?? (opts.globalRegexScripts?.value ?? []).map((s) => toTavernRegex(s, 'global'));
+    const presetList = regexOverrides.preset ?? (opts.presetRegexScripts?.value ?? []).map((s) => toTavernRegex(s, 'preset'));
+    const charList =
+      regexOverrides.character ??
+      (opts.currentCharacter?.value?.regex_scripts ?? []).map((s) => toTavernRegex(s, 'character'));
+    return safePlain([...globalList, ...presetList, ...charList]);
+  }
+
+  function buildPresetState(): { presetName: string; presetNames: string[]; presets: Record<string, TavernPresetSnapshot> } {
+    const doc = opts.activePreset?.value;
+    const loadedName = activePresetNameOverride ?? doc?.name ?? opts.presetName?.value ?? '';
+    const baseInUse = presetStore.get('in_use') ?? presetDocToSnapshot(doc, loadedName);
+    const presets: Record<string, TavernPresetSnapshot> = { in_use: safePlain(baseInUse) };
+    const nameSet = new Set<string>(['in_use']);
+    if (loadedName) {
+      nameSet.add(loadedName);
+      presets[loadedName] = safePlain(presetStore.get(loadedName) ?? baseInUse);
+    }
+    for (const n of opts.presetNames?.value ?? []) {
+      if (n) nameSet.add(n);
+    }
+    for (const [k, v] of presetStore) {
+      nameSet.add(k);
+      presets[k] = safePlain(v);
+    }
+    return { presetName: loadedName, presetNames: Array.from(nameSet), presets };
+  }
+
+  function setScopedRegexes(scope: TavernRegexScope, list: TavernRegex[]): void {
+    regexOverrides[scope] = safePlain(list.map((r) => ({ ...r, scope })));
+    pushSyncDelta({ regexes: buildRegexSnapshot() });
+  }
+
+  function upsertPreset(name: string, preset: TavernPresetSnapshot): void {
+    const key = name || 'in_use';
+    const clean = safePlain(preset);
+    presetStore.set(key, clean);
+    if (key === 'in_use' && activePresetNameOverride) presetStore.set(activePresetNameOverride, clean);
+    if (key !== 'in_use' && key === (activePresetNameOverride ?? opts.activePreset?.value?.name ?? opts.presetName?.value)) {
+      presetStore.set('in_use', clean);
+    }
+    const ps = buildPresetState();
+    pushSyncDelta({ presetName: ps.presetName, presetNames: ps.presetNames, presets: ps.presets });
+  }
+
+  function selectPreset(name: string): boolean {
+    if (!name || name === 'in_use') return false;
+    const ps = buildPresetState();
+    if (!ps.presetNames.includes(name) && !presetStore.has(name)) return false;
+    activePresetNameOverride = name;
+    const target = presetStore.get(name);
+    if (target) presetStore.set('in_use', safePlain(target));
+    const next = buildPresetState();
+    pushSyncDelta({ presetName: next.presetName, presetNames: next.presetNames, presets: next.presets });
+    return true;
+  }
+
+  function setChatWorldbookName(name: string | null): void {
+    chatWorldbookName = name;
+    pushSyncDelta({ worldbooks: buildWorldbookSnapshot() });
+  }
+
+  const unwrapMvuObj = (
+    src:
+      | {
+          stat_data?: Record<string, unknown>;
+          display_data?: Record<string, unknown>;
+          delta_data?: Record<string, unknown>;
+          schema?: unknown;
+          initialized_lorebooks?: unknown;
+        }
+      | null
+      | undefined,
+    markUnwrapped = false,
+  ) => ({
+    stat_data: sanitizePlaneObject(unwrapStatTree(src?.stat_data ?? {})),
+    display_data: sanitizePlaneObject(unwrapStatTree(src?.display_data ?? src?.stat_data ?? {})),
+    delta_data: sanitizePlaneObject(src?.delta_data ?? {}),
+    schema: sanitizePlaneObject((src?.schema as Record<string, unknown> | undefined) ?? { type: 'object', properties: {} }),
+    initialized_lorebooks: sanitizePlaneObject(
+      (src?.initialized_lorebooks as Record<string, unknown> | undefined) ?? {},
+    ) as Record<string, unknown[]>,
+    ...(markUnwrapped ? { mvuUnwrapped: true } : {}),
+  });
 
   function buildSnapshot(overrides: Partial<TavernRuntimeSnapshot> = {}): TavernRuntimeSnapshot {
     const ch = opts.currentCharacter?.value ?? null;
@@ -235,19 +434,12 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     const charAvatar = ch?.avatar_path ? `/api/avatars/${ch.avatar_path.split(/[\\/]/).pop()}` : '';
     const uName = opts.userName?.value?.trim() || '用户';
     const messages = buildSnapshotMessages();
-    const rawMvu = opts.mvuVariables?.value;
-    const mvu = {
-      stat_data: sanitizePlaneObject(unwrapStatTree(rawMvu?.stat_data ?? {})),
-      display_data: sanitizePlaneObject(unwrapStatTree(rawMvu?.display_data ?? rawMvu?.stat_data ?? {})),
-      delta_data: sanitizePlaneObject(rawMvu?.delta_data ?? {}),
-      schema: sanitizePlaneObject(rawMvu?.schema ?? { type: 'object', properties: {} }),
-      initialized_lorebooks: sanitizePlaneObject(rawMvu?.initialized_lorebooks ?? {}) as Record<string, unknown[]>,
-      mvuUnwrapped: true,
-    };
+    const mvu = unwrapMvuObj(opts.mvuVariables?.value, true);
     const storedGlobal = cid ? readStoredGlobals(cid) : {};
     const mergedGlobal = { ...storedGlobal, ...scopeVars.global };
     scopeVars.global = mergedGlobal;
 
+    const presetState = buildPresetState();
     const base: TavernRuntimeSnapshot = {
       version: '1.13.0',
       sessionId: opts.sessionId?.value ?? null,
@@ -281,9 +473,14 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
             creator_notes: ch.creator_notes ?? null,
           })
         : null,
-      characters: charName ? [{ id: cid, name: charName }] : [],
+      characters: charName ? [{ id: cid, name: charName, avatar_path: charAvatar }] : [],
       chatMetadata: {},
-      presetName: opts.presetName?.value ?? '',
+      presetName: presetState.presetName,
+      presetNames: presetState.presetNames,
+      presets: presetState.presets,
+      regexes: buildRegexSnapshot(),
+      characterRegexEnabled: opts.characterRegexEnabled?.value ?? true,
+      audio: readAudioSnapshot(),
     };
     return { ...base, ...overrides };
   }
@@ -416,28 +613,17 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       const vars = data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
         ? safePlain(data.variables as Record<string, unknown>)
         : {};
-      if (scope === 'global') {
-        scopeVars.global = vars;
-        const cid = opts.currentCharacterId?.value ?? '';
-        if (cid) writeStoredGlobals(cid, vars);
-        pushSyncDelta({ variables: { global: vars } }, sourceKey);
-      } else if (scope === 'preset') {
-        scopeVars.preset = vars;
-        pushSyncDelta({ variables: { preset: vars } }, sourceKey);
-      } else if (scope === 'character') {
-        scopeVars.character = vars;
-        pushSyncDelta({ variables: { character: vars } }, sourceKey);
-      } else if (scope === 'chat') {
-        scopeVars.chat = vars;
-        pushSyncDelta({ variables: { chat: vars } }, sourceKey);
-      } else if (scope === 'script') {
-        const sid = typeof data.script_id === 'string' && data.script_id ? data.script_id : 'kedai-script';
-        scopeVars.script[sid] = vars;
-        pushSyncDelta({ variables: { script: scopeVars.script } }, sourceKey);
-      } else if (scope === 'extension') {
-        const eid = typeof data.extension_id === 'string' && data.extension_id ? data.extension_id : 'default';
-        scopeVars.extension[eid] = vars;
-        pushSyncDelta({ variables: { extension: scopeVars.extension } }, sourceKey);
+      if (scope === 'global' || scope === 'preset' || scope === 'character' || scope === 'chat') {
+        scopeVars[scope] = vars;
+        if (scope === 'global' && opts.currentCharacterId?.value) writeStoredGlobals(opts.currentCharacterId.value, vars);
+        pushSyncDelta({ variables: { [scope]: vars } }, sourceKey);
+      } else if (scope === 'script' || scope === 'extension') {
+        const subId =
+          scope === 'script'
+            ? (typeof data.script_id === 'string' && data.script_id ? data.script_id : 'kedai-script')
+            : (typeof data.extension_id === 'string' && data.extension_id ? data.extension_id : 'default');
+        scopeVars[scope][subId] = vars;
+        pushSyncDelta({ variables: { [scope]: scopeVars[scope] } }, sourceKey);
       }
       return true;
     }
@@ -475,6 +661,54 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       return true;
     }
 
+    if (data.type === 'inject-prompts') {
+      const list = Array.isArray(data.prompts) ? (data.prompts as Array<Record<string, unknown>>) : [];
+      injectHostPrompts(list, { once: Boolean(data.once), ownerKey: sourceKey });
+      return true;
+    }
+
+    if (data.type === 'uninject-prompts') {
+      const ids = Array.isArray(data.ids) ? data.ids.map(String) : [];
+      uninjectHostPrompts(ids);
+      return true;
+    }
+
+    if (data.type === 'macro-like-register') {
+      const src = typeof data.source === 'string' ? data.source : '';
+      const flags = typeof data.flags === 'string' ? data.flags.replace(/[^dgimsuvy]/g, '') : 'g';
+      if (src && typeof data.replacement === 'string') {
+        try {
+          registerHostMacroLike(new RegExp(src, flags), data.replacement, sourceKey);
+        } catch {
+          /* 非法正则静默忽略 */
+        }
+      }
+      return true;
+    }
+
+    if (data.type === 'macro-like-unregister') {
+      const src = typeof data.source === 'string' ? data.source : '';
+      if (src) unregisterHostMacroLike(src, sourceKey);
+      return true;
+    }
+
+    if (data.type === 'audio') {
+      applyHubAudioOp(String(data.op ?? ''), Array.isArray(data.args) ? data.args : []);
+      pushSyncDelta({ audio: readAudioSnapshot() });
+      return true;
+    }
+
+    if (data.type === 'refresh-message') {
+      const mid = Number(data.message_id);
+      if (Number.isInteger(mid)) {
+        opts.onRefreshMessage?.(mid);
+        const target = (opts.messages?.value ?? [])[mid];
+        const evName = target?.role === 'user' ? 'user_message_rendered' : 'character_message_rendered';
+        relayCrossEvent(evName, [mid]);
+      }
+      return true;
+    }
+
     return false;
   }
 
@@ -484,24 +718,9 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       relayCrossEvent(name, args, undefined, (rec) => rec.kind !== 'sandbox');
     },
     onMvuUpdate: (vars, before) => {
-      const mvu = {
-        stat_data: sanitizePlaneObject(unwrapStatTree(vars.stat_data ?? {})),
-        display_data: sanitizePlaneObject(unwrapStatTree(vars.display_data ?? vars.stat_data ?? {})),
-        delta_data: sanitizePlaneObject(vars.delta_data ?? {}),
-        schema: sanitizePlaneObject(vars.schema ?? { type: 'object', properties: {} }),
-        initialized_lorebooks: sanitizePlaneObject(vars.initialized_lorebooks ?? {}) as Record<string, unknown[]>,
-        mvuUnwrapped: true,
-      };
+      const mvu = unwrapMvuObj(vars, true);
       pushSyncDelta({ mvu });
-      const beforeMvu = before
-        ? {
-            stat_data: sanitizePlaneObject(unwrapStatTree(before.stat_data ?? {})),
-            display_data: sanitizePlaneObject(unwrapStatTree(before.display_data ?? before.stat_data ?? {})),
-            delta_data: sanitizePlaneObject(before.delta_data ?? {}),
-            schema: sanitizePlaneObject(before.schema ?? { type: 'object', properties: {} }),
-            initialized_lorebooks: sanitizePlaneObject(before.initialized_lorebooks ?? {}),
-          }
-        : mvu;
+      const beforeMvu = before ? unwrapMvuObj(before, false) : mvu;
       relayCrossEvent('mag_variable_update_ended', [mvu, beforeMvu], undefined, (rec) => rec.kind !== 'sandbox');
     },
   });
@@ -536,6 +755,8 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
         cleanupHostStyleBridge(opts.scrollArea?.value);
         scopeVars.chat = {};
         scopeVars.character = {};
+        chatWorldbookName = null;
+        regexOverrides.character = null;
         const snap = buildSnapshot();
         pushSyncDelta({
           characterId: snap.characterId,
@@ -543,8 +764,19 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
           charAvatarPath: snap.charAvatarPath,
           worldbooks: snap.worldbooks,
           variables: snap.variables,
+          regexes: snap.regexes,
         });
       }),
+    );
+  }
+  if (opts.globalRegexScripts || opts.presetRegexScripts) {
+    stopWatches.push(
+      watch(
+        () => [opts.globalRegexScripts?.value?.length ?? 0, opts.presetRegexScripts?.value?.length ?? 0],
+        () => {
+          pushSyncDelta({ regexes: buildRegexSnapshot() });
+        },
+      ),
     );
   }
   if (opts.worldBooks) {
@@ -565,6 +797,7 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     for (const stop of stopWatches) stop();
     stopWatches.length = 0;
     cleanupHostStyleBridge(opts.scrollArea?.value);
+    for (const k of frames.keys()) cleanupFrameOwnership(k);
     frames.clear();
   }
 
@@ -586,6 +819,11 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     broadcastLifecycleEvent,
     relayGlobalInit,
     applySlashVarUpdates,
+    setScopedRegexes,
+    upsertPreset,
+    selectPreset,
+    getChatWorldbookName: () => chatWorldbookName,
+    setChatWorldbookName,
     handleFrameMessage,
     dispose,
   };

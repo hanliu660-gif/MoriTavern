@@ -86,6 +86,9 @@ pub(in crate::agents::engine) struct CollectedCtx {
     pub(in crate::agents::engine) inject_insertions: Vec<(InjectInsertion, String)>,
     pub(in crate::agents::engine) generate_before: Vec<String>,
     pub(in crate::agents::engine) generate_after: Vec<String>,
+    /// Phase 5: 头像路径 / 角色深度提示 / 创作者注 / 备用开场 / 滑动版本 / 空闲时长等宏元数据
+    pub(in crate::agents::engine) macro_meta:
+        crate::agents::engine::worldbook_filters::CollectedMacroMeta,
 }
 
 impl AgentEngine {
@@ -375,7 +378,31 @@ impl AgentEngine {
         prompt_regex.retain(|s| s.enabled && (s.prompt_only || !s.markdown_only));
         let regex_macro_ctx =
             RegexMacroCtx::new(&user_name, &chara_name).with_session_vars(rctx.session_vars);
-        // 世界书分组(C7+Phase3):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却 + placement=5 正则 + 预算裁剪
+        let generation_type = if req.regenerate_assistant_id.is_some() {
+            "regenerate"
+        } else if req.continue_assistant_id.is_some() {
+            "continue"
+        } else {
+            "normal"
+        };
+        let macro_meta = crate::agents::engine::worldbook_filters::CollectedMacroMeta::extract(
+            character.as_ref(),
+            &history,
+            tuples.len(),
+            generation_type,
+        );
+        let injected_scan_texts: Vec<String> = req
+            .injected_prompts
+            .iter()
+            .filter(|p| {
+                p.should_scan.unwrap_or(false)
+                    && p.normalized_position() != crate::models::types::InjectPromptPosition::None
+                    && !p.content.trim().is_empty()
+            })
+            .map(|p| p.content.clone())
+            .collect();
+        // 世界书分组(C7+Phase3+Phase5):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却
+        // + placement=5 正则 + 预算裁剪 + match_* 额外扫描字段 + characterFilter + triggers
         let cache_guard = crate::services::cache_guard::load(&self.compaction_data_dir());
         let max_recursion_depth =
             crate::agents::engine::worldbook::effective_recursion_depth(cb_recursive, &world_entries);
@@ -399,6 +426,28 @@ impl AgentEngine {
                         && cache_guard.route_triggered_wb_to_tail,
                     stabilize_at_depth: cache_guard.enabled && cache_guard.stabilize_at_depth,
                     is_extra_analysis: false,
+                    generation_type: Some(generation_type),
+                    extra_scan: crate::agents::engine::worldbook::WorldExtraScanFields {
+                        persona_description: &user_description,
+                        character_description: &chara_desc,
+                        character_personality: character_ctx
+                            .as_ref()
+                            .map(|c| c.personality.as_str())
+                            .unwrap_or(""),
+                        character_depth_prompt: &macro_meta.char_depth_prompt,
+                        scenario: character_ctx
+                            .as_ref()
+                            .map(|c| c.scenario.as_str())
+                            .unwrap_or(""),
+                        creator_notes: &macro_meta.char_creator_notes,
+                        injected_scan_texts,
+                    },
+                    character_filter_ctx: crate::agents::engine::worldbook::WorldCharacterFilterCtx {
+                        character_id: &req.character_id,
+                        character_name: &chara_name,
+                        character_avatar: &macro_meta.char_avatar_path,
+                        character_tags: macro_meta.character_tags.clone(),
+                    },
                 },
             )
         };
@@ -477,15 +526,20 @@ impl AgentEngine {
                 }
             }
         }
-        // injectPrompt 登记(ST-Prompt-Template):模板内 injectPrompt(key, prompt, order?, sticky?, uid?)
-        // 登记的注入提示词,按 order/position 排序后并入 generate_after(system 尾部,计入 protected_tail)。
-        let mut injected_prompts: Vec<_> = std::mem::take(&mut render_ctx.data.injected);
-        injected_prompts.sort_by_key(|p| (p.order, p.position));
-        for p in injected_prompts {
-            if !p.prompt.trim().is_empty() {
-                generate_after.push(p.prompt);
-            }
-        }
+        // injectPrompt(EJS) + req.injected_prompts(Phase 5 共享契约):
+        // 按 position / depth / role / order 精准路由到 generate_before / generate_after / world_at_depth / st_buckets
+        let is_st_preset = inject_snapshot.mode
+            == crate::services::prompt_inject_service::InjectMode::StPreset
+            && inject_snapshot.st_preset.is_some();
+        crate::agents::engine::worldbook_filters::merge_dynamic_injections(
+            std::mem::take(&mut render_ctx.data.injected),
+            &req.injected_prompts,
+            is_st_preset,
+            &mut generate_before,
+            &mut generate_after,
+            &mut world_at_depth,
+            &mut world.st_buckets,
+        );
         // 释放渲染上下文(解除对 rctx.assistant_vars 的可变借用,后续阶段可再借用)
         drop(render_ctx);
         drop(scopes_guard);
@@ -657,6 +711,7 @@ impl AgentEngine {
             inject_insertions,
             generate_before,
             generate_after,
+            macro_meta,
         }
     }
 }

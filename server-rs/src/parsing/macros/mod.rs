@@ -12,7 +12,10 @@ use std::collections::HashMap;
 mod builtins;
 mod cond;
 mod eval;
+mod timefmt;
 mod vars;
+
+pub use timefmt::{format_datetime_with, humanize_duration_secs};
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +43,14 @@ pub struct MacroCtx<'a> {
     /// 7 作用域变量(计划二);Some 时作用域宏族与 getvar/global 宏读合并视图,
     /// None 走既有逻辑(零行为变化)
     pub scopes: Option<&'a mut crate::parsing::scopes::ScopeVars>,
+    /// 用户头像路径({{userAvatarPath}})
+    pub user_avatar_path: &'a str,
+    /// 角色头像路径({{charAvatarPath}})
+    pub char_avatar_path: &'a str,
+    /// 最后一条消息的总 swipe 数(1-based,供 {{lastSwipeId}})
+    pub last_swipe_id: Option<usize>,
+    /// 最后一条消息的当前激活 swipe 序号(1-based,供 {{currentSwipeId}})
+    pub current_swipe_id: Option<usize>,
 }
 
 /// 扩展宏上下文(原生 ST 预设装配 / STscript 管道 / 世界书 Outlet / 确定性 pick 种子使用)。
@@ -58,8 +69,12 @@ pub struct MacroExt<'a> {
     pub char_instruction: Option<&'a str>,
     /// 角色卡 creator_notes({{charCreatorNotes}} / {{creatorNotes}})
     pub char_creator_notes: Option<&'a str>,
-    /// 角色卡首条开场白({{charFirstMessage}} / {{greeting}})
+    /// 角色卡首条开场白({{charFirstMessage}} / {{greeting}} / {{greeting::0}})
     pub char_first_message: Option<&'a str>,
+    /// 角色卡备选开场白列表({{greeting::1}}, {{greeting::2}}, ...)
+    pub alternate_greetings: &'a [String],
+    /// 角色卡深度提示词 / 作者注({{charDepthPrompt}})
+    pub char_depth_prompt: Option<&'a str>,
     /// 角色卡版本号({{charVersion}} / {{version}})
     pub char_version: Option<&'a str>,
     /// 世界书 Outlet 桶({{outlet::name}})
@@ -72,6 +87,29 @@ pub struct MacroExt<'a> {
     pub max_response: Option<usize>,
     /// {{pick}} 重掷盐值(默认 0)
     pub pick_seed_salt: u64,
+    /// 最近一次生成类型({{lastGenerationType}}: normal / continue / regenerate / swipe / quiet)
+    pub last_generation_type: Option<&'a str>,
+    /// 距离上一条用户消息的空闲时长({{idleDuration}} / {{idle_duration}})
+    pub idle_duration: Option<&'a str>,
+    /// 首条展示消息 ID({{firstDisplayedMessageId}})
+    pub first_displayed_message_id: Option<usize>,
+}
+
+/// 从消息 `extra` 提取 1-based `(last_swipe_id, current_swipe_id)`(供 {{lastSwipeId}}/{{currentSwipeId}})。
+pub fn extract_swipe_ids_from_extra(extra: &serde_json::Value) -> (Option<usize>, Option<usize>) {
+    if let Some(swipes) = extra.get("swipes").and_then(|v| v.as_array()) {
+        if !swipes.is_empty() {
+            let total = swipes.len();
+            let cur_zero = extra
+                .get("swipe_id")
+                .or_else(|| extra.get("swipe_index"))
+                .and_then(|v| v.as_u64())
+                .map(|n| (n as usize).min(total - 1))
+                .unwrap_or(total - 1);
+            return (Some(total), Some(cur_zero + 1));
+        }
+    }
+    (Some(1), Some(1))
 }
 
 /// 展开文本中的全部宏(ST 兼容四层流水线)

@@ -84,7 +84,12 @@ interface SandboxRequest {
     | 'host-style'
     | 'host-chat-attr'
     | 'vars-sync'
-    | 'tavern-slash';
+    | 'tavern-slash'
+    | 'inject-prompts'
+    | 'uninject-prompts'
+    | 'macro-like-register'
+    | 'macro-like-unregister'
+    | 'refresh-message';
   id?: number | string;
   op?: string;
   args?: unknown[];

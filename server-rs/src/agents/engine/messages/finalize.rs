@@ -1,6 +1,6 @@
 // 阶段 2 消息构建收尾（finalize_messages）：自 messages/context.rs 拆分，纯代码移动，逻辑不变。
 use crate::agents::engine::{AgentEngine, AgentRunRequest, RunContext};
-use crate::parsing::macros::{expand_macros, MacroCtx};
+use crate::parsing::macros::{expand_macros_with_ext, MacroCtx, MacroExt};
 use crate::services::prompt_kit::untrusted_boundary;
 
 use super::context::CollectedCtx;
@@ -302,10 +302,16 @@ impl AgentEngine {
                     vars: rctx.session_vars,
                     assistant_vars: Some(rctx.assistant_vars),
                     scopes: Some(&mut *scopes_guard),
+                    user_avatar_path: &ctx.macro_meta.user_avatar_path,
+                    char_avatar_path: &ctx.macro_meta.char_avatar_path,
+                    last_swipe_id: ctx.macro_meta.last_swipe_id,
+                    current_swipe_id: ctx.macro_meta.current_swipe_id,
                 };
+                let mut depth_ext = MacroExt::default();
+                ctx.macro_meta.apply_to_ext(&mut depth_ext);
                 for inj in &ctx.world_at_depth {
                     let Some(d) = inj.at_depth else { continue };
-                    let expanded = expand_macros(&inj.text, &mut depth_mctx);
+                    let expanded = expand_macros_with_ext(&inj.text, &mut depth_mctx, &depth_ext, false);
                     if expanded.trim().is_empty() {
                         continue;
                     }
@@ -318,7 +324,12 @@ impl AgentEngine {
                     ));
                 }
                 if !ctx.card_post_history.trim().is_empty() {
-                    let expanded_phi = expand_macros(&ctx.card_post_history, &mut depth_mctx);
+                    let expanded_phi = expand_macros_with_ext(
+                        &ctx.card_post_history,
+                        &mut depth_mctx,
+                        &depth_ext,
+                        false,
+                    );
                     if !expanded_phi.trim().is_empty() {
                         all_insertions.push((
                             InjectInsertion::Depth {
@@ -340,7 +351,8 @@ impl AgentEngine {
                         && an.interval > 0
                         && (an.interval == 1 || turn.is_multiple_of(an.interval))
                     {
-                        let expanded = expand_macros(&an.content, &mut depth_mctx);
+                        let expanded =
+                            expand_macros_with_ext(&an.content, &mut depth_mctx, &depth_ext, false);
                         if !expanded.trim().is_empty() {
                             let cg = crate::services::cache_guard::load(&self.compaction_data_dir());
                             let eff_depth = if cg.enabled && cg.stabilize_at_depth && an.depth >= 2

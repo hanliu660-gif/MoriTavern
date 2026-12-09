@@ -35,6 +35,7 @@ import {
 } from '../renderPanel';
 import type { UiMessage } from '../sseReducer';
 import { formatFencedYamlCards } from '../utils/htmlCompat';
+import { applyHostMacroLikes } from '../utils/tavernMacroLike';
 import type { RenderTemplateEntry } from '../utils/renderTemplates';
 
 /** 消息显示文本:优先服务端宏展开后的 content_display,缺省回退原文 */
@@ -156,7 +157,12 @@ export function renderAssistantMessageHtml(input: AssistantRenderInput): string 
   const placement = m.role === 'user' ? 1 : 2;
   const macros: DisplayMacroCtx = { charName, userName, placement };
   const clean = formatFencedYamlCards(
-    stripHtmlComments(stripHiddenPlaceholders(text, scripts, depth, placement, macros)),
+    stripHtmlComments(
+      applyHostMacroLikes(
+        stripHiddenPlaceholders(text, scripts, depth, placement, macros),
+        { role: m.role === 'user' ? 'user' : 'assistant' },
+      ),
+    ),
   );
   const attachPanels = (rendered: string): string =>
     deferHeavyHtml
@@ -255,9 +261,10 @@ export interface UserRenderInput {
 /** 用户消息渲染（placement=1 展示正则 + renderUserMarkdown；HTML 开启且命中 HTML 正则时走安全 scoped 渲染） */
 export function renderUserMessageHtml(input: UserRenderInput): string {
   const { m, text, depth, scripts, renderHtml, scriptAuthorized, deferHeavyHtml, charName, userName } = input;
-  if (!scripts || scripts.length === 0) return renderUserMarkdown(text);
+  const macroText = applyHostMacroLikes(text, { role: 'user' });
+  if (!scripts || scripts.length === 0) return renderUserMarkdown(macroText);
   const applicable = filterDisplayScripts(scripts, depth, 1, false);
-  if (applicable.length === 0) return renderUserMarkdown(text);
+  if (applicable.length === 0) return renderUserMarkdown(macroText);
 
   const macros: DisplayMacroCtx = { charName, userName, placement: 1 };
   const hasHtmlScript = applicable.some((s) => !!s.replace_string && HTML_TAG_RE.test(s.replace_string));

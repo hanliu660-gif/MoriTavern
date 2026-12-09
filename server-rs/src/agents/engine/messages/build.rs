@@ -195,6 +195,10 @@ pub(in crate::agents::engine) fn build_llm_messages_with_card(
         vars,
         assistant_vars: Some(assistant_vars),
         scopes,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     // 无用户消息时(空历史/仅 assistant 历史):位置1 激发与位置0 预设尾部没有可追加的
     // user 消息,退化为并入 system 兜底(避免凭空新增 user 消息干扰对话流)。
@@ -570,6 +574,10 @@ pub(in crate::agents::engine) fn build_llm_messages_with_card(
             vars: mctx.vars,
             assistant_vars: mctx.assistant_vars,
             scopes: mctx.scopes,
+            user_avatar_path: mctx.user_avatar_path,
+            char_avatar_path: mctx.char_avatar_path,
+            last_swipe_id: mctx.last_swipe_id,
+            current_swipe_id: mctx.current_swipe_id,
         };
         for (i, (role, content)) in history.iter().enumerate() {
             // history 中的 system 消息与既有行为一致跳过
@@ -610,6 +618,10 @@ pub(in crate::agents::engine) fn build_llm_messages_with_card(
             vars: mctx.vars,
             assistant_vars: mctx.assistant_vars,
             scopes: mctx.scopes,
+            user_avatar_path: mctx.user_avatar_path,
+            char_avatar_path: mctx.char_avatar_path,
+            last_swipe_id: mctx.last_swipe_id,
+            current_swipe_id: mctx.current_swipe_id,
         };
         for (i, (role, content)) in history.iter().enumerate() {
             if role == "system" {

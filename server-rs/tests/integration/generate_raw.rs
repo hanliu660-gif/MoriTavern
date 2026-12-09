@@ -169,3 +169,141 @@ async fn generate_raw_rejects_zero_max_tokens() {
     assert_eq!(status, StatusCode::OK, "超大值钳制后应正常生成:body={body}");
     assert_eq!(body["text"], "完整", "钳制到上限 ≥ 门限,应直接返回完整文本");
 }
+
+/// ⑤ Phase 5: `{ prompt, system_prompt }` 向后兼容、ordered_prompts + injects、
+/// 以及 `should_stream: true` SSE 流式响应 (`delta` + `done:true`) 与 SSRF custom_api 忽略。
+#[tokio::test]
+async fn generate_raw_supports_prompt_ordered_prompts_injects_and_sse_streaming() {
+    let app = test_app();
+
+    // 1) 向后兼容 `{ prompt, system_prompt }` JSON 调用 + 忽略恶意 custom_api
+    let (status, body) = post_json(
+        app,
+        "/api/chat/generate-raw",
+        json!({
+            "system_prompt": "你是测试助手",
+            "prompt": "简单测试",
+            "custom_api": { "apiurl": "http://127.0.0.1:9999", "key": "secret" }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], true, "body={body}");
+    assert!(!body["text"].as_str().unwrap_or("").is_empty(), "body={body}");
+
+    // 2) `ordered_prompts` + `injects` + `max_chat_history`
+    let (status, body) = post_json(
+        app,
+        "/api/chat/generate-raw",
+        json!({
+            "ordered_prompts": [
+                "系统前缀",
+                { "role": "user", "content": "问题一" },
+                { "role": "assistant", "content": "回答一" }
+            ],
+            "injects": [
+                { "role": "user", "content": "深度补充", "position": "in_chat", "depth": 1, "order": 10 }
+            ],
+            "max_chat_history": 4
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], true, "body={body}");
+
+    // 3) `should_stream: true` 返回 text/event-stream，包含 delta 与 done:true
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/chat/generate-raw")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "prompt": "流式输出测试",
+                "should_stream": true
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        ct.contains("text/event-stream"),
+        "should_stream 应返回 SSE content-type: {ct}"
+    );
+    let raw = String::from_utf8(
+        resp.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    let mut saw_delta = false;
+    let mut saw_done = false;
+    let mut acc = String::new();
+    let mut final_text = String::new();
+    for line in raw.lines() {
+        if let Some(data) = line.strip_prefix("data:") {
+            let v: Value = serde_json::from_str(data.trim()).unwrap_or(Value::Null);
+            if let Some(d) = v.get("delta").and_then(|x| x.as_str()) {
+                saw_delta = true;
+                acc.push_str(d);
+            }
+            if v.get("done").and_then(|x| x.as_bool()) == Some(true) {
+                saw_done = true;
+                final_text = v["text"].as_str().unwrap_or("").to_string();
+            }
+        }
+    }
+    assert!(saw_delta, "SSE 应包含 delta 事件: {raw}");
+    assert!(saw_done, "SSE 应包含 done:true 终态事件: {raw}");
+    assert_eq!(acc, final_text, "累积 delta 应与终态 text 一致");
+}
+
+/// ⑥ Phase 5: `POST /api/chat/send` 接收并合并 `injected_prompts` (before_chat / in_chat / after_chat)
+#[tokio::test]
+async fn chat_send_accepts_injected_prompts_payload() {
+    let app = test_app();
+    let cid = upload_character_with_format_entry(app).await;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/chat/send")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "character_id": cid,
+                "message": "你好",
+                "injected_prompts": [
+                    {
+                        "id": "p_before",
+                        "content": "前置提示",
+                        "role": "system",
+                        "position": "before_chat",
+                        "order": 10
+                    },
+                    {
+                        "id": "p_depth",
+                        "content": "深度提示",
+                        "role": "user",
+                        "position": "in_chat",
+                        "depth": 1,
+                        "order": 20,
+                        "should_scan": true
+                    }
+                ]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let raw = String::from_utf8(
+        resp.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    assert!(
+        raw.contains("\"type\":\"finish\"") || raw.contains("\"finish\""),
+        "含 injected_prompts 的 /api/chat/send 应正常完成 SSE 生成: {raw}"
+    );
+}

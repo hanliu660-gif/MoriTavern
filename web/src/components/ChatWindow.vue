@@ -7,7 +7,13 @@ import { hasStatusPlaceholderScript, buildMessageRenderText } from '../render';
 import { installMvuGlobals } from '../mvu/host';
 import { ScriptRunner, type SandboxRpcExtensions } from '../scriptRunner';
 import { executeCurrentMessageScripts as scheduleCurrentMessageScripts } from '../chatMessageScriptScheduler';
-import { enabledCardScriptsOf } from '../cardScripts';
+import {
+  enabledCardScriptsOf,
+  globalScriptsOf,
+  mergeEnabledCardScripts,
+  presetScriptsOf,
+  worldbookBoundScriptsOf,
+} from '../cardScripts';
 import { useVirtualMessages } from '../composables/useVirtualMessages';
 import { useResourceFrames } from '../composables/useResourceFrames';
 import { useTavernRuntimeHub } from '../composables/useTavernRuntimeHub';
@@ -44,8 +50,9 @@ const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
-  regexScripts, presetRegexScripts, sessions, worldBooks,
+  regexScripts, presetRegexScripts, sessions, worldBooks, promptInject,
 } = storeToRefs(store);
+const activePresetDoc = computed(() => promptInject.value?.st_preset ?? null);
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
 const messageDepths = computed(() => depthGate.computeDepths(messages.value));
@@ -338,8 +345,14 @@ const runtimeHub = useTavernRuntimeHub({
   mvuVariables,
   generating,
   worldBooks,
+  activePreset: activePresetDoc,
+  globalRegexScripts: regexScripts,
+  presetRegexScripts,
   executeSlash: async (cmd) => (await getSlashBridge()).executeTavernSlash(cmd),
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
+  onRefreshMessage: () => {
+    listEpoch.value += 1;
+  },
 });
 
 async function buildResourceCompatScript(
@@ -372,6 +385,9 @@ const frames = useResourceFrames({
   onSwitchGreeting: handleCardSwitchGreeting,
   onUpdateMessage: (messageId, content) => store.updateMessage(messageId, content),
   onContinue: handleCardContinue,
+  onSaveGlobalRegex: async (scripts) => {
+    await store.saveRegexScripts(scripts);
+  },
 });
 
 async function hydrateRenderPanels(): Promise<void> { await panelHost.value?.hydrate(); }
@@ -512,7 +528,17 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
   const detail = await store.fetchCharacterDetail(id);
   // await 期间可能已切卡/撤授权/哈希升级:以最新值为准,失效则放弃本次启动
   if (currentCharacterId.value !== id || !currentScriptAuthorized.value || currentScriptHash.value !== hash) return;
-  const scripts = enabledCardScriptsOf(detail);
+  const rawBookEntries = (detail?.data_raw as { character_book?: { entries?: unknown } } | undefined)?.character_book?.entries;
+  const boundBookScripts = [
+    ...worldbookBoundScriptsOf(rawBookEntries),
+    ...worldBooks.value.flatMap((wb) => (wb.enabled !== false && wb.data_raw ? worldbookBoundScriptsOf(wb.data_raw) : [])),
+  ];
+  const scripts = mergeEnabledCardScripts(
+    globalScriptsOf(),
+    presetScriptsOf(activePresetDoc.value),
+    boundBookScripts,
+    enabledCardScriptsOf(detail),
+  );
   if (scripts.length === 0 || !scrollArea.value) {
     cleanupCardScriptSandboxIfLoaded();
     return;
@@ -530,10 +556,14 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     lorebookName: typeof book?.name === 'string' && book.name.trim() ? book.name : null,
     readMessages: () => messages.value,
     mvuVariables: mvuVariables.value,
+    sessionId: currentSessionId.value,
     onMvuReplace: (data) => void store.replaceMvuVariables(data),
     onSetChatMessages: handleScriptSetChatMessages,
     onCreateChatMessages: handleScriptCreateChatMessages,
     onDeleteChatMessages: handleScriptDeleteChatMessages,
+    onSaveGlobalRegex: async (next) => {
+      await store.saveRegexScripts(next);
+    },
     runtimeHub,
     force,
   });

@@ -1,6 +1,8 @@
 use super::*;
 use crate::models::types::MessageRecord;
-use crate::parsing::assistant::{AssistantVars, CharacterCtx, QuickReplyCtx, RenderCtxData};
+use crate::parsing::assistant::{
+    AssistantVars, CharacterCtx, InjectedPrompt, QuickReplyCtx, RenderCtxData,
+};
 use crate::parsing::world_book::WorldEntry;
 use serde_json::json;
 

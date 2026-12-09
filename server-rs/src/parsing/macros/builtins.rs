@@ -6,6 +6,8 @@ use chrono::{FixedOffset, Utc};
 
 use crate::parsing::scopes::Scope;
 
+use super::eval::ArgSep;
+use super::timefmt::{eval_time_diff, format_datetime_moment_or_chrono};
 use super::vars::{
     add_global, add_local, delete_global, delete_local, get_global_raw, get_local_display,
     get_local_raw, get_var_key, has_global, has_local, set_global, set_local, set_var_key,
@@ -116,13 +118,14 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
         | "mesexamplesraw"
         | "charprompt"
         | "charinstruction"
+        | "chardepthprompt"
         | "charcreatornotes"
         | "creatornotes"
-        | "charfirstmessage"
-        | "greeting"
         | "charversion"
         | "version"
         | "char_version"
+        | "useravatarpath"
+        | "charavatarpath"
         | "model"
         | "original"
         | "lastmessage"
@@ -134,13 +137,16 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
         | "firstmessage"
         | "first"
         | "firstincludedmessageid"
+        | "firstdisplayedmessageid"
         | "lastswipeid"
         | "currentswipeid"
+        | "lastgenerationtype"
+        | "idleduration"
+        | "idle_duration"
         | "allchatrange"
         | "input"
         | "idle"
         | "pipe"
-        | "trim"
         | "weekday"
         | "isotime"
         | "isodate"
@@ -154,9 +160,11 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
         | "maxresponsetokens"
         | "ismobile" => Some(MacroSpec::fixed(0)),
 
-        // 0 或 1 参
-        "newline" | "lf" | "space" | "time" | "roll" => Some(MacroSpec::range(0, 1)),
+        // 0 或 1 参(含 scoped {{trim}}...{{/trim}}, {{greeting::N}}, {{banned::word}})
+        "newline" | "lf" | "space" | "time" | "roll" | "trim" | "greeting" | "charfirstmessage"
+        | "banned" => Some(MacroSpec::range(0, 1)),
         "hasextension" | "datetimeformat" | "reverse" | "outlet" => Some(MacroSpec::fixed(1)),
+        "timediff" => Some(MacroSpec::fixed(2)),
         "noop" | "comment" => Some(MacroSpec {
             min_args: 0,
             max_args: None,
@@ -178,7 +186,7 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
             Some(MacroSpec::fixed(3))
         }
 
-        // Kedai 10 作用域读取/格式化宏
+        // Kedai 作用域读取/格式化宏(含 YAML 双引号风格 format_*_variable_quoted)
         "get_chat_variable"
         | "get_character_variable"
         | "get_preset_variable"
@@ -188,7 +196,12 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
         | "format_character_variable"
         | "format_preset_variable"
         | "format_global_variable"
-        | "format_message_variable" => Some(MacroSpec::range(0, 1)),
+        | "format_message_variable"
+        | "format_chat_variable_quoted"
+        | "format_character_variable_quoted"
+        | "format_preset_variable_quoted"
+        | "format_global_variable_quoted"
+        | "format_message_variable_quoted" => Some(MacroSpec::range(0, 1)),
 
         _ => {
             // 兼容旧式 time_UTC+8 / time_UTC-5
@@ -229,6 +242,8 @@ pub(super) fn is_readonly_allowed(lower: &str) -> bool {
             | "isotime"
             | "isodate"
             | "datetimeformat"
+            | "idleduration"
+            | "idle_duration"
             | "random"
             | "roll"
             | "pick"
@@ -240,8 +255,10 @@ pub(super) fn is_readonly_allowed(lower: &str) -> bool {
 pub(super) fn invoke_builtin(
     lower: &str,
     args: &[String],
+    arg_sep: ArgSep,
     offset: usize,
     source_full: &str,
+    line_indent: &str,
     ctx: &mut MacroCtx<'_>,
     ext: &MacroExt<'_>,
     state: &mut EvalState,
@@ -284,20 +301,35 @@ pub(super) fn invoke_builtin(
         "charinstruction" => {
             expand_card_field(1 << 6, ext.char_instruction.unwrap_or(""), ctx, ext, state)
         }
+        "chardepthprompt" => {
+            expand_card_field(1 << 9, ext.char_depth_prompt.unwrap_or(""), ctx, ext, state)
+        }
         "charcreatornotes" | "creatornotes" => ext.char_creator_notes.unwrap_or("").to_string(),
         "charfirstmessage" | "greeting" => {
-            let raw = ext
-                .char_first_message
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    ctx.history
-                        .first()
-                        .map(|(_, c)| c.clone())
-                        .unwrap_or_default()
-                });
+            let idx = args
+                .first()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let raw = if idx == 0 {
+                ext.char_first_message
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        ctx.history
+                            .first()
+                            .map(|(_, c)| c.clone())
+                            .unwrap_or_default()
+                    })
+            } else {
+                ext.alternate_greetings
+                    .get(idx - 1)
+                    .cloned()
+                    .unwrap_or_default()
+            };
             expand_card_field(1 << 7, &raw, ctx, ext, state)
         }
         "charversion" | "version" | "char_version" => ext.char_version.unwrap_or("").to_string(),
+        "useravatarpath" => ctx.user_avatar_path.to_string(),
+        "charavatarpath" => ctx.char_avatar_path.to_string(),
         "model" => ext.model.unwrap_or("").to_string(),
         "original" => {
             if state.original_consumed {
@@ -331,6 +363,16 @@ pub(super) fn invoke_builtin(
                 "0".to_string()
             }
         }
+        "firstdisplayedmessageid" => ext
+            .first_displayed_message_id
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| {
+                if ctx.history.is_empty() {
+                    String::new()
+                } else {
+                    "0".to_string()
+                }
+            }),
         "allchatrange" => {
             if ctx.history.is_empty() {
                 String::new()
@@ -338,7 +380,28 @@ pub(super) fn invoke_builtin(
                 format!("0-{}", ctx.history.len() - 1)
             }
         }
-        "lastswipeid" | "currentswipeid" => "0".to_string(),
+        "lastswipeid" => ctx
+            .last_swipe_id
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| {
+                if ctx.history.is_empty() {
+                    String::new()
+                } else {
+                    "1".to_string()
+                }
+            }),
+        "currentswipeid" => ctx
+            .current_swipe_id
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| {
+                if ctx.history.is_empty() {
+                    String::new()
+                } else {
+                    "1".to_string()
+                }
+            }),
+        "lastgenerationtype" => ext.last_generation_type.unwrap_or("").to_string(),
+        "idleduration" | "idle_duration" => ext.idle_duration.unwrap_or("just now").to_string(),
 
         // 工具类
         "newline" | "lf" => {
@@ -357,9 +420,15 @@ pub(super) fn invoke_builtin(
                 .clamp(0, 1000);
             " ".repeat(n)
         }
-        "trim" => TRIM_MARKER.to_string(),
+        "trim" => {
+            if let Some(body) = args.first() {
+                body.clone()
+            } else {
+                TRIM_MARKER.to_string()
+            }
+        }
         "else" => ELSE_MARKER.to_string(),
-        "noop" | "comment" | "idle" => String::new(),
+        "noop" | "comment" | "idle" | "banned" => String::new(),
         "pipe" => ext.pipe.unwrap_or("").to_string(),
         "input" => ctx.user_input.to_string(),
         "reverse" => args[0].chars().rev().collect(),
@@ -381,7 +450,8 @@ pub(super) fn invoke_builtin(
         "weekday" => now_str("%A"),
         "isotime" => now_str("%H:%M"),
         "isodate" => now_str("%Y-%m-%d"),
-        "datetimeformat" => now_str(args[0].trim()),
+        "datetimeformat" => format_datetime_moment_or_chrono(args[0].trim()),
+        "timediff" => eval_time_diff(&args[0], &args[1]),
 
         // 上限与状态类
         "maxprompt" | "maxprompttokens" | "maxcontext" | "maxcontexttokens" => {
@@ -393,7 +463,7 @@ pub(super) fn invoke_builtin(
         "ismobile" | "hasextension" => "false".to_string(),
 
         // 随机类
-        "random" => eval_random(args),
+        "random" => eval_random(args, arg_sep),
         "roll" => {
             let spec = args.first().map(String::as_str).unwrap_or("1d20");
             roll(spec).to_string()
@@ -493,6 +563,57 @@ pub(super) fn invoke_builtin(
                 String::new()
             }
         }
+        "format_chat_variable_quoted"
+        | "format_character_variable_quoted"
+        | "format_preset_variable_quoted"
+        | "format_global_variable_quoted" => {
+            let scope = match lower {
+                "format_chat_variable_quoted" => Scope::Chat,
+                "format_character_variable_quoted" => Scope::Character,
+                "format_preset_variable_quoted" => Scope::Preset,
+                _ => Scope::Global,
+            };
+            let p = args.first().map(|s| s.trim()).filter(|s| !s.is_empty());
+            let from_scope = ctx
+                .scopes
+                .as_deref()
+                .map(|sv| sv.format_scope_quoted(scope, p, line_indent))
+                .unwrap_or_default();
+            if !from_scope.is_empty() || scope != Scope::Chat {
+                from_scope
+            } else if let Some(av) = ctx.assistant_vars.as_deref() {
+                let target = match p {
+                    Some(path) => av.get_value(path),
+                    None => Some(av.tree()),
+                };
+                target
+                    .map(|v| crate::parsing::scopes::format_value_yaml_quoted(v, line_indent))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            }
+        }
+        "format_message_variable_quoted" => {
+            let p = args.first().map(|s| s.trim()).filter(|s| !s.is_empty());
+            let from_scope = ctx
+                .scopes
+                .as_deref()
+                .map(|sv| sv.format_scope_quoted(Scope::Message, p, line_indent))
+                .unwrap_or_default();
+            if !from_scope.is_empty() {
+                from_scope
+            } else if let Some(av) = ctx.assistant_vars.as_deref() {
+                let target = match p {
+                    Some(path) => av.get_value(path),
+                    None => Some(av.tree()),
+                };
+                target
+                    .map(|v| crate::parsing::scopes::format_value_yaml_quoted(v, line_indent))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            }
+        }
         "get_message_variable" | "format_message_variable" => {
             let is_format = lower.starts_with("format_");
             let p = args.first().map(|s| s.trim()).unwrap_or("");
@@ -533,25 +654,74 @@ fn last_by_role(history: &[(String, String)], role: Option<&str>) -> String {
     String::new()
 }
 
-fn eval_random(args: &[String]) -> String {
+/// 拆分单参数随机/选择列表(对齐 ST `core-macros.js:410-422` `readSingleArgsRandomList`):
+/// - 若含 `::`(如 `{{random:a::b::c}}`),按 `::` 切分(优先级高于逗号);
+/// - 否则按未转义逗号 `,` 切分,并把 `\,` 还原为字面逗号 `,`。
+fn split_single_arg_choices(raw: &str) -> Vec<String> {
+    if raw.contains("::") {
+        return raw
+            .split("::")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek() == Some(&',') {
+            chars.next();
+            cur.push(',');
+        } else if ch == ',' {
+            let t = cur.trim().to_string();
+            if !t.is_empty() {
+                out.push(t);
+            }
+            cur.clear();
+        } else {
+            cur.push(ch);
+        }
+    }
+    let t = cur.trim().to_string();
+    if !t.is_empty() {
+        out.push(t);
+    }
+    out
+}
+
+fn eval_random(args: &[String], arg_sep: ArgSep) -> String {
     if args.is_empty() {
         return rand_range(0, 1000).to_string();
     }
     if args.len() == 1 {
         let raw = args[0].trim();
-        // 兼容 {{random:min,max}}(两个整数范围)与 {{random::a,b,c}}(候选列表)
-        let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
-        if parts.len() == 2 {
-            if let (Ok(min), Ok(max)) = (parts[0].parse::<i64>(), parts[1].parse::<i64>()) {
-                return rand_range(min, max).to_string();
+        // 单冒号 legacy 数值范围兼容:
+        // - `{{random:min,max}}`(非转义逗号、双整数) -> 数值范围
+        // - `{{random:N}}`(单正整数) -> 0..N 随机整数
+        // 而 `{{random::1,10}}`(双冒号 ::) 严格视作 2 项候选列表 ["1", "10"]!
+        if arg_sep == ArgSep::SingleColon && !raw.contains("::") && !raw.contains("\\,") {
+            let comma_parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+            if comma_parts.len() == 2 {
+                if let (Ok(min), Ok(max)) = (
+                    comma_parts[0].parse::<i64>(),
+                    comma_parts[1].parse::<i64>(),
+                ) {
+                    return rand_range(min, max).to_string();
+                }
+            } else if comma_parts.len() == 1 {
+                if let Ok(max) = comma_parts[0].parse::<i64>() {
+                    if max > 0 {
+                        return rand_range(0, max).to_string();
+                    }
+                }
             }
         }
-        let choices: Vec<&str> = parts.into_iter().filter(|s| !s.is_empty()).collect();
+        let choices = split_single_arg_choices(raw);
         if choices.is_empty() {
             return String::new();
         }
         let idx = rand_range(0, choices.len() as i64) as usize;
-        return choices[idx].to_string();
+        return choices[idx].clone();
     }
     let choices: Vec<&str> = args
         .iter()
@@ -565,17 +735,13 @@ fn eval_random(args: &[String]) -> String {
     choices[idx].to_string()
 }
 
-/// {{pick::a::b::c}} / {{pick:a,b,c}}:基于 (chat_id, source_full, offset, salt) 的确定性选择。
+/// {{pick::a::b::c}} / {{pick:a::b}} / {{pick:a\,b,c}}:基于 (chat_id, source_full, offset, salt) 的确定性选择。
 fn eval_pick(args: &[String], offset: usize, source_full: &str, ext: &MacroExt<'_>) -> String {
-    let choices: Vec<&str> = if args.len() == 1 {
-        args[0]
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect()
+    let choices: Vec<String> = if args.len() == 1 {
+        split_single_arg_choices(&args[0])
     } else {
         args.iter()
-            .map(|s| s.trim())
+            .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect()
     };
@@ -602,7 +768,7 @@ fn eval_pick(args: &[String], offset: usize, source_full: &str, ext: &MacroExt<'
     h = h.wrapping_mul(0x94d049bb133111eb);
     h ^= h >> 31;
     let idx = (h as usize) % choices.len();
-    choices[idx].to_string()
+    choices[idx].clone()
 }
 
 /// 简化骰子:支持 NdM(+/-x)(如 1d20、2d6+3、1d100-10)

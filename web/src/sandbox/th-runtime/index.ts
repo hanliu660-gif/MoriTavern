@@ -4,12 +4,14 @@ import { buildVariablesRuntimeJs } from './variables';
 import { buildChatWorldbookRuntimeJs } from './chat-worldbook';
 import { buildGlobalsUtilRuntimeJs } from './globals-util';
 import { buildDomViewportRuntimeJs } from './dom-viewport';
+import { buildEcosystemRuntimeJs } from './ecosystem';
 import type { TavernRuntimeSnapshot, UnifiedCompatOptions } from './types';
 
 export * from './types';
 export {
   buildChatWorldbookRuntimeJs,
   buildDomViewportRuntimeJs,
+  buildEcosystemRuntimeJs,
   buildEventsRuntimeJs,
   buildGlobalsUtilRuntimeJs,
   buildVariablesRuntimeJs,
@@ -92,6 +94,9 @@ function __kdThCallHost(op,args){
   if(typeof globalThis.__kdResourceTavernCall==='function'){
     return globalThis.__kdResourceTavernCall(op,args);
   }
+  if(typeof globalThis.__kdTavernCall==='function'){
+    return globalThis.__kdTavernCall(op,args);
+  }
   return Promise.resolve(null);
 }
 function __kdThPersistGlobal(obj){
@@ -111,6 +116,7 @@ ${buildEventsRuntimeJs()}
 ${buildVariablesRuntimeJs()}
 ${buildChatWorldbookRuntimeJs()}
 ${buildGlobalsUtilRuntimeJs()}
+${buildEcosystemRuntimeJs()}
 ${buildDomViewportRuntimeJs()}
 if(__kdState.mvu&&__kdIsPlain(__kdState.mvu.stat_data)&&Object.keys(__kdState.mvu.stat_data).length>0){
   var __kdPreUnwrapped=Boolean(__kdState.mvu.mvuUnwrapped);
@@ -127,147 +133,9 @@ if(__kdState.mvu&&__kdIsPlain(__kdState.mvu.stat_data)&&Object.keys(__kdState.mv
     __kdState.variables.chat.initialized_lorebooks=__kdClone(__kdState.mvu.initialized_lorebooks);
   }
 }
-var __kdUnifiedTh=Object.assign({},__kdPrevTh,{
-  iframe_events:iframe_events,
-  tavern_events:tavern_events,
-  eventOn:eventOn,
-  eventOnce:eventOnce,
-  eventOff:eventOff,
-  eventRemoveListener:eventRemoveListener,
-  eventMakeFirst:eventMakeFirst,
-  eventMakeLast:eventMakeLast,
-  eventEmit:eventEmit,
-  eventEmitAndWait:eventEmitAndWait,
-  eventClearEvent:eventClearEvent,
-  eventClearListener:eventClearListener,
-  eventClearAll:eventClearAll,
-  eventOnButton:eventOnButton,
-  getVariables:getVariables,
-  getVariable:getVariable,
-  getAllVariables:getAllVariables,
-  replaceVariables:replaceVariables,
-  updateVariablesWith:updateVariablesWith,
-  insertOrAssignVariables:insertOrAssignVariables,
-  insertVariables:insertVariables,
-  deleteVariable:deleteVariable,
-  registerVariableSchema:registerVariableSchema,
-  registerMvuSchema:registerMvuSchema,
-  getChatMessages:getChatMessages,
-  setChatMessages:setChatMessages,
-  setChatMessage:setChatMessage,
-  createChatMessages:createChatMessages,
-  deleteChatMessages:deleteChatMessages,
-  updateChatMessagesWith:updateChatMessagesWith,
-  getLastMessageId:getLastMessageId,
-  getCurrentMessageId:getCurrentMessageId,
-  getWorldbookNames:getWorldbookNames,
-  getGlobalWorldbookNames:getGlobalWorldbookNames,
-  getAllEnabledWorldbookNames:getAllEnabledWorldbookNames,
-  getCharWorldbookNames:getCharWorldbookNames,
-  getChatWorldbookName:getChatWorldbookName,
-  getWorldbook:getWorldbook,
-  replaceWorldbook:replaceWorldbook,
-  updateWorldbookWith:updateWorldbookWith,
-  createWorldbookEntries:createWorldbookEntries,
-  deleteWorldbookEntries:deleteWorldbookEntries,
-  getLorebooks:getLorebooks,
-  getCharLorebooks:getCharLorebooks,
-  getCurrentCharPrimaryLorebook:getCurrentCharPrimaryLorebook,
-  getChatLorebook:getChatLorebook,
-  getLorebookEntries:getLorebookEntries,
-  setLorebookEntries:setLorebookEntries,
-  createLorebookEntries:createLorebookEntries,
-  replaceLorebookEntries:replaceLorebookEntries,
-  updateLorebookEntriesWith:updateLorebookEntriesWith,
-  initializeGlobal:initializeGlobal,
-  waitGlobalInitialized:waitGlobalInitialized,
-  errorCatched:errorCatched,
-  getTavernHelperVersion:getTavernHelperVersion,
-  getFrontendVersion:getFrontendVersion,
-  getTavernVersion:getTavernVersion,
-  getIframeName:getIframeName,
-  getMessageId:getMessageId,
-  reloadIframe:reloadIframe,
-  isInstalledExtension:isInstalledExtension,
-  getTavernHelperExtensionId:getTavernHelperExtensionId,
-  getExtensionType:getExtensionType,
-  substitudeMacros:substitudeMacros,
-  substituteMacros:substituteMacros,
-  triggerSlash:triggerSlash,
-  triggerSlashWithResult:triggerSlashWithResult,
-  builtin:__kdBuiltin,
-});
-var __kdExports={
-  iframe_events:iframe_events,
-  tavern_events:tavern_events,
-  eventOn:eventOn,
-  eventOnce:eventOnce,
-  eventOff:eventOff,
-  eventRemoveListener:eventRemoveListener,
-  eventMakeFirst:eventMakeFirst,
-  eventMakeLast:eventMakeLast,
-  eventEmit:eventEmit,
-  eventEmitAndWait:eventEmitAndWait,
-  eventClearEvent:eventClearEvent,
-  eventClearListener:eventClearListener,
-  eventClearAll:eventClearAll,
-  eventOnButton:eventOnButton,
-  getVariables:getVariables,
-  getVariable:getVariable,
-  getAllVariables:getAllVariables,
-  replaceVariables:replaceVariables,
-  updateVariablesWith:updateVariablesWith,
-  insertOrAssignVariables:insertOrAssignVariables,
-  insertVariables:insertVariables,
-  deleteVariable:deleteVariable,
-  registerVariableSchema:registerVariableSchema,
-  registerMvuSchema:registerMvuSchema,
-  getChatMessages:getChatMessages,
-  setChatMessages:setChatMessages,
-  setChatMessage:setChatMessage,
-  createChatMessages:createChatMessages,
-  deleteChatMessages:deleteChatMessages,
-  updateChatMessagesWith:updateChatMessagesWith,
-  getLastMessageId:getLastMessageId,
-  getCurrentMessageId:getCurrentMessageId,
-  getWorldbookNames:getWorldbookNames,
-  getGlobalWorldbookNames:getGlobalWorldbookNames,
-  getAllEnabledWorldbookNames:getAllEnabledWorldbookNames,
-  getCharWorldbookNames:getCharWorldbookNames,
-  getChatWorldbookName:getChatWorldbookName,
-  getWorldbook:getWorldbook,
-  replaceWorldbook:replaceWorldbook,
-  updateWorldbookWith:updateWorldbookWith,
-  createWorldbookEntries:createWorldbookEntries,
-  deleteWorldbookEntries:deleteWorldbookEntries,
-  getLorebooks:getLorebooks,
-  getCharLorebooks:getCharLorebooks,
-  getCurrentCharPrimaryLorebook:getCurrentCharPrimaryLorebook,
-  getChatLorebook:getChatLorebook,
-  getLorebookEntries:getLorebookEntries,
-  setLorebookEntries:setLorebookEntries,
-  createLorebookEntries:createLorebookEntries,
-  replaceLorebookEntries:replaceLorebookEntries,
-  updateLorebookEntriesWith:updateLorebookEntriesWith,
-  initializeGlobal:initializeGlobal,
-  waitGlobalInitialized:waitGlobalInitialized,
-  errorCatched:errorCatched,
-  getTavernHelperVersion:getTavernHelperVersion,
-  getFrontendVersion:getFrontendVersion,
-  getTavernVersion:getTavernVersion,
-  getIframeName:getIframeName,
-  getMessageId:getMessageId,
-  reloadIframe:reloadIframe,
-  isInstalledExtension:isInstalledExtension,
-  getTavernHelperExtensionId:getTavernHelperExtensionId,
-  getExtensionType:getExtensionType,
-  substitudeMacros:substitudeMacros,
-  substituteMacros:substituteMacros,
-  triggerSlash:triggerSlash,
-  triggerSlashWithResult:triggerSlashWithResult,
-  Mvu:Mvu,
-  TavernHelper:__kdUnifiedTh,
-};
+var __kdApi={iframe_events,tavern_events,eventOn,eventOnce,eventOff,eventRemoveListener,eventMakeFirst,eventMakeLast,eventEmit,eventEmitAndWait,eventClearEvent,eventClearListener,eventClearAll,eventOnButton,getVariables,getVariable,getAllVariables,replaceVariables,updateVariablesWith,insertOrAssignVariables,insertVariables,deleteVariable,registerVariableSchema,registerMvuSchema,getChatMessages,setChatMessages,setChatMessage,createChatMessages,deleteChatMessages,updateChatMessagesWith,getLastMessageId,getCurrentMessageId,initializeGlobal,waitGlobalInitialized,errorCatched,getTavernHelperVersion,getFrontendVersion,getTavernVersion,getIframeName,getMessageId,reloadIframe,isInstalledExtension,getTavernHelperExtensionId,getExtensionType,substitudeMacros,substituteMacros,triggerSlash,triggerSlashWithResult};
+var __kdUnifiedTh=Object.assign({},__kdPrevTh,__kdEcoExports,__kdApi,{builtin:__kdBuiltin});
+var __kdExports=Object.assign({},__kdEcoExports,__kdApi,{Mvu:Mvu,TavernHelper:__kdUnifiedTh});
 var __kdExpKeys=Object.keys(__kdExports);
 for(var __ei=0;__ei<__kdExpKeys.length;__ei++){
   var __ek=__kdExpKeys[__ei];

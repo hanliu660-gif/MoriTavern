@@ -57,11 +57,11 @@ impl<'a> Parser<'a> {
         self.depth = self.depth.saturating_sub(1);
     }
 
-    fn peek(&self) -> &Tok {
+    pub(super) fn peek(&self) -> &Tok {
         &self.toks[self.pos.min(self.toks.len() - 1)]
     }
 
-    fn next(&mut self) -> Tok {
+    pub(super) fn next(&mut self) -> Tok {
         let t = self.toks[self.pos.min(self.toks.len() - 1)].clone();
         if self.pos + 1 < self.toks.len() {
             self.pos += 1;
@@ -69,7 +69,7 @@ impl<'a> Parser<'a> {
         t
     }
 
-    fn expect_p(&mut self, p: P, what: &str) -> Result<(), String> {
+    pub(super) fn expect_p(&mut self, p: P, what: &str) -> Result<(), String> {
         match self.peek() {
             Tok::P(actual) if *actual == p => {
                 self.next();
@@ -79,7 +79,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn expect_ident(&mut self, what: &str) -> Result<String, String> {
+    pub(super) fn expect_ident(&mut self, what: &str) -> Result<String, String> {
         match self.next() {
             Tok::Ident(s) => Ok(s),
             other => Err(format!("{what}: 期望标识符,实际 {other:?}")),
@@ -112,7 +112,7 @@ impl<'a> Parser<'a> {
         stmts
     }
 
-    fn parse_stmt(&mut self) -> Result<Stmt, String> {
+    pub(super) fn parse_stmt(&mut self) -> Result<Stmt, String> {
         self.parse_stmt_inner(true)
     }
 
@@ -208,12 +208,23 @@ impl<'a> Parser<'a> {
                         None
                     };
                     if let Some(names) = names_opt {
-                        if matches!(self.peek(), Tok::Kw(Kw::Of) | Tok::Kw(Kw::In)) {
+                        if matches!(self.peek(), Tok::Kw(Kw::Of)) {
                             self.next();
                             let iter = self.parse_expr()?;
                             self.expect_p(P::RParen, "for...of")?;
                             let body = Box::new(self.parse_stmt()?);
                             return Ok(Stmt::ForOf { names, iter, body });
+                        }
+                        if matches!(self.peek(), Tok::Kw(Kw::In)) && names.len() == 1 {
+                            self.next();
+                            let iter = self.parse_expr()?;
+                            self.expect_p(P::RParen, "for...in")?;
+                            let body = Box::new(self.parse_stmt()?);
+                            return Ok(Stmt::ForIn {
+                                name: names.into_iter().next().unwrap_or_default(),
+                                iter,
+                                body,
+                            });
                         }
                     }
                     // 不是 for...of,回退经典 for
@@ -254,18 +265,19 @@ impl<'a> Parser<'a> {
                 let body = Box::new(self.parse_stmt()?);
                 Ok(Stmt::While { cond, body })
             }
+            Tok::Kw(Kw::Switch) => self.parse_switch_stmt(),
             Tok::Kw(Kw::Var) | Tok::Kw(Kw::Let) | Tok::Kw(Kw::Const) => {
                 self.next();
                 let mut decls = Vec::new();
                 loop {
-                    let name = self.expect_ident("变量声明")?;
+                    let pat = self.parse_var_pattern()?;
                     let value = if matches!(self.peek(), Tok::P(P::Assign)) {
                         self.next();
                         Some(self.parse_expr()?)
                     } else {
                         None
                     };
-                    decls.push((name, value));
+                    decls.push((pat, value));
                     if matches!(self.peek(), Tok::P(P::Comma)) {
                         self.next();
                     } else {
@@ -416,12 +428,12 @@ impl<'a> Parser<'a> {
         Ok(params)
     }
 
-    fn parse_expr(&mut self) -> Result<Expr, String> {
+    pub(super) fn parse_expr(&mut self) -> Result<Expr, String> {
         self.parse_assign()
     }
 
     /// 赋值表达式(守卫点 ①:二元/右结合/三元链的递归枢纽)
-    fn parse_assign(&mut self) -> Result<Expr, String> {
+    pub(super) fn parse_assign(&mut self) -> Result<Expr, String> {
         self.enter_depth()?;
         let r = self.parse_assign_inner();
         self.leave_depth();
@@ -691,7 +703,7 @@ impl<'a> Parser<'a> {
                 }
                 Tok::P(P::Dot) => {
                     self.next();
-                    let prop = self.expect_ident("成员访问")?;
+                    let prop = self.expect_prop_name("成员访问")?;
                     expr = Expr::Member {
                         obj: Box::new(expr),
                         prop,
@@ -710,7 +722,7 @@ impl<'a> Parser<'a> {
                             optional: true,
                         };
                     } else {
-                        let prop = self.expect_ident("可选成员访问")?;
+                        let prop = self.expect_prop_name("可选成员访问")?;
                         expr = Expr::Member {
                             obj: Box::new(expr),
                             prop,

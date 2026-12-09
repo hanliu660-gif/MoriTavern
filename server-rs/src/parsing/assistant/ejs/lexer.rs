@@ -48,6 +48,9 @@ pub(crate) enum Kw {
     Await,
     Delete,
     New,
+    Switch,
+    Case,
+    Default,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -402,6 +405,9 @@ fn lex_one(src: &str, start: usize, allow_regex: bool) -> Result<(Tok, usize), S
                 "await" => Some(Kw::Await),
                 "delete" => Some(Kw::Delete),
                 "new" => Some(Kw::New),
+                "switch" => Some(Kw::Switch),
+                "case" => Some(Kw::Case),
+                "default" => Some(Kw::Default),
                 _ => None,
             };
             match kw {

@@ -55,26 +55,50 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                 .iter()
                 .map(|v| matches!(v, JsValue::Obj(_) | JsValue::Arr(_)))
                 .collect();
-            let writeback_ref_args = |env: &mut Env, is_user_fn: bool, vals: &[JsValue]| {
-                if !is_user_fn {
-                    return;
-                }
-                for ((expr, val), was_ref) in args.iter().zip(vals.iter()).zip(ref_arg_mask.iter()) {
-                    if *was_ref {
+            let writeback_args = |env: &mut Env, f: &JsValue, vals: &[JsValue]| {
+                if matches!(f, JsValue::Fn(_)) {
+                    for ((expr, val), was_ref) in
+                        args.iter().zip(vals.iter()).zip(ref_arg_mask.iter())
+                    {
+                        if *was_ref {
+                            if let Ok(target) = expr_to_assign_target(expr) {
+                                let _ = write_target(env, &target, val.clone());
+                            }
+                        }
+                    }
+                } else if matches!(
+                    f,
+                    JsValue::Builtin(
+                        Builtin::JsonPatch
+                            | Builtin::LodashSet
+                            | Builtin::LodashUnset
+                            | Builtin::LodashMerge
+                            | Builtin::LodashAssign
+                    )
+                ) {
+                    if let (Some(expr), Some(val)) = (args.first(), vals.first()) {
                         if let Ok(target) = expr_to_assign_target(expr) {
                             let _ = write_target(env, &target, val.clone());
                         }
                     }
                 }
             };
-            // 方法调用:保留接收者；数组 push/sort 原地回写到变量绑定
+            // 方法调用:保留接收者；数组 push/pop/sort 原地回写到变量绑定
             match callee.as_ref() {
                 Expr::Member { obj, prop, .. } => {
                     let recv = eval_expr(env, obj)?;
+                    if let JsValue::Arr(mut items) = recv.clone() {
+                        if prop == "pop" {
+                            let popped = items.pop().unwrap_or(JsValue::Undefined);
+                            if let Ok(target) = expr_to_assign_target(obj) {
+                                let _ = write_target(env, &target, JsValue::Arr(items));
+                            }
+                            return Ok(popped);
+                        }
+                    }
                     let f = get_prop(&recv, prop);
-                    let is_user_fn = matches!(f, JsValue::Fn(_));
                     let res = call_mut_args(env, &f, Some(&recv), &mut args_val)?;
-                    writeback_ref_args(env, is_user_fn, &args_val);
+                    writeback_args(env, &f, &args_val);
                     if matches!(recv, JsValue::Arr(_)) && prop == "push" {
                         if let Ok(target) = expr_to_assign_target(obj) {
                             let _ = write_target(env, &target, res.clone());
@@ -92,17 +116,33 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                 Expr::Index { obj, idx, .. } => {
                     let recv = eval_expr(env, obj)?;
                     let key = eval_expr(env, idx)?;
-                    let f = get_prop(&recv, &js_to_string(&key));
-                    let is_user_fn = matches!(f, JsValue::Fn(_));
+                    let key_s = js_to_string(&key);
+                    if let JsValue::Arr(mut items) = recv.clone() {
+                        if key_s == "pop" {
+                            let popped = items.pop().unwrap_or(JsValue::Undefined);
+                            if let Ok(target) = expr_to_assign_target(obj) {
+                                let _ = write_target(env, &target, JsValue::Arr(items));
+                            }
+                            return Ok(popped);
+                        }
+                    }
+                    let f = get_prop(&recv, &key_s);
                     let res = call_mut_args(env, &f, Some(&recv), &mut args_val)?;
-                    writeback_ref_args(env, is_user_fn, &args_val);
+                    writeback_args(env, &f, &args_val);
+                    if matches!(recv, JsValue::Arr(_)) && key_s == "push" {
+                        if let Ok(target) = expr_to_assign_target(obj) {
+                            let _ = write_target(env, &target, res.clone());
+                        }
+                        if let JsValue::Arr(items) = &res {
+                            return Ok(JsValue::Num(items.len() as f64));
+                        }
+                    }
                     Ok(res)
                 }
                 _ => {
                     let f = eval_expr(env, callee)?;
-                    let is_user_fn = matches!(f, JsValue::Fn(_));
                     let res = call_mut_args(env, &f, None, &mut args_val)?;
-                    writeback_ref_args(env, is_user_fn, &args_val);
+                    writeback_args(env, &f, &args_val);
                     Ok(res)
                 }
             }
@@ -118,9 +158,13 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                     JsValue::Bool(_) => "boolean",
                     JsValue::Num(_) => "number",
                     JsValue::Str(_) => "string",
-                    JsValue::Null | JsValue::Arr(_) | JsValue::Obj(_) | JsValue::Regex(..) => {
-                        "object"
-                    }
+                    JsValue::Null
+                    | JsValue::Arr(_)
+                    | JsValue::Obj(_)
+                    | JsValue::Regex(..)
+                    | JsValue::Date(_)
+                    | JsValue::Set(_)
+                    | JsValue::Map(_) => "object",
                     JsValue::Fn(_) | JsValue::Builtin(_) | JsValue::Method(..) => "function",
                 };
                 return Ok(JsValue::Str(t.to_string()));
@@ -217,6 +261,12 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                     ArrayItem::Expr(e) => out.push(eval_expr(env, e)?),
                     ArrayItem::Spread(e) => match eval_expr(env, e)? {
                         JsValue::Arr(xs) => out.extend(xs),
+                        JsValue::Set(s) => out.extend(s.borrow().iter().cloned()),
+                        JsValue::Map(m) => out.extend(
+                            m.borrow()
+                                .iter()
+                                .map(|(k, v)| JsValue::Arr(vec![k.clone(), v.clone()])),
+                        ),
                         JsValue::Str(s) => out.extend(s.chars().map(|c| JsValue::Str(c.to_string()))),
                         _ => {}
                     },
@@ -287,13 +337,14 @@ fn binary_eval(op: BinOp, l: JsValue, r: JsValue) -> JsValue {
     }
 }
 
-fn strict_eq(a: &JsValue, b: &JsValue) -> bool {
+pub(super) fn strict_eq(a: &JsValue, b: &JsValue) -> bool {
     match (a, b) {
         (JsValue::Num(x), JsValue::Num(y)) => x == y,
         (JsValue::Str(x), JsValue::Str(y)) => x == y,
         (JsValue::Bool(x), JsValue::Bool(y)) => x == y,
         (JsValue::Null, JsValue::Null) => true,
         (JsValue::Undefined, JsValue::Undefined) => true,
+        (JsValue::Date(x), JsValue::Date(y)) => x == y,
         (JsValue::Arr(_) | JsValue::Obj(_), JsValue::Arr(_) | JsValue::Obj(_)) => {
             js_to_json(a) == js_to_json(b)
         }

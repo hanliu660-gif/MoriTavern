@@ -12,6 +12,19 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// ST 世界书角色过滤器(`characterFilter` / `character_filter`):
+/// - `is_exclude == false`(默认白名单):仅 names/tags 命中的角色可激活;
+/// - `is_exclude == true`(黑名单):names/tags 命中的角色跳过该条目。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CharacterFilter {
+    #[serde(default, alias = "isExclude", skip_serializing_if = "is_false")]
+    pub is_exclude: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
 /// ST 世界书扩展匹配、包含组与递归控制标记(扁平序列化到 WorldEntry)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorldStFlags {
@@ -48,7 +61,7 @@ pub struct WorldStFlags {
     /// 启用组内关键词命中评分(ST `useGroupScoring`)
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_group_scoring: bool,
-    /// 初始延迟(ST `delay`:会话 user 回合数低于该值时不触发)
+    /// 初始延迟(ST `delay`:会话消息数低于该值时不触发)
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub delay: i64,
     /// 忽略字符/token 预算上限(ST `ignoreBudget`)
@@ -57,6 +70,30 @@ pub struct WorldStFlags {
     /// Outlet 桶名(ST `outletName`,仅 position == 7 时生效)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outlet_name: String,
+    /// 额外扫描字段:用户设定描述(`matchPersonaDescription` / `match_persona_description`)
+    #[serde(default, alias = "matchPersonaDescription", skip_serializing_if = "is_false")]
+    pub match_persona_description: bool,
+    /// 额外扫描字段:角色卡描述(`matchCharacterDescription` / `match_character_description`)
+    #[serde(default, alias = "matchCharacterDescription", skip_serializing_if = "is_false")]
+    pub match_character_description: bool,
+    /// 额外扫描字段:角色性格(`matchCharacterPersonality` / `match_character_personality`)
+    #[serde(default, alias = "matchCharacterPersonality", skip_serializing_if = "is_false")]
+    pub match_character_personality: bool,
+    /// 额外扫描字段:角色深度提示/作者注(`matchCharacterDepthPrompt` / `match_character_depth_prompt`)
+    #[serde(default, alias = "matchCharacterDepthPrompt", skip_serializing_if = "is_false")]
+    pub match_character_depth_prompt: bool,
+    /// 额外扫描字段:场景设定(`matchScenario` / `match_scenario`)
+    #[serde(default, alias = "matchScenario", skip_serializing_if = "is_false")]
+    pub match_scenario: bool,
+    /// 额外扫描字段:作者备注(`matchCreatorNotes` / `match_creator_notes`)
+    #[serde(default, alias = "matchCreatorNotes", skip_serializing_if = "is_false")]
+    pub match_creator_notes: bool,
+    /// 角色过滤器(`characterFilter` / `character_filter`)
+    #[serde(default, alias = "characterFilter", skip_serializing_if = "Option::is_none")]
+    pub character_filter: Option<CharacterFilter>,
+    /// 生成类型触发过滤(`triggers`: normal / continue / swipe / regenerate / quiet;空列表表示全类型)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<String>,
 }
 
 impl Default for WorldStFlags {
@@ -75,6 +112,14 @@ impl Default for WorldStFlags {
             delay: 0,
             ignore_budget: false,
             outlet_name: String::new(),
+            match_persona_description: false,
+            match_character_description: false,
+            match_character_personality: false,
+            match_character_depth_prompt: false,
+            match_scenario: false,
+            match_creator_notes: false,
+            character_filter: None,
+            triggers: Vec::new(),
         }
     }
 }
@@ -163,6 +208,17 @@ pub(crate) fn read_st_flags(v: &Value) -> WorldStFlags {
     let delay = read_i64(&["delay"], 0).max(0);
     let ignore_budget = read_bool(&["ignoreBudget", "ignore_budget"]);
     let outlet_name = read_str(&["outletName", "outlet_name"]).trim().to_string();
+    let match_persona_description = read_bool(&["match_persona_description", "matchPersonaDescription"]);
+    let match_character_description =
+        read_bool(&["match_character_description", "matchCharacterDescription"]);
+    let match_character_personality =
+        read_bool(&["match_character_personality", "matchCharacterPersonality"]);
+    let match_character_depth_prompt =
+        read_bool(&["match_character_depth_prompt", "matchCharacterDepthPrompt"]);
+    let match_scenario = read_bool(&["match_scenario", "matchScenario"]);
+    let match_creator_notes = read_bool(&["match_creator_notes", "matchCreatorNotes"]);
+    let character_filter = read_character_filter(v, ext);
+    let triggers = read_str_list(v, ext, &["triggers"]);
     WorldStFlags {
         selective,
         selective_logic,
@@ -177,7 +233,64 @@ pub(crate) fn read_st_flags(v: &Value) -> WorldStFlags {
         delay,
         ignore_budget,
         outlet_name,
+        match_persona_description,
+        match_character_description,
+        match_character_personality,
+        match_character_depth_prompt,
+        match_scenario,
+        match_creator_notes,
+        character_filter,
+        triggers,
     }
+}
+
+fn read_str_list(v: &Value, ext: Option<&Value>, keys: &[&str]) -> Vec<String> {
+    let raw = keys
+        .iter()
+        .find_map(|k| v.get(*k))
+        .or_else(|| ext.and_then(|e| keys.iter().find_map(|k| e.get(*k))));
+    let Some(arr) = raw.and_then(|x| x.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .map(str::to_string)
+        .collect()
+}
+
+fn read_character_filter(v: &Value, ext: Option<&Value>) -> Option<CharacterFilter> {
+    let raw = v
+        .get("character_filter")
+        .or_else(|| v.get("characterFilter"))
+        .or_else(|| ext.and_then(|e| e.get("character_filter")))
+        .or_else(|| ext.and_then(|e| e.get("characterFilter")))?;
+    let obj = raw.as_object()?;
+    let is_exclude = obj
+        .get("is_exclude")
+        .or_else(|| obj.get("isExclude"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    let read_arr = |k: &str| -> Vec<String> {
+        obj.get(k)
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let names = read_arr("names");
+    let tags = read_arr("tags");
+    if names.is_empty() && tags.is_empty() && !is_exclude {
+        return None;
+    }
+    Some(CharacterFilter {
+        is_exclude,
+        names,
+        tags,
+    })
 }
 
 /// 编译后正则:标准线性 regex 优先,前瞻/反向引用等特性回退 fancy_regex
@@ -670,6 +783,10 @@ mod tests {
             vars: &mut session_vars,
             assistant_vars: None,
             scopes: Some(&mut scopes),
+            user_avatar_path: "",
+            char_avatar_path: "",
+            last_swipe_id: None,
+            current_swipe_id: None,
         };
         assert!(entry_matches_texts_with_macros(
             &entries[0],

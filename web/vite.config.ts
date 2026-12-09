@@ -12,8 +12,9 @@ import tailwindcss from '@tailwindcss/vite';
  */
 function buildSizeOptimizePlugin(): Plugin {
   const inlineRawRe = /[\\/]src[\\/]sandbox[\\/](?:mvu-inline-engine|lodash-zod-shim)\.ts$/;
-  const inlineTplRe = /[\\/]src[\\/]sandbox[\\/](?:tavern-compat-shim|boot[\\/]message-bus|th-runtime[\\/](?:chat-worldbook|dom-viewport|globals-util))\.ts$/;
-  const bootCommentRe = /[\\/]src[\\/]sandbox[\\/]boot[\\/](?:jquery-core|jquery-window|jquery-methods|mvu-tavern|runtime-compat)\.ts$/;
+  const inlineTplRe = /[\\/]src[\\/]sandbox[\\/](?:tavern-compat-shim|boot[\\/](?:message-bus|jquery-window|jquery-methods)|th-runtime[\\/](?:chat-worldbook|dom-viewport|globals-util|ecosystem))\.ts$/;
+  const inlineSlotTplRe = /[\\/]src[\\/]sandbox[\\/](?:boot[\\/](?:mvu-tavern|runtime-compat|jquery-core|shared-bridge)|th-runtime[\\/](?:variables|events))\.ts$/;
+  const inlineKeepIdentSlotRe = /[\\/]src[\\/]sandbox[\\/]th-runtime[\\/]index\.ts$/;
   const pureJsYamlRe = /(?<==\s*)(?:defineScalarTag|defineSequenceTag|defineMappingTag|new Schema|new RegExp|YAML11_SCHEMA\.withTags|Symbol)\(/g;
   const pureRulesRe = /Object\.keys\(DEFAULT_SCALAR_STYLE_RULES\)\.map\([^\r\n]+?\)(?=,)/g;
   const pureUnusedSchemaRe = /var (JSON_SCHEMA|YAML11_SCHEMA|DUMP_SCHEMA) = ([\s\S]*?^[\]}]\));/gm;
@@ -23,6 +24,7 @@ function buildSizeOptimizePlugin(): Plugin {
     const min = await transformWithEsbuild(src, 'inline.js', {
       loader: 'js',
       minify: true,
+      charset: 'utf8',
     });
     const out = min.code;
     new vm.Script(out);
@@ -30,6 +32,44 @@ function buildSizeOptimizePlugin(): Plugin {
       return 'String.raw`' + out + '`';
     }
     return JSON.stringify(out);
+  }
+
+  async function minifySlotTemplate(rawTplBody: string, keepIdent = false): Promise<string> {
+    const stmtSlots: string[] = [];
+    const exprSlots: string[] = [];
+    const withPlaceholders = rawTplBody
+      .replace(/^[ \t]*\$\{([^{}]+)\}[ \t]*$/gm, (_m, expr: string) => {
+        const idx = stmtSlots.push(expr) - 1;
+        return keepIdent ? `try{__KD_STMT_${idx}__()}catch{}` : `function __KD_STMT_${idx}__(){}`;
+      })
+      .replace(/\$\{([^{}]+)\}/g, (_m, expr: string) => {
+        const idx = exprSlots.push(expr) - 1;
+        return `__KD_EXPR_${idx}__`;
+      });
+    const cooked = new vm.Script('`' + withPlaceholders + '`').runInContext(vm.createContext({})) as string;
+    const min = await transformWithEsbuild(cooked, 'inline-slot.js', {
+      loader: 'js',
+      charset: 'utf8',
+      ...(keepIdent ? { minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: false } : { minify: true }),
+    });
+    new vm.Script(min.code);
+    const escaped = min.code.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+    const stmtRe = keepIdent ? /try\{__KD_STMT_(\d+)__\(\)\}catch\{\}/g : /function __KD_STMT_(\d+)__\(\)\{\}/g;
+    for (let i = 0; i < stmtSlots.length; i++) {
+      const tok = keepIdent ? `try{__KD_STMT_${i}__()}catch{}` : `function __KD_STMT_${i}__(){}`;
+      if (!escaped.includes(tok)) {
+        throw new Error(`minifySlotTemplate: stmt slot ${i} dropped during minification`);
+      }
+    }
+    for (let i = 0; i < exprSlots.length; i++) {
+      if (!escaped.includes(`__KD_EXPR_${i}__`)) {
+        throw new Error(`minifySlotTemplate: expr slot ${i} dropped during minification`);
+      }
+    }
+    const restored = escaped
+      .replace(stmtRe, (_m, i: string) => `\n${'${' + stmtSlots[Number(i)] + '}'}\n`)
+      .replace(/__KD_EXPR_(\d+)__/g, (_m, i: string) => '${' + exprSlots[Number(i)] + '}');
+    return '`' + restored + '`';
   }
 
   return {
@@ -64,15 +104,17 @@ function buildSizeOptimizePlugin(): Plugin {
           return { code: code.slice(0, m.index) + m[1] + packed + m[3], map: null };
         }
       }
-      if (bootCommentRe.test(id)) {
+      if (inlineSlotTplRe.test(id) || inlineKeepIdentSlotRe.test(id)) {
+        const keepIdent = inlineKeepIdentSlotRe.test(id);
         const m = /(export const \w+(?:\s*:\s*string)?\s*=\s*|return\s+)`([\s\S]*)`(;[\r\n\s]*(?:\}[\r\n\s]*)?)$/.exec(code);
         if (m) {
-          const stripped = m[2]
-            .replace(/^[ \t]*\/\/[^\r\n]*$/gm, '')
-            .replace(/^[ \t]+/gm, '')
-            .replace(/\r?\n{2,}/g, '\n');
-          return { code: code.slice(0, m.index) + m[1] + '`' + stripped + '`' + m[3], map: null };
+          const packed = await minifySlotTemplate(m[2], keepIdent);
+          return { code: code.slice(0, m.index) + m[1] + packed + m[3], map: null };
         }
+      }
+      if (/[\\/]src[\\/]sandbox[\\/]boot-script\.ts$/.test(id)) {
+        const packed = code.replace(/^[ \t]+(?=(?:const |let |var |if\(|for\(|document\.|addEventListener|send\(|window\.|\+\s*'|__s\.|__tag\.|__kdScriptBtnMap))/gm, '');
+        return { code: packed, map: null };
       }
       return null;
     },
@@ -82,6 +124,7 @@ function buildSizeOptimizePlugin(): Plugin {
 // 前端开发服务器:API 请求代理到 Rust 后端(端口 3001 为硬契约)
 export default defineConfig({
   plugins: [buildSizeOptimizePlugin(), vue(), tailwindcss()],
+  esbuild: { charset: 'utf8' },
   server: {
     port: 5173,
     proxy: {

@@ -796,6 +796,10 @@ pub(in crate::agents::engine) fn assemble_for_engine(
         vars,
         assistant_vars: Some(assistant_vars),
         scopes: Some(scopes),
+        user_avatar_path: &ctx.macro_meta.user_avatar_path,
+        char_avatar_path: &ctx.macro_meta.char_avatar_path,
+        last_swipe_id: ctx.macro_meta.last_swipe_id,
+        current_swipe_id: ctx.macro_meta.current_swipe_id,
     };
     let banned = ctx.inject_snapshot.simple.banned_words_hint();
     let input = StAssembleInput {

@@ -22,7 +22,7 @@ function __kdEscHtml(s){
 function __kdRenderMarkdown(md){
   var t=__kdEscHtml(md==null?'':md);
   t=t.replace(/^###\\s+(.+)$/gm,'<h3>$1</h3>').replace(/^##\\s+(.+)$/gm,'<h2>$1</h2>').replace(/^#\\s+(.+)$/gm,'<h1>$1</h1>');
-  t=t.replace(/\\*\\*([^*]+)\\*\\*/g,'<strong>$1</strong>').replace(/\\*([^*]+)\\*/g,'<em>$1</em>').replace(/\`([^\`]+)\`/g,'<code>$1</code>');
+  t=t.replace(/\\*\\*([^*]+)\\*\\*/g,'<strong>$1</strong>').replace(/\\*([^*]+)\\*/g,'<em>$1</em>').replace(/\\x60([^\\x60]+)\\x60/g,'<code>$1</code>');
   t=t.replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   return t.replace(/\\r?\\n/g,'<br>');
 }
@@ -137,8 +137,7 @@ function __kdFormatMacroVal(v,pretty){
 }
 function substitudeMacros(text){
   var raw=typeof text==='string'?text:String(text==null?'':text);
-  if(!raw||raw.indexOf('{{')===-1)return raw;
-  return raw.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g,function(m,expr){
+  var out=(!raw||raw.indexOf('{{')===-1)?raw:raw.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g,function(m,expr){
     var k=String(expr||'').trim();
     var kl=k.toLowerCase();
     if(kl==='lastmessageid')return String(getLastMessageId());
@@ -163,6 +162,7 @@ function substitudeMacros(text){
     }
     return m;
   });
+  return typeof __kdApplyMacroLikes==='function'?__kdApplyMacroLikes(out):out;
 }
 var substituteMacros=substitudeMacros;
 var __kdBuiltin=Object.freeze({
@@ -293,6 +293,7 @@ globalThis.__kdOnHostSyncDelta=function(delta){
       __kdState.variables.chat.initialized_lorebooks=__kdClone(bk);
     }
   }
+  if(typeof __kdEcoSyncDelta==='function')__kdEcoSyncDelta(delta);
   if(typeof __kdUpdateAvatarCss==='function')__kdUpdateAvatarCss();
 };
 `;

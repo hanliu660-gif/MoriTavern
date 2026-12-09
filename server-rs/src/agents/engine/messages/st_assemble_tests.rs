@@ -51,6 +51,10 @@ fn assembles_sparse_slots_depth_order_flip_override_and_prefill() {
         vars: &mut vars,
         assistant_vars: None,
         scopes: None,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     let an = AuthorNoteConfig {
         enabled: true,
@@ -154,6 +158,10 @@ fn disabled_main_preserves_slot_order_without_shifting() {
         vars: &mut vars,
         assistant_vars: None,
         scopes: None,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     let wb = vec!["前置世界书".to_string()];
     let input = StAssembleInput {
@@ -238,6 +246,10 @@ fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered
         vars: &mut vars,
         assistant_vars: None,
         scopes: None,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     let input = StAssembleInput {
         doc: &doc,
@@ -383,6 +395,10 @@ fn stabilize_at_depth_clamps_sliding_absolute_and_author_note_to_tail_zero() {
         vars: &mut vars,
         assistant_vars: None,
         scopes: None,
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     let input = StAssembleInput {
         doc: &doc,

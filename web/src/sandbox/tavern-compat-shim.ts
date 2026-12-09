@@ -91,20 +91,8 @@ const deleteChatMessages=function(ids,opts){
   const arr=Array.isArray(ids)?ids:[ids];
   return rpc('chat-messages-delete',arr,opts&&typeof opts==='object'?opts:{});
 };
-const createLorebookEntries=function(name,list){
-  if(!__KD_LOREBOOK__||String(name)!==__KD_LOREBOOK__)return Promise.resolve({created:0,entries:[]});
-  return rpc('lorebook-create',String(name),Array.isArray(list)?list:[]);
-};
-const getCharLorebooks=function(){
-  const wb=__kdRuntimeSnap&&__kdRuntimeSnap.worldbooks&&__kdRuntimeSnap.worldbooks.char;
-  if(wb&&typeof wb==='object')return {primary:wb.primary||__KD_LOREBOOK__||null,additional:Array.isArray(wb.additional)?wb.additional.slice():[]};
-  return {primary:__KD_LOREBOOK__||null,additional:[]};
-};
 const getTokenCountAsync=function(text){
   return Promise.resolve(Math.ceil(String(text??'').length/3));
-};
-const generateRaw=function(opts){
-  return rpc('generate-raw',opts&&typeof opts==='object'?opts:{});
 };
 let __kdSlashSeq=0;
 const __kdSlashPending=new Map();
@@ -237,6 +225,7 @@ globalThis.__kdOnHostSyncDelta=function(delta){
     for(const k of Object.keys(__kdGlobals))delete __kdGlobals[k];
     Object.assign(__kdGlobals,delta.variables.global);
   }
+  if(typeof __kdEcoSyncDelta==='function')__kdEcoSyncDelta(delta);
 };
 globalThis.getButtonEvent=getButtonEvent;
 globalThis.getScriptButtons=getScriptButtons;
@@ -248,10 +237,7 @@ globalThis.setChatMessages=setChatMessages;
 globalThis.setChatMessage=setChatMessage;
 globalThis.createChatMessages=createChatMessages;
 globalThis.deleteChatMessages=deleteChatMessages;
-globalThis.createLorebookEntries=createLorebookEntries;
-globalThis.getCharLorebooks=getCharLorebooks;
 globalThis.getTokenCountAsync=getTokenCountAsync;
-globalThis.generateRaw=generateRaw;
 globalThis.triggerSlash=triggerSlash;
 globalThis.triggerSlashWithResult=triggerSlashWithResult;
 globalThis.getTavernHelperVersion=getTavernHelperVersion;

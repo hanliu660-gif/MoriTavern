@@ -1,8 +1,8 @@
 // 远程资源卡片 TavernHelper RPC 处理器（getChatMessages / setChatMessages / triggerSlash / generate 等）。
-import { authorizedFetch, BASE } from '../api/client';
 import { getCharacterWorldEntries, saveCharacterWorldEntries } from '../api/worldbooks';
 import { unwrapStatTree } from '../mvu/unwrap';
 import { broadcastCardEvent } from '../utils/sandboxBroadcast';
+import type { TavernPresetSnapshot, TavernRegex } from '../utils/tavernRuntimeTypes';
 import {
   characterGreetingsOf,
   logTavernCall,
@@ -15,6 +15,16 @@ import {
   type ResourceEntry,
   type UseResourceFramesOptions,
 } from './resourceFrameUtils';
+import {
+  dispatchWorldbookRpc,
+  getOrCreateChatWorldbookHost,
+  loadPresetHost,
+  replacePresetHost,
+  replaceTavernRegexesHost,
+  runTavernGenerate,
+  stopAllGeneration,
+  stopGenerationById,
+} from './useTavernPhase5Host';
 
 type ExecuteTavernSlashFn = typeof import('./useTavernSlashBridge').executeTavernSlash;
 let cachedExecuteTavernSlash: ExecuteTavernSlashFn | null = null;
@@ -288,7 +298,77 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
       reply(true, res.pipe || null);
       return;
     }
-    if (m.method !== 'generate') {
+    if (
+      m.method === 'stop-generation' ||
+      m.method === 'stopGenerationById' ||
+      m.method === 'stop-all-generation' ||
+      m.method === 'stopAllGeneration' ||
+      m.method === 'replace-tavern-regexes' ||
+      m.method === 'replaceTavernRegexes' ||
+      m.method === 'preset-replace' ||
+      m.method === 'replacePreset' ||
+      m.method === 'preset-load' ||
+      m.method === 'loadPreset' ||
+      m.method === 'chat-worldbook-get-or-create' ||
+      m.method === 'getOrCreateChatWorldbook' ||
+      m.method === 'lorebook-entries' ||
+      m.method === 'lorebook-set' ||
+      m.method === 'lorebook-create' ||
+      m.method === 'lorebook-delete'
+    ) {
+      const arr = Array.isArray(m.args) ? m.args : [m.args];
+      try {
+        if (m.method === 'stop-generation' || m.method === 'stopGenerationById') {
+          reply(true, stopGenerationById(String(arr[0] ?? ''), opts.runtimeHub));
+        } else if (m.method === 'stop-all-generation' || m.method === 'stopAllGeneration') {
+          reply(true, stopAllGeneration(opts.runtimeHub));
+        } else if (m.method === 'replace-tavern-regexes' || m.method === 'replaceTavernRegexes') {
+          const res = await replaceTavernRegexesHost(
+            (Array.isArray(arr[0]) ? arr[0] : []) as TavernRegex[],
+            arr[1] && typeof arr[1] === 'object' ? (arr[1] as Record<string, unknown>) : undefined,
+            {
+              runtimeHub: opts.runtimeHub,
+              onSaveGlobalRegex: opts.onSaveGlobalRegex,
+              onSaveCharacterRegex: opts.onSaveCharacterRegex,
+              onSavePresetRegex: opts.onSavePresetRegex,
+            },
+          );
+          if (!res.ok) reply(false, undefined, res.error ?? '更新正则失败');
+          else reply(true, res);
+        } else if (m.method === 'preset-replace' || m.method === 'replacePreset') {
+          reply(
+            true,
+            await replacePresetHost(
+              typeof arr[0] === 'string' ? arr[0] : 'in_use',
+              (arr[1] && typeof arr[1] === 'object' ? arr[1] : {}) as TavernPresetSnapshot,
+              opts.runtimeHub,
+            ),
+          );
+        } else if (m.method === 'preset-load' || m.method === 'loadPreset') {
+          reply(true, await loadPresetHost(String(arr[0] ?? ''), opts.runtimeHub));
+        } else if (m.method === 'chat-worldbook-get-or-create' || m.method === 'getOrCreateChatWorldbook') {
+          reply(true, getOrCreateChatWorldbookHost(arr[0] as string | undefined, opts.sessionId?.value, opts.runtimeHub));
+        } else {
+          const rawBook = (opts.currentCharacter.value?.data_raw as { character_book?: { name?: unknown } } | undefined)?.character_book;
+          const primaryName =
+            typeof rawBook?.name === 'string' && rawBook.name.trim()
+              ? rawBook.name.trim()
+              : (opts.currentCharacter.value?.chara_name || opts.currentCharacter.value?.name || null);
+          reply(
+            true,
+            await dispatchWorldbookRpc(m.method, String(arr[0] ?? ''), arr[1], {
+              characterId: opts.currentCharacterId.value,
+              primaryName,
+              runtimeHub: opts.runtimeHub,
+            }),
+          );
+        }
+      } catch (err) {
+        reply(false, undefined, err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+    if (m.method !== 'generate' && m.method !== 'generate-raw' && m.method !== 'generateRaw') {
       reply(false, undefined, `不支持的调用:${m.method}`);
       return;
     }
@@ -303,73 +383,32 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
     entry.callStamps.push(now);
     entry.callCount += 1;
     try {
-      const a = (m.args ?? {}) as {
-        user_input?: string;
-        injects?: Array<{ role?: string; content?: string; position?: string }>;
-        overrides?: { chat_history?: { prompts?: Array<{ role?: string; content?: string }> } };
-        /** 模板侧并入的预设提示词(作者页 replacePreset 注入的防掉格式提示等),位于历史之后、注入之前 */
-        __preset_prompts?: Array<{ role?: string; content?: string }>;
-      };
-      const messages: Array<{ role: string; content: string }> = [];
-      for (const p of a.overrides?.chat_history?.prompts ?? []) {
-        if (p?.role && typeof p.content === 'string') messages.push({ role: p.role, content: p.content });
-      }
-      for (const p of a.__preset_prompts ?? []) {
-        if ((p?.role === 'user' || p?.role === 'system') && typeof p.content === 'string') {
-          messages.push({ role: p.role, content: p.content });
-        }
-      }
-      for (const inj of a.injects ?? []) {
-        if (inj?.role === 'system' && typeof inj.content === 'string') {
-          messages.push({ role: 'system', content: inj.content });
-        }
-      }
-      if (typeof a.user_input === 'string' && a.user_input.trim()) {
-        messages.push({ role: 'user', content: a.user_input });
-      }
-      if (messages.length === 0) {
-        reply(false, undefined, '消息列表为空');
-        return;
-      }
-      const res = await authorizedFetch(`${BASE}/chat/generate-raw`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // character_id 触发后端世界书匹配注入(对齐酒馆 generate 语义):
-        // 作者页只自组历史与 user_input,世界书关键字命中(如吸血鬼卡 "system log"
-        // 触发的输出格式规范)由后端注入,缺失会让模型自由发挥 → 游戏自检「丢格式」
-        body: JSON.stringify({ messages, character_id: opts.currentCharacterId.value ?? undefined }),
+      const genArg = Array.isArray(m.args) ? m.args[0] : m.args;
+      const result = await runTavernGenerate(genArg, {
+        characterId: opts.currentCharacterId.value,
+        readMessages: () => opts.messages?.value ?? [],
+        runtimeHub: opts.runtimeHub,
+        mode: m.method === 'generate' ? 'generate' : 'generateRaw',
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        text?: string;
-        error?: string;
-        /** 后端注入的世界书条目 comment 清单,空数组/缺失即「未注入」 */
-        injected?: string[];
-      };
-      if (data.ok && typeof data.text === 'string') {
-        // 注入条数与产出长度写进诊断日志(卡片报「丢格式」时用于区分
-        // 「世界书没注入」与「JSON 被 max_tokens 截断」两种故障)
-        logTavernCall({
-          method: m.method ?? 'generate',
-          callId: m.callId,
-          ok: true,
-          injected: data.injected?.length ?? 0,
-          chars: data.text.length,
-          characterId: opts.currentCharacterId.value ?? null,
-        });
-        reply(true, data.text);
-      } else {
-        logTavernCall({
-          method: m.method ?? 'generate',
-          callId: m.callId,
-          ok: false,
-          error: data.error ?? `HTTP ${res.status}`,
-          characterId: opts.currentCharacterId.value ?? null,
-        });
-        reply(false, undefined, data.error ?? `HTTP ${res.status}`);
-      }
+      logTavernCall({
+        method: m.method ?? 'generate',
+        callId: m.callId,
+        ok: true,
+        injected: result.injected.length,
+        chars: result.text.length,
+        characterId: opts.currentCharacterId.value ?? null,
+      });
+      reply(true, result.text);
     } catch (e) {
-      reply(false, undefined, String((e as Error).message || '桥接失败'));
+      const errMsg = String((e as Error).message || '桥接失败');
+      logTavernCall({
+        method: m.method ?? 'generate',
+        callId: m.callId,
+        ok: false,
+        error: errMsg,
+        characterId: opts.currentCharacterId.value ?? null,
+      });
+      reply(false, undefined, errMsg);
     }
   }
 

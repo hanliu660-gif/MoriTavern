@@ -1,7 +1,7 @@
 // 远程资源卡片宿主共享类型、限流常量与纯辅助函数（自 composables/useResourceFrames.ts 拆分）。
 import type { Ref } from 'vue';
 import { authorizedFetch, BASE } from '../api/client';
-import type { CharacterRecord } from '../api/types';
+import type { CharacterRecord, RegexScript } from '../api/types';
 import type { TavernRuntimeSnapshot } from '../utils/tavernRuntimeTypes';
 import type { TavernRuntimeHub } from './useTavernRuntimeHub';
 
@@ -29,6 +29,9 @@ export interface UseResourceFramesOptions {
   runtimeHub?: TavernRuntimeHub;
   /** 由 L3(ChatWindow) 注入的 compatScript 懒构建器，避免 L2 反向依赖 L3 sandbox */
   buildCompatScript?: (snapshot: TavernRuntimeSnapshot, nonce: string) => Promise<string> | string;
+  onSaveGlobalRegex?: (scripts: RegexScript[]) => Promise<void> | void;
+  onSaveCharacterRegex?: (scripts: RegexScript[]) => Promise<void> | void;
+  onSavePresetRegex?: (scripts: RegexScript[]) => Promise<void> | void;
 }
 
 /** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层,含 delta_data/schema/initialized_lorebooks) */

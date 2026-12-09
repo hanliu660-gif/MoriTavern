@@ -38,6 +38,14 @@ pub struct MacroExpandCtx {
     /// 扁平变量 map(key → value);值序列化为显示字符串({{getvar::key}}/{{var::key}} 读取)
     #[serde(default)]
     pub vars: Option<Map<String, Value>>,
+    #[serde(default)]
+    pub user_avatar_path: Option<String>,
+    #[serde(default)]
+    pub char_avatar_path: Option<String>,
+    #[serde(default)]
+    pub last_swipe_id: Option<usize>,
+    #[serde(default)]
+    pub current_swipe_id: Option<usize>,
 }
 
 /// 历史消息条目({{lastMessage}}/{{firstMessage}} 等读取)
@@ -87,6 +95,10 @@ pub async fn expand(
             vars: &mut vars,
             assistant_vars: None,
             scopes: None,
+            user_avatar_path: ctx.user_avatar_path.as_deref().unwrap_or(""),
+            char_avatar_path: ctx.char_avatar_path.as_deref().unwrap_or(""),
+            last_swipe_id: ctx.last_swipe_id,
+            current_swipe_id: ctx.current_swipe_id,
         };
         expand_macros(&body.text, &mut mctx)
     };

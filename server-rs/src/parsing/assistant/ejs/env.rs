@@ -104,7 +104,7 @@ impl<'a, 'd> Env<'a, 'd> {
                 return Some(v.clone());
             }
         }
-        builtin_global(name)
+        builtin_global(name).or_else(|| super::builtins_ext::lookup_ext_global(name))
     }
 
     pub(super) fn assign(&mut self, name: &str, value: JsValue) {
@@ -213,21 +213,7 @@ fn builtin_global(name: &str) -> Option<JsValue> {
             ("from".into(), JsValue::Builtin(Builtin::ArrayFrom)),
         ])),
         "Error" => Some(JsValue::Builtin(Builtin::ErrorCtor)),
-        "_" | "lodash" => Some(JsValue::Obj(vec![
-            ("get".into(), JsValue::Builtin(Builtin::LodashGet)),
-            ("has".into(), JsValue::Builtin(Builtin::LodashHas)),
-            ("isEmpty".into(), JsValue::Builtin(Builtin::LodashIsEmpty)),
-            ("isArray".into(), JsValue::Builtin(Builtin::ArrayIsArray)),
-            ("isObject".into(), JsValue::Builtin(Builtin::LodashIsObject)),
-            (
-                "isPlainObject".into(),
-                JsValue::Builtin(Builtin::LodashIsPlainObject),
-            ),
-            ("cloneDeep".into(), JsValue::Builtin(Builtin::LodashCloneDeep)),
-            ("uniq".into(), JsValue::Builtin(Builtin::LodashUniq)),
-            ("clamp".into(), JsValue::Builtin(Builtin::LodashClamp)),
-            ("includes".into(), JsValue::Builtin(Builtin::LodashIncludes)),
-        ])),
+        "_" | "lodash" => Some(super::builtins_ext::lodash_object()),
         _ => None,
     }
 }
@@ -294,7 +280,7 @@ pub(super) fn get_prop(recv: &JsValue, prop: &str) -> JsValue {
             .find(|(k, _)| k == prop)
             .map(|(_, v)| v.clone())
             .unwrap_or(JsValue::Undefined),
-        _ => JsValue::Undefined,
+        other => super::builtins_ext::get_ext_prop(other, prop),
     }
 }
 
@@ -308,8 +294,13 @@ pub(super) fn set_prop(recv: &mut JsValue, prop: &str, value: JsValue) -> Result
             }
             Ok(())
         }
-        JsValue::Arr(_) => {
-            // 数组属性赋值:忽略(简化)
+        JsValue::Arr(items) => {
+            if let Ok(idx) = prop.parse::<usize>() {
+                if items.len() <= idx {
+                    items.resize(idx + 1, JsValue::Undefined);
+                }
+                items[idx] = value;
+            }
             Ok(())
         }
         _ => Err(format!("不能给 {recv:?} 设置属性 {prop}")),

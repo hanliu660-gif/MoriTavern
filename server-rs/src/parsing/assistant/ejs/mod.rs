@@ -40,6 +40,7 @@ use super::{AssistantVars, RenderCtx};
 
 mod ast;
 mod budget;
+mod builtins_ext;
 #[cfg(test)]
 mod compat_tests;
 mod env;
@@ -48,6 +49,7 @@ mod exec;
 mod exec_ext;
 mod lexer;
 mod parser;
+mod parser_ext;
 mod value;
 
 // 供 assistant 模块(AssistantVars::get_js/set_js/add_js)引用的公共项
@@ -624,13 +626,13 @@ mod tests {
         assert_eq!(render("<%= parseJSON('42') %>", &mut v), "42");
     }
 
-    /// jsonPatch:返回原对象(容错),不修改原对象
+    /// jsonPatch: 接入真实 RFC 6902 补丁引擎，原地更新并返回补丁后对象；非法参数容错返回原值
     #[test]
-    fn json_patch_returns_dest() {
+    fn json_patch_applies_rfc6902_and_handles_invalid_inputs() {
         let mut v = AssistantVars::new();
         let tpl = "<% var obj = { a: 1 }; var r = jsonPatch(obj, { op: 'replace', path: '/a', value: 2 }); %><%= r.a %>/<%= obj.a %>";
-        assert_eq!(render(tpl, &mut v), "1/1");
-        // 非对象参数不报错
+        assert_eq!(render(tpl, &mut v), "2/2");
+        // 非对象参数与无参容错不报错
         assert_eq!(render("<%= jsonPatch(null, {}) %>", &mut v), "null");
         assert_eq!(render("<%= jsonPatch() %>", &mut v), "undefined");
     }

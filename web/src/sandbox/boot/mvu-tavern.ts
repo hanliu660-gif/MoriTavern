@@ -3,6 +3,7 @@
 import { IFRAME_EVENTS, TAVERN_EVENTS } from '../../utils/tavernRuntimeTypes';
 import { MVU_INLINE_ENGINE_JS } from '../mvu-inline-engine';
 import { TAVERN_COMPAT_SHIM_JS } from '../tavern-compat-shim';
+import { buildEcosystemRuntimeJs } from '../th-runtime/ecosystem';
 
 const EXTRA_TAVERN_KEYS = Object.keys(TAVERN_EVENTS).filter((k) => k !== 'MESSAGE_SWIPED');
 const TAVERN_OVERRIDES: Record<string, string> = {};
@@ -312,8 +313,7 @@ globalThis.getChatMessages=function(id,opts){
 };
 const __kdSubstituteMacros=function(text){
   const raw=typeof text==='string'?text:String(text??'');
-  if(!raw||raw.indexOf('{{')===-1)return raw;
-  return raw.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g,function(m,expr){
+  const out=(!raw||raw.indexOf('{{')===-1)?raw:raw.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g,function(m,expr){
     const k=String(expr||'').trim();
     const kl=k.toLowerCase();
     if(kl==='lastmessageid')return String(typeof getLastMessageId==='function'?getLastMessageId():-1);
@@ -338,6 +338,7 @@ const __kdSubstituteMacros=function(text){
     }
     return m;
   });
+  return typeof __kdApplyMacroLikes==='function'?__kdApplyMacroLikes(out):out;
 };
 globalThis.substitudeMacros=__kdSubstituteMacros;
 globalThis.substituteMacros=__kdSubstituteMacros;
@@ -365,8 +366,10 @@ rpc('audio-snapshot').then(function(v){
     bgm:C.bgm&&typeof C.bgm==='object'?C.bgm:__kdAudioEmpty(),
     ambient:C.ambient&&typeof C.ambient==='object'?C.ambient:__kdAudioEmpty()
   };
+  if(typeof __kdEcoSyncDelta==='function')__kdEcoSyncDelta({audio:__kdAudioCache});
 }).catch(function(){});
 ${TAVERN_COMPAT_SHIM_JS}
+${buildEcosystemRuntimeJs()}
 const __kdSyncChatMessages=function(range,opts){
   const msgs=__kdRuntimeSnap.messages;
   if(!msgs||msgs.length===0)return [];
@@ -398,120 +401,25 @@ const __kdSyncChatMessages=function(range,opts){
   }
   return out;
 };
-const __kdPosN2S={0:'before_character_definition',1:'after_character_definition',2:'before_author_note',3:'after_author_note',4:'at_depth',5:'before_example_messages',6:'after_example_messages',7:'outlet'};
-const __kdToV3WbEntry=function(e,idx){
-  const rs=e&&typeof e.strategy==='object'?e.strategy:null;
-  const rp=e&&typeof e.position==='object'?e.position:null;
-  const ks=Array.isArray(rs&&rs.keys)?rs.keys:(Array.isArray(e.keys)?e.keys:(Array.isArray(e.key)?e.key:[]));
-  const sks=Array.isArray(rs&&rs.keys_secondary&&rs.keys_secondary.keys)?rs.keys_secondary.keys:(Array.isArray(e.keys_secondary)?e.keys_secondary:(Array.isArray(e.keysecondary)?e.keysecondary:[]));
-  return {
-    uid:Number.isInteger(Number(e.uid))?Number(e.uid):(idx||0),
-    name:typeof e.name==='string'&&e.name?e.name:String(e.comment||''),
-    enabled:typeof e.enabled==='boolean'?e.enabled:(e.disable!==true),
-    strategy:{type:(rs&&rs.type)||(e.constant?'constant':'selective'),keys:ks.map(function(k){return __kdParseRegexStr(k)||String(k);}),keys_secondary:{logic:(rs&&rs.keys_secondary&&rs.keys_secondary.logic)||'and_any',keys:sks.map(function(k){return __kdParseRegexStr(k)||String(k);})},scan_depth:(rs&&rs.scan_depth)||'same_as_global'},
-    position:{type:(rp&&rp.type)||__kdPosN2S[Number(e.position||0)]||'before_character_definition',role:(rp&&rp.role)||'system',depth:Number((rp?rp.depth:e.depth)??4),order:Number((rp?rp.order:e.order)??100)},
-    content:String(e.content||''),
-    probability:typeof e.probability==='number'?e.probability:100,
-    recursion:{prevent_incoming:Boolean(e.recursion&&e.recursion.prevent_incoming),prevent_outgoing:Boolean(e.recursion&&e.recursion.prevent_outgoing),delay_until:(e.recursion&&e.recursion.delay_until)||null},
-    effect:{sticky:(e.effect&&e.effect.sticky)||null,cooldown:(e.effect&&e.effect.cooldown)||null,delay:(e.effect&&e.effect.delay)||null},
-  };
-};
-const TavernHelper=Object.freeze({
-  playAudio:function(type,audio){send('audio',{op:'playAudio',args:[type,audio&&typeof audio==='object'?audio:null]});},
-  pauseAudio:function(type){send('audio',{op:'pauseAudio',args:[type]});},
-  getAudioList:function(type){const t=type==='ambient'?'ambient':'bgm';return (__kdAudioCache.list[t]||[]).map(function(x){return {title:(x&&x.title)||'',url:(x&&x.url)||''};});},
-  replaceAudioList:function(type,audioList){send('audio',{op:'replaceAudioList',args:[type,Array.isArray(audioList)?audioList:[]]});},
-  appendAudioList:function(type,audioList){send('audio',{op:'appendAudioList',args:[type,Array.isArray(audioList)?audioList:[]]});},
+const TavernHelper=Object.freeze(Object.assign({},__kdEcoExports,{
   getAudioSettings:function(type){const t=type==='ambient'?'ambient':'bgm';return Object.assign({},__kdAudioCache.settings[t]||__kdAudioDefaults[t]);},
-  setAudioSettings:function(type,settings){send('audio',{op:'setAudioSettings',args:[type,settings&&typeof settings==='object'?settings:{}]});},
-  getCurrentAudio:function(type){const t=type==='ambient'?'ambient':'bgm';const c=__kdAudioCache.current[t]||__kdAudioEmpty();return {src:c.src||'',title:c.title||'',playing:!!c.playing,progress:typeof c.progress==='number'?c.progress:0};},
-  errorCatched:errorCatched,
-  eventOn:eventOn,
-  eventOnce:eventOnce,
-  eventOff:eventOff,
-  eventRemoveListener:eventRemoveListener,
-  eventMakeFirst:eventMakeFirst,
-  eventMakeLast:eventMakeLast,
-  eventEmit:eventEmit,
-  eventEmitAndWait:eventEmitAndWait,
-  eventClearEvent:eventClearEvent,
-  eventClearListener:eventClearListener,
-  eventClearAll:eventClearAll,
-  tavern_events:tavern_events,
-  iframe_events:iframe_events,
-  getVariables:getVariables,
-  getAllVariables:getAllVariables,
+  errorCatched:errorCatched,eventOn:eventOn,eventOnce,eventOff:eventOff,eventRemoveListener,eventMakeFirst,eventMakeLast,eventEmit:eventEmit,eventEmitAndWait,eventClearEvent,eventClearListener,eventClearAll,tavern_events,iframe_events,getVariables,getAllVariables,
   getVariable:function(key,opts){return _.get(getVariables(opts),key);},
-  replaceVariables:replaceVariables,
-  insertOrAssignVariables:insertOrAssignVariables,
-  insertVariables:insertVariables,
-  deleteVariable:deleteVariable,
-  updateVariablesWith:updateVariablesWith,
-  getScriptId:globalThis.getScriptId,
-  getScriptName:globalThis.getScriptName,
-  getScriptInfo:globalThis.getScriptInfo,
-  getCurrentMessageId:globalThis.getCurrentMessageId,
-  triggerSlash:triggerSlash,
-  triggerSlashWithResult:triggerSlashWithResult,
-  substitudeMacros:__kdSubstituteMacros,
-  substituteMacros:__kdSubstituteMacros,
-  getButtonEvent:getButtonEvent,
-  eventOnButton:function(name,cb){return eventOn(getButtonEvent(name),cb);},
-  getScriptButtons:getScriptButtons,
-  appendInexistentScriptButtons:appendInexistentScriptButtons,
-  replaceScriptButtons:replaceScriptButtons,
-  injectPrompts:function(prompts){return Promise.resolve(Array.isArray(prompts)?prompts:[]);},
-  uninjectPrompts:function(){return Promise.resolve();},
-  getPreset:function(){return {prompts:[],prompt_order:[]};},
-  getWorldbookNames:function(){const a=__kdRuntimeSnap&&__kdRuntimeSnap.worldbooks&&__kdRuntimeSnap.worldbooks.all;return Array.isArray(a)&&a.length?a.slice():(__KD_LOREBOOK__?[__KD_LOREBOOK__]:[]);},
-  getGlobalWorldbookNames:function(){const g=__kdRuntimeSnap&&__kdRuntimeSnap.worldbooks&&__kdRuntimeSnap.worldbooks.global;return Array.isArray(g)?g.slice():[];},
-  getAllEnabledWorldbookNames:function(){return this.getWorldbookNames();},
-  getChatWorldbookName:function(){return (__kdRuntimeSnap&&__kdRuntimeSnap.worldbooks&&__kdRuntimeSnap.worldbooks.chat)||null;},
-  getLastMessageId:getLastMessageId,
-  setChatMessages:setChatMessages,
-  setChatMessage:setChatMessage,
-  createChatMessages:createChatMessages,
-  deleteChatMessages:deleteChatMessages,
-  getTokenCountAsync:getTokenCountAsync,
-  generateRaw:generateRaw,
+  replaceVariables,insertOrAssignVariables,insertVariables,deleteVariable,updateVariablesWith,
+  getScriptId:globalThis.getScriptId,getScriptName:globalThis.getScriptName,getScriptInfo:globalThis.getScriptInfo,getCurrentMessageId:globalThis.getCurrentMessageId,
+  triggerSlash,triggerSlashWithResult,substitudeMacros:__kdSubstituteMacros,substituteMacros:__kdSubstituteMacros,
+  getButtonEvent,eventOnButton:function(name,cb){return eventOn(getButtonEvent(name),cb);},
+  getScriptButtons,appendInexistentScriptButtons,replaceScriptButtons,
   getCurrentCharPrimaryLorebook:function(){return getCharLorebooks().primary;},
-  getCharWorldbookNames:getCharLorebooks,
-  getCharLorebooks:getCharLorebooks,
-  getLorebookEntries:function(name){if(!__KD_LOREBOOK__||String(name)!==__KD_LOREBOOK__)return Promise.resolve(null);return rpc('lorebook-entries',String(name));},
-  getWorldbook:function(name){return this.getLorebookEntries(name).then(function(l){return Array.isArray(l)?l.map(__kdToV3WbEntry):[];});},
-  setLorebookEntries:function(name,list){if(!__KD_LOREBOOK__||String(name)!==__KD_LOREBOOK__)return Promise.resolve(false);return rpc('lorebook-set',String(name),Array.isArray(list)?list:[]);},
-  replaceWorldbook:function(name,entries){return this.setLorebookEntries(name,entries).then(function(){});},
-  createLorebookEntries:createLorebookEntries,
-  createWorldbookEntries:function(name,entries){return createLorebookEntries(name,entries).then(function(r){const list=Array.isArray(r&&r.entries)?r.entries.map(__kdToV3WbEntry):[];return {worldbook:list,new_entries:list.slice(-(Array.isArray(entries)?entries.length:0))};});},
-  deleteWorldbookEntries:function(name,pred){const self=this;return self.getWorldbook(name).then(function(cur){const del=[],kept=[];for(let i=0;i<cur.length;i++){if(typeof pred==='function'&&pred(cur[i]))del.push(cur[i]);else kept.push(cur[i]);}return self.replaceWorldbook(name,kept).then(function(){return {worldbook:kept,deleted_entries:del};});});},
-  updateWorldbookWith:function(name,fn){const self=this;return self.getWorldbook(name).then(function(entries){if(typeof fn!=='function')return entries;return Promise.resolve(fn(entries)).then(function(next){return Array.isArray(next)?self.replaceWorldbook(name,next).then(function(){return next;}):entries;});});},
-  initializeGlobal:initializeGlobal,
-  waitGlobalInitialized:waitGlobalInitialized,
-  getTavernHelperVersion:getTavernHelperVersion,
-  getFrontendVersion:getFrontendVersion,
-  getTavernVersion:getTavernVersion,
-  getIframeName:getIframeName,
-  getMessageId:getMessageId,
-  reloadIframe:reloadIframe,
-  isInstalledExtension:isInstalledExtension,
-  builtin:__kdBuiltin,
+  getLorebookEntries:function(name){return __kdEcoExports.getLorebookEntries(name);},
+  setLorebookEntries:function(name,list){return __kdEcoExports.setLorebookEntries(name,list);},
+  getLastMessageId,setChatMessages,setChatMessage,createChatMessages,deleteChatMessages,getTokenCountAsync,
+  initializeGlobal,waitGlobalInitialized,getTavernHelperVersion,getFrontendVersion,getTavernVersion,getIframeName,getMessageId,reloadIframe,isInstalledExtension,builtin:__kdBuiltin,
   getChatMessages:function(range,opts){if(__kdRuntimeSnap&&Array.isArray(__kdRuntimeSnap.messages))return __kdSyncChatMessages(range,opts);return rpc('chat-messages',range===undefined?0:range,opts&&typeof opts==='object'?opts:{});},
-});
+}));
 globalThis.TavernHelper=TavernHelper;
+for(const __ek of Object.keys(__kdEcoExports)){globalThis[__ek]=TavernHelper[__ek];}
 globalThis.eventOnButton=TavernHelper.eventOnButton;
-globalThis.injectPrompts=TavernHelper.injectPrompts;
-globalThis.uninjectPrompts=TavernHelper.uninjectPrompts;
-globalThis.getWorldbookNames=TavernHelper.getWorldbookNames;
-globalThis.getGlobalWorldbookNames=TavernHelper.getGlobalWorldbookNames;
-globalThis.getAllEnabledWorldbookNames=TavernHelper.getAllEnabledWorldbookNames;
-globalThis.getCharWorldbookNames=TavernHelper.getCharWorldbookNames;
-globalThis.getChatWorldbookName=TavernHelper.getChatWorldbookName;
-globalThis.getWorldbook=TavernHelper.getWorldbook.bind(TavernHelper);
-globalThis.replaceWorldbook=TavernHelper.replaceWorldbook.bind(TavernHelper);
-globalThis.updateWorldbookWith=TavernHelper.updateWorldbookWith.bind(TavernHelper);
-globalThis.createWorldbookEntries=TavernHelper.createWorldbookEntries.bind(TavernHelper);
-globalThis.deleteWorldbookEntries=TavernHelper.deleteWorldbookEntries.bind(TavernHelper);
-globalThis.getPreset=TavernHelper.getPreset;
 globalThis.iframe_events=iframe_events;
 const Kedai=Object.freeze({
   capabilities:Object.freeze({floors:true,chatWrite:false,network:false,generate:false}),

@@ -584,6 +584,10 @@ fn substitute_regex_macros(
         vars: &mut vars_buf,
         assistant_vars: None,
         scopes: scopes_buf.as_mut(),
+        user_avatar_path: "",
+        char_avatar_path: "",
+        last_swipe_id: None,
+        current_swipe_id: None,
     };
     if is_find_pattern {
         expand_macros_readonly_for_regex(text, &mut mctx, mode == 2)

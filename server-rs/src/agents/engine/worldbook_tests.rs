@@ -105,18 +105,29 @@ fn keyword_entries_inject_on_match() {
     assert!(text.contains("图书馆很安静"));
 }
 
-/// 概率门控只作用于触发条目:constant 条目即使 use_probability=true/probability=0
-/// 也必须注入(2026-09-13 批次 3 核实并锁定:常驻条目进 system 前缀,若参与概率
-/// 会每轮扰动缓存前缀;实现上概率判定位于 constant 分支之后,本测试锁死该不变式)。
+/// Phase 5:constant 条目在显式 use_probability=true 且 probability < 100 时遵守概率闸;
+/// use_probability=false 或 probability=100 时仍恒定注入。
 #[test]
-fn constant_entries_ignore_probability() {
+fn constant_entries_honor_explicit_probability_below_100() {
     let mut e = entry("世界观", vec![], "常驻设定", true, true);
     e.use_probability = true;
-    e.probability = 0; // 0 = 永不注入;若常驻条目参与概率,本断言即失败
+    e.probability = 0; // 显式 0% → 不注入
     let history = vec![message("user", "你好")];
-    let text = collect_world_text(&[e], &history, &mut AssistantVars::new())
-        .expect("常驻条目不参与概率,必须注入");
+    assert!(
+        collect_world_text(&[e.clone()], &history, &mut AssistantVars::new()).is_none(),
+        "constant + use_probability=true + probability=0 应被概率门控拦下"
+    );
+    // probability=100 → 恒定注入
+    e.probability = 100;
+    let text = collect_world_text(&[e.clone()], &history, &mut AssistantVars::new())
+        .expect("probability=100 的常驻条目必须注入");
     assert!(text.contains("常驻设定"));
+    // use_probability=false 即使 probability=0 也恒定注入
+    e.use_probability = false;
+    e.probability = 0;
+    let text2 = collect_world_text(&[e], &history, &mut AssistantVars::new())
+        .expect("use_probability=false 的常驻条目必须注入");
+    assert!(text2.contains("常驻设定"));
 }
 
 /// 触发条目参与概率:probability=0 时命中也不注入(证明门控确实作用于触发条目,
@@ -211,14 +222,12 @@ fn assistant_text_in_window_triggers() {
     );
 }
 
-/// WB-A 的窗口仍以 user 消息计数:条目 depth=2、历史有 3 条 user 消息时,
-/// 跨度起点=倒数第 2 条 user 消息,其**之前**的 assistant 叙述掉出窗口不命中;
-/// 起点之后(user 消息之间与其后)的 assistant 叙述命中。
+/// Phase 5:窗口按逐条消息(user + assistant 合计)计数:depth=2 扫描最后 2 条消息。
 #[test]
-fn assistant_text_window_still_counted_by_user_messages() {
+fn scan_window_counts_individual_messages() {
     let mut e = entry("地点", vec!["触发词"], "图书馆安静。", false, true);
     e.depth = 2;
-    // 触发词只在跨度起点之前的 assistant 消息里
+    // 触发词在第 3 条(倒数第 3 条),超出最后 2 条窗口
     let out_of_window = vec![
         message("assistant", "甲触发词甲"),
         message("user", "u1"),
@@ -228,9 +237,9 @@ fn assistant_text_window_still_counted_by_user_messages() {
     ];
     assert!(
         collect_world_text(&[e.clone()], &out_of_window, &mut AssistantVars::new()).is_none(),
-        "倒数第 2 条 user 消息(u2)之前的 assistant 文本应已滑出窗口"
+        "最后 2 条消息(u2, u3)之前的 assistant 文本应已滑出窗口"
     );
-    // 同一条目,把触发词挪到跨度起点之后的 assistant 消息里
+    // 触发词位于倒数第 2 条 assistant 消息内 → 命中
     let in_window = vec![
         message("user", "u1"),
         message("assistant", "甲"),
@@ -240,7 +249,7 @@ fn assistant_text_window_still_counted_by_user_messages() {
     ];
     assert!(
         collect_world_text(&[e], &in_window, &mut AssistantVars::new()).is_some(),
-        "跨度起点(u2)之后的 assistant 文本应命中"
+        "最后 2 条窗口内的 assistant 文本应命中"
     );
 }
 
@@ -258,13 +267,18 @@ fn scan_depth_zero_scans_all_messages() {
     assert!(collect_world_text(&[e], &history, &mut AssistantVars::new()).is_some());
 }
 
-/// WB-A 保持「空池不命中」不变式:历史里没有 user 消息时窗口无从锚定,不激发
-/// (与改动前的空 user 池语义一致,避免全新会话/纯 assistant 历史下的意外注入)
+/// Phase 5:仅含开场白的第 0 轮(`user_total == 0`, 1 条 assistant 消息)可正常触发关键词条目;
+/// 真正空历史([])才不触发。
 #[test]
-fn history_without_user_message_does_not_trigger() {
+fn greeting_only_turn_zero_triggers_and_empty_history_does_not() {
     let entries = vec![entry("地点", vec!["图书馆"], "图书馆安静。", false, true)];
-    let history = vec![message("assistant", "这里是图书馆,很安静")];
-    assert!(collect_world_text(&entries, &history, &mut AssistantVars::new()).is_none());
+    let greeting_only = vec![message("assistant", "这里是图书馆,很安静")];
+    let hit = collect_world_text(&entries, &greeting_only, &mut AssistantVars::new());
+    assert!(
+        hit.as_deref().is_some_and(|t| t.contains("图书馆安静")),
+        "开场白第 0 轮应触发关键词条目: {hit:?}"
+    );
+    assert!(collect_world_text(&entries, &[], &mut AssistantVars::new()).is_none());
 }
 
 /// system 角色消息不入扫描池(与消息数组侧「history 中的 system 跳过」同口径)
@@ -924,4 +938,435 @@ fn filters_mvu_update_and_mvu_plot_entries_by_stage_while_preserving_initvar() {
     assert!(extra_all.contains("触发更新规则"), "额外分析应保留触发 [MVU_UPDATE]");
     assert!(!extra_all.contains("正文剧情核心设定"), "额外分析应排除仅含 [mvu_plot] 的条目");
     assert!(extra_all.contains("双阶段共享内容"), "额外分析应保留双标条目");
+}
+
+#[test]
+fn phase5_message_count_timing_sticky_cooldown_delay() {
+    let mut e_delay = entry("延迟条目", vec!["触发"], "延迟内容", false, true);
+    e_delay.id = 10;
+    e_delay.st.delay = 3;
+
+    let mut e_sticky_cd = entry("粘性冷却", vec!["火焰"], "火焰爆发", false, true);
+    e_sticky_cd.id = 11;
+    e_sticky_cd.sticky = 2;
+    e_sticky_cd.cooldown = 2;
+
+    let entries = vec![e_delay, e_sticky_cd];
+    let mut timing: HashMap<i64, WorldTimingState> = HashMap::new();
+
+    // 2 条消息(assistant + user): delay=3 尚未达到; 火焰在 msg_count=2 首次命中 -> sticky_until=4, cooldown_until=6
+    let h2 = vec![message("assistant", "开场白"), message("user", "触发 火焰")];
+    let mut vars = AssistantVars::new();
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let g2 = collect_world_text_grouped_with_opts(
+        &entries,
+        &h2,
+        &mut rctx,
+        WorldScanOptions {
+            timing: Some(&mut timing),
+            ..Default::default()
+        },
+    );
+    let t2: String = g2.triggered.iter().map(|i| i.text.as_str()).collect();
+    assert!(!t2.contains("延迟内容"), "msg_count=2 < delay=3 不应触发: {t2}");
+    assert!(t2.contains("火焰爆发"), "msg_count=2 首次命中火焰应触发: {t2}");
+
+    // 3 条消息(无关键词): delay=3 满足若含关键词; 火焰仍在 sticky 期内(3 <= 4) 即使无关键词也保持触发
+    let h3 = vec![
+        message("assistant", "开场白"),
+        message("user", "触发 火焰"),
+        message("assistant", "普通回复"),
+    ];
+    let mut rctx3 = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let g3 = collect_world_text_grouped_with_opts(
+        &entries,
+        &h3,
+        &mut rctx3,
+        WorldScanOptions {
+            timing: Some(&mut timing),
+            ..Default::default()
+        },
+    );
+    let t3: String = g3.triggered.iter().map(|i| i.text.as_str()).collect();
+    assert!(t3.contains("延迟内容"), "msg_count=3 >= delay=3 应触发: {t3}");
+    assert!(t3.contains("火焰爆发"), "msg_count=3 在 sticky 窗口(<=4)内应保持激活: {t3}");
+
+    // 5 条消息(超过 sticky_until=4，落在 cooldown_until=6 内): 即使新消息再次提及火焰也处于冷却期被拦截
+    let h5 = vec![
+        message("assistant", "a1"),
+        message("user", "u1"),
+        message("assistant", "a2"),
+        message("user", "u2"),
+        message("assistant", "再次出现火焰"),
+    ];
+    let mut rctx5 = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let g5 = collect_world_text_grouped_with_opts(
+        &entries,
+        &h5,
+        &mut rctx5,
+        WorldScanOptions {
+            timing: Some(&mut timing),
+            ..Default::default()
+        },
+    );
+    let t5: String = g5.triggered.iter().map(|i| i.text.as_str()).collect();
+    assert!(!t5.contains("火焰爆发"), "msg_count=5 在 cooldown(<=6)内不应重触发: {t5}");
+
+    // 7 条消息(超过 cooldown_until=6): 再次提及火焰可重新激活
+    let mut h7 = h5;
+    h7.push(message("user", "u3"));
+    h7.push(message("assistant", "冷却结束后的火焰"));
+    let mut rctx7 = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let g7 = collect_world_text_grouped_with_opts(
+        &entries,
+        &h7,
+        &mut rctx7,
+        WorldScanOptions {
+            timing: Some(&mut timing),
+            ..Default::default()
+        },
+    );
+    let t7: String = g7.triggered.iter().map(|i| i.text.as_str()).collect();
+    assert!(t7.contains("火焰爆发"), "msg_count=7 冷却结束后应重新激活: {t7}");
+}
+
+#[test]
+fn phase5_extra_scan_fields_match_flags_and_parsing() {
+    let raw_book = serde_json::json!({
+        "character_book": {
+            "entries": [{
+                "keys": ["test"],
+                "content": "body",
+                "enabled": true,
+                "match_persona_description": true,
+                "matchCharacterDescription": true,
+                "match_character_personality": true,
+                "extensions": {
+                    "match_character_depth_prompt": true,
+                    "matchScenario": true,
+                    "match_creator_notes": true
+                },
+                "characterFilter": {
+                    "isExclude": false,
+                    "names": ["Alice.png"],
+                    "tags": ["fantasy"]
+                },
+                "triggers": ["normal", "continue"]
+            }]
+        }
+    });
+    let parsed_entries = crate::parsing::world_book::character_book_entries(&raw_book);
+    assert_eq!(parsed_entries.len(), 1);
+    let st = &parsed_entries[0].st;
+    assert!(st.match_persona_description);
+    assert!(st.match_character_description);
+    assert!(st.match_character_personality);
+    assert!(st.match_character_depth_prompt);
+    assert!(st.match_scenario);
+    assert!(st.match_creator_notes);
+    assert_eq!(st.triggers, vec!["normal", "continue"]);
+    let cf = st.character_filter.as_ref().expect("应解析 characterFilter");
+    assert!(!cf.is_exclude);
+    assert_eq!(cf.names, vec!["Alice.png"]);
+    assert_eq!(cf.tags, vec!["fantasy"]);
+
+    let make = |id: i64, key: &str, content: &str| {
+        let mut e = entry(content, vec![key], content, false, true);
+        e.id = id;
+        e
+    };
+    let mut e_persona = make(1, "北方游侠", "命中人设");
+    e_persona.st.match_persona_description = true;
+    let mut e_desc = make(2, "银发剑士", "命中角色描述");
+    e_desc.st.match_character_description = true;
+    let mut e_pers = make(3, "外冷内热", "命中性格");
+    e_pers.st.match_character_personality = true;
+    let mut e_depth = make(4, "深层指令词", "命中深度提示");
+    e_depth.st.match_character_depth_prompt = true;
+    let mut e_scen = make(5, "雪山客栈", "命中场景");
+    e_scen.st.match_scenario = true;
+    let mut e_notes = make(6, "作者备注词", "命中作者注");
+    e_notes.st.match_creator_notes = true;
+    let e_disabled = make(7, "雪山客栈", "未开开关不应命中");
+
+    let entries = vec![
+        e_persona,
+        e_desc,
+        e_pers,
+        e_depth,
+        e_scen,
+        e_notes,
+        e_disabled,
+    ];
+    let history = vec![message("user", "普通寒暄不含上述任何词")];
+    let mut vars = AssistantVars::new();
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let grouped = collect_world_text_grouped_with_opts(
+        &entries,
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            extra_scan: WorldExtraScanFields {
+                persona_description: "我是一名北方游侠",
+                character_description: "她是银发剑士",
+                character_personality: "性格外冷内热",
+                character_depth_prompt: "牢记深层指令词",
+                scenario: "大雪封山的雪山客栈",
+                creator_notes: "附带作者备注词",
+                injected_scan_texts: Vec::new(),
+            },
+            ..Default::default()
+        },
+    );
+    let all: String = grouped.triggered.iter().map(|i| i.text.as_str()).collect();
+    for want in [
+        "命中人设",
+        "命中角色描述",
+        "命中性格",
+        "命中深度提示",
+        "命中场景",
+        "命中作者注",
+    ] {
+        assert!(all.contains(want), "应命中 {want}: {all}");
+    }
+    assert!(
+        !all.contains("未开开关不应命中"),
+        "未开启 match_scenario 时不应扫描 scenario: {all}"
+    );
+}
+
+#[test]
+fn phase5_character_filter_and_triggers_and_multi_group_split() {
+    let mut e_inc_name = entry("仅爱丽丝", vec!["你好"], "爱丽丝专属", false, true);
+    e_inc_name.id = 1;
+    e_inc_name.st.character_filter = Some(crate::parsing::world_book_match::CharacterFilter {
+        is_exclude: false,
+        names: vec!["Alice.png".into()],
+        tags: vec![],
+    });
+
+    let mut e_exc_tag = entry("排除科幻", vec!["你好"], "非科幻专属", false, true);
+    e_exc_tag.id = 2;
+    e_exc_tag.st.character_filter = Some(crate::parsing::world_book_match::CharacterFilter {
+        is_exclude: true,
+        names: vec![],
+        tags: vec!["sci-fi".into()],
+    });
+
+    let mut e_trig_cont = entry("仅续写", vec!["你好"], "续写触发", false, true);
+    e_trig_cont.id = 3;
+    e_trig_cont.st.triggers = vec!["continue".into(), "regenerate".into()];
+
+    // 多组逗号拆分: 组A,组B 激活后应同时阻断 组A 与 组B 的其它条目
+    let mut e_g_both = entry("双组常驻", vec![], "双组胜出", true, true);
+    e_g_both.id = 4;
+    e_g_both.st.group = "groupA, groupB".into();
+
+    let mut e_g_a = entry("组A落选", vec!["你好"], "组A不应出现", false, true);
+    e_g_a.id = 5;
+    e_g_a.st.group = "groupA".into();
+
+    let mut e_g_b = entry("组B落选", vec!["你好"], "组B不应出现", false, true);
+    e_g_b.id = 6;
+    e_g_b.st.group = "groupB".into();
+
+    // constant + use_probability=false 即使 probability=0 也仍 100% 激活
+    let mut e_const_no_prob = entry("无概率常驻", vec![], "必定常驻", true, true);
+    e_const_no_prob.id = 7;
+    e_const_no_prob.use_probability = false;
+    e_const_no_prob.probability = 0;
+
+    let entries = vec![
+        e_inc_name,
+        e_exc_tag,
+        e_trig_cont,
+        e_g_both,
+        e_g_a,
+        e_g_b,
+        e_const_no_prob,
+    ];
+    let history = vec![message("user", "你好")];
+    let mut vars = AssistantVars::new();
+
+    // 1) Alice (tags=["fantasy"]) + normal: 爱丽丝专属✓, 非科幻专属✓, 仅续写✗, 双组胜出✓, 组A/组B✗, 必定常驻✓
+    let mut rctx1 = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let g1 = collect_world_text_grouped_with_opts(
+        &entries,
+        &history,
+        &mut rctx1,
+        WorldScanOptions {
+            generation_type: Some("normal"),
+            character_filter_ctx: WorldCharacterFilterCtx {
+                character_id: "char-1",
+                character_name: "Alice",
+                character_avatar: "/api/avatars/Alice.png",
+                character_tags: vec!["fantasy".into()],
+            },
+            ..Default::default()
+        },
+    );
+    let text1: String = g1
+        .constant
+        .iter()
+        .chain(g1.triggered.iter())
+        .map(|i| i.text.as_str())
+        .collect();
+    assert!(text1.contains("爱丽丝专属"), "{text1}");
+    assert!(text1.contains("非科幻专属"), "{text1}");
+    assert!(!text1.contains("续写触发"), "normal 不应触发 continue 条目: {text1}");
+    assert!(text1.contains("双组胜出"), "{text1}");
+    assert!(!text1.contains("组A不应出现"), "逗号拆分后 groupA 应被阻断: {text1}");
+    assert!(!text1.contains("组B不应出现"), "逗号拆分后 groupB 应被阻断: {text1}");
+    assert!(text1.contains("必定常驻"), "{text1}");
+
+    // 2) Bob (tags=["sci-fi"]) + continue: 爱丽丝专属✗, 非科幻专属✗, 仅续写✓
+    let mut rctx2 = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let g2 = collect_world_text_grouped_with_opts(
+        &entries,
+        &history,
+        &mut rctx2,
+        WorldScanOptions {
+            generation_type: Some("continue"),
+            character_filter_ctx: WorldCharacterFilterCtx {
+                character_id: "char-2",
+                character_name: "Bob",
+                character_avatar: "",
+                character_tags: vec!["sci-fi".into()],
+            },
+            ..Default::default()
+        },
+    );
+    let text2: String = g2
+        .constant
+        .iter()
+        .chain(g2.triggered.iter())
+        .map(|i| i.text.as_str())
+        .collect();
+    assert!(!text2.contains("爱丽丝专属"), "Bob 不在 names 白名单: {text2}");
+    assert!(!text2.contains("非科幻专属"), "sci-fi 标签应被排除: {text2}");
+    assert!(text2.contains("续写触发"), "continue 应触发: {text2}");
+}
+
+#[test]
+fn phase5_merge_dynamic_injections_and_should_scan_work() {
+    use crate::agents::engine::worldbook_filters::merge_dynamic_injections;
+    use crate::models::types::InjectPromptItem;
+    use crate::parsing::assistant::InjectedPrompt;
+
+    let ejs = vec![
+        InjectedPrompt {
+            key: "k_before".into(),
+            prompt: "EJS头部".into(),
+            order: 10,
+            position: 2,
+            sticky: false,
+            uid: String::new(),
+            depth: None,
+            role: None,
+        },
+        InjectedPrompt {
+            key: "k_depth".into(),
+            prompt: "EJS深度".into(),
+            order: 20,
+            position: 1,
+            sticky: false,
+            uid: String::new(),
+            depth: Some(3),
+            role: Some("user".into()),
+        },
+        InjectedPrompt {
+            key: "k_none".into(),
+            prompt: "EJS忽略".into(),
+            order: 1,
+            position: -1,
+            sticky: false,
+            uid: String::new(),
+            depth: None,
+            role: None,
+        },
+    ];
+    let req_items = vec![
+        InjectPromptItem {
+            id: Some("r1".into()),
+            content: "请求前注".into(),
+            role: Some(json!("system")),
+            position: Some(json!("before_chat")),
+            depth: None,
+            order: Some(5),
+            should_scan: Some(true),
+        },
+        InjectPromptItem {
+            id: Some("r2".into()),
+            content: "请求深注".into(),
+            role: Some(json!("assistant")),
+            position: Some(json!("in_chat")),
+            depth: Some(2),
+            order: Some(15),
+            should_scan: Some(false),
+        },
+        InjectPromptItem {
+            id: Some("r3".into()),
+            content: "请求后注".into(),
+            role: Some(json!("system")),
+            position: Some(json!("after_chat")),
+            depth: None,
+            order: Some(30),
+            should_scan: None,
+        },
+        InjectPromptItem {
+            id: Some("r_skip".into()),
+            content: "不应注入".into(),
+            role: None,
+            position: Some(json!("none")),
+            depth: None,
+            order: None,
+            should_scan: None,
+        },
+    ];
+
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut at_depth = Vec::new();
+    let mut buckets = StWorldBuckets::default();
+    merge_dynamic_injections(
+        ejs,
+        &req_items,
+        false,
+        &mut before,
+        &mut after,
+        &mut at_depth,
+        &mut buckets,
+    );
+    assert_eq!(before, vec!["EJS头部", "请求前注"]);
+    assert_eq!(after, vec!["请求后注"]);
+    assert_eq!(at_depth.len(), 2);
+    assert_eq!(at_depth[0].role, "user");
+    assert_eq!(at_depth[0].at_depth, Some(3));
+    assert_eq!(at_depth[1].role, "assistant");
+    assert_eq!(at_depth[1].at_depth, Some(2));
+    assert_eq!(buckets.at_depth.len(), 2);
+    assert_eq!(buckets.at_depth[0].depth, 3);
+    assert_eq!(buckets.at_depth[1].depth, 2);
+
+    // 验证 should_scan 文本能激活世界书关键词条目
+    let e_scan = entry("动态扫描命中", vec!["神秘暗号"], "暗号设定", false, true);
+    let history = vec![message("user", "普通消息")];
+    let mut vars = AssistantVars::new();
+    let mut rctx = crate::parsing::assistant::RenderCtx::new(&mut vars);
+    let grouped = collect_world_text_grouped_with_opts(
+        &[e_scan],
+        &history,
+        &mut rctx,
+        WorldScanOptions {
+            extra_scan: WorldExtraScanFields {
+                injected_scan_texts: vec!["此注入含神秘暗号".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    assert!(
+        grouped.triggered.iter().any(|i| i.text.contains("暗号设定")),
+        "should_scan=true 的动态注入应触发世界书"
+    );
 }

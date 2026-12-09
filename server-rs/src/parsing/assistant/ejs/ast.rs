@@ -2,11 +2,21 @@
 // 由 parser.rs 构建,eval.rs/exec.rs 消费;Expr 引用 value.rs 的 JsValue(字面量)。
 use super::value::JsValue;
 
+/// 变量声明绑定模式(普通标识符 / 对象解构 / 数组解构)
+#[derive(Debug, Clone)]
+pub(super) enum VarPattern {
+    Ident(String),
+    /// 对象解构: (源属性名, 绑定名, 可选默认值)
+    Object(Vec<(String, String, Option<Expr>)>),
+    /// 数组解构: (可选绑定名(None=跳过空位), 可选默认值)
+    Array(Vec<(Option<String>, Option<Expr>)>),
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum Stmt {
     Expr(Expr),
-    /// var/let/const 声明(统一按 var 语义:当前作用域)
-    Var(Vec<(String, Option<Expr>)>),
+    /// var/let/const 声明(支持标识符、对象解构、数组解构)
+    Var(Vec<(VarPattern, Option<Expr>)>),
     If {
         cond: Expr,
         then: Box<Stmt>,
@@ -23,6 +33,16 @@ pub(super) enum Stmt {
         names: Vec<String>,
         iter: Expr,
         body: Box<Stmt>,
+    },
+    ForIn {
+        name: String,
+        iter: Expr,
+        body: Box<Stmt>,
+    },
+    Switch {
+        discriminant: Expr,
+        /// (Some(case_expr) | None for default, statements)
+        cases: Vec<(Option<Expr>, Vec<Stmt>)>,
     },
     While {
         cond: Expr,
