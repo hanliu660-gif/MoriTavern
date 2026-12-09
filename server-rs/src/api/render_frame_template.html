@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
 <title>kedai render panel</title>
 <script>
 // TH-render 等价物宿主文档:消息内 HTML 代码块(含 <html>/<head>/<body 标记)经
@@ -446,6 +447,7 @@ function __kdRewritePanelImports(code) {
 
 // 极简离线 FontAwesome 图标基线 + 零权重常用布局工具兜底样式(< 1.5 KB，卡片自有样式始终优先生效)
 var __KD_OFFLINE_FALLBACK_CSS =
+  'html{color-scheme:dark light;background:transparent;overflow-x:hidden}body{margin:0;padding:0;background:transparent;max-width:100%}' +
   '.fa,.fas,.far,.fab,.fal,.fad,.fa-solid,.fa-regular,.fa-brands{display:inline-block;font-style:normal;font-variant:normal;text-rendering:auto;line-height:1;vertical-align:-0.125em}' +
   '.fa-heart::before{content:"\\2665"}.fa-star::before{content:"\\2605"}.fa-bolt::before{content:"\\26A1"}.fa-fire::before{content:"\\1F525"}' +
   '.fa-shield::before,.fa-shield-halved::before{content:"\\1F6E1"}.fa-coins::before,.fa-coin::before{content:"\\1FA99"}' +

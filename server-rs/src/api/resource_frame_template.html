@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
 <title>kedai resource frame</title>
 <script>
 // 角色卡远程资源界面宿主文档。
@@ -2202,6 +2203,8 @@ function installScriptElement(src, parent) {
 // 按文档顺序串行安装脚本;外部脚本与 ES module 要等它真正执行完再装下一个
 // (module 是异步执行的,抢着装下一个会让作者脚本的相互依赖错序)。
 // 超时兜底:远程脚本被 CSP/网络卡住时不能让 boot 悬挂。
+var __kdModSeq = 0;
+var __kdModDone = (window.__kdModDone = window.__kdModDone || Object.create(null));
 function installScriptsInOrder(list, parent) {
   var chain = Promise.resolve();
   for (var i = 0; i < list.length; i++) {
@@ -2210,14 +2213,32 @@ function installScriptsInOrder(list, parent) {
         return new Promise(function (resolve) {
           var el = installScriptElement(node, parent);
           if (!el) { resolve(); return; }
-          var type = (node.getAttribute('type') || '').toLowerCase();
-          var needsWait = !!node.getAttribute('src') || type === 'module';
-          if (!needsWait) { resolve(); return; }
+          var hasSrc = !!node.getAttribute('src');
+          var elType = (el.getAttribute('type') || '').toLowerCase();
+          if (!hasSrc && elType !== 'module') { resolve(); return; }
           var done = false;
           var finish = function () { if (!done) { done = true; resolve(); } };
-          el.addEventListener('load', finish);
-          el.addEventListener('error', finish);
-          setTimeout(finish, 3000);
+          if (hasSrc) {
+            el.addEventListener('load', finish);
+            el.addEventListener('error', finish);
+            setTimeout(finish, 3000);
+            return;
+          }
+          // 内联 <script type="module"> 规范不触发 load 事件：在其后插入极简哨兵 module，
+          // 按模块插入序紧接执行完即刻唤醒（~16ms），替代原先白等 3000ms 超时。
+          var mid = 'm' + (++__kdModSeq);
+          __kdModDone[mid] = function () {
+            try { delete __kdModDone[mid]; } catch (e) {}
+            finish();
+          };
+          var sentinel = document.createElement('script');
+          sentinel.type = 'module';
+          sentinel.textContent = 'if(window.__kdModDone&&window.__kdModDone[' + JSON.stringify(mid) + '])window.__kdModDone[' + JSON.stringify(mid) + ']();';
+          parent.appendChild(sentinel);
+          setTimeout(function () {
+            try { delete __kdModDone[mid]; } catch (e) {}
+            finish();
+          }, 3000);
         });
       };
     }(list[i]));
@@ -2658,12 +2679,13 @@ function mountHtmlDocument(rawHtml, m) {
       head.removeChild(hn);
     }
     const srcHead = doc.head;
-    // 片段 HTML（无 <html>）补基础零边距，防止状态栏外周多出浏览器默认 8px 留白
-    if (!/<html\b/i.test(rawHtml)) {
-      const baseStyle = document.createElement('style');
-      baseStyle.textContent = 'html,body{margin:0;padding:0;background:transparent;}';
-      head.appendChild(baseStyle);
-    }
+    // 基础透明与配色继承样式（置于卡片自有 <style> 之前、无 !important）：
+    // 1) color-scheme: dark light 匹配父页暗/亮色，防止 Chromium 在暗色宿主下给透明 iframe 涂死白底；
+    // 2) 清零默认 8px 边距与横向溢出，卡片自带 background/padding 仍可完全覆写。
+    const baseStyle = document.createElement('style');
+    baseStyle.setAttribute('data-kd-compat', 'base');
+    baseStyle.textContent = 'html{color-scheme:dark light;background:transparent;overflow-x:hidden;}body{margin:0;padding:0;background:transparent;max-width:100%;}';
+    head.appendChild(baseStyle);
     for (let i = 0; i < srcHead.childNodes.length; i++) {
       const child = srcHead.childNodes[i];
       if (child.nodeType !== 1) continue;
@@ -2836,10 +2858,37 @@ function recordBoot(m, doc, headScripts, bodyScripts, error) {
 // 一张**自然高度的长页**(封面 940×900 起步,流程页更高):固定高度会把封面切掉一截。
 // 这里把文档 scrollHeight 上报宿主按需改高;ResizeObserver 覆盖脚本装配后(postMessage
 // 到 DOM 变动)的尺寸变化,另有 2s 轮询兜底(作者脚本用 canvas/瞬态动画时不触发 RO)。
+var __kdScrollSyncTimer = 0;
+function syncOverflowPolicy(reportedH) {
+  try {
+    var de = document.documentElement;
+    if (!de) return;
+    if (reportedH >= 3980) {
+      de.style.overflowY = 'auto';
+      return;
+    }
+    // 先抑制纵向滚动条防止触发「出滚条→变窄→出横条→更矮」反馈环
+    de.style.overflowY = 'hidden';
+    if (__kdScrollSyncTimer) clearTimeout(__kdScrollSyncTimer);
+    __kdScrollSyncTimer = setTimeout(function () {
+      __kdScrollSyncTimer = 0;
+      try {
+        var curH = contentHeight();
+        var vh = window.innerHeight || 0;
+        // 若宿主处于宽屏定高或 4000px 上限、iframe 视口仍小于内容高度，则恢复纵向滚动
+        if (vh > 0 && curH > vh + 8) de.style.overflowY = 'auto';
+        else de.style.overflowY = 'hidden';
+      } catch (e) {}
+    }, 260);
+  } catch (e) {}
+}
 function reportHeight() {
   try {
     var h = contentHeight();
-    if (h > 0) kdPost({ type: 'height', height: h });
+    if (h > 0) {
+      syncOverflowPolicy(h);
+      kdPost({ type: 'height', height: h });
+    }
   } catch (e) { /* 尺寸不可读时保持宿主默认高度 */ }
 }
 // 只量 body:documentElement.scrollHeight 至少等于 iframe 当前高度(= 视口高),
@@ -2848,9 +2897,30 @@ function reportHeight() {
 function contentHeight() {
   var b = document.body, de = document.documentElement;
   var h = 0;
-  if (b) h = Math.max(b.scrollHeight, b.offsetHeight);
+  if (b) {
+    var rectH = 0;
+    try { rectH = Math.ceil(b.getBoundingClientRect().height); } catch (e) {}
+    var childBottom = 0;
+    try {
+      var children = b.children;
+      for (var ci = 0; ci < children.length; ci += 1) {
+        var el = children[ci];
+        if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+        var r = el.getBoundingClientRect();
+        if (r.height <= 0) continue;
+        var mb = 0;
+        try { mb = parseFloat(getComputedStyle(el).marginBottom) || 0; } catch (e) {}
+        var bot = Math.ceil(r.bottom + (window.scrollY || 0) + mb);
+        if (bot > childBottom) childBottom = bot;
+      }
+      var pb = 0;
+      try { pb = parseFloat(getComputedStyle(b).paddingBottom) || 0; } catch (e) {}
+      if (childBottom > 0) childBottom = Math.ceil(childBottom + pb);
+    } catch (e) {}
+    h = Math.max(b.scrollHeight, b.offsetHeight, rectH, childBottom);
+  }
   if (!h && de) h = de.scrollHeight;
-  return h;
+  return h > 0 ? h + 2 : 0;
 }
 var heightTimer = 0;
 var lastHeight = 0;
