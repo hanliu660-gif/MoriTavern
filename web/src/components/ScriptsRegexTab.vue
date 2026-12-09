@@ -98,7 +98,7 @@ const counts = computed(() => ({
 
 const visibleRows = computed<DisplayRegexRow[]>(() => {
   const kw = query.value.trim().toLowerCase();
-  return allRows.value.filter((row) => {
+  const matched = allRows.value.filter((row) => {
     if (scopeFilter.value !== 'all' && row.scope !== scopeFilter.value) return false;
     if (onlyActive.value && !row.script.enabled) return false;
     if (!kw) return true;
@@ -108,6 +108,14 @@ const visibleRows = computed<DisplayRegexRow[]>(() => {
       (row.script.replace_string ?? '').toLowerCase().includes(kw)
     );
   });
+  // 已激活的正则始终置顶，停用项归在下方，避免被全局停用旧规则淹没首屏
+  const enabled: DisplayRegexRow[] = [];
+  const disabled: DisplayRegexRow[] = [];
+  for (const row of matched) {
+    if (row.script.enabled) enabled.push(row);
+    else disabled.push(row);
+  }
+  return [...enabled, ...disabled];
 });
 
 function modeLabel(s: api.RegexScript): string {
@@ -386,33 +394,37 @@ async function onImportPicked(e: Event): Promise<void> {
     <!-- 清爽开关列表 -->
     <div v-else class="rx-list">
       <div v-for="row in visibleRows" :key="row.key" class="rx-row" :class="{ 'is-off': !row.script.enabled }">
-        <div class="rx-row-head">
-          <div class="rx-row-main">
-            <div class="rx-name" :class="{ 'rx-name-off': !row.script.enabled }">
-              {{ row.script.script_name || '未命名正则' }}
-            </div>
-            <div class="rx-badges">
-              <span class="sv-tag">{{ row.scopeLabel }}</span>
-              <span class="sv-tag sv-tag-muted">{{ modeLabel(row.script) }}</span>
-              <span class="sv-tag" :class="{ 'sv-tag-on': row.script.enabled }">
-                {{ row.script.enabled ? '已激活' : '已停用' }}
-              </span>
-            </div>
+        <div class="rx-row-top">
+          <div class="rx-name" :class="{ 'rx-name-off': !row.script.enabled }">
+            {{ row.script.script_name || '未命名正则' }}
+          </div>
+          <button
+            v-if="row.editable"
+            type="button"
+            class="rx-switch"
+            :class="{ 'is-on': row.script.enabled }"
+            :aria-pressed="row.script.enabled"
+            :disabled="busy"
+            :title="row.script.enabled ? '点击停用' : '点击启用'"
+            @click="toggleGlobal(row.script)"
+          >
+            <span class="rx-switch-thumb" />
+          </button>
+          <span v-else class="sv-tag" :class="{ 'sv-tag-on': row.script.enabled }">
+            {{ row.script.enabled ? '已激活' : '已停用' }}
+          </span>
+        </div>
+
+        <div class="rx-row-sub">
+          <div class="rx-badges">
+            <span class="sv-tag">{{ row.scopeLabel }}</span>
+            <span class="sv-tag sv-tag-muted">{{ modeLabel(row.script) }}</span>
+            <span v-if="row.editable" class="sv-tag" :class="{ 'sv-tag-on': row.script.enabled }">
+              {{ row.script.enabled ? '已激活' : '已停用' }}
+            </span>
           </div>
 
           <div class="rx-row-ops">
-            <button
-              v-if="row.editable"
-              type="button"
-              class="rx-switch"
-              :class="{ 'is-on': row.script.enabled }"
-              :aria-pressed="row.script.enabled"
-              :disabled="busy"
-              :title="row.script.enabled ? '点击停用' : '点击启用'"
-              @click="toggleGlobal(row.script)"
-            >
-              <span class="rx-switch-thumb" />
-            </button>
             <button type="button" class="sv-btn ghost sv-btn-sm" @click="toggleExpand(row)">
               {{ expandedKey === row.key ? '收起' : row.editable ? '编辑' : '查看' }}
             </button>
@@ -522,7 +534,10 @@ async function onImportPicked(e: Event): Promise<void> {
   gap: var(--space-2);
 }
 .rx-row {
-  padding: var(--space-2-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius);
   border: var(--bw-thin) solid var(--sv-line-strong);
   background: var(--sv-surface);
@@ -530,21 +545,22 @@ async function onImportPicked(e: Event): Promise<void> {
 .rx-row.is-off {
   border-color: var(--sv-line);
 }
-.rx-row-head {
+.rx-row-top {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
-.rx-row-main {
-  min-width: 0;
-  flex: 1 1 200px;
+.rx-row-sub {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1-5);
 }
 .rx-name {
+  min-width: 0;
+  flex: 1 1 0;
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--sv-ink);
@@ -565,6 +581,30 @@ async function onImportPicked(e: Event): Promise<void> {
   align-items: center;
   gap: var(--space-1-5);
   flex-shrink: 0;
+}
+@media (max-width: 560px) {
+  .rx-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rx-scopes {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .rx-scopes > .sv-btn {
+    padding-inline: var(--space-1);
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .rx-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1-5);
+  }
+  .rx-actions > .sv-btn {
+    justify-content: center;
+  }
 }
 .rx-switch {
   position: relative;

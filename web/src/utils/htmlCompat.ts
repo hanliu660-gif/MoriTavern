@@ -473,19 +473,22 @@ function buildFallbackThinkDetails(tag: string, rawBody: string, unclosed: boole
 }
 
 /**
- * 前端内置思维链兜底折叠：
- * 仅对未被预设正则消费的 `<think_nya~?>` / `<report_nya~?>` 生效（含未闭合截断段），
- * 代码围栏内示例文本原样保留，避免预设未加载、版本标签不匹配或流式截断时裸露整段思维链。
+ * 提取并回调替换未被预设正则消费的 `<think_nya~?>` / `<report_nya~?>`（含未闭合截断段），
+ * 顶层代码围栏内示例文本原样保留；供 `foldFallbackThinkTags` 与 `render.ts` 角色卡正则前隔离共用。
  */
-export function foldFallbackThinkTags(text: string): string {
+export function extractFallbackThinkBlocks(
+  text: string,
+  onBlock: (detailsMarkdown: string) => string,
+): string {
   if (!text || !FALLBACK_THINK_HINT_RE.test(text)) return text;
 
-  // 1) 单遍跳过顶层代码围栏，同时折叠所有已闭合块（块内可嵌套围栏）
+  // 1) 单遍跳过顶层代码围栏，同时提取所有已闭合块（块内可嵌套围栏）
   const afterClosed = text.replace(
     FALLBACK_THINK_FENCE_OR_CLOSED_RE,
     (full, fence: string | undefined, tag: string | undefined, body: string | undefined) => {
       if (fence !== undefined) return fence;
-      return buildFallbackThinkDetails(tag ?? 'think_nya', body ?? '', false);
+      const details = buildFallbackThinkDetails(tag ?? 'think_nya', body ?? '', false);
+      return details ? onBlock(details) : '';
     },
   );
 
@@ -501,10 +504,8 @@ export function foldFallbackThinkTags(text: string): string {
     if (open) {
       const openIdx = cursor + open.index;
       const bodyStart = openIdx + open[0].length;
-      return (
-        afterClosed.slice(0, openIdx) +
-        buildFallbackThinkDetails(open[1], afterClosed.slice(bodyStart), true)
-      );
+      const details = buildFallbackThinkDetails(open[1], afterClosed.slice(bodyStart), true);
+      return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '');
     }
     cursor = fenceMatch.index + fenceMatch[0].length;
   }
@@ -514,10 +515,17 @@ export function foldFallbackThinkTags(text: string): string {
   if (tailOpen) {
     const openIdx = cursor + tailOpen.index;
     const bodyStart = openIdx + tailOpen[0].length;
-    return (
-      afterClosed.slice(0, openIdx) +
-      buildFallbackThinkDetails(tailOpen[1], afterClosed.slice(bodyStart), true)
-    );
+    const details = buildFallbackThinkDetails(tailOpen[1], afterClosed.slice(bodyStart), true);
+    return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '');
   }
   return afterClosed;
+}
+
+/**
+ * 前端内置思维链兜底折叠：
+ * 仅对未被预设正则消费的 `<think_nya~?>` / `<report_nya~?>` 生效（含未闭合截断段），
+ * 代码围栏内示例文本原样保留，避免预设未加载、版本标签不匹配或流式截断时裸露整段思维链。
+ */
+export function foldFallbackThinkTags(text: string): string {
+  return extractFallbackThinkBlocks(text, (details) => details);
 }

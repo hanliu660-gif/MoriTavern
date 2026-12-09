@@ -11,6 +11,7 @@ import {
   stripStyleCloseTags,
 } from './cssSanitize';
 import {
+  extractFallbackThinkBlocks,
   foldFallbackThinkTags,
   injectFontAwesomeFallbackIcons,
   stripEsmSyntax,
@@ -288,6 +289,7 @@ interface PlaceholderEntry {
   isPlainTextTemplate: boolean;
   isNested: boolean;
   cancelled: boolean;
+  preBuiltHtml?: string;
 }
 
 /**
@@ -311,7 +313,44 @@ export function renderScopedScripts(
   const placeholders: PlaceholderEntry[] = [];
   let mutatedByRender = source !== cleaned;
 
-  for (const script of scripts) {
+  const protectUnmatchedThinkBlocks = (): void => {
+    source = extractFallbackThinkBlocks(source, (detailsMd) => {
+      const rendered = sanitizeMessageHtml(renderMarkdownWithHtml(detailsMd), seed);
+      if (!rendered.trim()) return '';
+      const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
+      placeholders.push({
+        ph,
+        matched: '',
+        template: '',
+        captures: [],
+        plainExpanded: '',
+        isPlainTextTemplate: false,
+        isNested: false,
+        cancelled: false,
+        preBuiltHtml: rendered,
+      });
+      return ph;
+    });
+  };
+
+  let lastThinkScriptIdx = -1;
+  for (let i = 0; i < scripts.length; i++) {
+    if (shouldRunDisplayScript(scripts[i], depth, macros) && /think_nya|report_nya/i.test(scripts[i].find_regex)) {
+      lastThinkScriptIdx = i;
+    }
+  }
+  let thinkProtected = false;
+  if (lastThinkScriptIdx < 0) {
+    protectUnmatchedThinkBlocks();
+    thinkProtected = true;
+  }
+
+  for (let si = 0; si < scripts.length; si++) {
+    if (!thinkProtected && si > lastThinkScriptIdx) {
+      protectUnmatchedThinkBlocks();
+      thinkProtected = true;
+    }
+    const script = scripts[si];
     if (!shouldRunDisplayScript(script, depth, macros)) continue;
     const re = compileRegexScript(script.find_regex, script.substitute_regex, macros);
     if (!re) continue;
@@ -326,7 +365,7 @@ export function renderScopedScripts(
       });
       for (let pi = placeholders.length - 1; pi >= 0; pi--) {
         const p = placeholders[pi];
-        if (p.cancelled || (!re.global && hit)) continue;
+        if (p.cancelled || p.preBuiltHtml !== undefined || (!re.global && hit)) continue;
         re.lastIndex = 0;
         let tplHit = false;
         const nextTpl = p.template.replace(re, () => {
@@ -415,7 +454,7 @@ export function renderScopedScripts(
 
     for (let pi = 0; pi < prevCount; pi++) {
       const prev = placeholders[pi];
-      if (prev.cancelled || capturedPhs.has(prev.ph) || (!re.global && scriptHit)) continue;
+      if (prev.cancelled || prev.preBuiltHtml !== undefined || capturedPhs.has(prev.ph) || (!re.global && scriptHit)) continue;
       if (/<script\b/i.test(prev.template) || isScriptedPageDocument(prev.template)) continue;
       for (const cap of prev.captures) {
         if (!cap.raw || (!re.global && scriptHit)) continue;
@@ -443,6 +482,10 @@ export function renderScopedScripts(
         }
       }
     }
+  }
+
+  if (!thinkProtected) {
+    protectUnmatchedThinkBlocks();
   }
 
   const activeCount = placeholders.filter((p) => !p.cancelled).length;
@@ -473,6 +516,11 @@ export function renderScopedScripts(
   for (let i = 0; i < placeholders.length; i++) {
     const p = placeholders[i];
     if (p.cancelled) continue;
+    if (p.preBuiltHtml !== undefined) {
+      resolvedHtmlByIndex.set(i, p.preBuiltHtml);
+      built.push({ index: i, pageFrame: true, scoped: { html: p.preBuiltHtml, scripts: [], scopeId: '' } });
+      continue;
+    }
     if (framePages && seed && isScriptedPageDocument(p.template)) {
       const shellSeed = `${seed}-${i}`;
       registerInlineCard(

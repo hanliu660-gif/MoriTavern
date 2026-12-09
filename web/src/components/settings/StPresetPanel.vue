@@ -287,13 +287,13 @@ onMounted(() => {
     <div class="st-active-banner">
       <div class="st-active-banner-head">
         <span class="st-active-title">当前生效预设</span>
-        <span class="sv-tag" :class="{ 'sv-tag-on': Boolean(activePresetMeta) }">
+        <span class="sv-tag st-active-tag" :class="{ 'sv-tag-on': Boolean(activePresetMeta) }">
           {{ activePresetMeta ? activePresetMeta.name : '未激活' }}
         </span>
       </div>
-      <div class="sv-inp-row">
+      <div class="sv-inp-row st-preset-picker-row">
         <label class="sv-inp-tag">预设库</label>
-        <select v-model="selectedId" class="sv-select st-preset-select" :disabled="busy || !presets.length">
+        <select v-model="selectedId" aria-label="预设库" class="sv-select st-preset-select" :disabled="busy || !presets.length">
           <option v-if="!presets.length" value="">尚未导入预设</option>
           <option v-for="p in presets" :key="p.id" :value="p.id">
             {{ p.name }}{{ p.is_active ? '（当前）' : '' }}（{{ p.prompt_count }} 项）
@@ -306,6 +306,8 @@ onMounted(() => {
           class="st-hidden-input"
           @change="onFilePicked"
         />
+      </div>
+      <div class="st-preset-actions-row">
         <button
           type="button"
           class="sv-btn"
@@ -327,7 +329,7 @@ onMounted(() => {
       原生兼容 SillyTavern 预设：切换预设不覆盖采样参数，如需同步请点「同步采样参数」。
     </p>
 
-    <div class="sv-btn-row">
+    <div class="sv-btn-row st-util-btn-row">
       <button
         type="button"
         class="sv-btn ghost"
@@ -480,11 +482,17 @@ onMounted(() => {
         </button>
       </div>
 
-      <div class="sv-btn-row">
+      <div class="sv-btn-row st-util-btn-row">
         <button type="button" class="sv-btn ghost sv-btn-fill" @click="addCustomPrompt">+ 新增预设条目</button>
       </div>
     </template>
-    <div v-else class="sv-note inject-empty">点击上方「导入 ST 预设」导入 SillyTavern 原生预设 JSON。</div>
+    <div v-else class="sv-note inject-empty">
+      {{
+        presets.length > 0
+          ? `预设库已有 ${presets.length} 份预设，请选择上方预设后点「切换激活」立即启用。`
+          : '点击上方「导入 ST 预设」导入 SillyTavern 原生预设 JSON。'
+      }}
+    </div>
   </div>
 </template>
 
@@ -508,6 +516,33 @@ onMounted(() => {
   font-size: var(--text-xs);
   font-weight: 700;
   color: var(--sv-ink);
+  flex-shrink: 0;
+}
+.st-active-tag {
+  min-width: 0;
+  max-width: 68%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-preset-picker-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+.st-preset-picker-row .sv-inp-tag {
+  flex-shrink: 0;
+}
+.st-preset-actions-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.st-preset-actions-row > .sv-btn {
+  flex: 1 1 0;
 }
 .st-item-off {
   text-decoration: line-through;
@@ -517,11 +552,23 @@ onMounted(() => {
   display: none;
 }
 .st-preset-select {
-  flex: 1;
+  flex: 1 1 0;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .st-util-btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .st-util-btn-row > .sv-btn {
+    width: 100%;
+    justify-content: center;
+  }
 }
 .st-regex-toggle {
   display: inline-flex;

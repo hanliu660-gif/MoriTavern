@@ -156,4 +156,63 @@ describe('foldFallbackThinkTags: 思维链兜底折叠与预设正则优先', ()
     expect(out).toContain('<details class="sv-think-fold"><summary>思考过程（未闭合） ·');
     expect(out).toContain('&lt;/details&gt;还没完');
   });
+
+  it('无预设折叠正则时，角色卡的 <content>/<choices> 正则绝不闯入 <think_nya> 内部将其腰斩或吞掉', () => {
+    const cardScripts: RegexScript[] = [
+      {
+        id: 'card-content',
+        script_name: '正文卷轴',
+        find_regex: '/<content>\\s*([\\s\\S]*?)\\s*(?:<\\/content>|(?=<choices>)|$)/gi',
+        replace_string: '<div class="ag-prose">$1</div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+      {
+        id: 'card-choices',
+        script_name: '圣谕抉择',
+        find_regex: '/<choices>\\s*([\\s\\S]*?)\\s*(?:<\\/choices>|$)/gi',
+        replace_string: '<div class="ag-choices"><details open><summary>⚔️ 圣谕抉择</summary>$1</details></div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+      {
+        id: 'card-choice',
+        script_name: '单选项',
+        find_regex: '/<choice>\\s*([\\s\\S]*?)\\s*<\\/choice>/gi',
+        replace_string: '<div class="ag-opt">$1</div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+    ];
+    const text = [
+      '<think_nya>',
+      '40. 检查输出格式冲突：世界书 `<正文输出格式>` 要求 `<ag_scene>` + `<content>` + `<choices>`。',
+      '</think_nya>',
+      '<content>真正的正文剧情。</content>',
+      '<choices><choice>真正的选项一</choice></choices>',
+    ].join('\n');
+    const html = renderAssistantMessageHtml({
+      m: { id: 12, role: 'assistant', content: '', extra: {} },
+      text,
+      scopeId: 'm-think-isolated',
+      depth: 0,
+      scripts: cardScripts,
+      renderHtml: true,
+      scriptAuthorized: true,
+      charName: '大淫淫于世',
+      userName: '千夏',
+    });
+    expect(html).toContain('<details class="sv-think-fold"><summary>思考过程 ·');
+    expect(html).not.toContain('（未闭合）');
+    expect(html).toContain('<div class="ag-prose">真正的正文剧情。</div>');
+    expect(html).toContain('<div class="ag-opt">真正的选项一</div>');
+    // 思维链内部提及的 <choices> 不得劫持正文，只有一个圣谕抉择面板
+    expect(html.match(/ag-choices/g)?.length).toBe(1);
+  });
 });

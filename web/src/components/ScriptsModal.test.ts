@@ -165,6 +165,31 @@ describe('ScriptsModal 三页签总控（正则 / MVU / 酒馆脚本）', () => 
     expect(wrapper.text()).not.toContain('正则脚本（思维链/面板）');
   });
 
+  it('正则页签默认将已激活正则排在停用正则之前，避免停用旧规则淹没首屏', async () => {
+    vi.mocked(api.getActivePresetRegexScripts).mockResolvedValue([]);
+    vi.mocked(api.getRegexScripts).mockResolvedValue([
+      {
+        id: 'g-off',
+        script_name: '停用旧规则',
+        find_regex: 'foo',
+        replace_string: '',
+        markdown_only: true,
+        enabled: false,
+      },
+      {
+        id: 'g-on',
+        script_name: '已启用全局规则',
+        find_regex: 'bar',
+        replace_string: '',
+        markdown_only: true,
+        enabled: true,
+      },
+    ]);
+    const { wrapper } = await mountModal();
+    const names = wrapper.findAll('.rx-name').map((n) => n.text());
+    expect(names).toEqual(['已启用全局规则', '停用旧规则']);
+  });
+
   it('点击关闭置 scriptsOpen=false', async () => {
     const { store, wrapper } = await mountModal();
     store.scriptsOpen = true;
