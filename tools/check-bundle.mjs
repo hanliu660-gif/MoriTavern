@@ -120,8 +120,8 @@ const VERBOSE = process.argv.includes('--verbose');
  *   全部资产实测 754,725 gz(超 753,900 约 825 B),按协议上调至实测 + 10% ≈ 830,200。
  */
 const FIRST_PAINT_BUDGET_GZ = 317030;
-// 2026-12-08 WP-06 校准 830,200 → 962,000（实测 874,433 gz + 10%；第二十四版新增 E2EE 云同步/扩展工坊/WebPatch/TT与Kedai迁入/QuickBar/GlobalSelectEnhancer 等全部懒加载 chunk，首屏仍 230.9KB / 317KB）
-const ALL_ASSETS_BUDGET_GZ = 962000;
+// 2026-12-09 校准 962,000 → 1,064,500（实测 967,738 gz + 10%；快捷工具箱四入口改造新增懒加载 ScriptsRegexTab / ScriptsMvuTab 与世界书两层总览，首屏仍 254.5KB / 317KB 零膨胀）
+const ALL_ASSETS_BUDGET_GZ = 1064500;
 
 /**
  * 单 chunk 预算:键为「去哈希后的文件名」(`index.js` / `index.css` / `vendor.js` …)。

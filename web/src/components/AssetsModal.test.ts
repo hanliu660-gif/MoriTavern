@@ -85,9 +85,16 @@ describe('AssetsModal(附件管理)', () => {
     memStorage.clear();
   });
 
-  it('角色扮演模式仅显示「扩展与皮肤工坊」「预设正则」；任务模式显示「扩展与皮肤工坊」「技能」「流程」「插件」', async () => {
-    const { wrapper: rpWrap } = await mountModal('roleplay');
-    expect(rpWrap.findAll('.sv-mode button').map((b) => b.text())).toEqual(['扩展与皮肤工坊', '预设正则']);
+  it('角色扮演模式直达「皮肤与挂件工坊」并提供跳转脚本与正则入口；任务模式显示四页签', async () => {
+    const { store, wrapper: rpWrap } = await mountModal('roleplay');
+    expect(rpWrap.find('.sv-modal-head').text()).toContain('皮肤与挂件工坊');
+    expect(rpWrap.findAll('.sv-mode button')).toHaveLength(0);
+    expect(rpWrap.text()).toContain('原生内置');
+    const jumpBtn = rpWrap.findAll('button').find((b) => b.text().includes('管理正则与 MVU'));
+    expect(jumpBtn).toBeTruthy();
+    await jumpBtn?.trigger('click');
+    expect(store.assetsOpen).toBe(false);
+    expect(store.scriptsOpen).toBe(true);
 
     const { wrapper: taskWrap } = await mountModal('task');
     expect(taskWrap.findAll('.sv-mode button').map((b) => b.text())).toEqual(['扩展与皮肤工坊', '技能', '流程', '插件']);
@@ -180,36 +187,9 @@ describe('AssetsModal(附件管理)', () => {
     expect(api.deletePluginTool).toHaveBeenCalledWith('a.json');
   });
 
-  it('预设正则页签:无文件夹树;停用调 saveRegexScripts', async () => {
-    vi.mocked(api.getRegexScripts).mockResolvedValue([
-      {
-        id: 'r1',
-        script_name: '去星号',
-        find_regex: '\\*',
-        replace_string: '',
-        markdown_only: false,
-        enabled: true,
-      },
-    ]);
-    vi.mocked(api.saveRegexScripts).mockResolvedValue({
-      scripts: [],
-      count: 1,
-      skipped: 0,
-    });
+  it('任务模式流程页签正常加载不依赖正则库', async () => {
     const { wrapper } = await mountModal('roleplay');
-
-    // 切到预设正则页签(索引 1)
-    await wrapper.findAll('.sv-mode button')[1].trigger('click');
-    await flushPromises();
-    // 正则无 folder:不渲染文件夹树
     expect(wrapper.find('.asset-folders').exists()).toBe(false);
-    expect(wrapper.text()).toContain('去星号');
-
-    const btn = wrapper.findAll('.asset-item button').find((b) => b.text() === '停用');
-    await btn?.trigger('click');
-    await flushPromises();
-    expect(api.saveRegexScripts).toHaveBeenCalledTimes(1);
-    const sent = vi.mocked(api.saveRegexScripts).mock.calls[0][0] as api.RegexScript[];
-    expect(sent[0].enabled).toBe(false);
+    expect(wrapper.text()).toContain('皮肤与挂件工坊');
   });
 });

@@ -26,9 +26,21 @@ describe('MobileToolboxSheet', () => {
     await byLabel('角色档案').trigger('click');
     expect(store.characterHubOpen).toBe(true);
 
+    await byLabel('皮肤与挂件工坊').trigger('click');
+    expect(store.assetsOpen).toBe(true);
+
     await byLabel('世界书').trigger('click');
     expect(store.worldBooksOpen).toBe(true);
-    expect(w.emitted('close')).toHaveLength(2);
+    expect(w.emitted('close')).toHaveLength(3);
+
+    const onPreferPreset = vi.fn();
+    window.addEventListener('kedai:prefer-st-preset', onPreferPreset);
+    await byLabel('提示词与预设').trigger('click');
+    expect(onPreferPreset).toHaveBeenCalledTimes(1);
+    window.removeEventListener('kedai:prefer-st-preset', onPreferPreset);
+
+    await byLabel('脚本与正则').trigger('click');
+    expect(store.scriptsOpen).toBe(true);
 
     await byLabel('作者注').trigger('click');
     expect(onAuthorNote).toHaveBeenCalledTimes(1);

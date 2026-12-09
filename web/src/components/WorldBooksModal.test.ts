@@ -299,6 +299,11 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     const wrapper = mount(WorldBooksModal);
     await flushPromises();
 
+    const editCharBtn = wrapper.findAll('button').find((b) => b.text().includes('编辑词条'));
+    if (!editCharBtn) throw new Error('缺「编辑词条」按钮');
+    await editCharBtn.trigger('click');
+    await flushPromises();
+
     await wrapper.find('.wb-expand-btn').trigger('click');
     const comment = wrapper.find('input.sv-wb-comment');
     expect(comment.exists()).toBe(true);
@@ -314,5 +319,42 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
       [],
       [],
     );
+
+    const backBtn = wrapper.findAll('button').find((b) => b.text().includes('返回世界书总览'));
+    if (!backBtn) throw new Error('缺「返回世界书总览」按钮');
+    await backBtn.trigger('click');
+    expect(wrapper.text()).toContain('当前对话已激活');
+  });
+
+  it('首屏按当前对话已激活与未启用分栏展示，并支持一键开关切换', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.loadWorldBooks = vi.fn().mockResolvedValue(undefined);
+    store.updateWorldBook = vi.fn().mockResolvedValue(undefined);
+    store.currentCharacterId = 'c1';
+    store.characters = [{
+      id: 'c1', name: 'c1.png', chara_name: '小春', description: '', file_path: 'c1.png',
+      avatar_path: null, created_at: '2026-10-25T00:00:00Z',
+    }];
+    store.worldBooks = [
+      { id: 'wb-on', name: '当前激活书', entry_count: 3, enabled: true, character_id: 'c1', source: 'upload', created_at: '2026-12-09T00:00:00Z' },
+      { id: 'wb-off', name: '未启用书', entry_count: 5, enabled: false, source: 'upload', created_at: '2026-12-09T00:00:00Z' },
+    ];
+    vi.mocked(getCharacterWorldEntries).mockResolvedValueOnce([
+      { id: 1, comment: '内嵌设定', keys: ['a'], constant: true, enabled: true, content: 'x', position: 0 },
+    ]);
+    const wrapper = mount(WorldBooksModal);
+    await flushPromises();
+
+    // 角色卡内嵌（1）+ 绑当前角色的独立书（1）= 当前生效 2 本
+    expect(wrapper.text()).toContain('当前生效 2 本');
+    expect(wrapper.text()).toContain('当前激活书');
+    expect(wrapper.text()).toContain('未启用书');
+
+    const switches = wrapper.findAll('button.wb-switch');
+    expect(switches.length).toBe(2);
+    await switches[0].trigger('click');
+    await flushPromises();
+    expect(store.updateWorldBook).toHaveBeenCalledWith('wb-on', { enabled: false });
   });
 });

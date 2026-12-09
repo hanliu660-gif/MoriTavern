@@ -89,6 +89,9 @@ watch([activeDoc, filterQuery, onlyEnabled], () => {
 const selectedMeta = computed(
   () => presets.value.find((p) => p.id === selectedId.value) ?? null,
 );
+const activePresetMeta = computed(
+  () => presets.value.find((p) => p.is_active) ?? null,
+);
 
 function setMsg(text: string, err = false): void {
   feedback.value = text;
@@ -280,41 +283,49 @@ onMounted(() => {
 
 <template>
   <div class="sv-stack">
-    <p class="sv-note">
-      原生兼容 SillyTavern 预设：保留 12 个内建锚点、chatHistory 前后槽位、ABSOLUTE 深度插入与角色卡覆写。
-      切换预设不会覆盖您的采样参数，如需同步请点击「同步采样参数」。
-    </p>
-
-    <div class="sv-inp-row">
-      <label class="sv-inp-tag">预设库</label>
-      <select v-model="selectedId" class="sv-select st-preset-select" :disabled="busy || !presets.length">
-        <option v-if="!presets.length" value="">尚未导入预设</option>
-        <option v-for="p in presets" :key="p.id" :value="p.id">
-          {{ p.name }}{{ p.is_active ? '（当前）' : '' }}（{{ p.prompt_count }} 项）
-        </option>
-      </select>
-      <input
-        ref="fileInput"
-        type="file"
-        :accept="isAndroid ? undefined : '.json,application/json'"
-        class="st-hidden-input"
-        @change="onFilePicked"
-      />
-      <button type="button" class="sv-btn ghost" :disabled="busy" @click="triggerFilePick">导入 ST 预设</button>
-      <button
-        type="button"
-        class="sv-btn ghost"
-        :disabled="busy || !selectedId || selectedMeta?.is_active"
-        @click="onActivateSelected"
-      >
-        切换激活
-      </button>
+    <!-- 首屏高亮：当前生效预设状态 + 切换器 -->
+    <div class="st-active-banner">
+      <div class="st-active-banner-head">
+        <span class="st-active-title">当前生效预设</span>
+        <span class="sv-tag" :class="{ 'sv-tag-on': Boolean(activePresetMeta) }">
+          {{ activePresetMeta ? activePresetMeta.name : '未激活' }}
+        </span>
+      </div>
+      <div class="sv-inp-row">
+        <label class="sv-inp-tag">预设库</label>
+        <select v-model="selectedId" class="sv-select st-preset-select" :disabled="busy || !presets.length">
+          <option v-if="!presets.length" value="">尚未导入预设</option>
+          <option v-for="p in presets" :key="p.id" :value="p.id">
+            {{ p.name }}{{ p.is_active ? '（当前）' : '' }}（{{ p.prompt_count }} 项）
+          </option>
+        </select>
+        <input
+          ref="fileInput"
+          type="file"
+          :accept="isAndroid ? undefined : '.json,application/json'"
+          class="st-hidden-input"
+          @change="onFilePicked"
+        />
+        <button
+          type="button"
+          class="sv-btn"
+          :class="selectedId && !selectedMeta?.is_active ? 'primary' : 'ghost'"
+          :disabled="busy || !selectedId || selectedMeta?.is_active"
+          @click="onActivateSelected"
+        >
+          切换激活
+        </button>
+        <button type="button" class="sv-btn ghost" :disabled="busy" @click="triggerFilePick">导入 ST 预设</button>
+      </div>
+      <label class="st-regex-toggle">
+        <input v-model="importPresetRegex" type="checkbox" :disabled="busy" />
+        <span>导入预设时同步导入附带正则（思维链折叠、面板渲染、对 AI 隐藏等，按名称去重）</span>
+      </label>
     </div>
 
-    <label class="st-regex-toggle">
-      <input v-model="importPresetRegex" type="checkbox" :disabled="busy" />
-      <span>导入预设时同步导入附带正则（思维链折叠、面板渲染、对 AI 隐藏等，按名称去重）</span>
-    </label>
+    <p class="sv-note" style="margin: 0">
+      原生兼容 SillyTavern 预设：切换预设不覆盖采样参数，如需同步请点「同步采样参数」。
+    </p>
 
     <div class="sv-btn-row">
       <button
@@ -404,7 +415,7 @@ onMounted(() => {
         >
           {{ row.entry.enabled ? '开' : '关' }}
         </button>
-        <span class="st-item-name" :title="row.entry.identifier">
+        <span class="st-item-name" :class="{ 'st-item-off': !row.entry.enabled }" :title="row.entry.identifier">
           {{ row.item.name || row.entry.identifier }}
         </span>
         <span v-if="PINNED_IDS.has(row.entry.identifier)" class="st-badge muted">锚点</span>
@@ -478,6 +489,30 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.st-active-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-pink-deep);
+  background: var(--sv-surface);
+}
+.st-active-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.st-active-title {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.st-item-off {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
 .st-hidden-input {
   display: none;
 }

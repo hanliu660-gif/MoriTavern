@@ -17,9 +17,27 @@ import {
   setHighPrivilegeScriptsEnabled,
 } from '../utils/scriptPrivilege';
 import SkeletonBlock from './SkeletonBlock.vue';
+import ScriptsRegexTab from './ScriptsRegexTab.vue';
+import ScriptsMvuTab from './ScriptsMvuTab.vue';
+
+type ScriptsHubTab = 'regex' | 'mvu' | 'scripts';
 
 const store = useAppStore();
-const { characters, currentCharacterId } = storeToRefs(store);
+const { characters, currentCharacterId, regexScripts, presetRegexScripts, currentCharacter, mvuVariables } =
+  storeToRefs(store);
+
+const activeTab = ref<ScriptsHubTab>('regex');
+const activeRegexCount = computed<number>(() => {
+  const g = regexScripts.value.filter((r) => r.enabled).length;
+  const p = presetRegexScripts.value.filter((r) => r.enabled).length;
+  const c = (currentCharacter.value?.regex_scripts ?? []).filter((r) => r.enabled).length;
+  return g + p + c;
+});
+const mvuGroupCount = computed<number>(() => {
+  const stat = mvuVariables.value?.stat_data;
+  if (!stat || typeof stat !== 'object') return 0;
+  return Object.keys(stat).filter((k) => k !== '$meta').length;
+});
 
 const scope = ref<api.ScriptScope>(currentCharacterId.value ? 'character' : 'global');
 /** 角色级脚本的目标角色(默认取当前选中角色) */
@@ -257,7 +275,7 @@ async function importNow(file: File): Promise<void> {
         await store.saveRegexScripts([...existing, ...added]);
         msg.value = {
           kind: 'ok',
-          text: `识别为正则脚本，已自动导入 ${added.length} 条到全局正则库并立即生效（可在「外观与体验 → 扩展与插件 → 预设正则」查看）。`,
+          text: `识别为正则脚本，已自动导入 ${added.length} 条到全局正则库并立即生效（可在上方「正则」页签查看与开关）。`,
         };
       }
       return;
@@ -279,6 +297,8 @@ async function importNow(file: File): Promise<void> {
 
 onMounted(() => {
   void load();
+  void store.ensureRegexScriptsLoaded();
+  void store.loadPresetRegexScripts(currentCharacterId.value);
 });
 </script>
 
@@ -287,46 +307,70 @@ onMounted(() => {
     <div class="sv-modal sv-scripts-modal">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 脚本管理
+          <span class="sv-supreme pink" /> 脚本与正则
         </h2>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>
 
       <div class="sv-modal-body">
-        <!-- 顶部独立工具条：避免内嵌在综合设置时被顶栏裁切 -->
-        <div class="sv-field">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <label
-                class="sv-note"
-                style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1); cursor: pointer"
-                title="独立安全开关（默认关闭）：开启后允许已授权脚本写入世界书条目或触发高权限 RPC，密钥仍由宿主隔离"
-              >
-                <input
-                  v-model="highPrivilegeEnabled"
-                  type="checkbox"
-                  data-testid="high-privilege-scripts-toggle"
-                  @change="onToggleHighPrivilege"
-                />
-                高权限写入
-              </label>
-              <label class="sv-note" style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1); cursor: pointer" title="导出时按酒馆 export_with 语义仅保留 data/button,剥离 content/info">
-                <input v-model="onlyDataButton" type="checkbox" />
-                仅 data/button
-              </label>
+        <!-- 三页签总控：正则（默认首屏）/ MVU 变量 / 酒馆脚本 -->
+        <div class="sv-mode sv-scripts-tabs">
+          <button type="button" :class="{ active: activeTab === 'regex' }" @click="activeTab = 'regex'">
+            正则（{{ activeRegexCount }}）
+          </button>
+          <button type="button" :class="{ active: activeTab === 'mvu' }" @click="activeTab = 'mvu'">
+            MVU 变量{{ mvuGroupCount > 0 ? `（${mvuGroupCount}）` : '' }}
+          </button>
+          <button type="button" :class="{ active: activeTab === 'scripts' }" @click="activeTab = 'scripts'">
+            酒馆脚本
+          </button>
+        </div>
+
+        <ScriptsRegexTab v-if="activeTab === 'regex'" />
+        <ScriptsMvuTab v-else-if="activeTab === 'mvu'" />
+
+        <template v-else>
+          <!-- 高级安全与导入导出收进紧凑折叠条，避免首屏被大片说明占据 -->
+          <details class="sv-field sv-scripts-adv">
+            <summary class="sv-scripts-adv-summary">
+              <span>高级安全开关与导入导出（高权限写入：{{ highPrivilegeEnabled ? '已开' : '已关' }}）</span>
+              <span>展开 ▾</span>
+            </summary>
+            <div class="sv-stack" style="margin-top: var(--space-2)">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <label
+                    class="sv-note"
+                    style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1); cursor: pointer"
+                    title="独立安全开关（默认关闭）：开启后允许已授权脚本写入世界书条目或触发高权限 RPC，密钥仍由宿主隔离"
+                  >
+                    <input
+                      v-model="highPrivilegeEnabled"
+                      type="checkbox"
+                      data-testid="high-privilege-scripts-toggle"
+                      @change="onToggleHighPrivilege"
+                    />
+                    高权限写入
+                  </label>
+                  <label class="sv-note" style="white-space: nowrap; display: flex; align-items: center; gap: var(--space-1); cursor: pointer" title="导出时按酒馆 export_with 语义仅保留 data/button，剥离 content/info">
+                    <input v-model="onlyDataButton" type="checkbox" />
+                    仅 data/button
+                  </label>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" @click="exportNow">
+                    {{ exporting ? '导出中…' : '导出' }}
+                  </button>
+                  <button class="sv-btn ghost sv-btn-sm" :disabled="importing" @click="importFile?.click()">
+                    {{ importing ? '导入中…' : '导入' }}
+                  </button>
+                </div>
+              </div>
+              <p class="sv-note" style="margin: 0; line-height: 1.7">
+                本页管理<b>酒馆助手 JS 变量脚本</b>（导卡时已自动随卡载入，普通游玩无需手动配置）。点「导入」同时兼容脚本树与 ST 正则 JSON。
+              </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button class="sv-btn ghost sv-btn-sm" type="button" @click="store.openSettingsAt('prompt')">
-                正则脚本（思维链/面板）→
-              </button>
-              <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" @click="exportNow">
-                {{ exporting ? '导出中…' : '导出' }}
-              </button>
-              <button class="sv-btn ghost sv-btn-sm" :disabled="importing" @click="importFile?.click()">
-                {{ importing ? '导入中…' : '导入' }}
-              </button>
-            </div>
-          </div>
+          </details>
           <input
             ref="importFile"
             type="file"
@@ -334,158 +378,147 @@ onMounted(() => {
             class="hidden"
             @change="onImportPicked"
           />
-          <p class="sv-note" style="margin: var(--space-2) 0 0; line-height: 1.7">
-            本页管理<b>酒馆助手 JS 变量脚本</b>（例如底部「MVU 诊断 / 快捷按钮」与后台变量脚本，导卡时已自动随卡载入，普通游玩无需手动配置）。点「导入」同时兼容单条/多条脚本与 <b>ST 正则 `.json`</b>（正则会自动归入全局正则库）。
-          </p>
-          <details class="sv-note" style="margin-top: var(--space-1-5)">
-            <summary style="cursor: pointer">展开技术细节（沙箱 / 作用域 / 导入导出）</summary>
-            <p style="margin: var(--space-1) 0 0; line-height: 1.7">
-              用户脚本在消息生成完成后于隔离沙箱（1 秒超时 + 内存上限，不接触 DOM 与网络）执行，可读写
-              <code>global / character / chat / script</code> 作用域变量并调用 <code>TavernHelper</code> 兼容 API。
-              导入 JSON 会自动重分配 id，点下方「保存脚本」后生效。
-            </p>
-          </details>
-        </div>
 
-        <!-- 作用域与角色选择 -->
-        <div class="sv-field sv-stack" style="gap: var(--space-2-5)">
-          <div class="sv-field-label"><span class="sv-supreme green" /> 作用域</div>
-          <div class="sv-stack" style="flex-direction: row; gap: var(--space-2)">
-            <button
-              class="sv-btn"
-              :class="scope === 'global' ? 'primary' : 'ghost'"
-              @click="switchScope('global')"
-            >全局</button>
-            <button
-              class="sv-btn"
-              :class="scope === 'character' ? 'primary' : 'ghost'"
-              @click="switchScope('character')"
-            >角色卡</button>
-          </div>
-          <div v-if="scope === 'character'" class="sv-stack" style="flex-direction: row; gap: var(--space-2); align-items: center">
-            <select class="sv-wb-select" :value="characterId" @change="characterId = ($event.target as HTMLSelectElement).value; onCharacterChange()">
-              <option value="">选择角色…</option>
-              <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name }}</option>
-            </select>
-            <span class="sv-note" style="margin: 0">脚本写入该角色卡的 <code>extensions.tavern_helper</code></span>
-          </div>
-        </div>
-
-        <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme red" /> 脚本树</div>
-          <div class="sv-stack" style="flex-direction: row; gap: var(--space-2); margin-bottom: var(--space-2)">
-            <button class="sv-btn ghost sv-btn-sm" @click="newScript">＋ 新增脚本</button>
-            <button class="sv-btn ghost sv-btn-sm" @click="newFolder">＋ 新增文件夹</button>
-          </div>
-          <SkeletonBlock v-if="!loaded" :lines="3" />
-          <div v-else-if="scope === 'character' && !characterId" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-            <p style="font-size: 12px">请选择角色以查看/编辑其角色卡脚本。</p>
-          </div>
-          <div v-else-if="trees.length === 0" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-            <p style="font-size: 12px">暂无脚本，点击「新增脚本」创建或点上方「导入」载入 JSON。</p>
-          </div>
-          <div v-else class="sv-scripts-layout">
-            <!-- 树形列表 -->
-            <div class="sv-scripts-tree">
-              <template v-for="(node, i) in trees" :key="node.id">
-                <div
-                  v-if="node.type === 'folder'"
-                  class="sv-script-row"
-                  :class="{ active: editing?.folder === i && editing?.script === null }"
-                  @click="editing = { folder: i, script: null }"
-                >
-                  <input v-model="node.enabled" type="checkbox" title="启用" @click.stop />
-                  <span class="sv-script-name">📁 {{ node.name || '(未命名)' }}</span>
-                  <span class="sv-script-meta">{{ node.scripts.length }} 个脚本</span>
-                  <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(i, null)">删</button>
-                </div>
-                <div v-if="node.type === 'folder'" class="sv-script-subs">
-                  <div
-                    v-for="(sub, j) in node.scripts"
-                    :key="sub.id"
-                    class="sv-script-row sub"
-                    :class="{ active: editing?.folder === i && editing?.script === j }"
-                    @click="editing = { folder: i, script: j }"
-                  >
-                    <input v-model="sub.enabled" type="checkbox" title="启用" @click.stop />
-                    <span class="sv-script-name">· {{ sub.name || '(未命名)' }}</span>
-                    <!-- 子级按数据约束恒为 script(parseScriptFolder 只产出 script 节点),此处仅类型收窄 -->
-                    <span class="sv-script-meta">{{ (sub as api.ScriptNode).content.length }} 字</span>
-                    <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(i, j)">删</button>
-                  </div>
-                  <button class="sv-btn ghost sv-btn-sm sv-script-addsub" @click="newSubScript(i)">＋ 新增子脚本</button>
-                </div>
-                <div
-                  v-else
-                  class="sv-script-row"
-                  :class="{ active: editing?.folder === null && editing?.script === i }"
-                  @click="editing = { folder: null, script: i }"
-                >
-                  <input v-model="node.enabled" type="checkbox" title="启用" @click.stop />
-                  <span class="sv-script-name">{{ node.name || '(未命名)' }}</span>
-                  <span class="sv-script-meta">{{ node.content.length }} 字</span>
-                  <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(null, i)">删</button>
-                </div>
-              </template>
+          <!-- 作用域与角色选择 -->
+          <div class="sv-field sv-stack" style="gap: var(--space-2-5)">
+            <div class="sv-field-label"><span class="sv-supreme green" /> 作用域</div>
+            <div class="sv-stack" style="flex-direction: row; gap: var(--space-2)">
+              <button
+                class="sv-btn"
+                :class="scope === 'global' ? 'primary' : 'ghost'"
+                @click="switchScope('global')"
+              >全局</button>
+              <button
+                class="sv-btn"
+                :class="scope === 'character' ? 'primary' : 'ghost'"
+                @click="switchScope('character')"
+              >角色卡</button>
             </div>
+            <div v-if="scope === 'character'" class="sv-stack" style="flex-direction: row; gap: var(--space-2); align-items: center">
+              <select class="sv-wb-select" :value="characterId" @change="characterId = ($event.target as HTMLSelectElement).value; onCharacterChange()">
+                <option value="">选择角色…</option>
+                <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name }}</option>
+              </select>
+              <span class="sv-note" style="margin: 0">脚本写入该角色卡的 <code>extensions.tavern_helper</code></span>
+            </div>
+          </div>
 
-            <!-- 编辑面板 -->
-            <div class="sv-scripts-editor">
-              <template v-if="editingNode">
-                <div class="sv-field">
-                  <div class="sv-field-label">{{ editingNode.type === 'folder' ? '文件夹' : '脚本' }}</div>
-                  <label class="sv-note sv-script-enabled">
-                    <input v-model="editingNode.enabled" type="checkbox" />
-                    启用{{ editingNode.type === 'folder' ? '(文件夹启用不影响其中脚本的独立启用状态)' : '' }}
-                  </label>
-                  <input v-model="editingNode.name" type="text" class="sv-input" placeholder="名称" spellcheck="false" />
-                </div>
-                <template v-if="editingNode.type === 'script'">
-                  <div class="sv-field">
-                    <div class="sv-field-label">脚本内容(JavaScript,消息生成后执行)</div>
-                    <textarea
-                      v-model="editingNode.content"
-                      class="sv-input sv-script-code"
-                      rows="10"
-                      placeholder="// 例:TavernHelper.setVariables({ 回合数: (TavernHelper.getVariables({type:'global'}).回合数||0)+1 }, { type: 'global' })"
-                      spellcheck="false"
-                    ></textarea>
+          <div class="sv-field">
+            <div class="sv-field-label"><span class="sv-supreme red" /> 脚本树</div>
+            <div class="sv-stack" style="flex-direction: row; gap: var(--space-2); margin-bottom: var(--space-2)">
+              <button class="sv-btn ghost sv-btn-sm" @click="newScript">＋ 新增脚本</button>
+              <button class="sv-btn ghost sv-btn-sm" @click="newFolder">＋ 新增文件夹</button>
+            </div>
+            <SkeletonBlock v-if="!loaded" :lines="3" />
+            <div v-else-if="scope === 'character' && !characterId" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
+              <p style="font-size: 12px">请选择角色以查看/编辑其角色卡脚本。</p>
+            </div>
+            <div v-else-if="trees.length === 0" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
+              <p style="font-size: 12px">暂无脚本，点击「新增脚本」创建或点上方展开「导入」载入 JSON。</p>
+            </div>
+            <div v-else class="sv-scripts-layout">
+              <!-- 树形列表 -->
+              <div class="sv-scripts-tree">
+                <template v-for="(node, i) in trees" :key="node.id">
+                  <div
+                    v-if="node.type === 'folder'"
+                    class="sv-script-row"
+                    :class="{ active: editing?.folder === i && editing?.script === null }"
+                    @click="editing = { folder: i, script: null }"
+                  >
+                    <input v-model="node.enabled" type="checkbox" title="启用" @click.stop />
+                    <span class="sv-script-name" :class="{ 'sv-script-off': !node.enabled }">📁 {{ node.name || '(未命名)' }}</span>
+                    <span class="sv-script-meta">{{ node.scripts.length }} 个脚本</span>
+                    <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(i, null)">删</button>
                   </div>
-                  <div class="sv-field">
-                    <div class="sv-field-label">按钮组</div>
-                    <label v-if="editingNode.button" class="sv-note sv-script-enabled">
-                      <input v-model="editingNode.button.enabled" type="checkbox" />
-                      启用按钮
-                    </label>
-                    <div v-for="(b, bi) in (editingNode.button?.buttons ?? [])" :key="bi" class="sv-script-btnrow">
-                      <input v-model="b.name" type="text" class="sv-input" placeholder="按钮名" spellcheck="false" />
-                      <label class="sv-note" style="white-space: nowrap">
-                        <input v-model="b.visible" type="checkbox" /> 可见
-                      </label>
-                      <button class="sv-btn ghost sv-btn-sm" @click="removeButton(editingNode, bi)">删</button>
+                  <div v-if="node.type === 'folder'" class="sv-script-subs">
+                    <div
+                      v-for="(sub, j) in node.scripts"
+                      :key="sub.id"
+                      class="sv-script-row sub"
+                      :class="{ active: editing?.folder === i && editing?.script === j }"
+                      @click="editing = { folder: i, script: j }"
+                    >
+                      <input v-model="sub.enabled" type="checkbox" title="启用" @click.stop />
+                      <span class="sv-script-name" :class="{ 'sv-script-off': !sub.enabled }">· {{ sub.name || '(未命名)' }}</span>
+                      <!-- 子级按数据约束恒为 script(parseScriptFolder 只产出 script 节点),此处仅类型收窄 -->
+                      <span class="sv-script-meta">{{ (sub as api.ScriptNode).content.length }} 字</span>
+                      <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(i, j)">删</button>
                     </div>
-                    <button class="sv-btn ghost sv-btn-sm" @click="addButton(editingNode)">＋ 按钮</button>
+                    <button class="sv-btn ghost sv-btn-sm sv-script-addsub" @click="newSubScript(i)">＋ 新增子脚本</button>
+                  </div>
+                  <div
+                    v-else
+                    class="sv-script-row"
+                    :class="{ active: editing?.folder === null && editing?.script === i }"
+                    @click="editing = { folder: null, script: i }"
+                  >
+                    <input v-model="node.enabled" type="checkbox" title="启用" @click.stop />
+                    <span class="sv-script-name" :class="{ 'sv-script-off': !node.enabled }">{{ node.name || '(未命名)' }}</span>
+                    <span class="sv-script-meta">{{ node.content.length }} 字</span>
+                    <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(null, i)">删</button>
                   </div>
                 </template>
-                <template v-else>
+              </div>
+
+              <!-- 编辑面板 -->
+              <div class="sv-scripts-editor">
+                <template v-if="editingNode">
                   <div class="sv-field">
-                    <div class="sv-field-label">图标(可留空)</div>
-                    <input v-model="editingNode.icon" type="text" class="sv-input" placeholder="fa-solid fa-folder" spellcheck="false" />
+                    <div class="sv-field-label">{{ editingNode.type === 'folder' ? '文件夹' : '脚本' }}</div>
+                    <label class="sv-note sv-script-enabled">
+                      <input v-model="editingNode.enabled" type="checkbox" />
+                      启用{{ editingNode.type === 'folder' ? '（文件夹启用不影响其中脚本的独立启用状态）' : '' }}
+                    </label>
+                    <input v-model="editingNode.name" type="text" class="sv-input" placeholder="名称" spellcheck="false" />
                   </div>
+                  <template v-if="editingNode.type === 'script'">
+                    <div class="sv-field">
+                      <div class="sv-field-label">脚本内容（JavaScript，消息生成后执行）</div>
+                      <textarea
+                        v-model="editingNode.content"
+                        class="sv-input sv-script-code"
+                        rows="10"
+                        placeholder="// 例:TavernHelper.setVariables({ 回合数: (TavernHelper.getVariables({type:'global'}).回合数||0)+1 }, { type: 'global' })"
+                        spellcheck="false"
+                      ></textarea>
+                    </div>
+                    <div class="sv-field">
+                      <div class="sv-field-label">按钮组</div>
+                      <label v-if="editingNode.button" class="sv-note sv-script-enabled">
+                        <input v-model="editingNode.button.enabled" type="checkbox" />
+                        启用按钮
+                      </label>
+                      <div v-for="(b, bi) in (editingNode.button?.buttons ?? [])" :key="bi" class="sv-script-btnrow">
+                        <input v-model="b.name" type="text" class="sv-input" placeholder="按钮名" spellcheck="false" />
+                        <label class="sv-note" style="white-space: nowrap">
+                          <input v-model="b.visible" type="checkbox" /> 可见
+                        </label>
+                        <button class="sv-btn ghost sv-btn-sm" @click="removeButton(editingNode, bi)">删</button>
+                      </div>
+                      <button class="sv-btn ghost sv-btn-sm" @click="addButton(editingNode)">＋ 按钮</button>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div class="sv-field">
+                      <div class="sv-field-label">图标（可留空）</div>
+                      <input v-model="editingNode.icon" type="text" class="sv-input" placeholder="fa-solid fa-folder" spellcheck="false" />
+                    </div>
+                  </template>
                 </template>
-              </template>
-              <div v-else class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-                <p style="font-size: 12px">选中左侧节点进行编辑。</p>
+                <div v-else class="sv-empty" style="padding: var(--space-4) var(--space-3)">
+                  <p style="font-size: 12px">选中左侧节点进行编辑。</p>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <div v-if="msg" class="sv-feedback" :class="msg.kind" style="margin-top: var(--space-2)">{{ msg.text }}</div>
+          <div v-if="msg" class="sv-feedback" :class="msg.kind" style="margin-top: var(--space-2)">{{ msg.text }}</div>
+        </template>
       </div>
 
       <div class="sv-modal-foot">
-        <button class="sv-btn primary" :disabled="saving" @click="save">
+        <button v-if="activeTab === 'scripts'" class="sv-btn primary" :disabled="saving" @click="save">
           {{ saving ? '保存中…' : imported ? '保存导入的脚本' : '保存脚本' }}
         </button>
         <button class="sv-btn ghost" @click="close">完成</button>
@@ -497,6 +530,30 @@ onMounted(() => {
 <style scoped>
 .sv-scripts-modal {
   width: min(880px, 94vw);
+}
+.sv-scripts-tabs {
+  margin-bottom: var(--space-3);
+}
+.sv-scripts-adv {
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+  margin-bottom: var(--space-2-5);
+}
+.sv-scripts-adv-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--sv-ink-soft);
+  cursor: pointer;
+}
+.sv-script-off {
+  text-decoration: line-through;
+  opacity: 0.56;
 }
 .sv-scripts-layout {
   display: grid;

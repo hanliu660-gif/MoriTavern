@@ -6,7 +6,7 @@
 // 状态由壳(SettingsModal)创建一次后经 prop 传入。
 // IMPHUB 步骤 C:导入酒馆预设 / 导出注入配置两个散点按钮收编「综合导入 / 导出」窗口,
 // 本区只保留注入配置的编辑与保存。
-import { onMounted } from 'vue';
+import { onBeforeUnmount, onMounted } from 'vue';
 import type { usePromptInject } from '../../composables/usePromptInject';
 import { FLOOR_ROLE_LABELS, MACRO_HINTS } from '../../composables/usePromptInject';
 import SkeletonBlock from '../SkeletonBlock.vue';
@@ -27,9 +27,29 @@ const {
   onDragStart, onDragOver, onDrop, onDragEnd,
 } = props.state;
 
+function isSimpleIdle(cfg: NonNullable<typeof injectDraft.value>): boolean {
+  const s = cfg.simple;
+  return !s.word_count_enabled && !s.paraphrase_enabled && !s.dialogue_enabled && !s.perspective_enabled;
+}
+
+function preferStPresetView(): void {
+  if (injectDraft.value) {
+    injectDraft.value.mode = 'st_preset';
+  }
+}
+
 onMounted(async () => {
-  // 加载提示词注入配置(简单模式 + 楼层)
+  window.addEventListener('kedai:prefer-st-preset', preferStPresetView);
+  // 加载提示词注入配置(简单模式 + 楼层 + 原生预设)
   await loadInjectConfig();
+  // 若仍处于出厂默认空 simple 模式（未启用任何简单规则），首屏直接展示「原生预设」方便一键切换
+  if (injectDraft.value && injectDraft.value.mode === 'simple' && isSimpleIdle(injectDraft.value)) {
+    injectDraft.value.mode = 'st_preset';
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kedai:prefer-st-preset', preferStPresetView);
 });
 </script>
 
@@ -40,42 +60,29 @@ onMounted(async () => {
       <div class="sv-inp-row">
         <label class="sv-inp-tag">模式</label>
         <div v-if="injectDraft" class="sv-mode">
+          <button :class="{ active: injectDraft.mode === 'st_preset' }" @click="injectDraft.mode = 'st_preset'">
+            原生预设
+          </button>
           <button :class="{ active: injectDraft.mode === 'simple' }" @click="injectDraft.mode = 'simple'">
             简单
           </button>
           <button :class="{ active: injectDraft.mode === 'complex' }" @click="injectDraft.mode = 'complex'">
             复杂
           </button>
-          <button :class="{ active: injectDraft.mode === 'st_preset' }" @click="injectDraft.mode = 'st_preset'">
-            原生预设
-          </button>
         </div>
         <SkeletonBlock v-else :lines="1" width="132px" />
       </div>
 
-      <!-- 禁词库:输出含禁用词时注入此提示词(所有模式);deep/agent/custom 另由引擎收尾工具同义替换 -->
-      <div v-if="injectDraft" class="sv-inp-row" style="align-items: flex-start">
-        <label class="sv-inp-tag">禁词库</label>
-        <button
-          class="sv-btn ghost"
-          :class="{ 'sv-btn-on': injectDraft.simple.banned_words_enabled }"
-          @click="injectDraft.simple.banned_words_enabled = !injectDraft.simple.banned_words_enabled"
-        >
-          {{ injectDraft.simple.banned_words_enabled ? '已启用' : '已关闭' }}
-        </button>
-        <textarea
-          v-model="injectDraft.simple.banned_prompt"
-          rows="2"
-          class="sv-input"
-          placeholder="输出中禁止出现以下词语,如:笨蛋、脏话、滚"
-          :disabled="!injectDraft.simple.banned_words_enabled"
-          spellcheck="false"
+      <!-- 原生 ST 预设模式:多预设库 + 12 锚点 + RELATIVE/ABSOLUTE 深度 + 预览 -->
+      <template v-if="injectDraft?.mode === 'st_preset'">
+        <StPresetPanel
+          :draft="injectDraft"
+          @synced="(cfg) => { injectDraft = cfg; }"
         />
-      </div>
-      <p v-if="injectDraft" class="sv-note">输出含禁用词时注入此提示词，对所有模式生效；deep/agent/custom 模式另由引擎收尾做同义替换。</p>
+      </template>
 
       <!-- 简单模式:字数/转述/对话/视角 -->
-      <template v-if="injectDraft?.mode === 'simple'">
+      <template v-else-if="injectDraft?.mode === 'simple'">
         <div class="sv-inp-row">
           <label class="sv-inp-tag">字数</label>
           <button
@@ -145,14 +152,6 @@ onMounted(async () => {
         </p>
       </template>
 
-      <!-- 原生 ST 预设模式:多预设库 + 12 锚点 + RELATIVE/ABSOLUTE 深度 + 预览 -->
-      <template v-else-if="injectDraft?.mode === 'st_preset'">
-        <StPresetPanel
-          :draft="injectDraft"
-          @synced="(cfg) => { injectDraft = cfg; }"
-        />
-      </template>
-
       <!-- 复杂模式:楼层系统(仿 SillyTavern Prompt Manager) -->
       <template v-else-if="injectDraft">
         <p class="sv-note">
@@ -215,6 +214,40 @@ onMounted(async () => {
         </details>
       </template>
 
+      <!-- 全局禁词库：收拢为折叠项，避免在原生预设首屏抢占半屏空间 -->
+      <details
+        v-if="injectDraft"
+        class="pi-banned-fold"
+        :open="injectDraft.mode !== 'st_preset' && injectDraft.simple.banned_words_enabled"
+      >
+        <summary class="pi-banned-summary">
+          <span>全局禁词库</span>
+          <span class="sv-tag" :class="{ 'sv-tag-on': injectDraft.simple.banned_words_enabled }">
+            {{ injectDraft.simple.banned_words_enabled ? '已启用' : '已关闭' }}
+          </span>
+        </summary>
+        <div class="sv-stack" style="margin-top: var(--space-2)">
+          <div class="sv-inp-row" style="align-items: flex-start">
+            <button
+              class="sv-btn ghost"
+              :class="{ 'sv-btn-on': injectDraft.simple.banned_words_enabled }"
+              @click="injectDraft.simple.banned_words_enabled = !injectDraft.simple.banned_words_enabled"
+            >
+              {{ injectDraft.simple.banned_words_enabled ? '已启用' : '已关闭' }}
+            </button>
+            <textarea
+              v-model="injectDraft.simple.banned_prompt"
+              rows="2"
+              class="sv-input"
+              placeholder="输出中禁止出现以下词语，如：笨蛋、脏话、滚"
+              :disabled="!injectDraft.simple.banned_words_enabled"
+              spellcheck="false"
+            />
+          </div>
+          <p class="sv-note" style="margin: 0">输出含禁用词时注入此提示词，对所有模式生效；deep/agent/custom 模式另由引擎收尾做同义替换。</p>
+        </div>
+      </details>
+
       <!-- 导入酒馆预设 / 导出注入配置已收编「综合导入 / 导出」窗口(IMPHUB 步骤 C):
            入口 = 综合设置 → 对话与提示词 → 综合导入 / 导出 -->
       <div class="sv-btn-row">
@@ -226,3 +259,22 @@ onMounted(async () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.pi-banned-fold {
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line);
+  background: var(--sv-surface);
+}
+.pi-banned-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--sv-ink-soft);
+  cursor: pointer;
+}
+</style>

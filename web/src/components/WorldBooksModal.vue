@@ -24,6 +24,9 @@ const busy = ref(false);
 const bindCurrent = ref(true);
 
 // ===== 角色卡内嵌世界书(当前角色) =====
+type WbView = 'overview' | 'char-editor' | 'book-editor';
+const activeView = ref<WbView>('overview');
+const uploadPanelOpen = ref(false);
 const charEntries = ref<api.WorldBookEntry[]>([]);
 const charEntriesLoaded = ref(false);
 const charSaving = ref(false);
@@ -159,7 +162,8 @@ const editingSaving = computed(() =>
 );
 
 async function openEntries(b: api.WorldBookRecord): Promise<void> {
-  if (editingBookId.value === b.id) {
+  if (activeView.value === 'book-editor' && editingBookId.value === b.id) {
+    activeView.value = 'overview';
     editingBookId.value = null;
     return;
   }
@@ -170,6 +174,7 @@ async function openEntries(b: api.WorldBookRecord): Promise<void> {
     entryDrafts.value[b.id] = entries;
     entryBaselines.value[b.id] = idSet(entries);
     editingBookId.value = b.id;
+    activeView.value = 'book-editor';
     bookDirty.value = false;
     bookQuery.value = '';
     bookRenderLimit.value = 30;
@@ -177,6 +182,15 @@ async function openEntries(b: api.WorldBookRecord): Promise<void> {
     delete entryBaselines.value[b.id];
     listOpError.value = `加载条目失败:${(err as Error).message}`;
   }
+}
+
+function openCharEditor(): void {
+  activeView.value = 'char-editor';
+}
+
+function backToOverview(): void {
+  activeView.value = 'overview';
+  editingBookId.value = null;
 }
 
 function addEntryRow(): void {
@@ -467,6 +481,25 @@ function summarizeEntries(list: api.WorldBookEntry[]) {
 const charStats = computed(() => summarizeEntries(charEntries.value));
 const bookStats = computed(() => summarizeEntries(editingEntries.value));
 
+/** 当前对话生效中的独立世界书（绑定当前角色优先，其次全局） */
+const activeStandaloneBooks = computed<api.WorldBookRecord[]>(() => {
+  const cid = currentCharacterId.value;
+  const bound = cid ? worldBooks.value.filter((b) => b.enabled && b.character_id === cid) : [];
+  const global = worldBooks.value.filter((b) => b.enabled && !b.character_id);
+  return [...bound, ...global];
+});
+
+/** 未启用或绑定于其他角色的独立世界书 */
+const inactiveStandaloneBooks = computed<api.WorldBookRecord[]>(() => {
+  const cid = currentCharacterId.value;
+  return worldBooks.value.filter((b) => !b.enabled || (Boolean(b.character_id) && b.character_id !== cid));
+});
+
+/** 当前对话实际生效的世界书总数（含角色卡内嵌） */
+const activeBookCount = computed<number>(
+  () => (currentCharacterId.value && charEntries.value.length > 0 ? 1 : 0) + activeStandaloneBooks.value.length,
+);
+
 async function loadWorldBooksChecked(): Promise<void> {
   listLoadError.value = '';
   await store.loadWorldBooks();
@@ -483,193 +516,283 @@ async function loadWorldBooksChecked(): Promise<void> {
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
           <span class="sv-supreme pink" /> 世界书
+          <span v-if="activeView === 'overview'" class="sv-tag sv-tag-on">当前生效 {{ activeBookCount }} 本</span>
         </h2>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>
 
       <div class="sv-modal-body">
-        <!-- 角色卡内嵌世界书(当前角色 — 打开弹窗直接进入主编辑区) -->
-        <div class="sv-field">
-          <div class="sv-field-label">
-            <span class="sv-supreme red" /> 角色卡内嵌世界书
-            <span class="sv-wb-count">{{ currentCharacter?.chara_name ?? '未选择角色' }}</span>
-          </div>
-          <SkeletonBlock v-if="currentCharacterId && !charEntriesLoaded" :lines="3" />
-          <div v-else-if="currentCharacterId && charMsg?.kind === 'err'" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-            <div class="sv-empty-geo mb8">
-              <span class="sq black" />
-              <span class="sq pink" />
-              <span class="sq deep" />
-              <i class="diag" />
-            </div>
-            <p class="sv-note-mini err">{{ charMsg.text }}</p>
-          </div>
-          <div v-else-if="currentCharacterId && charEntries.length === 0" class="sv-empty" style="padding: var(--space-5) var(--space-3)">
-            <div class="sv-empty-geo mb8">
-              <span class="sq black" />
-              <span class="sq pink" />
-              <span class="sq deep" />
-              <i class="diag" />
-            </div>
-            <p style="font-size: 12px">该角色卡未内嵌世界书</p>
-            <p style="font-size: 11px">在角色卡 JSON 中提供 character_book 后即可在此编辑</p>
-          </div>
-          <div v-else-if="!currentCharacterId" class="sv-empty" style="padding: var(--space-5) var(--space-3)">
-            <div class="sv-empty-geo mb8">
-              <span class="sq black" />
-              <span class="sq pink" />
-              <span class="sq deep" />
-              <i class="diag" />
-            </div>
-            <p style="font-size: 12px">请在左侧选择一个角色</p>
-            <p style="font-size: 11px">选中后可查看/编辑其内嵌世界书</p>
-          </div>
-          <template v-else>
-            <div class="sv-wb-edit">
-              <div class="sv-inp-row" style="margin-bottom: var(--space-2); align-items: center">
-                <input
-                  v-model="charQuery"
-                  type="search"
-                  class="sv-input"
-                  placeholder="搜索条目名称、关键词或正文…"
-                  spellcheck="false"
-                />
-                <span class="sv-note" style="white-space: nowrap">
-                  已启 {{ charStats.enabled }}/{{ charStats.total }} · 蓝灯常驻 {{ charStats.constant }} · 绿灯触发 {{ charStats.triggered }} · 常驻≈{{ charStats.constTokens }}t
-                </span>
-                <button type="button" class="sv-btn ghost sv-btn-sm shrink-0" @click="toggleAllEntries(true)">
-                  {{ charExpandSignal.expanded ? '全部折叠' : '全部展开' }}
-                </button>
-              </div>
-              <p v-if="charStats.frontTriggered > 0" class="sv-note" style="margin: 0 0 var(--space-2)">
-                缓存提示：含 {{ charStats.frontTriggered }} 条位于「角色前/角色后」的动态触发条目；开启缓存护盾时会自动尾置以保护聊天历史前缀缓存。
-              </p>
-              <WorldBookEntryEditor
-                v-for="item in visibleCharEntries"
-                :key="`c-${item.entry.id}-${item.rawIndex}`"
-                :entry="item.entry"
-                :index="item.rawIndex"
-                :total="charEntries.length"
-                :initial-expanded="false"
-                :expand-all-signal="charExpandSignal"
-                keys-placeholder="逗号分隔，命中最近对话中的任意词即注入"
-                regex-placeholder="可选，填写并勾选正则后优先于关键词匹配"
-                @patch="(k, v) => applyEntryPatch(item.entry, k, v, true)"
-                @toggle-constant="toggleConstant(item.entry, true)"
-                @move="(d) => moveEntryRow(charEntries, item.rawIndex, d, true)"
-                @remove="removeEntryRow(charEntries, item.rawIndex, true)"
-              />
-              <div v-if="visibleCharEntries.length < filteredCharEntries.length" class="sv-wb-edit-foot">
-                <button class="sv-btn ghost sv-btn-sm" @click="charRenderLimit += 40">
-                  展开更多（剩余 {{ filteredCharEntries.length - visibleCharEntries.length }} 条）
-                </button>
-              </div>
-              <div class="sv-wb-edit-foot">
-                <button class="sv-btn ghost sv-btn-sm" @click="addCharEntryRow">＋ 新增条目</button>
-                <button class="sv-btn primary sv-btn-sm" :disabled="charSaving" @click="saveCharacterEntries">
-                  {{ charSaving ? '保存中…' : '保存角色卡世界书' }}
-                </button>
-              </div>
-            </div>
-            <div v-if="charMsg" class="sv-feedback" :class="charMsg.kind">{{ charMsg.text }}</div>
-          </template>
-        </div>
+        <!-- ==================== 第一层：当前生效总览与开关 ==================== -->
+        <template v-if="activeView === 'overview'">
+          <div v-if="listLoadError" class="sv-feedback err" style="margin-bottom: var(--space-2)">{{ listLoadError }}</div>
+          <div v-else-if="listOpError" class="sv-feedback err" style="margin-bottom: var(--space-2)">{{ listOpError }}</div>
 
-        <!-- 上传 -->
-        <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme" /> 上传独立世界书</div>
-          <div class="sv-stack">
-            <label class="sv-wb-bind">
-              <input v-model="bindCurrent" type="checkbox" />
-              绑定到当前角色「{{ currentCharacter?.chara_name ?? '未选择角色' }}」
-              <span class="sv-wb-bind-note">(不勾选则为全局世界书)</span>
-            </label>
-            <button class="sv-btn primary sv-btn-fill" :disabled="busy" @click="fileInput?.click()">
-              {{ busy ? '上传中…' : '选择 JSON 文件上传' }}
-            </button>
-            <input ref="fileInput" type="file" :accept="isAndroid ? undefined : '.json,application/json'" class="hidden" @change="onFilePicked" />
-            <p class="sv-note" style="margin-top: var(--space-1-5)">支持 SillyTavern 世界书导出格式(顶层 <code>entries</code> 对象/数组)与角色卡 <code>character_book</code> 结构。</p>
-          </div>
-          <div v-if="uploadError" class="sv-feedback err">{{ uploadError }}</div>
-          <div v-if="uploadMsg" class="sv-feedback ok">{{ uploadMsg }}</div>
-        </div>
-
-        <!-- 独立世界书列表 -->
-        <div class="sv-field">
-          <div class="sv-field-label">
-            <span class="sv-supreme yellow" /> 独立世界书列表
-            <span class="sv-wb-count">{{ worldBooks.length }} 本</span>
-          </div>
-          <div v-if="listLoadError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ listLoadError }}</div>
-          <div v-else-if="listOpError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ listOpError }}</div>
-          <div v-if="duplicateBookWarnings.length > 0" class="sv-stack" style="margin: var(--space-2) 0">
+          <!-- 重复启用风险提醒 -->
+          <div v-if="duplicateBookWarnings.length > 0" class="sv-stack" style="margin-bottom: var(--space-2-5)">
             <div v-for="w in duplicateBookWarnings" :key="w.book.id" class="sv-feedback err" style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-2)">
               <span>⚠ {{ w.reason }}</span>
               <button type="button" class="sv-btn ghost sv-btn-sm" @click="disableDuplicateBook(w.book)">停用此独立书</button>
             </div>
           </div>
-          <div v-if="!listLoadError && !listOpError && worldBooks.length === 0" class="sv-empty" style="padding: 28px var(--space-3)">
-            <div class="sv-empty-geo mb10">
-              <span class="sq black" />
-              <span class="sq pink" />
-              <span class="sq deep" />
-            <i class="diag" />
+
+          <!-- 可折叠上传面板 -->
+          <div v-if="uploadPanelOpen" class="sv-field wb-upload-box">
+            <div class="sv-field-label"><span class="sv-supreme" /> 上传独立世界书</div>
+            <div class="sv-stack">
+              <label class="sv-wb-bind">
+                <input v-model="bindCurrent" type="checkbox" />
+                绑定到当前角色「{{ currentCharacter?.chara_name ?? '未选择角色' }}」
+                <span class="sv-wb-bind-note">（不勾选则为全局世界书）</span>
+              </label>
+              <button class="sv-btn primary sv-btn-fill" :disabled="busy" @click="fileInput?.click()">
+                {{ busy ? '上传中…' : '选择 JSON 文件上传' }}
+              </button>
+              <p class="sv-note" style="margin-top: var(--space-1)">支持 SillyTavern 世界书导出格式（顶层 <code>entries</code> 对象/数组）与角色卡 <code>character_book</code> 结构。</p>
             </div>
-            <p style="font-size: 12px">暂无独立世界书</p>
-            <p style="font-size: 11px">上传 JSON 后即在此列出</p>
+            <div v-if="uploadError" class="sv-feedback err">{{ uploadError }}</div>
+            <div v-if="uploadMsg" class="sv-feedback ok">{{ uploadMsg }}</div>
           </div>
-          <div v-else class="sv-datalist">
-            <div v-for="b in worldBooks" :key="b.id" class="sv-data-row sv-wb-row">
+          <input ref="fileInput" type="file" :accept="isAndroid ? undefined : '.json,application/json'" class="hidden" @change="onFilePicked" />
+
+          <!-- 分区 1：当前对话已激活 -->
+          <div class="sv-field">
+            <div class="wb-sec-head">
+              <div class="sv-field-label" style="margin-bottom: 0">
+                <span class="sv-supreme green" /> 当前对话已激活
+                <span class="sv-wb-count">{{ activeBookCount }} 本生效中</span>
+              </div>
+              <button
+                type="button"
+                class="sv-btn ghost sv-btn-sm"
+                :disabled="busy"
+                @click="uploadPanelOpen = !uploadPanelOpen"
+              >
+                {{ uploadPanelOpen ? '收起导入' : '＋ 导入 JSON' }}
+              </button>
+            </div>
+
+            <!-- 角色卡内嵌世界书摘要卡 -->
+            <div class="wb-embedded-card">
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <b>{{ b.name }}</b>
-                  <span class="sv-tag">{{ sourceLabel(b.source) }}</span>
-                  <span class="sv-tag sv-tag-muted">{{ b.entry_count }} 条</span>
-                  <span v-if="b.enabled" class="sv-tag sv-tag-on">启用</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <b>{{ currentCharacterId ? (charEmbeddedBookName || currentCharacter?.chara_name || '角色卡内嵌世界书') : '未选择角色' }}</b>
+                  <span class="sv-tag">角色卡自带</span>
+                  <span v-if="currentCharacterId && charEntries.length > 0" class="sv-tag sv-tag-on">自动激活</span>
                 </div>
-                <div class="sv-wb-sub">
-                  <span v-if="b.character_id" class="sv-wb-sub-item">绑定：{{ b.character_name ?? '角色' }}</span>
-                  <span v-else class="sv-wb-sub-item">全局</span>
-                  <span class="sv-wb-sub-item">{{ new Date(b.created_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
+                <div v-if="currentCharacterId && !charEntriesLoaded" class="wb-embedded-meta">加载角色卡词条中…</div>
+                <div v-else-if="currentCharacterId && charMsg?.kind === 'err'" class="sv-note-mini err">{{ charMsg.text }}</div>
+                <div v-else-if="currentCharacterId && charEntries.length > 0" class="wb-embedded-meta">
+                  已启 {{ charStats.enabled }}/{{ charStats.total }} 条 · 蓝灯常驻 {{ charStats.constant }} · 绿灯触发 {{ charStats.triggered }} · 常驻≈{{ charStats.constTokens }}t
                 </div>
+                <div v-else-if="currentCharacterId" class="wb-embedded-meta">该角色卡未内嵌世界书条目（可点右侧新增）</div>
+                <div v-else class="wb-embedded-meta">请先选择角色以查看其内嵌世界书</div>
               </div>
+              <button
+                v-if="currentCharacterId"
+                type="button"
+                class="sv-btn ghost sv-btn-sm shrink-0"
+                @click="openCharEditor"
+              >
+                编辑词条 →
+              </button>
+            </div>
 
-              <div class="sv-wb-ops">
-                <select
-                  class="sv-wb-select"
-                  :value="b.character_id ?? ''"
-                  title="绑定角色(空=全局)"
-                  @change="onBindChange($event, b)"
-                >
-                  <option value="">全局</option>
-                  <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name }}</option>
-                </select>
-                <button class="sv-btn ghost sv-btn-sm" @click="openEntries(b)">
-                  {{ editingBookId === b.id ? '收起' : '条目' }}
-                </button>
-                <button class="sv-btn ghost sv-btn-sm" :class="{ 'sv-btn-on': b.enabled }" @click="toggleEnabled(b)">
-                  {{ b.enabled ? '停用' : '启用' }}
-                </button>
-                <button class="sv-btn danger sv-btn-sm" @click="removeBook(b)">删除</button>
+            <!-- 当前生效的独立世界书（绑当前角色 + 全局） -->
+            <div v-if="activeStandaloneBooks.length > 0" class="sv-datalist" style="margin-top: var(--space-2)">
+              <div v-for="b in activeStandaloneBooks" :key="b.id" class="sv-data-row sv-wb-row is-active">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <b>{{ b.name }}</b>
+                    <span class="sv-tag">{{ b.character_id ? '绑当前角色' : '全局' }}</span>
+                    <span class="sv-tag sv-tag-muted">{{ b.entry_count }} 条</span>
+                    <span class="sv-tag sv-tag-on">启用</span>
+                  </div>
+                  <div class="sv-wb-sub">
+                    <span class="sv-wb-sub-item">{{ sourceLabel(b.source) }}</span>
+                    <span v-if="b.created_at" class="sv-wb-sub-item">{{ new Date(b.created_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
+                  </div>
+                </div>
+                <div class="sv-wb-ops">
+                  <select
+                    class="sv-wb-select"
+                    :value="b.character_id ?? ''"
+                    title="绑定角色(空=全局)"
+                    @change="onBindChange($event, b)"
+                  >
+                    <option value="">全局</option>
+                    <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name }}</option>
+                  </select>
+                  <button type="button" class="sv-btn ghost sv-btn-sm" @click="openEntries(b)">条目</button>
+                  <button
+                    type="button"
+                    class="wb-switch is-on"
+                    :aria-pressed="true"
+                    title="点击停用"
+                    @click="toggleEnabled(b)"
+                  >
+                    <span class="wb-switch-thumb" />
+                  </button>
+                  <button type="button" class="sv-btn danger sv-btn-sm" @click="removeBook(b)">删除</button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 独立世界书条目编辑区 -->
-        <div v-if="editingBookId && entryDrafts[editingBookId]" class="sv-field">
-          <div class="sv-field-label">
-            <span class="sv-supreme red" /> 编辑条目
-            <span class="sv-wb-count">{{ worldBooks.find((b) => b.id === editingBookId)?.name ?? editingBookId }} · {{ editCount }} 条</span>
+          <!-- 分区 2：未启用与其他独立世界书 -->
+          <div class="sv-field">
+            <div class="sv-field-label">
+              <span class="sv-supreme yellow" /> 未启用与其他世界书
+              <span class="sv-wb-count">独立库共 {{ worldBooks.length }} 本</span>
+            </div>
+            <div v-if="!listLoadError && !listOpError && worldBooks.length === 0" class="sv-empty" style="padding: 24px var(--space-3)">
+              <p style="font-size: 12px; margin: 0">暂无独立世界书</p>
+              <p style="font-size: 11px; margin: var(--space-1) 0 var(--space-2)">点上方「＋ 导入 JSON」上传 SillyTavern 世界书即可在此开关</p>
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="uploadPanelOpen = true">上传世界书 JSON</button>
+            </div>
+            <div v-else-if="inactiveStandaloneBooks.length === 0 && worldBooks.length > 0" class="sv-note" style="margin: 0">
+              全部独立世界书均已在当前对话中启用。
+            </div>
+            <div v-else-if="inactiveStandaloneBooks.length > 0" class="sv-datalist">
+              <div v-for="b in inactiveStandaloneBooks" :key="b.id" class="sv-data-row sv-wb-row">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <b :class="{ 'wb-name-off': !b.enabled }">{{ b.name }}</b>
+                    <span class="sv-tag">{{ b.character_id ? `绑：${b.character_name ?? '其他角色'}` : '全局' }}</span>
+                    <span class="sv-tag sv-tag-muted">{{ b.entry_count }} 条</span>
+                    <span class="sv-tag">{{ b.enabled ? '其他角色生效' : '未启用' }}</span>
+                  </div>
+                  <div class="sv-wb-sub">
+                    <span class="sv-wb-sub-item">{{ sourceLabel(b.source) }}</span>
+                    <span v-if="b.created_at" class="sv-wb-sub-item">{{ new Date(b.created_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
+                  </div>
+                </div>
+                <div class="sv-wb-ops">
+                  <select
+                    class="sv-wb-select"
+                    :value="b.character_id ?? ''"
+                    title="绑定角色(空=全局)"
+                    @change="onBindChange($event, b)"
+                  >
+                    <option value="">全局</option>
+                    <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name }}</option>
+                  </select>
+                  <button type="button" class="sv-btn ghost sv-btn-sm" @click="openEntries(b)">条目</button>
+                  <button
+                    type="button"
+                    class="wb-switch"
+                    :class="{ 'is-on': b.enabled }"
+                    :aria-pressed="b.enabled"
+                    :title="b.enabled ? '点击停用' : '点击启用'"
+                    @click="toggleEnabled(b)"
+                  >
+                    <span class="wb-switch-thumb" />
+                  </button>
+                  <button type="button" class="sv-btn danger sv-btn-sm" @click="removeBook(b)">删除</button>
+                </div>
+              </div>
+            </div>
           </div>
-          <p class="sv-note" style="margin-top: 0">
-            <b>状态定义</b>:<code>激活</code> = 条目参与注入的总开关(停用则不注入);
-            <code>常驻</code> = 始终注入，归位「位置3(常态)」并入系统提示词；<code>触发</code> = 激活且非常驻时按关键词/正则命中，归位「位置1(激发)」追加到最新用户消息尾部。<br />
-            注入顺序：同位置内按列表顺序注入(可 ↑↓ 排序);关键词/副关键词：逗号分隔，命中最近对话即注入；
-            插入深度：酒馆 <code>depth</code>,仅作注入位置(atDepth)与窗口兜底；扫描窗口：酒馆 <code>scanDepth</code>,关键词只扫最近 N 条消息(0 = 全部，留空 = 保持原值);
-            命中概率：按百分比随机决定是否注入；粘性/冷却：按会话回合自动生效（并支持前瞻正则、selectiveLogic、有界递归与 @D 深度注入）。
-          </p>
-          <div class="sv-wb-edit">
+
+          <!-- 折叠说明与自动分配自检 -->
+          <details class="sv-field">
+            <summary class="sv-field-label" style="cursor: pointer">
+              <span class="sv-supreme blue" /> 世界书使用说明与自动分配自检 ▾
+            </summary>
+            <p class="sv-note" style="margin: var(--space-2) 0; line-height: 1.8">
+              <b>蓝灯（常驻）</b>：每轮始终注入，无需关键词；<b>绿灯（触发）</b>：命中关键词或正则才注入；<b>激活</b>：单条总开关。
+              支持 SillyTavern 全套位置（角色前/后、AN前/后、@D 深度、示例前/后、Outlet）以及副关键词、正则、扫描窗口、概率、粘性/冷却。
+            </p>
+            <div class="sv-stack">
+              <button class="sv-btn ghost sv-btn-sm" :disabled="autoCheck.running" @click="runAutoAssignCheck">
+                {{ autoCheck.running ? '检查中…' : '检查自动分配机制' }}
+              </button>
+              <div v-if="autoCheck.error" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ autoCheck.error }}</div>
+              <div v-else-if="autoCheck.result" class="sv-wb-check">
+                <div class="sv-feedback" :class="autoCheck.result.ok ? 'ok' : 'err'" style="margin: var(--space-1-5) 0">{{ autoCheck.result.summary }}</div>
+                <div v-for="c in autoCheck.result.checks" :key="c.name" class="sv-wb-check-item">
+                  <span class="sv-tag" :class="c.status === 'ok' ? 'sv-tag-on' : ''">{{ c.status === 'ok' ? '正常' : '异常' }}</span>
+                  <span class="sv-wb-check-name">{{ c.label }}</span>
+                  <span class="sv-wb-check-detail">{{ c.detail }}</span>
+                </div>
+              </div>
+            </div>
+          </details>
+        </template>
+
+        <!-- ==================== 第二层 A：角色卡内嵌世界书词条编辑 ==================== -->
+        <template v-else-if="activeView === 'char-editor'">
+          <div class="wb-editor-topbar">
+            <button type="button" class="sv-btn ghost sv-btn-sm" @click="backToOverview">← 返回世界书总览</button>
+            <span class="wb-editor-title">{{ charEmbeddedBookName || currentCharacter?.chara_name || '角色卡内嵌世界书' }}</span>
+          </div>
+          <div class="sv-field">
+            <SkeletonBlock v-if="currentCharacterId && !charEntriesLoaded" :lines="3" />
+            <div v-else-if="currentCharacterId && charMsg?.kind === 'err'" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
+              <p class="sv-note-mini err">{{ charMsg.text }}</p>
+            </div>
+            <template v-else>
+              <div class="sv-wb-edit">
+                <div class="sv-inp-row" style="margin-bottom: var(--space-2); align-items: center">
+                  <input
+                    v-model="charQuery"
+                    type="search"
+                    class="sv-input"
+                    placeholder="搜索条目名称、关键词或正文…"
+                    spellcheck="false"
+                  />
+                  <span class="sv-note" style="white-space: nowrap">
+                    已启 {{ charStats.enabled }}/{{ charStats.total }} · 蓝灯常驻 {{ charStats.constant }} · 绿灯触发 {{ charStats.triggered }} · 常驻≈{{ charStats.constTokens }}t
+                  </span>
+                  <button type="button" class="sv-btn ghost sv-btn-sm shrink-0" @click="toggleAllEntries(true)">
+                    {{ charExpandSignal.expanded ? '全部折叠' : '全部展开' }}
+                  </button>
+                </div>
+                <p v-if="charStats.frontTriggered > 0" class="sv-note" style="margin: 0 0 var(--space-2)">
+                  缓存提示：含 {{ charStats.frontTriggered }} 条位于「角色前/角色后」的动态触发条目；开启缓存护盾时会自动尾置以保护聊天历史前缀缓存。
+                </p>
+                <div v-if="charEntries.length === 0" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
+                  <p style="font-size: 12px">该角色卡暂无内嵌世界书条目，点下方「＋ 新增条目」即可创建。</p>
+                </div>
+                <WorldBookEntryEditor
+                  v-for="item in visibleCharEntries"
+                  :key="`c-${item.entry.id}-${item.rawIndex}`"
+                  :entry="item.entry"
+                  :index="item.rawIndex"
+                  :total="charEntries.length"
+                  :initial-expanded="false"
+                  :expand-all-signal="charExpandSignal"
+                  keys-placeholder="逗号分隔，命中最近对话中的任意词即注入"
+                  regex-placeholder="可选，填写并勾选正则后优先于关键词匹配"
+                  @patch="(k, v) => applyEntryPatch(item.entry, k, v, true)"
+                  @toggle-constant="toggleConstant(item.entry, true)"
+                  @move="(d) => moveEntryRow(charEntries, item.rawIndex, d, true)"
+                  @remove="removeEntryRow(charEntries, item.rawIndex, true)"
+                />
+                <div v-if="visibleCharEntries.length < filteredCharEntries.length" class="sv-wb-edit-foot">
+                  <button class="sv-btn ghost sv-btn-sm" @click="charRenderLimit += 40">
+                    展开更多（剩余 {{ filteredCharEntries.length - visibleCharEntries.length }} 条）
+                  </button>
+                </div>
+                <div class="sv-wb-edit-foot">
+                  <button class="sv-btn ghost sv-btn-sm" @click="addCharEntryRow">＋ 新增条目</button>
+                  <button class="sv-btn primary sv-btn-sm" :disabled="charSaving" @click="saveCharacterEntries">
+                    {{ charSaving ? '保存中…' : '保存角色卡世界书' }}
+                  </button>
+                </div>
+              </div>
+              <div v-if="charMsg" class="sv-feedback" :class="charMsg.kind">{{ charMsg.text }}</div>
+            </template>
+          </div>
+        </template>
+
+        <!-- ==================== 第二层 B：独立世界书词条编辑 ==================== -->
+        <template v-else-if="activeView === 'book-editor' && editingBookId && entryDrafts[editingBookId]">
+          <div class="wb-editor-topbar">
+            <button type="button" class="sv-btn ghost sv-btn-sm" @click="backToOverview">← 返回世界书总览</button>
+            <span class="wb-editor-title">{{ editingBook?.name ?? editingBookId }} · {{ editCount }} 条</span>
+          </div>
+          <div class="sv-field">
+            <div class="sv-wb-edit">
               <div class="sv-inp-row" style="margin-bottom: var(--space-2); align-items: center">
                 <input
                   v-model="bookQuery"
@@ -705,44 +828,20 @@ async function loadWorldBooksChecked(): Promise<void> {
                   展开更多（剩余 {{ filteredEditingEntries.length - visibleEditingEntries.length }} 条）
                 </button>
               </div>
-            <div class="sv-wb-edit-foot">
-              <button class="sv-btn ghost sv-btn-sm" @click="addEntryRow">＋ 新增条目</button>
-              <button
-                class="sv-btn primary sv-btn-sm"
-                :disabled="editingSaving || !editingBook"
-                @click="editingBook && saveEntries(editingBook)"
-              >
-                {{ editingSaving ? '保存中…' : '保存条目' }}
-              </button>
-            </div>
-          </div>
-          <div v-if="entryMsg" class="sv-feedback" :class="entryMsg.kind">{{ entryMsg.text }}</div>
-        </div>
-
-        <!-- 折叠说明与自动分配自检（放到底部，不再遮挡正文列表） -->
-        <details class="sv-field">
-          <summary class="sv-field-label" style="cursor: pointer">
-            <span class="sv-supreme blue" /> 世界书使用说明与自动分配自检 ▾
-          </summary>
-          <p class="sv-note" style="margin: var(--space-2) 0; line-height: 1.8">
-            <b>蓝灯（常驻）</b>：每轮始终注入，无需关键词；<b>绿灯（触发）</b>：命中关键词或正则才注入；<b>激活</b>：单条总开关。
-            支持 SillyTavern 全套位置（角色前/后、AN前/后、@D 深度、示例前/后、Outlet）以及副关键词、正则、扫描窗口、概率、粘性/冷却。
-          </p>
-          <div class="sv-stack">
-            <button class="sv-btn ghost sv-btn-sm" :disabled="autoCheck.running" @click="runAutoAssignCheck">
-              {{ autoCheck.running ? '检查中…' : '检查自动分配机制' }}
-            </button>
-            <div v-if="autoCheck.error" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ autoCheck.error }}</div>
-            <div v-else-if="autoCheck.result" class="sv-wb-check">
-              <div class="sv-feedback" :class="autoCheck.result.ok ? 'ok' : 'err'" style="margin: var(--space-1-5) 0">{{ autoCheck.result.summary }}</div>
-              <div v-for="c in autoCheck.result.checks" :key="c.name" class="sv-wb-check-item">
-                <span class="sv-tag" :class="c.status === 'ok' ? 'sv-tag-on' : ''">{{ c.status === 'ok' ? '正常' : '异常' }}</span>
-                <span class="sv-wb-check-name">{{ c.label }}</span>
-                <span class="sv-wb-check-detail">{{ c.detail }}</span>
+              <div class="sv-wb-edit-foot">
+                <button class="sv-btn ghost sv-btn-sm" @click="addEntryRow">＋ 新增条目</button>
+                <button
+                  class="sv-btn primary sv-btn-sm"
+                  :disabled="editingSaving || !editingBook"
+                  @click="editingBook && saveEntries(editingBook)"
+                >
+                  {{ editingSaving ? '保存中…' : '保存条目' }}
+                </button>
               </div>
             </div>
+            <div v-if="entryMsg" class="sv-feedback" :class="entryMsg.kind">{{ entryMsg.text }}</div>
           </div>
-        </details>
+        </template>
       </div>
 
       <div class="sv-modal-foot">
@@ -751,3 +850,82 @@ async function loadWorldBooksChecked(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+.wb-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.wb-embedded-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-pink-deep);
+  background: var(--sv-surface);
+}
+.wb-embedded-meta {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--sv-ink-dim);
+}
+.wb-upload-box {
+  background: var(--sv-surface);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) dashed var(--sv-line-strong);
+}
+.wb-editor-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding-bottom: var(--space-2-5);
+  margin-bottom: var(--space-2-5);
+  border-bottom: var(--bw-thin) solid var(--sv-line);
+}
+.wb-editor-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.wb-name-off {
+  text-decoration: line-through;
+  opacity: 0.56;
+}
+.wb-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: var(--space-0-5);
+  border-radius: 999px;
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.wb-switch.is-on {
+  background: var(--sv-pink-deep);
+  border-color: var(--sv-pink-deep);
+}
+.wb-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--sv-white);
+  transform: translateX(0);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.wb-switch.is-on .wb-switch-thumb {
+  transform: translateX(16px);
+}
+</style>

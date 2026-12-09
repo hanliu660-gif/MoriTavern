@@ -32,6 +32,7 @@ function openPromptInject(): void {
   emit('close');
   emit('before-open');
   store.openSettingsAt('prompt');
+  window.dispatchEvent(new Event('kedai:prefer-st-preset'));
 }
 
 function openAgentPanel(): void {
@@ -59,12 +60,12 @@ function openAgentPanel(): void {
             <span>游玩统计与全部存档</span>
           </button>
           <button type="button" class="sv-tb-item" @click="openModal('assetsOpen')">
-            <b>扩展与插件</b>
-            <span>皮肤、挂件与工具工坊</span>
+            <b>皮肤与挂件工坊</b>
+            <span>主题皮肤与沙箱挂件</span>
           </button>
           <button type="button" class="sv-tb-item" @click="openModal('worldBooksOpen')">
             <b>世界书</b>
-            <span>词条与包含组</span>
+            <span>生效总览与词条管理</span>
           </button>
           <button
             type="button"
@@ -77,11 +78,11 @@ function openAgentPanel(): void {
           </button>
           <button type="button" class="sv-tb-item" @click="openPromptInject">
             <b>提示词与预设</b>
-            <span>ST 原生预设</span>
+            <span>切换 ST 预设与规则</span>
           </button>
           <button type="button" class="sv-tb-item" @click="openModal('scriptsOpen')">
             <b>脚本与正则</b>
-            <span>酒馆正则/MVU</span>
+            <span>正则开关 / MVU / 脚本</span>
           </button>
           <button type="button" class="sv-tb-item" @click="openModal('quickRepliesOpen')">
             <b>快速回复</b>

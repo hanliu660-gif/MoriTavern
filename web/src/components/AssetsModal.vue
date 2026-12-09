@@ -27,10 +27,10 @@ import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm, askPrompt } from '../composables/useFeedback';
 import ExtensionHubTab from './ExtensionHubTab.vue';
 
-type TabKey = 'hub' | 'skills' | 'flows' | 'plugins' | 'regex';
+type TabKey = 'hub' | 'skills' | 'flows' | 'plugins';
 
 const store = useAppStore();
-const { skills, agentFlowLibrary, regexScripts } = storeToRefs(store);
+const { skills, agentFlowLibrary } = storeToRefs(store);
 const isTaskMode = computed(() => store.appMode === 'task');
 const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() =>
   isTaskMode.value
@@ -40,10 +40,7 @@ const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() =>
         { key: 'flows', label: '流程' },
         { key: 'plugins', label: '插件' },
       ]
-    : [
-        { key: 'hub', label: '扩展与皮肤工坊' },
-        { key: 'regex', label: '预设正则' },
-      ],
+    : [{ key: 'hub', label: '皮肤与挂件工坊' }],
 );
 
 const modalMask = ref<HTMLElement | null>(null);
@@ -63,7 +60,7 @@ watch(
   { immediate: true },
 );
 /** 每个页签各自记忆选中的文件夹(空串 = 未分组;仅 skills/flows/plugins 用) */
-const selectedFolder = ref<Record<TabKey, string>>({ hub: '', skills: '', flows: '', plugins: '', regex: '' });
+const selectedFolder = ref<Record<TabKey, string>>({ hub: '', skills: '', flows: '', plugins: '' });
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 const busy = ref(false);
 
@@ -322,26 +319,9 @@ function reloadPlugins(): void {
   }, '插件已重载');
 }
 
-// ===== 预设正则页签(扁平;无 folder)=====
-function toggleRegex(r: api.RegexScript): void {
-  const next = regexScripts.value.map((x) => (x.id === r.id ? { ...x, enabled: !x.enabled } : x));
-  void run(async () => {
-    await store.saveRegexScripts(next);
-  }, `已${r.enabled ? '停用' : '启用'}正则「${r.script_name}」`);
-}
-
-async function deleteRegex(r: api.RegexScript): Promise<void> {
-  const ok = await askConfirm({
-    title: '删除预设正则',
-    message: `确定删除正则「${r.script_name}」？`,
-    confirmText: '删除',
-    danger: true,
-  });
-  if (!ok) return;
-  const next = regexScripts.value.filter((x) => x.id !== r.id);
-  void run(async () => {
-    await store.saveRegexScripts(next);
-  }, `已删除正则「${r.script_name}」`);
+function openRegexHub(): void {
+  store.assetsOpen = false;
+  store.scriptsOpen = true;
 }
 
 async function loadTaskAssets(): Promise<void> {
@@ -353,16 +333,12 @@ async function loadTaskAssets(): Promise<void> {
 onMounted(() => {
   if (isTaskMode.value) {
     void loadTaskAssets();
-  } else {
-    void store.loadRegexScripts().catch(() => {});
   }
 });
 
 watch(isTaskMode, (task) => {
   if (task) {
     void loadTaskAssets();
-  } else {
-    void store.loadRegexScripts().catch(() => {});
   }
 });
 </script>
@@ -372,14 +348,14 @@ watch(isTaskMode, (task) => {
     <div class="sv-modal lg">
       <div class="sv-modal-head">
         <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 扩展与插件
+          <span class="sv-supreme pink" /> {{ isTaskMode ? '扩展与插件' : '皮肤与挂件工坊' }}
         </h2>
         <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
       </div>
 
       <div class="sv-modal-body">
-        <!-- 页签（角色扮演：工坊 + 预设正则；任务模式：工坊 + 技能/流程/插件） -->
-        <div class="sv-mode" style="margin-bottom: var(--space-3)">
+        <!-- 任务模式显示 4 页签；角色扮演模式直达皮肤与挂件工坊（正则已收口至「脚本与正则」） -->
+        <div v-if="visibleTabs.length > 1" class="sv-mode" style="margin-bottom: var(--space-3)">
           <button
             v-for="item in visibleTabs"
             :key="item.key"
@@ -390,11 +366,21 @@ watch(isTaskMode, (task) => {
 
         <div v-if="msg" class="sv-feedback" :class="msg.kind === 'err' ? 'err' : 'ok'">{{ msg.text }}</div>
 
-        <!-- 开放生态：扩展与皮肤工坊 -->
-        <ExtensionHubTab v-if="tab === 'hub'" />
+        <!-- 开放生态：皮肤与挂件工坊 -->
+        <template v-if="tab === 'hub'">
+          <div v-if="!isTaskMode" class="asset-builtin-banner">
+            <div class="asset-builtin-text">
+              <b>酒馆助手（JSR v4.13）、MVU 变量、正则、世界书与 EJS 已原生内置</b>，无需额外安装 ST 网页插件；本工坊专门用于安装森屿声明式主题皮肤与沙箱小挂件。
+            </div>
+            <button type="button" class="sv-btn ghost sv-btn-sm shrink-0" @click="openRegexHub">
+              管理正则与 MVU →
+            </button>
+          </div>
+          <ExtensionHubTab />
+        </template>
 
-        <!-- 文件夹树(技能 / 流程 / 插件共用;正则与工坊无 folder 不渲染) -->
-        <div v-else-if="tab !== 'regex'" class="asset-grid">
+        <!-- 文件夹树(任务模式：技能 / 流程 / 插件共用) -->
+        <div v-else class="asset-grid">
           <div class="asset-folders">
             <button
               class="asset-folder"
@@ -523,29 +509,6 @@ watch(isTaskMode, (task) => {
             </template>
           </div>
         </div>
-
-        <!-- ===== 预设正则(扁平列表,无文件夹)===== -->
-        <div v-else class="asset-list">
-          <p class="sv-note" style="margin-top: 0">
-            全局正则：跨角色生效的显示层正则(全局先、卡级后)。发送层清洗不在此范围。
-          </p>
-          <div v-for="r in regexScripts" :key="r.id" class="asset-item">
-            <div class="asset-item-main">
-              <div class="sv-char-name">
-                {{ r.script_name }}
-                <span v-if="!r.enabled" class="sv-badge-off">已停用</span>
-              </div>
-              <div class="sv-char-desc asset-mono">/{{ r.find_regex }}/ → {{ r.replace_string || '(删除)' }}</div>
-            </div>
-            <div class="asset-item-actions">
-              <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="toggleRegex(r)">
-                {{ r.enabled ? '停用' : '启用' }}
-              </button>
-              <button class="sv-btn danger sv-btn-sm" :disabled="busy" @click="deleteRegex(r)">删除</button>
-            </div>
-          </div>
-          <p v-if="regexScripts.length === 0" class="sv-note">全局正则库为空(可经综合导入 ⑥ 段导入)。</p>
-        </div>
       </div>
 
       <div class="sv-modal-foot">
@@ -557,6 +520,24 @@ watch(isTaskMode, (task) => {
 
 <style scoped>
 /* 附件管理布局(MAINTENANCE D-5:新增组件样式进 scoped,不进 style.css) */
+.asset-builtin-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  background: var(--sv-surface);
+}
+.asset-builtin-text {
+  flex: 1 1 240px;
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  color: var(--sv-ink-dim);
+}
 .asset-grid {
   display: grid;
   grid-template-columns: 180px 1fr;
