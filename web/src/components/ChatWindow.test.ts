@@ -113,4 +113,39 @@ describe('ChatWindow 组件(阶段 A 补测)', () => {
     // ChatInput / ChatTopbar 均在画布内
     expect(wrapper.find('.sv-inputbar').exists()).toBe(true);
   });
+
+  it('冷启动挂载自动加载 promptInject，并在切换激活预设时重拉预设正则', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    const loadPromptInject = vi.spyOn(store, 'loadPromptInject').mockResolvedValue(undefined);
+    const loadPresetRegexScripts = vi.spyOn(store, 'loadPresetRegexScripts').mockResolvedValue(undefined);
+    vi.spyOn(store, 'loadRegexScripts').mockResolvedValue(undefined);
+    store.currentCharacterId = 'char-meow';
+    store.sessions = [{
+      id: 's1', character_id: 'char-meow', title: '测试会话', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    }];
+    store.currentSessionId = 's1';
+
+    const wrapper = mount(ChatWindow);
+    await flushPromises();
+    expect(loadPromptInject).toHaveBeenCalled();
+
+    loadPresetRegexScripts.mockClear();
+    store.promptInject = {
+      mode: 'simple',
+      simple: {
+        word_count_enabled: false,
+        word_count: 800,
+        paraphrase_enabled: false,
+        dialogue_enabled: false,
+        perspective_enabled: false,
+        perspective: 'third',
+      },
+      floors: [],
+      active_preset_id: 'preset-meow-219',
+    };
+    await flushPromises();
+    expect(loadPresetRegexScripts).toHaveBeenCalledWith('char-meow');
+    wrapper.unmount();
+  });
 });

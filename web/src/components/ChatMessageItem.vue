@@ -929,6 +929,29 @@ defineExpose({ rootEl });
 .sv-msg-more-danger {
   color: var(--sv-red);
 }
+:deep(.sv-think-fold) {
+  margin: var(--space-1-5) 0 var(--space-2-5);
+  border: var(--bw-thin) solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-paper);
+  overflow: hidden;
+}
+:deep(.sv-think-fold > summary) {
+  padding: var(--space-1-5) var(--space-2-5);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--sv-ink-dim);
+  cursor: pointer;
+  user-select: none;
+}
+:deep(.sv-think-fold[open] > summary) {
+  border-bottom: var(--bw-thin) dashed var(--sv-line);
+}
+:deep(.sv-think-fold > :not(summary)) {
+  padding-inline: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--sv-ink-dim);
+}
 
 @media (max-width: 767px) {
   .sv-msg { margin-bottom: var(--space-3); }

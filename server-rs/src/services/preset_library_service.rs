@@ -200,6 +200,9 @@ impl PresetLibraryService {
     ) -> Result<PresetLibraryEntry, String> {
         let mut entry = self.get(id)?;
         if let Some(mut doc) = doc_opt {
+            if doc.raw_extra.is_empty() && !entry.document.raw_extra.is_empty() {
+                doc.raw_extra = entry.document.raw_extra.clone();
+            }
             ensure_pinned_identifiers(&mut doc);
             entry.document = doc;
         }
@@ -409,6 +412,32 @@ mod tests {
         );
         svc.delete(&created.id).unwrap();
         assert_eq!(svc.bound_preset_id("char-1"), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_preserves_existing_raw_extra_when_incoming_is_empty() {
+        let dir = std::env::temp_dir().join(format!("kedai-preset-rawextra-{}", Uuid::new_v4()));
+        let mut svc = PresetLibraryService::new(&dir);
+        let raw = r#"{
+            "name": "小猫之神",
+            "prompts": [],
+            "prompt_order": [],
+            "extensions": {
+                "regex_scripts": [{"id": "r1", "scriptName": "折叠", "findRegex": "a", "replaceString": "b", "disabled": false}]
+            }
+        }"#;
+        let doc = crate::parsing::st_preset::parse_st_preset_native(raw, None).unwrap();
+        let created = svc.create(doc).unwrap();
+        assert_eq!(created.document.extract_regex_scripts().len(), 1);
+
+        let mut stripped = created.document.clone();
+        stripped.raw_extra.clear();
+        let updated = svc
+            .update(&created.id, Some("小猫之神-改".into()), Some(stripped))
+            .unwrap();
+        assert_eq!(updated.document.extract_regex_scripts().len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

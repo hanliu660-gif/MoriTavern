@@ -34,7 +34,7 @@ import {
   replaceFrontendPreBlocks,
 } from '../renderPanel';
 import type { UiMessage } from '../sseReducer';
-import { formatFencedYamlCards } from '../utils/htmlCompat';
+import { foldFallbackThinkTags, formatFencedYamlCards } from '../utils/htmlCompat';
 import { applyHostMacroLikes } from '../utils/tavernMacroLike';
 import type { RenderTemplateEntry } from '../utils/renderTemplates';
 
@@ -181,7 +181,10 @@ export function renderAssistantMessageHtml(input: AssistantRenderInput): string 
       );
       if (scoped) return attachPanels(scoped.html);
     }
-    const subset = sanitizeMessageHtml(renderMarkdownWithHtml(clean), scopeId);
+    const subset = sanitizeMessageHtml(
+      renderMarkdownWithHtml(foldFallbackThinkTags(clean)),
+      scopeId,
+    );
     if (subset.trim()) return attachPanels(subset);
   }
   const md = renderMarkdown(clean);

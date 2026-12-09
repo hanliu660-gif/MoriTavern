@@ -217,28 +217,39 @@ pub struct StPresetDocument {
 }
 
 impl StPresetDocument {
-    /// 提取当前 ST 预设专属作用域正则脚本（来自无损透传的 `raw_extra.extensions.regex_scripts` 或顶层 `regex_scripts`），
-    /// 切换 ST 预设时自动跟随生效，避免 9 个预设的上百条正则互相污染全局正则库。
+    /// 提取当前 ST 预设专属作用域正则脚本（兼容无损透传的 `raw_extra.extensions.regex_scripts`、
+    /// `raw_extra.extensions.SPreset.RegexBinding.regexes` 与顶层 `regex_scripts`，合并去重），
+    /// 切换 ST 预设时自动跟随生效，避免多预设上百条正则互相污染全局正则库。
     pub fn extract_regex_scripts(&self) -> Vec<crate::parsing::regex_script::RegexScript> {
+        let spreset_binding = self
+            .raw_extra
+            .get("extensions")
+            .and_then(|e| e.get("SPreset"))
+            .and_then(|sp| sp.get("RegexBinding"));
         let candidates = [
             self.raw_extra
                 .get("extensions")
                 .and_then(|e| e.get("regex_scripts"))
                 .and_then(Value::as_array),
+            spreset_binding
+                .and_then(|rb| rb.get("regexes"))
+                .and_then(Value::as_array),
+            spreset_binding
+                .and_then(|rb| rb.get("regex_scripts"))
+                .and_then(Value::as_array),
             self.raw_extra
                 .get("regex_scripts")
                 .and_then(Value::as_array),
         ];
+        let mut out = Vec::new();
         for arr in candidates.into_iter().flatten() {
-            let out: Vec<_> = arr
-                .iter()
-                .filter_map(crate::parsing::regex_script::normalize_script)
-                .collect();
-            if !out.is_empty() {
-                return out;
+            for v in arr {
+                if let Some(s) = crate::parsing::regex_script::normalize_script(v) {
+                    out.push(s);
+                }
             }
         }
-        Vec::new()
+        crate::parsing::regex_script::deduplicate_regex_scripts(out)
     }
 }
 
@@ -838,5 +849,49 @@ mod tests {
             scripts[0].clone(),
         ]);
         assert_eq!(dup.len(), 1);
+    }
+
+    #[test]
+    fn extracts_spreset_regex_binding_and_prefers_enabled_on_dedup() {
+        let raw = r#"{
+            "name": "SPreset 小猫预设",
+            "prompts": [],
+            "prompt_order": [],
+            "extensions": {
+                "SPreset": {
+                    "RegexBinding": {
+                        "regexes": [
+                            {
+                                "id": "sp-1",
+                                "scriptName": "思维链折叠",
+                                "findRegex": "/<think_nya>([\\s\\S]*?)<\\/think_nya>/g",
+                                "replaceString": "<details>$1</details>",
+                                "placement": [2],
+                                "markdownOnly": true,
+                                "promptOnly": false,
+                                "disabled": false
+                            }
+                        ]
+                    }
+                }
+            }
+        }"#;
+        let doc = parse_st_preset_native(raw, None).unwrap();
+        let scripts = doc.extract_regex_scripts();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].script_name, "思维链折叠");
+        assert!(scripts[0].enabled);
+
+        let mut disabled_copy = scripts[0].clone();
+        disabled_copy.enabled = false;
+        let merged = crate::parsing::regex_script::deduplicate_regex_scripts(vec![
+            disabled_copy,
+            scripts[0].clone(),
+        ]);
+        assert_eq!(merged.len(), 1);
+        assert!(
+            merged[0].enabled,
+            "先出现的停用副本不得吞掉后出现的启用规则"
+        );
     }
 }

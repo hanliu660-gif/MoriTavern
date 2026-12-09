@@ -53,25 +53,42 @@ fn is_zero_u8(v: &u8) -> bool {
     *v == 0
 }
 
-/// 正则脚本去重（按 `(script_name.to_lowercase(), find_regex)` 保留首次出现，避免预设专属正则与全局库重复执行）
+/// 正则脚本去重（按 `(script_name.to_lowercase(), find_regex)` 保留首次出现；
+/// 若先出现的是停用项而后出现的是启用项，则保留启用项避免停用旧副本吞掉生效规则）
 pub fn deduplicate_regex_scripts(scripts: Vec<RegexScript>) -> Vec<RegexScript> {
-    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
-    let mut out = Vec::with_capacity(scripts.len());
+    let mut seen: HashMap<(String, String), usize> = HashMap::new();
+    let mut out: Vec<RegexScript> = Vec::with_capacity(scripts.len());
     for s in scripts {
         let key = (s.script_name.trim().to_lowercase(), s.find_regex.clone());
-        if seen.insert(key) {
-            out.push(s);
+        if let Some(&idx) = seen.get(&key) {
+            if !out[idx].enabled && s.enabled {
+                out[idx] = s;
+            }
+            continue;
         }
+        seen.insert(key, out.len());
+        out.push(s);
     }
     out
 }
 
-/// 从角色卡 data_raw 提取正则脚本(extensions.regex_scripts 或顶层 regex_scripts)
+/// 从角色卡或预设 JSON 提取正则脚本（兼容 `extensions.regex_scripts`、`extensions.SPreset.RegexBinding.regexes`、
+/// 顶层 `regex_scripts` 与 V3 `data.extensions.regex_scripts`，合并去重）
 pub fn extract_regex_scripts(data_raw: &Value) -> Vec<RegexScript> {
+    let spreset_binding = data_raw
+        .get("extensions")
+        .and_then(|e| e.get("SPreset"))
+        .and_then(|sp| sp.get("RegexBinding"));
     let candidates = [
         data_raw
             .get("extensions")
             .and_then(|e| e.get("regex_scripts"))
+            .and_then(|r| r.as_array()),
+        spreset_binding
+            .and_then(|rb| rb.get("regexes"))
+            .and_then(|r| r.as_array()),
+        spreset_binding
+            .and_then(|rb| rb.get("regex_scripts"))
             .and_then(|r| r.as_array()),
         data_raw.get("regex_scripts").and_then(|r| r.as_array()),
         // V3 布局:data.extensions.regex_scripts
@@ -81,18 +98,15 @@ pub fn extract_regex_scripts(data_raw: &Value) -> Vec<RegexScript> {
             .and_then(|e| e.get("regex_scripts"))
             .and_then(|r| r.as_array()),
     ];
+    let mut out: Vec<RegexScript> = Vec::new();
     for arr in candidates.into_iter().flatten() {
-        let mut out: Vec<RegexScript> = Vec::new();
         for v in arr {
             if let Some(s) = normalize_script(v) {
                 out.push(s);
             }
         }
-        if !out.is_empty() {
-            return out;
-        }
     }
-    Vec::new()
+    deduplicate_regex_scripts(out)
 }
 
 /// 多键名兼容取字符串:酒馆生态脚本键名有 camelCase(findRegex)与

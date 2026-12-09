@@ -15,7 +15,8 @@ import type { RegexScript } from '../api';
  * 合并全局正则、当前生效 ST 预设专属正则与卡级正则（全局 → 预设 → 卡级）。
  *
  * - 无全局与预设正则时**返回原卡级数组引用**（与历史行为逐字节一致，不引入额外哈希抖动）；
- * - 携带预设专属正则时按 `(script_name, find_regex)` 保留首次出现去重，避免用户曾把预设正则导入全局时重复执行。
+ * - 携带预设专属正则时按 `(script_name, find_regex)` 去重：若先出现的是停用项而后出现的是启用项，
+ *   保留启用项，避免全局库残留的停用旧副本误吞预设/角色卡里正在启用的同名正则。
  */
 export function mergedRegexScripts(
   global: readonly RegexScript[] | null | undefined,
@@ -26,16 +27,19 @@ export function mergedRegexScripts(
   const p = preset ?? [];
   const c = card ?? [];
   if (g.length === 0 && p.length === 0) return c as RegexScript[];
-  if (p.length === 0) {
-    if (c.length === 0) return [...g];
-    return [...g, ...c];
-  }
-  const seen = new Set<string>();
+  if (p.length === 0 && c.length === 0) return [...g];
+  const seenIndex = new Map<string, number>();
   const out: RegexScript[] = [];
   for (const s of [...g, ...p, ...c]) {
     const key = `${(s.script_name ?? '').trim().toLowerCase()}\u0001${s.find_regex ?? ''}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const existingIdx = seenIndex.get(key);
+    if (existingIdx !== undefined) {
+      if (!out[existingIdx].enabled && s.enabled) {
+        out[existingIdx] = s;
+      }
+      continue;
+    }
+    seenIndex.set(key, out.length);
     out.push(s);
   }
   return out;

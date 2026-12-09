@@ -53,6 +53,11 @@ const {
   regexScripts, presetRegexScripts, sessions, worldBooks, promptInject,
 } = storeToRefs(store);
 const activePresetDoc = computed(() => promptInject.value?.st_preset ?? null);
+const activePresetScriptSig = computed(() =>
+  presetScriptsOf(activePresetDoc.value)
+    .map((s) => `${s.id}:${s.enabled ? 1 : 0}:${s.content.length}`)
+    .join('|'),
+);
 useChatImageGen(generating, currentSessionId, messages);
 const depthGate = useHtmlRenderDepth(currentSessionId);
 const messageDepths = computed(() => depthGate.computeDepths(messages.value));
@@ -96,7 +101,7 @@ watch([currentCharacterId, renderScriptHash], () => {
   void loadCharacterRenderTemplates();
 }, { immediate: true });
 
-watch(currentCharacterId, (cid) => {
+watch([currentCharacterId, () => promptInject.value?.active_preset_id ?? ''], ([cid]) => {
   void store.loadPresetRegexScripts(cid);
 }, { immediate: true });
 
@@ -402,6 +407,9 @@ watch(htmlRenderDepth, () => {
 onMounted(async () => {
   installMvuGlobals();
   void store.ensureRegexScriptsLoaded();
+  if (typeof store.loadPromptInject === 'function' && !promptInject.value) {
+    void store.loadPromptInject().catch(() => {});
+  }
   window.addEventListener('message', frames.handleMessage);
   await executeCurrentMessageScripts();
   await frames.hydrate();
@@ -574,8 +582,9 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     force,
   });
 }
-watch([currentCharacterId, currentScriptAuthorized, currentScriptHash], () => {
-  void syncCardScriptSandbox();
+watch([currentCharacterId, currentScriptAuthorized, currentScriptHash, activePresetScriptSig], (_next, prev) => {
+  const presetChanged = prev !== undefined && _next[3] !== prev[3];
+  void syncCardScriptSandbox(presetChanged);
 });
 
 // 历史加载就绪后确保卡级脚本沙箱干净启动一次（避免空消息预启动后强杀重建）

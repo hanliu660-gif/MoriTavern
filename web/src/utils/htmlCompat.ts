@@ -456,3 +456,68 @@ export function formatFencedYamlCards(text: string): string {
     return pairs.map((p) => `**${p.key}**：${p.value}`).join('\n\n');
   });
 }
+
+const FALLBACK_THINK_HINT_RE = /<(?:think_nya|report_nya)~?\s*>/i;
+const FALLBACK_THINK_FENCE_OR_CLOSED_RE =
+  /(^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$)|<(think_nya|report_nya)~?\s*>([\s\S]*?)<\/(?:think_nya|report_nya|think)~?\s*>(?:\s*<!--\s*<\/think>\s*-->)?/gim;
+const FALLBACK_FENCE_SCAN_RE = /^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$/gm;
+const FALLBACK_THINK_OPEN_RE = /<(think_nya|report_nya)~?\s*>/i;
+
+function buildFallbackThinkDetails(tag: string, rawBody: string, unclosed: boolean): string {
+  const body = rawBody.trim().replace(/<\/details\s*>/gi, '&lt;/details&gt;');
+  if (!body) return '';
+  const label = tag.toLowerCase().startsWith('report') ? '思考报告' : '思考过程';
+  const charCount = body.replace(/\s+/g, '').length;
+  const suffix = unclosed ? '（未闭合）' : '';
+  return `\n\n<details class="sv-think-fold"><summary>${label}${suffix} · ${charCount} 字</summary>\n\n${body}\n\n</details>\n\n`;
+}
+
+/**
+ * 前端内置思维链兜底折叠：
+ * 仅对未被预设正则消费的 `<think_nya~?>` / `<report_nya~?>` 生效（含未闭合截断段），
+ * 代码围栏内示例文本原样保留，避免预设未加载、版本标签不匹配或流式截断时裸露整段思维链。
+ */
+export function foldFallbackThinkTags(text: string): string {
+  if (!text || !FALLBACK_THINK_HINT_RE.test(text)) return text;
+
+  // 1) 单遍跳过顶层代码围栏，同时折叠所有已闭合块（块内可嵌套围栏）
+  const afterClosed = text.replace(
+    FALLBACK_THINK_FENCE_OR_CLOSED_RE,
+    (full, fence: string | undefined, tag: string | undefined, body: string | undefined) => {
+      if (fence !== undefined) return fence;
+      return buildFallbackThinkDetails(tag ?? 'think_nya', body ?? '', false);
+    },
+  );
+
+  if (!FALLBACK_THINK_HINT_RE.test(afterClosed)) return afterClosed;
+
+  // 2) 检查顶层代码围栏之外是否残留未闭合开标签，将其后全部正文折入未闭合折叠块
+  FALLBACK_FENCE_SCAN_RE.lastIndex = 0;
+  let cursor = 0;
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = FALLBACK_FENCE_SCAN_RE.exec(afterClosed)) !== null) {
+    const gap = afterClosed.slice(cursor, fenceMatch.index);
+    const open = FALLBACK_THINK_OPEN_RE.exec(gap);
+    if (open) {
+      const openIdx = cursor + open.index;
+      const bodyStart = openIdx + open[0].length;
+      return (
+        afterClosed.slice(0, openIdx) +
+        buildFallbackThinkDetails(open[1], afterClosed.slice(bodyStart), true)
+      );
+    }
+    cursor = fenceMatch.index + fenceMatch[0].length;
+  }
+
+  const tail = afterClosed.slice(cursor);
+  const tailOpen = FALLBACK_THINK_OPEN_RE.exec(tail);
+  if (tailOpen) {
+    const openIdx = cursor + tailOpen.index;
+    const bodyStart = openIdx + tailOpen[0].length;
+    return (
+      afterClosed.slice(0, openIdx) +
+      buildFallbackThinkDetails(tailOpen[1], afterClosed.slice(bodyStart), true)
+    );
+  }
+  return afterClosed;
+}

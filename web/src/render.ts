@@ -11,6 +11,7 @@ import {
   stripStyleCloseTags,
 } from './cssSanitize';
 import {
+  foldFallbackThinkTags,
   injectFontAwesomeFallbackIcons,
   stripEsmSyntax,
 } from './utils/htmlCompat';
@@ -27,7 +28,6 @@ import {
 import {
   compileRegexScript,
   expandReplaceRefs,
-  splitJsRegex,
   substituteReplaceMacros,
   type RegexDisplayMacroCtx,
 } from './utils/regexReplace';
@@ -577,7 +577,7 @@ export function renderScopedScripts(
 function renderMdSegment(seg: string, scopeId?: string): string {
   const s = seg.replace(/\u0000/g, '');
   if (!s.trim()) return '';
-  const cleaned = stripHtmlComments(s);
+  const cleaned = foldFallbackThinkTags(stripHtmlComments(s));
   if (!cleaned.trim()) return '';
   return sanitizeMessageHtml(renderMarkdownWithHtml(cleaned), scopeId);
 }

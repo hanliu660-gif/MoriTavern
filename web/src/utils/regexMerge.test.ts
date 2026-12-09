@@ -42,4 +42,19 @@ describe('mergedRegexScripts(全局 + 卡级)', () => {
     const out = mergedRegexScripts(g, c, p);
     expect(out.map((s) => s.script_name)).toEqual(['思维链折叠', '全局独有', '小猫面板', '角色卡界面']);
   });
+
+  it('禁用的全局同名正则不遮蔽已启用的预设/卡级正则，已启用规则亦不被禁用副本降级', () => {
+    const disabledGlobal: RegexScript = { ...script('re-fold', '思维链折叠'), enabled: false, replace_string: 'old' };
+    const enabledPreset: RegexScript = { ...script('re-fold', '思维链折叠'), enabled: true, replace_string: 'preset-html' };
+    const out = mergedRegexScripts([disabledGlobal], [], [enabledPreset]);
+    expect(out).toHaveLength(1);
+    expect(out[0].enabled).toBe(true);
+    expect(out[0].replace_string).toBe('preset-html');
+
+    const disabledCard: RegexScript = { ...script('re-fold', '思维链折叠'), enabled: false, replace_string: 'card-off' };
+    const out2 = mergedRegexScripts([enabledPreset], [disabledCard], []);
+    expect(out2).toHaveLength(1);
+    expect(out2[0].enabled).toBe(true);
+    expect(out2[0].replace_string).toBe('preset-html');
+  });
 });
