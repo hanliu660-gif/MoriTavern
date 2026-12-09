@@ -25,7 +25,7 @@
     })();
   </script>
   <title>版本更新日志 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.4.14 回溯至早期基础版本。" />
+  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.5.0 回溯至早期基础版本。" />
   <link rel="icon" href="../favicon.ico" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
@@ -37,7 +37,7 @@
         <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
         <span class="site-brand-name">
           <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.4.14</span>
+          <span id="nav-ver" class="ver-pill">v0.5.0</span>
         </span>
       </a>
 
@@ -94,6 +94,8 @@
       <h1 id="版本更新日志（changelog）">版本更新日志（Changelog）</h1>
 <p>本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a> 为准。</p>
 <hr />
+<h2 id="v050（2026-12-09）">v0.5.0（2026-12-09）<a class="heading-anchor" href="#v050（2026-12-09）" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>酒馆生态 100% 兼容对齐大版本（SillyTavern + JS-Slash-Runner v4.13.0 + MVU + ST-Prompt-Template）</strong>：</li><li><strong>统一 JSR v4.13.0 隔离运行时与跨帧中枢</strong>：将 <code>sandbox</code> / <code>resource-frame</code> / <code>render-frame</code> 三端收口为同一套同步运行时与唯一宿主中枢，完整支持同步 <code>getChatMessages</code> / <code>getVariables</code> / <code>getWorldbookNames</code>、82 项 <code>tavern_events</code> + 9 项 <code>iframe_events</code>、跨帧变长 <code>eventEmit</code>、<code>initializeGlobal</code>/<code>waitGlobalInitialized</code>、可解析 ESM 卡级脚本与世界书绑定脚本（<code>uid: 1000001</code>）、预设/全局脚本、流式 <code>generate</code>/<code>generateRaw</code>、Tavern Regex JS API、<code>registerMacroLike</code>、<code>injectPrompts</code>/<code>uninjectPrompts</code> 及后端 <code>POST /api/sessions/:id/slash</code> STscript 管道执行；同时严守不透明沙箱安全边界（不放行 <code>allow-same-origin</code>、拦截危险扩展安装与 SSRF）。</li><li><strong>MVU 变量与真实 YAML 引擎重整</strong>：前后端升级真 YAML 解析 <code>[InitVar]</code>（完整支持列表、内联元组、<code>&lt;&lt;:</code> 合并键、<code>$meta</code> 剥离与 <code>initialized_lorebooks</code>），根治 VWD 解包误截断真实数组，补齐 <code>&lt;Update&gt;</code> 别名、RFC 6901/6902 全操作（<code>add</code>/<code>insert</code>/<code>copy</code>/<code>test</code>/含点键名）、完整 <code>Mvu</code> 全局 API、真 Zod <code>registerMvuSchema</code> 校验转换、删消息/切 swipe 回滚与编辑消息自动重算。</li><li><strong>高保真前端渲染与排版引擎</strong>：单遍顺序正则（完整覆盖用户/思考/无损破坏性正则、尊重原始 flags、<code>runOnEdit</code> 与 <code>&lt;script&gt;</code> 内 <code>$1</code> 上下文安全替换）、直出 HTML 样式与 <code>.custom-*</code> 双选择器、<code>=200x100</code> 图片尺寸、<code>__下划线__</code> 与 <code>&lt;q&gt;</code> 对话引号、多 <code>&lt;pre&gt;</code> 正文混排与 <code>100vh</code> 视口高度收敛；同步消除暗色主题下状态栏 iframe 透明圆角露白边、多余白滚动条与内联 module 3 秒阻塞。</li><li><strong>世界书、宏与 EJS 引擎补齐</strong>：世界书升级按消息数计时（<code>scanDepth</code>/<code>sticky</code>/<code>cooldown</code>/<code>delay</code>）、<code>extensions.position</code> 0..=7、6 项 <code>match_*</code>、<code>characterFilter</code>/<code>triggers</code> 与关键词宏展开；宏补齐 Moment.js <code>{{datetimeformat}}</code>、块级 <code>{{trim}}</code>/<code>{{//}}</code>、<code>{{random}}</code>/<code>{{pick}}</code> 等全量语法；EJS 引擎支持数组原地修改、真实回调索引、带深度/角色的 <code>injectPrompt</code>、真实 <code>jsonPatch</code> 与 <code>fancy-regex</code> 先行断言。</li><li><strong>正文文字大小调节</strong>：在「设置 → 界面」新增聊天正文文字大小调节（12–24px 档位与实时预览）。</li></ul>
 <h2 id="v0414（2026-12-09）">v0.4.14（2026-12-09）<a class="heading-anchor" href="#v0414（2026-12-09）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>根治复杂角色卡状态栏触发整窗卡死（沙箱双层加固）</strong>：</li><li><strong>独立离屏虚拟宿主文档</strong>：在 <code>resource-frame</code>、<code>render-panel</code> 与 <code>sandbox</code> 三个隔离运行环境中，将 <code>window.parent.document</code> 切换为独立离屏 <code>HTMLDocument</code>（内置 <code>#chat</code> 容器），彻底切断 <code>parent.document.documentElement</code> 与 iframe 自身 DOM 的混同；既修复了监听宿主皮肤属性并回调改自身 <code>&lt;html&gt;</code> 的状态栏（如多风格主题终端卡）无限自激微任务死循环的问题，又完整保留宽屏 <code>&lt;style&gt;</code> 注入与虚拟输入框 <code>#send_textarea</code> / <code>#send_but</code> 桥接兼容。</li><li><strong><code>MutationObserver</code> 微任务风暴熔断器</strong>：纵深兜底截断单个事件循环周期内连续自激超限的观察者回调并让出主线程绘制，连续多轮异常自激自动断开监听，防止任意异常角色卡脚本锁死应用界面。</li><li><strong>官网与文档站极速软路由体验升级</strong>：精简官网核心文案结构，上线零重载软路由与按需样式切换，顶栏菜单与文档页签切换无刷新秒开。</li></ul>
 <h2 id="v0413（2026-12-09）">v0.4.13（2026-12-09）<a class="heading-anchor" href="#v0413（2026-12-09）" aria-label="链接到此节">#</a></h2>
@@ -126,7 +128,7 @@
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
+      <a class="toc-link lvl-2" href="#v050（2026-12-09）" data-toc-target="v050（2026-12-09）">v0.5.0（2026-12-09）</a><a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
     </aside>
   </div>
 
@@ -135,6 +137,15 @@
 本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases) 为准。
 
 ---
+
+## v0.5.0（2026-12-09）
+
+- **酒馆生态 100% 兼容对齐大版本（SillyTavern + JS-Slash-Runner v4.13.0 + MVU + ST-Prompt-Template）**：
+  - **统一 JSR v4.13.0 隔离运行时与跨帧中枢**：将 `sandbox` / `resource-frame` / `render-frame` 三端收口为同一套同步运行时与唯一宿主中枢，完整支持同步 `getChatMessages` / `getVariables` / `getWorldbookNames`、82 项 `tavern_events` + 9 项 `iframe_events`、跨帧变长 `eventEmit`、`initializeGlobal`/`waitGlobalInitialized`、可解析 ESM 卡级脚本与世界书绑定脚本（`uid: 1000001`）、预设/全局脚本、流式 `generate`/`generateRaw`、Tavern Regex JS API、`registerMacroLike`、`injectPrompts`/`uninjectPrompts` 及后端 `POST /api/sessions/:id/slash` STscript 管道执行；同时严守不透明沙箱安全边界（不放行 `allow-same-origin`、拦截危险扩展安装与 SSRF）。
+  - **MVU 变量与真实 YAML 引擎重整**：前后端升级真 YAML 解析 `[InitVar]`（完整支持列表、内联元组、`<<:` 合并键、`$meta` 剥离与 `initialized_lorebooks`），根治 VWD 解包误截断真实数组，补齐 `<Update>` 别名、RFC 6901/6902 全操作（`add`/`insert`/`copy`/`test`/含点键名）、完整 `Mvu` 全局 API、真 Zod `registerMvuSchema` 校验转换、删消息/切 swipe 回滚与编辑消息自动重算。
+  - **高保真前端渲染与排版引擎**：单遍顺序正则（完整覆盖用户/思考/无损破坏性正则、尊重原始 flags、`runOnEdit` 与 `<script>` 内 `$1` 上下文安全替换）、直出 HTML 样式与 `.custom-*` 双选择器、`=200x100` 图片尺寸、`__下划线__` 与 `<q>` 对话引号、多 `<pre>` 正文混排与 `100vh` 视口高度收敛；同步消除暗色主题下状态栏 iframe 透明圆角露白边、多余白滚动条与内联 module 3 秒阻塞。
+  - **世界书、宏与 EJS 引擎补齐**：世界书升级按消息数计时（`scanDepth`/`sticky`/`cooldown`/`delay`）、`extensions.position` 0..=7、6 项 `match_*`、`characterFilter`/`triggers` 与关键词宏展开；宏补齐 Moment.js `{{datetimeformat}}`、块级 `{{trim}}`/`{{//}}`、`{{random}}`/`{{pick}}` 等全量语法；EJS 引擎支持数组原地修改、真实回调索引、带深度/角色的 `injectPrompt`、真实 `jsonPatch` 与 `fancy-regex` 先行断言。
+- **正文文字大小调节**：在「设置 → 界面」新增聊天正文文字大小调节（12–24px 档位与实时预览）。
 
 ## v0.4.14（2026-12-09）
 

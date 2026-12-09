@@ -61,7 +61,7 @@
         dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap';
       } else if (os === 'android') {
         dlBtn.textContent = '下载 Android APK';
-        dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.14-android-arm64.apk';
+        dlBtn.href = 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.0-android-arm64.apk';
       } else if (os === 'macos') {
         dlBtn.textContent = '下载 macOS 版';
         dlBtn.href = './platforms.html?os=macos';
@@ -80,9 +80,9 @@
       if (!alive || !data) return;
       var win = data.win;
       var apk = data.apk;
-      var ver = win ? window.MoriSite.parseVersion(win.name, 'v0.4.14') : 'v0.4.14';
-      var winSize = win ? window.MoriSite.fmtBytes(win.size) : '12.52 MB';
-      var apkSize = apk ? window.MoriSite.fmtBytes(apk.size) : '15.65 MB';
+      var ver = win ? window.MoriSite.parseVersion(win.name, 'v0.5.0') : 'v0.5.0';
+      var winSize = win ? window.MoriSite.fmtBytes(win.size) : '12.78 MB';
+      var apkSize = apk ? window.MoriSite.fmtBytes(apk.size) : '15.89 MB';
       var navVer = document.getElementById('nav-ver');
       if (navVer && win) navVer.textContent = ver;
       if (dlBtn && os === 'windows' && win && win.url) dlBtn.href = win.url;
@@ -409,7 +409,7 @@
         applyRow('row-lin-appimage', src.linuxAppImage, { name: 'MoriTavern-' + ver + '-linux-x64.AppImage', size: '云端构建中' });
         applyRow('row-lin-deb', src.linuxDeb, { name: 'MoriTavern-' + ver + '-linux-x64.deb', size: '云端构建中' });
         applyRow('row-lin-rpm', src.linuxRpm, { name: 'MoriTavern-' + ver + '-linux-x64.rpm', size: '云端构建中' });
-        applyRow('row-apk', src.apk || state.stable.apk, { name: 'MoriTavern-' + ver + '-android-arm64.apk', size: '15.65 MB' });
+        applyRow('row-apk', src.apk || state.stable.apk, { name: 'MoriTavern-' + ver + '-android-arm64.apk', size: '15.89 MB' });
         applyRow('row-ios', src.ios, { name: 'MoriTavern-' + ver + '-ios-arm64.ipa', size: 'Beta 流水线就绪' });
         applyRow('row-ohos', src.ohos, { name: 'MoriTavern-' + ver + '-ohos-arm64-v8a.hap', size: 'Beta 流水线就绪' });
 

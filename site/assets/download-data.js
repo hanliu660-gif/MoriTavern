@@ -11,7 +11,7 @@
   var RELEASES_PAGE = 'https://github.com/' + REPO + '/releases';
   var META_ORIGIN = (location.hostname === 'ota.huyasi.top') ? '' : 'https://ota.huyasi.top';
 
-  var LATEST_VER = 'v0.4.14';
+  var LATEST_VER = 'v0.5.0';
   var LATEST_DATE = '2026-12-09';
   var MULTI_VER = 'v0.4.12';
   var MULTI_DATE = '2026-12-08';
@@ -105,11 +105,11 @@
     stable.publishedAt = LATEST_DATE;
     stable.winPortable = {
       ver: LATEST_VER,
-      name: 'MoriTavern-v0.4.14-win64-portable.zip',
-      size: '12.52 MB',
+      name: 'MoriTavern-v0.5.0-win64-portable.zip',
+      size: '12.78 MB',
       time: LATEST_DATE,
-      sha: '446cd95cc226c8c446a85066660b6d9d27d9872997803df3d0655338fd705869',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.4.14-win64-portable.zip',
+      sha: 'b129b6cc1e5a02d5c4150bbd607e8de98fea760e084b08bc968202c92a1f942a',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.0-win64-portable.zip',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
@@ -165,11 +165,11 @@
     };
     stable.apk = {
       ver: LATEST_VER,
-      name: 'MoriTavern-v0.4.14-android-arm64.apk',
-      size: '15.65 MB',
+      name: 'MoriTavern-v0.5.0-android-arm64.apk',
+      size: '15.89 MB',
       time: LATEST_DATE,
-      sha: '571b868c71929e051aa3bcf64d4cf1c4e9576fcc217c14a6b3d9fbff5e46e266',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.4.14-android-arm64.apk',
+      sha: '9f799b784de436a686912ab7caa4ef50074d90823fc9bfb34eb2580e4a1210f1',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.0-android-arm64.apk',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };

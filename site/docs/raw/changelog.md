@@ -4,6 +4,15 @@
 
 ---
 
+## v0.5.0（2026-12-09）
+
+- **酒馆生态 100% 兼容对齐大版本（SillyTavern + JS-Slash-Runner v4.13.0 + MVU + ST-Prompt-Template）**：
+  - **统一 JSR v4.13.0 隔离运行时与跨帧中枢**：将 `sandbox` / `resource-frame` / `render-frame` 三端收口为同一套同步运行时与唯一宿主中枢，完整支持同步 `getChatMessages` / `getVariables` / `getWorldbookNames`、82 项 `tavern_events` + 9 项 `iframe_events`、跨帧变长 `eventEmit`、`initializeGlobal`/`waitGlobalInitialized`、可解析 ESM 卡级脚本与世界书绑定脚本（`uid: 1000001`）、预设/全局脚本、流式 `generate`/`generateRaw`、Tavern Regex JS API、`registerMacroLike`、`injectPrompts`/`uninjectPrompts` 及后端 `POST /api/sessions/:id/slash` STscript 管道执行；同时严守不透明沙箱安全边界（不放行 `allow-same-origin`、拦截危险扩展安装与 SSRF）。
+  - **MVU 变量与真实 YAML 引擎重整**：前后端升级真 YAML 解析 `[InitVar]`（完整支持列表、内联元组、`<<:` 合并键、`$meta` 剥离与 `initialized_lorebooks`），根治 VWD 解包误截断真实数组，补齐 `<Update>` 别名、RFC 6901/6902 全操作（`add`/`insert`/`copy`/`test`/含点键名）、完整 `Mvu` 全局 API、真 Zod `registerMvuSchema` 校验转换、删消息/切 swipe 回滚与编辑消息自动重算。
+  - **高保真前端渲染与排版引擎**：单遍顺序正则（完整覆盖用户/思考/无损破坏性正则、尊重原始 flags、`runOnEdit` 与 `<script>` 内 `$1` 上下文安全替换）、直出 HTML 样式与 `.custom-*` 双选择器、`=200x100` 图片尺寸、`__下划线__` 与 `<q>` 对话引号、多 `<pre>` 正文混排与 `100vh` 视口高度收敛；同步消除暗色主题下状态栏 iframe 透明圆角露白边、多余白滚动条与内联 module 3 秒阻塞。
+  - **世界书、宏与 EJS 引擎补齐**：世界书升级按消息数计时（`scanDepth`/`sticky`/`cooldown`/`delay`）、`extensions.position` 0..=7、6 项 `match_*`、`characterFilter`/`triggers` 与关键词宏展开；宏补齐 Moment.js `{{datetimeformat}}`、块级 `{{trim}}`/`{{//}}`、`{{random}}`/`{{pick}}` 等全量语法；EJS 引擎支持数组原地修改、真实回调索引、带深度/角色的 `injectPrompt`、真实 `jsonPatch` 与 `fancy-regex` 先行断言。
+- **正文文字大小调节**：在「设置 → 界面」新增聊天正文文字大小调节（12–24px 档位与实时预览）。
+
 ## v0.4.14（2026-12-09）
 
 - **根治复杂角色卡状态栏触发整窗卡死（沙箱双层加固）**：
