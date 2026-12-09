@@ -215,4 +215,49 @@ describe('foldFallbackThinkTags: 思维链兜底折叠与预设正则优先', ()
     // 思维链内部提及的 <choices> 不得劫持正文，只有一个圣谕抉择面板
     expect(html.match(/ag-choices/g)?.length).toBe(1);
   });
+
+  it('未闭合 <think_nya> 在尾部 <StatusPlaceHolderImpl/> 或行首 <content> 前止损，不吞掉状态栏与正式正文', () => {
+    const scripts: RegexScript[] = [
+      {
+        id: 'card-content',
+        script_name: '正文卷轴',
+        find_regex: '/<content>\\s*([\\s\\S]*?)\\s*<\\/content>/gi',
+        replace_string: '<div class="ag-prose">$1</div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+      {
+        id: 'card-status',
+        script_name: '状态栏',
+        find_regex: '/<StatusPlaceHolderImpl\\s*\\/>/gi',
+        replace_string: '<div class="ag-status-bar">角色卡状态栏</div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+    ];
+    const text = [
+      '<think_nya>',
+      '40. 顺嘴提一下 `<content>` 但忘了闭合标签。',
+      '<content>正式剧情正文。</content>',
+      '<StatusPlaceHolderImpl/>',
+    ].join('\n');
+    const html = renderAssistantMessageHtml({
+      m: { id: 13, role: 'assistant', content: '', extra: {} },
+      text,
+      scopeId: 'm-unclosed-stop',
+      depth: 0,
+      scripts,
+      renderHtml: true,
+      scriptAuthorized: true,
+      charName: '大淫淫于世',
+      userName: '千夏',
+    });
+    expect(html).toContain('<details class="sv-think-fold"><summary>思考过程（未闭合） ·');
+    expect(html).toContain('<div class="ag-prose">正式剧情正文。</div>');
+    expect(html).toContain('<div class="ag-status-bar">角色卡状态栏</div>');
+  });
 });

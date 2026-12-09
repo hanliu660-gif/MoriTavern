@@ -210,6 +210,7 @@ function getLoadedPresetName(){return String(__kdEcoState().presetName||'');}
 function getPreset(name){
   var k=!name?'in_use':String(name),map=__kdPresetMap();
   if(map[k])return __kdEcoClone(map[k]);
+  if(k===__kdEcoState().presetName&&map.in_use)return __kdEcoClone(map.in_use);
   if(k==='in_use')return __kdDefaultPresetObj(__kdEcoState().presetName);
   throw new Error("预设 '"+k+"' 不存在");
 }

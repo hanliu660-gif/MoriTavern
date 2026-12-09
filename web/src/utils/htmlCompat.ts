@@ -462,6 +462,18 @@ const FALLBACK_THINK_FENCE_OR_CLOSED_RE =
   /(^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$)|<(think_nya|report_nya)~?\s*>([\s\S]*?)<\/(?:think_nya|report_nya|think)~?\s*>(?:\s*<!--\s*<\/think>\s*-->)?/gim;
 const FALLBACK_FENCE_SCAN_RE = /^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$/gm;
 const FALLBACK_THINK_OPEN_RE = /<(think_nya|report_nya)~?\s*>/i;
+// 未闭合思维链的止损边界：绝不吞掉尾部追加的状态栏占位符，也不吞掉另起一行正式开始的正文/选项块
+const UNCLOSED_THINK_STOP_RE =
+  /(?:^|\r?\n)[ \t]*<(?:StatusPlaceHolderImpl\b|(?:ag_scene|content|choices)\b[^>]*>)/i;
+
+function splitUnclosedThinkTail(rest: string): { thinkBody: string; remainder: string } {
+  const stop = UNCLOSED_THINK_STOP_RE.exec(rest);
+  if (!stop) return { thinkBody: rest, remainder: '' };
+  return {
+    thinkBody: rest.slice(0, stop.index),
+    remainder: rest.slice(stop.index),
+  };
+}
 
 function buildFallbackThinkDetails(tag: string, rawBody: string, unclosed: boolean): string {
   const body = rawBody.trim().replace(/<\/details\s*>/gi, '&lt;/details&gt;');
@@ -494,7 +506,7 @@ export function extractFallbackThinkBlocks(
 
   if (!FALLBACK_THINK_HINT_RE.test(afterClosed)) return afterClosed;
 
-  // 2) 检查顶层代码围栏之外是否残留未闭合开标签，将其后全部正文折入未闭合折叠块
+  // 2) 检查顶层代码围栏之外是否残留未闭合开标签，折入未闭合折叠块并在状态栏占位/行首正文块前止损
   FALLBACK_FENCE_SCAN_RE.lastIndex = 0;
   let cursor = 0;
   let fenceMatch: RegExpExecArray | null;
@@ -504,8 +516,9 @@ export function extractFallbackThinkBlocks(
     if (open) {
       const openIdx = cursor + open.index;
       const bodyStart = openIdx + open[0].length;
-      const details = buildFallbackThinkDetails(open[1], afterClosed.slice(bodyStart), true);
-      return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '');
+      const { thinkBody, remainder } = splitUnclosedThinkTail(afterClosed.slice(bodyStart));
+      const details = buildFallbackThinkDetails(open[1], thinkBody, true);
+      return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '') + remainder;
     }
     cursor = fenceMatch.index + fenceMatch[0].length;
   }
@@ -515,8 +528,9 @@ export function extractFallbackThinkBlocks(
   if (tailOpen) {
     const openIdx = cursor + tailOpen.index;
     const bodyStart = openIdx + tailOpen[0].length;
-    const details = buildFallbackThinkDetails(tailOpen[1], afterClosed.slice(bodyStart), true);
-    return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '');
+    const { thinkBody, remainder } = splitUnclosedThinkTail(afterClosed.slice(bodyStart));
+    const details = buildFallbackThinkDetails(tailOpen[1], thinkBody, true);
+    return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '') + remainder;
   }
   return afterClosed;
 }

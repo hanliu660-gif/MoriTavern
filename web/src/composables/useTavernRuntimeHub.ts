@@ -143,6 +143,42 @@ function applyHubAudioOp(op: string, args: unknown[]): void {
   }
 }
 
+function slimPresetExtensions(rawExt: unknown): Record<string, unknown> {
+  if (!rawExt || typeof rawExt !== 'object' || Array.isArray(rawExt)) {
+    return { tavern_helper: { scripts: [], variables: {} } };
+  }
+  const src = rawExt as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    // regex_scripts 与 SPreset.RegexBinding 已由 snap.regexes 单独承载，避免在 boot 快照里重复拷贝数百 KB
+    if (k === 'regex_scripts' || k === 'SPreset') continue;
+    if (k === 'tavern_helper' && v && typeof v === 'object' && !Array.isArray(v)) {
+      const th = v as Record<string, unknown>;
+      const rawScripts = Array.isArray(th.scripts) ? th.scripts : [];
+      const stubScripts = rawScripts.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        const rec = item as Record<string, unknown>;
+        return {
+          id: rec.id,
+          name: rec.name,
+          type: rec.type,
+          enabled: rec.enabled,
+        };
+      });
+      out.tavern_helper = {
+        ...safePlain(th),
+        scripts: stubScripts,
+      };
+      continue;
+    }
+    out[k] = safePlain(v);
+  }
+  if (!out.tavern_helper) {
+    out.tavern_helper = { scripts: [], variables: {} };
+  }
+  return out;
+}
+
 function presetDocToSnapshot(doc: StPresetDocument | null | undefined, fallbackName: string): TavernPresetSnapshot {
   const s = doc?.sampling;
   return {
@@ -175,7 +211,7 @@ function presetDocToSnapshot(doc: StPresetDocument | null | undefined, fallbackN
       ...(p.extra ? { extra: safePlain(p.extra) } : {}),
     })),
     prompts_unused: [],
-    extensions: safePlain((doc?.raw_extra?.extensions as Record<string, unknown> | undefined) ?? { tavern_helper: { scripts: [], variables: {} } }),
+    extensions: slimPresetExtensions(doc?.raw_extra?.extensions),
   };
 }
 
@@ -365,7 +401,9 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     const nameSet = new Set<string>(['in_use']);
     if (loadedName) {
       nameSet.add(loadedName);
-      presets[loadedName] = safePlain(presetStore.get(loadedName) ?? baseInUse);
+      // 仅在 presetStore 中存在独立覆写副本时才单独序列化；默认由沙箱 getPreset(loadedName) 回退至 in_use，避免双倍拷贝
+      const explicit = presetStore.get(loadedName);
+      if (explicit) presets[loadedName] = safePlain(explicit);
     }
     for (const n of opts.presetNames?.value ?? []) {
       if (n) nameSet.add(n);

@@ -342,10 +342,10 @@ export async function executeSandboxedCharacterScript(
               iframeName: `TH-script--${context.characterId ?? 'sandbox'}`,
             }) ??
             null;
-          const boot = {
+          const makeBoot = (bootSnap: typeof snap) => ({
             channel: CHANNEL,
             nonce,
-            type: 'boot',
+            type: 'boot' as const,
             script: sandboxScript(
               code,
               nonce,
@@ -358,9 +358,38 @@ export async function executeSandboxedCharacterScript(
               context.sharedGlobals ??
                 (context.characterId ? getCardSharedGlobals(context.characterId) : {}),
               context.container ? gatherControls(context.container) : [],
-              snap,
+              bootSnap,
             ),
-          };
+          });
+          let boot = makeBoot(snap);
+          // 长对话或重型预设快照导致 boot 超 1MB 时逐级瘦身快照（保留核心变量与最近消息），
+          // 仅当脚本代码自身超 1MB 时才按安全上限拒绝。
+          if (utf8Bytes(boot) > MAX_MESSAGE_BYTES && snap) {
+            const slimmedSnap: typeof snap = {
+              ...snap,
+              messages: (snap.messages ?? []).slice(-16).map((m) => ({
+                ...m,
+                extra: {},
+                swipes: [m.message],
+                swipes_data: [],
+                swipes_info: [],
+              })),
+              regexes: [],
+              presets: snap.presets?.in_use
+                ? {
+                    in_use: {
+                      ...snap.presets.in_use,
+                      prompts: (snap.presets.in_use.prompts ?? []).map((p) => ({ ...p, content: '' })),
+                      prompts_unused: [],
+                    },
+                  }
+                : {},
+            };
+            boot = makeBoot(slimmedSnap);
+            if (utf8Bytes(boot) > MAX_MESSAGE_BYTES) {
+              boot = makeBoot(null);
+            }
+          }
           if (utf8Bytes(boot) > MAX_MESSAGE_BYTES) throw new Error('角色卡脚本启动消息过大');
           if (iframe.contentWindow) {
             registerSandboxSink(nonce, iframe.contentWindow);

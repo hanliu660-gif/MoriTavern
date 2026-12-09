@@ -268,6 +268,82 @@ describe('ScriptRunner 强制授权与去重', () => {
     expect(harness.postMessage).not.toHaveBeenCalled();
   });
 
+  it('脚本本身合规但 runtimeSnapshot 膨胀超 1MB 时自动瘦身快照并正常启动，不报启动消息过大', async () => {
+    const harness = sandboxHarness();
+    const hugeSnap = {
+      version: '4.13.0',
+      sessionId: 's1',
+      characterId: 'char-1',
+      characterName: '大淫淫于世',
+      charAvatarPath: '',
+      userName: '千夏',
+      userAvatarPath: '',
+      generating: false,
+      currentMessageId: 0,
+      lastMessageId: 0,
+      iframeName: 'TH-script--big',
+      scriptId: 'card-script',
+      messages: [
+        {
+          id: 1,
+          message_id: 0,
+          name: 'char',
+          role: 'assistant' as const,
+          is_hidden: false,
+          message: 'hello',
+          data: {},
+          extra: { blob: 'x'.repeat(1_100_000) },
+          swipe_id: 0,
+          swipes: ['hello'],
+          swipes_data: [],
+          swipes_info: [],
+        },
+      ],
+      variables: { global: {}, preset: {}, character: {}, chat: {}, script: {}, extension: {} },
+      mvu: { stat_data: {}, display_data: {} },
+      worldbooks: { all: [], global: [], char: { primary: null, additional: [] }, chat: null },
+      regexes: [],
+      presetName: 'Meowssiah',
+      presetNames: ['in_use', 'Meowssiah'],
+      presets: {
+        in_use: {
+          name: 'Meowssiah',
+          settings: {
+            max_context: 200000,
+            max_completion_tokens: 2048,
+            reply_count: 1,
+            should_stream: false,
+            temperature: 1,
+            frequency_penalty: 0,
+            presence_penalty: 0,
+            repetition_penalty: 1,
+            top_p: 1,
+            min_p: 0,
+            top_k: 0,
+            top_a: 0,
+            seed: -1,
+            squash_system_messages: false,
+          },
+          prompts: [],
+          prompts_unused: [],
+          extensions: {},
+        },
+      },
+    };
+    const execution = executeSandboxedCharacterScript('console.log("ok");', {
+      container: { querySelector: vi.fn() } as unknown as HTMLElement,
+      variables: { stat_data: {}, display_data: {} },
+      runtimeSnapshot: hugeSnap,
+    }, harness.environment);
+
+    const boot = harness.boot();
+    expect(boot?.script).toContain('console.log("ok");');
+    harness.dispatch({ channel: 'kedai-character-script-v1', nonce: boot?.nonce, type: 'done' });
+    const cleanup = await execution;
+    expect(typeof cleanup).toBe('function');
+    cleanup();
+  });
+
   it('接受 WebView2 source wrapper,但仍严格校验 channel 与 nonce', async () => {
     const harness = sandboxHarness();
     const execution = executeSandboxedCharacterScript('', {
