@@ -98,7 +98,9 @@ pub(crate) fn entry_passes_triggers(e: &WorldEntry, generation_type: Option<&str
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("normal");
-    e.st.triggers.iter().any(|t| t.eq_ignore_ascii_case(current))
+    e.st.triggers
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(current))
 }
 
 /// 剥离常见图片扩展名(如 ST characterFilter.names 存 `"Alice.png"` 时也能匹配 `"Alice"`)
@@ -153,8 +155,7 @@ pub(crate) fn entry_passes_character_filter(
             let nt = n.trim();
             let n_stem = strip_avatar_ext(nt.rsplit(['/', '\\']).next().unwrap_or(nt));
             candidates.iter().any(|c| {
-                c.eq_ignore_ascii_case(nt)
-                    || (!n_stem.is_empty() && c.eq_ignore_ascii_case(n_stem))
+                c.eq_ignore_ascii_case(nt) || (!n_stem.is_empty() && c.eq_ignore_ascii_case(n_stem))
             })
         });
         let filtered = if cf.is_exclude {
@@ -167,10 +168,11 @@ pub(crate) fn entry_passes_character_filter(
         }
     }
     if !cf.tags.is_empty() {
-        let tag_included = cf_ctx
-            .character_tags
-            .iter()
-            .any(|t| cf.tags.iter().any(|want| t.trim().eq_ignore_ascii_case(want.trim())));
+        let tag_included = cf_ctx.character_tags.iter().any(|t| {
+            cf.tags
+                .iter()
+                .any(|want| t.trim().eq_ignore_ascii_case(want.trim()))
+        });
         let filtered = if cf.is_exclude {
             tag_included
         } else {
@@ -411,9 +413,9 @@ pub(crate) fn merge_dynamic_injections(
     world_at_depth: &mut Vec<super::worldbook::WorldInjection>,
     world_st_buckets: &mut super::worldbook::StWorldBuckets,
 ) {
-    use crate::models::types::InjectPromptPosition;
     use super::messages::st_assemble::DepthInjectItem;
     use super::worldbook::WorldInjection;
+    use crate::models::types::InjectPromptPosition;
 
     let push_depth = |world_at_depth: &mut Vec<WorldInjection>,
                       world_st_buckets: &mut super::worldbook::StWorldBuckets,
@@ -486,7 +488,8 @@ pub(crate) fn merge_dynamic_injections(
     }
 
     // 2) Chat request `injected_prompts` (Phase 5 shared contract)
-    let mut req_sorted: Vec<&crate::models::types::InjectPromptItem> = req_injected.iter().collect();
+    let mut req_sorted: Vec<&crate::models::types::InjectPromptItem> =
+        req_injected.iter().collect();
     req_sorted.sort_by_key(|p| p.effective_order());
     for item in req_sorted {
         if item.content.trim().is_empty() {

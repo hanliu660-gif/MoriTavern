@@ -174,7 +174,8 @@ pub fn load_state(data_dir: &Path) -> HubState {
 pub fn save_state(data_dir: &Path, state: &HubState) -> Result<(), String> {
     let root = extensions_root(data_dir);
     fs::create_dir_all(&root).map_err(|e| format!("创建扩展目录失败: {e}"))?;
-    let json = serde_json::to_string_pretty(state).map_err(|e| format!("序列化扩展状态失败: {e}"))?;
+    let json =
+        serde_json::to_string_pretty(state).map_err(|e| format!("序列化扩展状态失败: {e}"))?;
     fs::write(state_path(data_dir), json).map_err(|e| format!("保存扩展状态失败: {e}"))
 }
 
@@ -216,7 +217,9 @@ pub fn sanitize_rel_path(raw: &str) -> Option<String> {
 }
 
 /// 剥离 GitHub/Gitee archive zip 自带的单层顶目录（如 `repo-main/manifest.json` → `manifest.json`）
-pub fn strip_single_top_dir(entries: HashMap<String, Vec<u8>>) -> Result<HashMap<String, Vec<u8>>, String> {
+pub fn strip_single_top_dir(
+    entries: HashMap<String, Vec<u8>>,
+) -> Result<HashMap<String, Vec<u8>>, String> {
     let mut clean: HashMap<String, Vec<u8>> = HashMap::new();
     for (k, v) in entries {
         if k.ends_with('/') {
@@ -253,7 +256,8 @@ pub fn strip_single_top_dir(entries: HashMap<String, Vec<u8>>) -> Result<HashMap
 }
 
 fn validate_https_url(raw: &str) -> Result<reqwest::Url, String> {
-    let url = reqwest::Url::parse(raw.trim()).map_err(|_| "链接格式无效，请输入完整的 https:// 地址".to_string())?;
+    let url = reqwest::Url::parse(raw.trim())
+        .map_err(|_| "链接格式无效，请输入完整的 https:// 地址".to_string())?;
     if url.scheme() != "https" {
         return Err("出于安全考虑，仅支持 https:// 来源链接".to_string());
     }
@@ -271,10 +275,7 @@ fn validate_https_url(raw: &str) -> Result<reqwest::Url, String> {
     if let Ok(ip) = lower.trim_matches(['[', ']']).parse::<IpAddr>() {
         let blocked = match ip {
             IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
             }
             IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
         };
@@ -295,7 +296,10 @@ pub fn is_host_trusted(host: &str, state: &HubState) -> bool {
 }
 
 /// 免 Git 智能解析器：将 GitHub / Gitee 仓库主页自动转为官方分支 ZIP 归档候选地址。
-pub fn resolve_download_candidates(raw_url: &str, branch: Option<&str>) -> Result<Vec<String>, String> {
+pub fn resolve_download_candidates(
+    raw_url: &str,
+    branch: Option<&str>,
+) -> Result<Vec<String>, String> {
     let url = validate_https_url(raw_url)?;
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     let segs: Vec<&str> = url
@@ -305,7 +309,11 @@ pub fn resolve_download_candidates(raw_url: &str, branch: Option<&str>) -> Resul
     let explicit_branch = branch.map(str::trim).filter(|s| !s.is_empty());
 
     // GitHub 仓库链接：https://github.com/owner/repo[.git][/tree/branch]
-    if host == "github.com" && segs.len() >= 2 && !segs.contains(&"releases") && !segs.contains(&"raw") {
+    if host == "github.com"
+        && segs.len() >= 2
+        && !segs.contains(&"releases")
+        && !segs.contains(&"raw")
+    {
         let owner = segs[0];
         let repo = segs[1].trim_end_matches(".git");
         let detected_branch = if segs.len() >= 4 && segs[2] == "tree" {
@@ -325,7 +333,11 @@ pub fn resolve_download_candidates(raw_url: &str, branch: Option<&str>) -> Resul
     }
 
     // Gitee 仓库链接：https://gitee.com/owner/repo[.git]
-    if host == "gitee.com" && segs.len() >= 2 && !segs.contains(&"releases") && !segs.contains(&"raw") {
+    if host == "gitee.com"
+        && segs.len() >= 2
+        && !segs.contains(&"releases")
+        && !segs.contains(&"raw")
+    {
         let owner = segs[0];
         let repo = segs[1].trim_end_matches(".git");
         let detected_branch = if segs.len() >= 4 && segs[2] == "tree" {
@@ -352,8 +364,7 @@ fn validate_theme_tokens(tokens: &HashMap<String, String>) -> HashMap<String, St
     for (k, v) in tokens {
         if k.starts_with("--")
             && k.len() <= 64
-            && k.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             && !v.contains("</style")
             && v.len() <= 256
         {
@@ -421,7 +432,10 @@ fn install_from_files(
         let mut tokens = manifest.tokens.clone().unwrap_or_default();
         tokens.extend(spec.tokens);
         let safe_tokens = validate_theme_tokens(&tokens);
-        let mut css = spec.css.or_else(|| manifest.css.clone()).unwrap_or_default();
+        let mut css = spec
+            .css
+            .or_else(|| manifest.css.clone())
+            .unwrap_or_default();
         if let Some(css_file) = spec.css_file {
             if let Some(safe_css) = sanitize_rel_path(&css_file) {
                 if let Some(bytes) = files.get(&safe_css) {
@@ -444,8 +458,8 @@ fn install_from_files(
         })
     } else {
         let entry = manifest.entry.as_deref().unwrap_or("index.html");
-        let safe_entry = sanitize_rel_path(entry)
-            .ok_or_else(|| format!("widget 入口路径无效: {entry}"))?;
+        let safe_entry =
+            sanitize_rel_path(entry).ok_or_else(|| format!("widget 入口路径无效: {entry}"))?;
         if !files.contains_key(&safe_entry) {
             return Err(format!("widget 扩展缺少入口文件: {safe_entry}"));
         }
@@ -499,8 +513,8 @@ pub fn install_from_bytes(
         return install_from_files(data_dir, normalized, source_type, source_url, source_branch);
     }
     // 单文件 JSON 清单（如 .moritheme.json）
-    let parsed: Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("无法识别文件格式（请提供 .zip 扩展包或 .json 主题清单）: {e}"))?;
+    let parsed: Value = serde_json::from_slice(bytes)
+        .map_err(|e| format!("无法识别文件格式（请提供 .zip 扩展包或 .json 主题清单）: {e}"))?;
     if !parsed.is_object() {
         return Err("JSON 主题清单必须为对象".to_string());
     }
@@ -566,7 +580,9 @@ pub async fn install_from_url(
             &bytes,
             "url",
             Some(raw_url.trim().to_string()),
-            branch.map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
+            branch
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty()),
         )?;
         return Ok(UrlInstallOutcome::Installed { extension: rec });
     }
@@ -579,18 +595,25 @@ pub fn list_starters() -> Vec<StarterMeta> {
             id: "mori-parchment-theme".to_string(),
             name: "森屿典藏 · 焦糖羊皮纸（官方皮肤示例）".to_string(),
             kind: ExtensionKind::Theme,
-            description: "声明式皮肤包模板：一键给界面换上焦糖琥珀与深焙咖啡高对比配色，可作为自制主题参考。".to_string(),
+            description:
+                "声明式皮肤包模板：一键给界面换上焦糖琥珀与深焙咖啡高对比配色，可作为自制主题参考。"
+                    .to_string(),
         },
         StarterMeta {
             id: "mori-trpg-dice".to_string(),
             name: "跑团骰子小挂件（官方 Widget 示例）".to_string(),
             kind: ExtensionKind::Widget,
-            description: "沙箱小挂件模板：支持 d4/d6/d20/d100 与自定义表达式，一键将检定结果插入聊天输入框。".to_string(),
+            description:
+                "沙箱小挂件模板：支持 d4/d6/d20/d100 与自定义表达式，一键将检定结果插入聊天输入框。"
+                    .to_string(),
         },
     ]
 }
 
-pub fn install_starter(data_dir: &Path, starter_id: &str) -> Result<InstalledExtensionRecord, String> {
+pub fn install_starter(
+    data_dir: &Path,
+    starter_id: &str,
+) -> Result<InstalledExtensionRecord, String> {
     match starter_id {
         "mori-parchment-theme" => {
             let manifest = serde_json::json!({
@@ -705,7 +728,11 @@ pub fn snapshot(data_dir: &Path) -> HubSnapshot {
     }
 }
 
-pub fn set_enabled(data_dir: &Path, id: &str, enabled: bool) -> Result<InstalledExtensionRecord, String> {
+pub fn set_enabled(
+    data_dir: &Path,
+    id: &str,
+    enabled: bool,
+) -> Result<InstalledExtensionRecord, String> {
     let mut state = load_state(data_dir);
     let item = state
         .items
@@ -760,8 +787,8 @@ pub fn load_entry(data_dir: &Path, id: &str) -> Result<ExtensionEntryPayload, St
     let dir = extensions_root(data_dir).join(id);
     let manifest_raw = fs::read_to_string(dir.join("manifest.json"))
         .map_err(|e| format!("读取扩展清单失败: {e}"))?;
-    let manifest: ExtensionManifest = serde_json::from_str(&manifest_raw)
-        .map_err(|e| format!("解析扩展清单失败: {e}"))?;
+    let manifest: ExtensionManifest =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("解析扩展清单失败: {e}"))?;
     let entry = manifest.entry.as_deref().unwrap_or("index.html");
     let safe_entry = sanitize_rel_path(entry).ok_or_else(|| "非法入口路径".to_string())?;
     let html = fs::read_to_string(dir.join(safe_entry))
@@ -784,7 +811,10 @@ mod tests {
         assert!(is_valid_extension_id("mori-parchment-theme"));
         assert!(!is_valid_extension_id("../evil"));
         assert!(!is_valid_extension_id("UPPER"));
-        assert_eq!(sanitize_rel_path("./dir/a.html").as_deref(), Some("dir/a.html"));
+        assert_eq!(
+            sanitize_rel_path("./dir/a.html").as_deref(),
+            Some("dir/a.html")
+        );
         assert!(sanitize_rel_path("../secret.txt").is_none());
         assert!(sanitize_rel_path("/etc/passwd").is_none());
         assert!(validate_https_url("http://github.com/a/b").is_err());
@@ -809,7 +839,8 @@ mod tests {
             gh_branch,
             vec!["https://codeload.github.com/demo/theme-pack/zip/refs/heads/dev"]
         );
-        let gitee = resolve_download_candidates("https://gitee.com/demo/mori-ext", Some("v2")).unwrap();
+        let gitee =
+            resolve_download_candidates("https://gitee.com/demo/mori-ext", Some("v2")).unwrap();
         assert_eq!(
             gitee,
             vec!["https://gitee.com/demo/mori-ext/repository/archive/v2.zip"]

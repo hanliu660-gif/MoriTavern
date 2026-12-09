@@ -487,13 +487,13 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
       `<Update><JSONPatch>[{"op":"replace","path":"/NPC/Dr. Smith/hp","value":42},{"op":"copy","from":"/NPC/Dr. Smith/hp","path":"/mirror"}]</JSONPatch></Update>`,
       { stat_data: { hp: 70 }, display_data: {}, delta_data: {} },
     );
-    expect(parsed).toBeDefined();
-    expect(((parsed!.stat_data as Record<string, Record<string, Record<string, unknown>>>).NPC['Dr. Smith']).hp).toBe(42);
-    expect((parsed!.stat_data as Record<string, unknown>).mirror).toBe(42);
-    expect(mvu.getMvuVariable(parsed!, 'mirror')).toBe(42);
-    await mvu.setMvuVariable(parsed!, 'hp', 55, { reason: '休息' });
-    expect(mvu.getMvuVariable(parsed!, 'hp')).toBe(55);
-    expect(mvu.getRecordFromMvuData(parsed!, 'stat')?.hp).toBe(55);
+    if (!parsed) throw new Error('expected parsed MVU result');
+    expect(((parsed.stat_data as Record<string, Record<string, Record<string, unknown>>>).NPC['Dr. Smith']).hp).toBe(42);
+    expect((parsed.stat_data as Record<string, unknown>).mirror).toBe(42);
+    expect(mvu.getMvuVariable(parsed, 'mirror')).toBe(42);
+    await mvu.setMvuVariable(parsed, 'hp', 55, { reason: '休息' });
+    expect(mvu.getMvuVariable(parsed, 'hp')).toBe(55);
+    expect(mvu.getRecordFromMvuData(parsed, 'stat')?.hp).toBe(55);
   });
 
   it('Phase 5: TavernRegex / MacroLike / injectPrompts / generate / Preset / Audio / ChatWorldbook / Avatar & Display', async () => {

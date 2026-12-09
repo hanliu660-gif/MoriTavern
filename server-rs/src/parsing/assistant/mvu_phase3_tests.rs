@@ -63,8 +63,16 @@ base_stats: &defaults
 "#;
     let vars = collect_init_vars(&[wb_entry("[InitVar]", yaml)]);
     assert!(vars.tree().get("$meta").is_none(), "$meta 必须递归清除");
-    assert_eq!(vars.get_value("角色.hp"), Some(&json!(100)), "merge key 继承 hp");
-    assert_eq!(vars.get_value("角色.mp"), Some(&json!(80)), "显式键覆盖 merge key");
+    assert_eq!(
+        vars.get_value("角色.hp"),
+        Some(&json!(100)),
+        "merge key 继承 hp"
+    );
+    assert_eq!(
+        vars.get_value("角色.mp"),
+        Some(&json!(80)),
+        "显式键覆盖 merge key"
+    );
     assert_eq!(
         vars.get_value("角色.好感度"),
         Some(&json!([0, "初始"])),
@@ -138,7 +146,10 @@ fn initvar_tracks_initialized_lorebooks_and_skips_already_initialized() {
     assert!(changed2);
     assert!(initialized.contains_key("BookB"));
     assert_eq!(stat_data["hp"], json!(100), "已有 hp 胜出且 BookA 跳过");
-    assert!(stat_data.get("extra_a").is_none(), "已初始化 BookA 不应重跑");
+    assert!(
+        stat_data.get("extra_a").is_none(),
+        "已初始化 BookA 不应重跑"
+    );
     assert_eq!(stat_data["gold"], json!(200), "新书 BookB 顶层键应补充");
 
     // 全部已初始化时再跑应返回 false
@@ -253,10 +264,7 @@ fn json_pointer_unescaping_and_literal_dots_in_keys_never_split() {
         format_json_pointer(&split_path("/NPC/Dr. Smith/hp")),
         "/NPC/Dr. Smith/hp"
     );
-    assert_eq!(
-        format_json_pointer(&split_path("/a~1b/c~0d")),
-        "/a~1b/c~0d"
-    );
+    assert_eq!(format_json_pointer(&split_path("/a~1b/c~0d")), "/a~1b/c~0d");
 }
 
 #[test]

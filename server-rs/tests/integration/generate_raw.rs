@@ -189,7 +189,10 @@ async fn generate_raw_supports_prompt_ordered_prompts_injects_and_sse_streaming(
     .await;
     assert_eq!(status, StatusCode::OK, "body={body}");
     assert_eq!(body["ok"], true, "body={body}");
-    assert!(!body["text"].as_str().unwrap_or("").is_empty(), "body={body}");
+    assert!(
+        !body["text"].as_str().unwrap_or("").is_empty(),
+        "body={body}"
+    );
 
     // 2) `ordered_prompts` + `injects` + `max_chat_history`
     let (status, body) = post_json(
@@ -236,7 +239,12 @@ async fn generate_raw_supports_prompt_ordered_prompts_injects_and_sse_streaming(
         "should_stream 应返回 SSE content-type: {ct}"
     );
     let raw = String::from_utf8(
-        resp.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
     )
     .unwrap();
     let mut saw_delta = false;
@@ -299,7 +307,12 @@ async fn chat_send_accepts_injected_prompts_payload() {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let raw = String::from_utf8(
-        resp.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
     )
     .unwrap();
     assert!(

@@ -58,8 +58,8 @@ pub mod sync;
 pub mod task_executors;
 pub mod tasks;
 pub mod tokens;
-pub mod tts;
 pub mod tool_permissions;
+pub mod tts;
 pub mod undo;
 pub mod user_persona;
 pub mod user_scripts;
@@ -149,8 +149,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let zip_migrate_routes = Router::new()
         .route("/api/st-migrate/scan-zip", post(st_migrate::scan_zip))
         .route("/api/st-migrate/import-zip", post(st_migrate::import_zip))
-        .route("/api/kedai-migrate/scan-file", post(kedai_migrate::scan_file))
-        .route("/api/kedai-migrate/import-file", post(kedai_migrate::import_file))
+        .route(
+            "/api/kedai-migrate/scan-file",
+            post(kedai_migrate::scan_file),
+        )
+        .route(
+            "/api/kedai-migrate/import-file",
+            post(kedai_migrate::import_file),
+        )
         .layer(DefaultBodyLimit::max(1024 * 1024 * 1024));
 
     let regular_routes = Router::new()

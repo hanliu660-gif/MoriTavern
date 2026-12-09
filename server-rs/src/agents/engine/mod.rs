@@ -51,8 +51,8 @@ pub(crate) mod messages;
 pub(super) mod mvu;
 pub(super) mod plan;
 pub(super) mod reflector_integration;
-pub(super) mod run_finish;
 pub(crate) mod route_health;
+pub(super) mod run_finish;
 #[cfg(test)]
 mod run_generation_tests;
 pub(super) mod run_loop;
@@ -263,12 +263,18 @@ impl AgentEngine {
         self
     }
 
-    pub fn with_route_guard(mut self, route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>) -> Self {
+    pub fn with_route_guard(
+        mut self,
+        route_guard: Arc<Mutex<crate::services::route_guard_service::RouteGuardService>>,
+    ) -> Self {
         self.route_guard = Some(route_guard);
         self
     }
 
-    pub fn with_memory_tables(mut self, memory_tables: Arc<Mutex<crate::services::memory_table_service::MemoryTableService>>) -> Self {
+    pub fn with_memory_tables(
+        mut self,
+        memory_tables: Arc<Mutex<crate::services::memory_table_service::MemoryTableService>>,
+    ) -> Self {
         self.memory_tables = Some(memory_tables);
         self
     }
@@ -973,9 +979,7 @@ impl AgentEngine {
                             None,
                         ))
                         .await;
-                    // 错误终态:发 Error 事件,不再用「空内容 finish」伪装正常结束。
-                    // 错误码/可重试性直接取自错误自带的分类(连接器边界标注,见
-                    // models/llm_error.rs);不再对文案做子串猜测。
+                    // 错误终态:发 Error 事件(错误码/可重试性取自 models/llm_error.rs 分类)。
                     let _ = tx
                         .send(SseEvent::Error {
                             code: e.error_code().to_string(),

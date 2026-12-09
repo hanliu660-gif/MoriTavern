@@ -358,7 +358,9 @@ pub async fn bind_comfy_workflow(
                    Return ONLY JSON with optional string keys: positive_node, positive_field, negative_node, negative_field, \
                    width_node, width_field, height_node, height_field, seed_node, seed_field, steps_node, steps_field, cfg_node, cfg_field, \
                    image_node, image_field, mask_node, mask_field, denoise_node, denoise_field.";
-        if let Ok(raw) = call_connector_text(conn, sys, &summary_lines.join("\n"), 0.1, 700, cancel).await {
+        if let Ok(raw) =
+            call_connector_text(conn, sys, &summary_lines.join("\n"), 0.1, 700, cancel).await
+        {
             if let Ok(llm_bindings) = parse_json_object::<ComfyNodeBindings>(&raw) {
                 merge_non_empty_bindings(&mut bindings, llm_bindings, nodes);
                 used_llm = true;
@@ -622,14 +624,17 @@ pub async fn absorb_style(
         user_text.push_str(&format!("参考来源名称：{}\n", name_hint.trim()));
     }
     if !raw_prompt_or_meta.trim().is_empty() {
-        user_text.push_str("以下是原图的提示词 / PNG 元数据，请剥离人物/服装/剧情词，只提纯画师串与画风渲染词：\n");
+        user_text.push_str(
+            "以下是原图的提示词 / PNG 元数据，请剥离人物/服装/剧情词，只提纯画师串与画风渲染词：\n",
+        );
         user_text.push_str(raw_prompt_or_meta.trim());
     } else {
         user_text.push_str("请仔细观察附带参考图的线条、上色方式、笔触、光影质感与色彩倾向，反推出不含人物与剧情的纯净二次元/插画风格标签。");
     }
 
     let images = image_ref.into_iter().collect::<Vec<_>>();
-    let raw = call_connector_with_images(connector, sys, &user_text, images, 0.3, 900, cancel).await?;
+    let raw =
+        call_connector_with_images(connector, sys, &user_text, images, 0.3, 900, cancel).await?;
     let parsed: Value = parse_json_object(&raw)?;
     let prefix = parsed
         .get("prefix")
@@ -638,7 +643,10 @@ pub async fn absorb_style(
         .trim()
         .to_string();
     if prefix.is_empty() {
-        return Err("未能提炼出有效画风标签（若上传无元数据图片，请确认副 API 模型支持视觉识图）".to_string());
+        return Err(
+            "未能提炼出有效画风标签（若上传无元数据图片，请确认副 API 模型支持视觉识图）"
+                .to_string(),
+        );
     }
     let fallback_name = if name_hint.trim().is_empty() {
         "吸收的画风".to_string()
@@ -742,7 +750,8 @@ async fn call_connector_with_images(
         step_budget: None,
         semantic_guard: None,
         response_format: Some(crate::models::types::ResponseFormat::Json),
-        focused_action: false, reasoning_effort: None,
+        focused_action: false,
+        reasoning_effort: None,
     };
     let chunks = connector
         .generate(&messages, params, cancel)

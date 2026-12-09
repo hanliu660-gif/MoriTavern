@@ -114,7 +114,16 @@ pub async fn run_webdav(
     let db = state.db.clone();
     let dir = state.config.data_dir.clone();
     let images_dir = state.config.images_dir.clone();
-    match sync_service::webdav::run_webdav_sync(&db, &dir, &images_dir, &cfg, &body.direction, &body.mode).await {
+    match sync_service::webdav::run_webdav_sync(
+        &db,
+        &dir,
+        &images_dir,
+        &cfg,
+        &body.direction,
+        &body.mode,
+    )
+    .await
+    {
         Ok(report) => {
             if report.configs_updated > 0 {
                 reload_memory_configs(&state);
@@ -498,7 +507,9 @@ async fn lan_get_media(
         return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
     }
     let rel = format!("{folder}/{file}");
-    let Ok(path) = resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel) else {
+    let Ok(path) =
+        resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel)
+    else {
         return (StatusCode::BAD_REQUEST, "非法路径").into_response();
     };
     match tokio::fs::read(&path).await {
@@ -517,7 +528,8 @@ async fn lan_put_media(
         return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
     }
     let rel = format!("{folder}/{file}");
-    let Ok(path) = resolve_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel) else {
+    let Ok(path) = resolve_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel)
+    else {
         return (StatusCode::BAD_REQUEST, "非法路径").into_response();
     };
     if let Some(parent) = path.parent() {
@@ -538,7 +550,9 @@ async fn lan_delete_media(
         return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
     }
     let rel = format!("{folder}/{file}");
-    let Ok(path) = resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel) else {
+    let Ok(path) =
+        resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel)
+    else {
         return (StatusCode::NOT_FOUND, "不存在").into_response();
     };
     match tokio::fs::remove_file(&path).await {
@@ -594,7 +608,9 @@ pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
         .route("/sync/bundle", get(lan_get_bundle).post(lan_post_bundle))
         .route(
             "/sync/media/{folder}/{file}",
-            get(lan_get_media).put(lan_put_media).delete(lan_delete_media),
+            get(lan_get_media)
+                .put(lan_put_media)
+                .delete(lan_delete_media),
         )
         .layer(DefaultBodyLimit::max(MAX_SYNC_BODY_BYTES))
         .with_state(peer_state);
@@ -640,11 +656,7 @@ pub async fn stop_lan_host(State(state): State<Arc<AppState>>) -> Response {
 
 /// GET /api/sync/lan/discover：扫描同一局域网内已开启同步主机的 Kedai 设备。
 pub async fn discover_lan(State(state): State<Arc<AppState>>) -> Response {
-    let self_id = state
-        .sync
-        .lock()
-        .ok()
-        .and_then(|s| s.active_lan_host_id());
+    let self_id = state.sync.lock().ok().and_then(|s| s.active_lan_host_id());
     let peers = discover_lan_peers(self_id.as_deref(), 1550).await;
     Json(json!({ "ok": true, "peers": peers })).into_response()
 }
@@ -678,7 +690,11 @@ pub async fn run_lan_sync(
     if code.len() != 6 {
         return validation("请填写 6 位数字配对码");
     }
-    let sync_mode = if body.mode == "mirror" { "mirror" } else { "merge" };
+    let sync_mode = if body.mode == "mirror" {
+        "mirror"
+    } else {
+        "merge"
+    };
     let dir_mode = match body.direction.as_str() {
         "push" | "pull" | "both" => body.direction.as_str(),
         _ => "both",
@@ -693,7 +709,13 @@ pub async fn run_lan_sync(
         .build()
     {
         Ok(c) => c,
-        Err(e) => return err_with_code(ErrorCode::Internal, e.to_string(), StatusCode::INTERNAL_SERVER_ERROR),
+        Err(e) => {
+            return err_with_code(
+                ErrorCode::Internal,
+                e.to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
     };
 
     // 1. 拉取主机媒体清单（同时校验配对码）
@@ -704,11 +726,21 @@ pub async fn run_lan_sync(
         .await
     {
         Ok(r) if r.status() == StatusCode::UNAUTHORIZED => {
-            return err_with_code(ErrorCode::Validation, "配对码不正确或主机已关闭", StatusCode::UNAUTHORIZED);
+            return err_with_code(
+                ErrorCode::Validation,
+                "配对码不正确或主机已关闭",
+                StatusCode::UNAUTHORIZED,
+            );
         }
         Ok(r) if r.status().is_success() => match r.json::<SyncManifest>().await {
             Ok(m) => m,
-            Err(e) => return err_with_code(ErrorCode::Upstream, format!("解析主机清单失败: {e}"), StatusCode::BAD_GATEWAY),
+            Err(e) => {
+                return err_with_code(
+                    ErrorCode::Upstream,
+                    format!("解析主机清单失败: {e}"),
+                    StatusCode::BAD_GATEWAY,
+                )
+            }
         },
         Ok(r) => {
             return err_with_code(
@@ -750,7 +782,13 @@ pub async fn run_lan_sync(
             Ok(r) if r.status().is_success() => {
                 let bytes = match r.bytes().await {
                     Ok(b) => b,
-                    Err(e) => return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY),
+                    Err(e) => {
+                        return err_with_code(
+                            ErrorCode::Upstream,
+                            e.to_string(),
+                            StatusCode::BAD_GATEWAY,
+                        )
+                    }
                 };
                 match decode_bundle_bytes(&bytes).and_then(|b| {
                     if sync_mode == "mirror" {
@@ -774,7 +812,13 @@ pub async fn run_lan_sync(
                             reload_memory_configs(&state);
                         }
                     }
-                    Err(e) => return err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
+                    Err(e) => {
+                        return err_with_code(
+                            ErrorCode::Internal,
+                            e,
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                        )
+                    }
                 }
             }
             Ok(r) => {
@@ -784,7 +828,9 @@ pub async fn run_lan_sync(
                     StatusCode::BAD_GATEWAY,
                 );
             }
-            Err(e) => return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY),
+            Err(e) => {
+                return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY)
+            }
         }
 
         if body.sync_media {
@@ -831,7 +877,9 @@ pub async fn run_lan_sync(
             .and_then(|b| encode_bundle_gz(&b))
         {
             Ok(g) => g,
-            Err(e) => return err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
+            Err(e) => {
+                return err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR)
+            }
         };
         let mut req = client
             .post(format!("{base}/sync/bundle"))
@@ -845,7 +893,8 @@ pub async fn run_lan_sync(
                 if sync_mode == "mirror" {
                     if let Ok(val) = r.json::<serde_json::Value>().await {
                         if let Some(rep) = val.get("report") {
-                            if let Ok(peer_rep) = serde_json::from_value::<SyncReport>(rep.clone()) {
+                            if let Ok(peer_rep) = serde_json::from_value::<SyncReport>(rep.clone())
+                            {
                                 report.characters_merged = peer_rep.characters_merged;
                                 report.sessions_merged = peer_rep.sessions_merged;
                                 report.messages_merged = peer_rep.messages_merged;
@@ -868,7 +917,9 @@ pub async fn run_lan_sync(
                     StatusCode::BAD_GATEWAY,
                 );
             }
-            Err(e) => return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY),
+            Err(e) => {
+                return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY)
+            }
         }
 
         if body.sync_media {
@@ -917,30 +968,18 @@ pub async fn run_lan_sync(
         }
     }
 
+    let r = &report;
     report.summary = if sync_mode == "mirror" {
         format!(
-            "局域网镜像（{}）完成：对齐 {} 角色 / {} 会话 / {} 配置，清理 {} 角色 / {} 会话 / {} 世界书 / {} 媒体，媒体上传 {} / 下载 {}",
-            dir_mode,
-            report.characters_merged,
-            report.sessions_merged,
-            report.configs_updated,
-            report.characters_deleted,
-            report.sessions_deleted,
-            report.world_books_deleted,
-            report.media_deleted,
-            report.media_uploaded,
-            report.media_downloaded
+            "局域网镜像（{dir_mode}）完成：对齐 {} 角色 / {} 会话 / {} 配置，清理 {} 角色 / {} 会话 / {} 世界书 / {} 媒体，媒体上传 {} / 下载 {}",
+            r.characters_merged, r.sessions_merged, r.configs_updated, r.characters_deleted,
+            r.sessions_deleted, r.world_books_deleted, r.media_deleted, r.media_uploaded, r.media_downloaded
         )
     } else {
         format!(
-            "局域网同步（{}）完成：合并 {} 角色 / {} 会话 / {} 消息 / {} 配置，媒体上传 {} / 下载 {}",
-            dir_mode,
-            report.characters_merged,
-            report.sessions_merged,
-            report.messages_merged,
-            report.configs_updated,
-            report.media_uploaded,
-            report.media_downloaded
+            "局域网同步（{dir_mode}）完成：合并 {} 角色 / {} 会话 / {} 消息 / {} 配置，媒体上传 {} / 下载 {}",
+            r.characters_merged, r.sessions_merged, r.messages_merged, r.configs_updated,
+            r.media_uploaded, r.media_downloaded
         )
     };
     if let Ok(mut svc) = state.sync.lock() {

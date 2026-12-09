@@ -361,9 +361,20 @@ pub enum LlmStreamChunk {
         reasoning_tokens: i64,
     },
     /// 流正常结束时的 finish_reason(stop/length/content_filter 等;tool_calls 不单独产出)
-    Finish { reason: String },
+    Finish {
+        reason: String,
+    },
     /// 上游请求重试中的提示(HB-4):由引擎翻译为 SseEvent::Retry 透出给界面
-    Retry { attempt: usize, max: usize, reason: String },
+    Retry {
+        attempt: usize,
+        max: usize,
+        reason: String,
+    },
     /// 上游流式响应真实元数据(路由体检灯只读观测)
-    ResponseMeta { response_model: Option<String>, response_id: Option<String>, system_fingerprint: Option<String>, has_thought_signature: bool },
+    ResponseMeta {
+        response_model: Option<String>,
+        response_id: Option<String>,
+        system_fingerprint: Option<String>,
+        has_thought_signature: bool,
+    },
 }

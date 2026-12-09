@@ -517,15 +517,14 @@ pub async fn active_preset_regex_scripts(
             &mut cfg,
         );
     }
-    let (preset_name, scripts) =
-        if cfg.mode == InjectMode::StPreset {
-            match cfg.st_preset.as_ref() {
-                Some(doc) => (Some(doc.name.clone()), doc.extract_regex_scripts()),
-                None => (None, Vec::new()),
-            }
-        } else {
-            (None, Vec::new())
-        };
+    let (preset_name, scripts) = if cfg.mode == InjectMode::StPreset {
+        match cfg.st_preset.as_ref() {
+            Some(doc) => (Some(doc.name.clone()), doc.extract_regex_scripts()),
+            None => (None, Vec::new()),
+        }
+    } else {
+        (None, Vec::new())
+    };
     Json(json!({
         "ok": true,
         "preset_name": preset_name,

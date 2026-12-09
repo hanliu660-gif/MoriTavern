@@ -383,4 +383,3 @@ pub async fn file_changes_patch(
     })
     .await
 }
-

@@ -88,8 +88,14 @@ impl ToolDeps {
         let dir = crate::utils::test_support::TempDataDir::new("tool-test");
         let db = Arc::new(crate::models::db::Db::open(&dir.join("t.db"), &dir).unwrap());
         let sessions = Arc::new(SessionService::new(db.clone()));
-        let images = Arc::new(crate::services::image_service::ImageService::new(dir.path().to_path_buf()));
-        let image_gen = Arc::new(crate::services::image_gen::ImageGenService::new(dir.path().to_path_buf(), images.clone(), sessions.clone()));
+        let images = Arc::new(crate::services::image_service::ImageService::new(
+            dir.path().to_path_buf(),
+        ));
+        let image_gen = Arc::new(crate::services::image_gen::ImageGenService::new(
+            dir.path().to_path_buf(),
+            images.clone(),
+            sessions.clone(),
+        ));
         let deps = ToolDeps {
             sessions,
             characters: Arc::new(CharacterService::new(db.clone(), dir.path().to_path_buf())),
@@ -98,8 +104,12 @@ impl ToolDeps {
             subtasks: Arc::new(AgentSubtaskService::new(db.clone())),
             db: db.clone(),
             skills: Arc::new(SkillService::new(db.clone())),
-            settings: Arc::new(Mutex::new(RuntimeSettings::from_config(&crate::config::AppConfig::from_env()))),
-            connector: Arc::new(RwLock::new(Connector::Mock(crate::connectors::mock::MockConnector::new()))),
+            settings: Arc::new(Mutex::new(RuntimeSettings::from_config(
+                &crate::config::AppConfig::from_env(),
+            ))),
+            connector: Arc::new(RwLock::new(Connector::Mock(
+                crate::connectors::mock::MockConnector::new(),
+            ))),
             data_dir: dir.path().to_path_buf(),
             images,
             image_gen,

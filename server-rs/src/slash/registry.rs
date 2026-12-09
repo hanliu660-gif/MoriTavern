@@ -106,7 +106,11 @@ impl SlashRegistry {
         };
         let builtins: &[(&str, &str, &str)] = &[
             ("help", "列出全部 Slash 命令与用法", ""),
-            ("img", "根据提示词直接生成插画并插入当前会话", "<提示词> [--aspect 2:3]"),
+            (
+                "img",
+                "根据提示词直接生成插画并插入当前会话",
+                "<提示词> [--aspect 2:3]",
+            ),
             (
                 "if",
                 "条件分支(支持 12 种 rule 与 else 闭包)",
@@ -147,7 +151,11 @@ impl SlashRegistry {
             ("flushglobalvar", "删除 global 变量", "<key>"),
             ("trim", "去除首尾空白(缺省读 {{pipe}})", "[text]"),
             ("len", "求数组/对象/字符串长度(缺省读 {{pipe}})", "[value]"),
-            ("event-emit", "触发前端事件总线", "event=<事件名> [data=<数据>]"),
+            (
+                "event-emit",
+                "触发前端事件总线",
+                "event=<事件名> [data=<数据>]",
+            ),
         ];
         for (name, desc, params) in builtins {
             if seen.insert((*name).to_string()) {

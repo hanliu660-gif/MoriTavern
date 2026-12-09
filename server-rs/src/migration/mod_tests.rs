@@ -523,8 +523,11 @@ fn ensure_task_messages_table_creates_and_is_idempotent() {
         );",
     )
     .unwrap();
-    conn.execute("INSERT INTO tasks (id, title, created_at, updated_at) VALUES ('t1', '旧任务', 'c', 'u')", [])
-        .unwrap();
+    conn.execute(
+        "INSERT INTO tasks (id, title, created_at, updated_at) VALUES ('t1', '旧任务', 'c', 'u')",
+        [],
+    )
+    .unwrap();
 
     ensure_task_messages_table(&conn).unwrap();
     // 建表后可插入/查询;列齐全(id/task_id/role/kind/content/created_at)
@@ -620,8 +623,11 @@ fn ensure_task_llm_calls_finish_reason_column_adds_and_is_idempotent() {
         );",
     )
     .unwrap();
-    conn.execute("INSERT INTO tasks (id, title, created_at, updated_at) VALUES ('t1', '旧任务', 'c', 'u')", [])
-        .unwrap();
+    conn.execute(
+        "INSERT INTO tasks (id, title, created_at, updated_at) VALUES ('t1', '旧任务', 'c', 'u')",
+        [],
+    )
+    .unwrap();
     conn.execute(
         "INSERT INTO task_llm_calls (id, task_id, phase, model, created_at) VALUES ('c1', 't1', 'step', 'm', 'c')",
         [],

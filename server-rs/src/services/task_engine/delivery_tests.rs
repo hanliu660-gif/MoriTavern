@@ -404,9 +404,9 @@ fn content_issues_include_static_wiring_mismatch() {
         "接线一致性用例",
     );
     assert!(
-        issues.iter().any(|i| i.contains("index.html")
-            && i.contains("B")
-            && i.contains("未被目标文件导出")),
+        issues
+            .iter()
+            .any(|i| i.contains("index.html") && i.contains("B") && i.contains("未被目标文件导出")),
         "应报告未导出的命名导入: {issues:?}"
     );
 }
@@ -556,8 +556,7 @@ fn required_from_plan_for_single_file_picks_last_html_entry() {
         step("inline", &["index.html", "parts/a.js"]),
     ];
     assert_eq!(required_from_plan(&plan).len(), 3, "全量口径不变");
-    let single =
-        required_from_plan_for_goal(&plan, "最终只交付一个 HTML 文件(自包含 index.html)");
+    let single = required_from_plan_for_goal(&plan, "最终只交付一个 HTML 文件(自包含 index.html)");
     assert_eq!(single.len(), 1, "单文件目标只认最终入口: {single:?}");
     assert_eq!(single[0].0, "index.html");
     let multi = required_from_plan_for_goal(&plan, "普通多文件项目");
@@ -650,8 +649,7 @@ fn pick_single_file_entry_prefers_declared_then_index_then_largest() {
     let ws = dir.join("ws");
     std::fs::create_dir_all(ws.join("src")).expect("创建工作区失败");
     std::fs::write(ws.join("index.html"), "<html>small</html>").expect("写入口失败");
-    std::fs::write(ws.join("other.html"), "<html>medium-body-medium</html>")
-        .expect("写次入口失败");
+    std::fs::write(ws.join("other.html"), "<html>medium-body-medium</html>").expect("写次入口失败");
     std::fs::write(
         ws.join("src/shell.html"),
         format!("<html>{}</html>", "x".repeat(256)),

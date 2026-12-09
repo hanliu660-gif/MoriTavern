@@ -99,7 +99,9 @@ fn project_root() -> PathBuf {
 /// 非 Windows 或无用户数据时返回 None,回退项目根 data/。
 fn canonical_user_data_dir() -> Option<PathBuf> {
     let appdata = env::var_os("APPDATA").filter(|v| !v.is_empty())?;
-    let dir = PathBuf::from(appdata).join("io.moritavern.client").join("data");
+    let dir = PathBuf::from(appdata)
+        .join("io.moritavern.client")
+        .join("data");
     if dir_has_user_data(&dir) {
         Some(dir)
     } else {
@@ -184,7 +186,11 @@ pub fn detect_split_data_dirs(
 pub fn split_dir_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(appdata) = env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-        out.push(PathBuf::from(&appdata).join("io.moritavern.client").join("data"));
+        out.push(
+            PathBuf::from(&appdata)
+                .join("io.moritavern.client")
+                .join("data"),
+        );
         out.push(PathBuf::from(appdata).join("com.kedai.app").join("data"));
     }
     out.push(project_root().join("data"));

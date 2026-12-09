@@ -176,7 +176,9 @@ impl GroupChatService {
         }
         cfg.stage_prompt = cfg.stage_prompt.trim().chars().take(1200).collect();
         cfg.updated_at = chrono::Utc::now().to_rfc3339();
-        self.store.groups.insert(cfg.session_id.clone(), cfg.clone());
+        self.store
+            .groups
+            .insert(cfg.session_id.clone(), cfg.clone());
         self.save()?;
         Ok(cfg)
     }
@@ -496,7 +498,10 @@ fn build_static_group_rules_block(cfg: &GroupChatConfig, members: &[CharacterRec
         ));
     }
     if !cfg.stage_prompt.trim().is_empty() {
-        lines.push(format!("【群聊舞台与共同场景】\n{}", cfg.stage_prompt.trim()));
+        lines.push(format!(
+            "【群聊舞台与共同场景】\n{}",
+            cfg.stage_prompt.trim()
+        ));
     }
     lines.push(
         "【独立群聊舞台规则】本会话是独立的多角色跨卡群聊舞台。请以当前群聊剧情与共同场景为最高依据，自然融合各位在场角色的性格、外貌、称呼与口吻；不要强行套用某张单人卡自带的独有生存惩罚/状态栏/数值变量/固定单线剧情去覆盖其他角色，也不要把其他角色改写成某张卡的专属 NPC。".to_string()
@@ -539,7 +544,10 @@ pub fn build_group_context_block(
         ));
     }
     if !cfg.stage_prompt.trim().is_empty() {
-        lines.push(format!("【群聊舞台与共同场景】\n{}", cfg.stage_prompt.trim()));
+        lines.push(format!(
+            "【群聊舞台与共同场景】\n{}",
+            cfg.stage_prompt.trim()
+        ));
     }
     lines.push(
         "【独立群聊舞台规则】本会话是独立的多角色跨卡群聊舞台。请以当前群聊剧情与共同场景为最高依据，自然融合各位在场角色的性格、外貌、称呼与口吻；不要强行套用某张单人卡自带的独有生存惩罚/状态栏/数值变量/固定单线剧情去覆盖其他角色，也不要把其他角色改写成某张卡的专属 NPC。".to_string()
@@ -604,9 +612,11 @@ pub fn load_group_for_session(data_dir: &Path, session_id: &str) -> Option<Group
     GroupChatService::load(data_dir).get(session_id)
 }
 
-fn active_speakers_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, GroupSpeakerChoice>> {
-    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, GroupSpeakerChoice>>> =
-        std::sync::OnceLock::new();
+fn active_speakers_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, GroupSpeakerChoice>> {
+    static MAP: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, GroupSpeakerChoice>>,
+    > = std::sync::OnceLock::new();
     MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -654,7 +664,12 @@ pub fn enrich_phase4_prompt_block(
         } else if let Some(speaker) = pick_group_speaker(&cfg, user_input, &members) {
             set_active_speaker(session_id, speaker.clone());
             if mode == "swap" {
-                parts.push(build_group_context_block(&cfg, Some(&speaker), &members, user_name));
+                parts.push(build_group_context_block(
+                    &cfg,
+                    Some(&speaker),
+                    &members,
+                    user_name,
+                ));
             } else {
                 parts.push(format!(
                     "【本轮发言指令】现在轮到「{}」发言。请完全以「{}」的性格、口吻与视角回应当前剧情，自然与「{}」及其他在场角色互动；不要替其他在场成员或「{}」代写长段台词与动作，也不要在正文开头自己重复写「[{}]:」前缀。",
@@ -705,7 +720,10 @@ pub fn stamp_group_speaker_on_finish(
             serde_json::Value::String(speaker.name.clone()),
         );
         if let Some(av) = &speaker.avatar_file {
-            obj.insert("speaker_avatar".to_string(), serde_json::Value::String(av.clone()));
+            obj.insert(
+                "speaker_avatar".to_string(),
+                serde_json::Value::String(av.clone()),
+            );
         }
     }
     let mut svc = GroupChatService::load(data_dir);
@@ -844,9 +862,8 @@ mod tests {
     #[test]
     fn group_worldbook_merge_filters_solo_rpg_system_entries() {
         let dir = TempDataDir::new("group-wb-filter");
-        let db = std::sync::Arc::new(
-            crate::models::db::Db::open(&dir.join("kedai.db"), &dir).unwrap(),
-        );
+        let db =
+            std::sync::Arc::new(crate::models::db::Db::open(&dir.join("kedai.db"), &dir).unwrap());
         let wb_svc = crate::services::world_book_service::WorldBookService::new(db);
         let mut heavy = sample_char("c_heavy", "某重型RPG", "世界观简介");
         heavy.data_raw = Some(serde_json::json!({

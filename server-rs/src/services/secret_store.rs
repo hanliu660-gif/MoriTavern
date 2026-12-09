@@ -241,9 +241,7 @@ mod unix_store {
             return PathBuf::from(root).join("data");
         }
         if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-            return PathBuf::from(xdg)
-                .join("io.moritavern.client")
-                .join("data");
+            return PathBuf::from(xdg).join("io.moritavern.client").join("data");
         }
         if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
             #[cfg(target_os = "macos")]
@@ -320,7 +318,10 @@ mod unix_store {
         })();
         if let Err(e) = write_result {
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("写入临时主密钥文件失败({}): {e}", tmp_path.display()));
+            return Err(format!(
+                "写入临时主密钥文件失败({}): {e}",
+                tmp_path.display()
+            ));
         }
 
         match std::fs::hard_link(&tmp_path, path) {
@@ -409,9 +410,7 @@ mod unix_store {
     }
 
     fn get_or_init_master_key() -> Result<[u8; KEY_LEN], String> {
-        let mut guard = MASTER_KEY_CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = MASTER_KEY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(key) = *guard {
             return Ok(key);
         }
@@ -422,9 +421,7 @@ mod unix_store {
     }
 
     fn get_existing_master_key() -> Result<Option<[u8; KEY_LEN]>, String> {
-        let mut guard = MASTER_KEY_CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = MASTER_KEY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(key) = *guard {
             return Ok(Some(key));
         }
@@ -578,10 +575,7 @@ mod tests {
         }
         let key = "sk-unix-cross-platform-987654";
         let stored = protect(key).expect("Unix AES-256-GCM 加密应成功");
-        assert!(
-            is_protected(&stored),
-            "Unix 应产生 enc:v1: 密文: {stored}"
-        );
+        assert!(is_protected(&stored), "Unix 应产生 enc:v1: 密文: {stored}");
         assert_ne!(stored, key);
         assert!(!stored.contains(key));
         assert_eq!(unprotect(&stored), key);
@@ -625,7 +619,11 @@ mod tests {
         let sealed2 = aes_gcm_envelope::seal(&key, plaintext).expect("二次加密应成功");
 
         // 随机 nonce 唯一性:相同明文两次封装产生不同 nonce 与密文
-        assert_ne!(&sealed1[..12], &sealed2[..12], "每次加密必须使用独立随机 nonce");
+        assert_ne!(
+            &sealed1[..12],
+            &sealed2[..12],
+            "每次加密必须使用独立随机 nonce"
+        );
         assert_ne!(sealed1, sealed2, "相同明文不应产生相同密文");
 
         // 正确密钥往返还原

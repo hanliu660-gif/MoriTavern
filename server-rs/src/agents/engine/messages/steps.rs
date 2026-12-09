@@ -224,7 +224,8 @@ mod tests {
             step_budget: None,
             semantic_guard: None,
             response_format: None,
-            focused_action: false, reasoning_effort: None,
+            focused_action: false,
+            reasoning_effort: None,
         };
         let step = PlanStep {
             tools: Some(vec!["read".into()]),
@@ -261,7 +262,8 @@ mod tests {
             step_budget: None,
             semantic_guard: None,
             response_format: None,
-            focused_action: false, reasoning_effort: None,
+            focused_action: false,
+            reasoning_effort: None,
         };
 
         // 宽松档:两个字段都带上

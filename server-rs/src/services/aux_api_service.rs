@@ -89,15 +89,15 @@ mod tests {
 
     #[test]
     fn resolves_explicit_over_global_and_persists() {
-        let dir = std::env::temp_dir().join(format!(
-            "kedai-aux-api-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("kedai-aux-api-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
         // 未配置时均为空（回退主连接）
-        assert_eq!(effective_aux_target(&dir, "", ""), (String::new(), String::new()));
+        assert_eq!(
+            effective_aux_target(&dir, "", ""),
+            (String::new(), String::new())
+        );
 
         // 保存全局副 API 后，模块留空自动继承
         AuxApiConfig {

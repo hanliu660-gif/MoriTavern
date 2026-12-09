@@ -637,7 +637,10 @@ pub fn export_st_preset_native(doc: &StPresetDocument) -> Value {
     if let Some(v) = s.openai_max_context {
         root.insert("openai_max_context".into(), Value::from(v));
     }
-    root.insert("squash_system_messages".into(), Value::Bool(s.squash_system_messages));
+    root.insert(
+        "squash_system_messages".into(),
+        Value::Bool(s.squash_system_messages),
+    );
     root.insert("pin_examples".into(), Value::Bool(s.pin_examples));
     root.insert("continue_prefill".into(), Value::Bool(s.continue_prefill));
     if let Some(ref v) = s.continue_postfix {
@@ -674,12 +677,18 @@ pub fn export_st_preset_native(doc: &StPresetDocument) -> Value {
             m.insert("system_prompt".into(), Value::Bool(item.system_prompt));
             m.insert("marker".into(), Value::Bool(item.marker));
             m.insert("enabled".into(), Value::Bool(item.enabled));
-            m.insert("injection_position".into(), Value::from(item.injection_position));
+            m.insert(
+                "injection_position".into(),
+                Value::from(item.injection_position),
+            );
             if let Some(d) = item.injection_depth {
                 m.insert("injection_depth".into(), Value::from(d));
             }
             m.insert("injection_order".into(), Value::from(item.injection_order));
-            m.insert("forbid_overrides".into(), Value::Bool(item.forbid_overrides));
+            m.insert(
+                "forbid_overrides".into(),
+                Value::Bool(item.forbid_overrides),
+            );
             if !item.injection_trigger.is_empty() {
                 m.insert(
                     "injection_trigger".into(),
@@ -786,7 +795,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["main", "chatHistory", "abs1", "prefill"]
         );
-        let reparsed_abs = reparsed.prompts.iter().find(|p| p.identifier == "abs1").unwrap();
+        let reparsed_abs = reparsed
+            .prompts
+            .iter()
+            .find(|p| p.identifier == "abs1")
+            .unwrap();
         assert_eq!(reparsed_abs.injection_position, INJECTION_POSITION_ABSOLUTE);
         assert_eq!(reparsed_abs.injection_depth, Some(2));
         assert_eq!(reparsed_abs.injection_order, 50);

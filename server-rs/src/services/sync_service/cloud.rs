@@ -8,9 +8,9 @@
 //! - `settings.json` 与一切 API Key 永久不进入同步包。
 
 use super::e2ee::{
-    blind_media_id, decrypt_blob, derive_master_keys, derive_recovery_auth_hash, encode_recovery_key,
-    encrypt_blob, generate_kdf_salt, generate_vault_key, unwrap_vault_key, wrap_vault_key,
-    decode_recovery_key, DEFAULT_KDF_ITERS,
+    blind_media_id, decode_recovery_key, decrypt_blob, derive_master_keys,
+    derive_recovery_auth_hash, encode_recovery_key, encrypt_blob, generate_kdf_salt,
+    generate_vault_key, unwrap_vault_key, wrap_vault_key, DEFAULT_KDF_ITERS,
 };
 use super::{
     apply_sync_bundle_mirror, apply_sync_bundle_scoped, export_sync_bundle_scoped,
@@ -278,10 +278,10 @@ pub async fn login_cloud(
         .json()
         .await
         .map_err(|e| format!("解析登录参数失败: {e}"))?;
-    let kdf_salt = pval["kdf_salt"]
-        .as_str()
-        .ok_or("服务端缺少 kdf_salt")?;
-    let kdf_iters = pval["kdf_iters"].as_u64().unwrap_or(DEFAULT_KDF_ITERS as u64) as u32;
+    let kdf_salt = pval["kdf_salt"].as_str().ok_or("服务端缺少 kdf_salt")?;
+    let kdf_iters = pval["kdf_iters"]
+        .as_u64()
+        .unwrap_or(DEFAULT_KDF_ITERS as u64) as u32;
 
     let derived = derive_master_keys(password, kdf_salt, kdf_iters)?;
     let login_resp = client
@@ -506,7 +506,8 @@ pub async fn run_cloud_sync(
                 for (rel, entry) in &env.media_index {
                     let is_avatar = rel.starts_with("avatars/");
                     let is_image = rel.starts_with("images/");
-                    if (is_avatar && !cfg.scope.avatars) || (is_image && !cfg.scope.gallery_images) {
+                    if (is_avatar && !cfg.scope.avatars) || (is_image && !cfg.scope.gallery_images)
+                    {
                         continue;
                     }
                     let need = local_manifest
@@ -528,7 +529,8 @@ pub async fn run_cloud_sync(
                         if resp.status().is_success() {
                             if let Ok(cipher) = resp.bytes().await {
                                 let aad = format!("mori-cloud-media-v1:{}", entry.blind_id);
-                                if let Ok(plain) = decrypt_blob(&vault_key, aad.as_bytes(), &cipher) {
+                                if let Ok(plain) = decrypt_blob(&vault_key, aad.as_bytes(), &cipher)
+                                {
                                     if let Some(parent) = dest.parent() {
                                         let _ = std::fs::create_dir_all(parent);
                                     }
@@ -568,7 +570,8 @@ pub async fn run_cloud_sync(
         };
 
         // 计算本地勾选范围内的媒体索引并增量上传缺失密文
-        let mut next_media_index: BTreeMap<String, CloudMediaIndexEntry> = if sync_mode == "mirror" {
+        let mut next_media_index: BTreeMap<String, CloudMediaIndexEntry> = if sync_mode == "mirror"
+        {
             BTreeMap::new()
         } else {
             remote_media_index.clone()

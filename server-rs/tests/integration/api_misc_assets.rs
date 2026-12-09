@@ -159,9 +159,21 @@ async fn prompt_preview_is_layered_and_redacts_history() {
 #[tokio::test]
 async fn dead_legacy_routes_removed() {
     let app = test_app();
-    let (st1, _) = send_json(app, "POST", "/api/agent/execute", json!({ "session_id": "x" })).await;
+    let (st1, _) = send_json(
+        app,
+        "POST",
+        "/api/agent/execute",
+        json!({ "session_id": "x" }),
+    )
+    .await;
     assert_eq!(st1, StatusCode::NOT_FOUND);
-    let (st2, _) = send_json(app, "POST", "/api/agent/interrupt", json!({ "session_id": "x" })).await;
+    let (st2, _) = send_json(
+        app,
+        "POST",
+        "/api/agent/interrupt",
+        json!({ "session_id": "x" }),
+    )
+    .await;
     assert_eq!(st2, StatusCode::NOT_FOUND);
     let (st3, _) = send_json(app, "POST", "/api/image-gen/direct", json!({})).await;
     assert_eq!(st3, StatusCode::NOT_FOUND);

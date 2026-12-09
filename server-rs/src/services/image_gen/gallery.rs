@@ -6,7 +6,6 @@ use crate::services::image_service::ImageService;
 use crate::services::session_service::SessionService;
 
 use super::config::{GeneratedImageItem, ImageGenConfig};
-use super::read_slots_from_extra;
 use super::tags::strip_image_tags_for_context;
 
 #[derive(Debug, Clone, Serialize)]
@@ -210,7 +209,11 @@ pub fn export_illustrated_html(
 
         let slots = read_slots_from_extra(&m.extra);
         for slot in slots {
-            if let Some(item) = slot.items.get(slot.active_index).or_else(|| slot.items.last()) {
+            if let Some(item) = slot
+                .items
+                .get(slot.active_index)
+                .or_else(|| slot.items.last())
+            {
                 if let Ok(data_url) = images.resolve_data_url(&item.id) {
                     fig_no += 1;
                     let cap = item
@@ -256,4 +259,36 @@ fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+pub(super) fn active_vibe_items(cfg: &super::ImageGenConfig) -> Vec<super::NaiVibeItem> {
+    let Some(gid) = cfg.active_vibe_group_id.as_deref() else {
+        return Vec::new();
+    };
+    cfg.nai_vibes
+        .iter()
+        .find(|g| g.id == gid)
+        .map(|g| {
+            g.items
+                .iter()
+                .filter(|v| v.enabled && !v.encoding.trim().is_empty())
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn current_swipe_index(extra: &serde_json::Value) -> usize {
+    extra
+        .get("swipe_id")
+        .or_else(|| extra.get("swipe_index"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize
+}
+
+pub fn read_slots_from_extra(extra: &serde_json::Value) -> Vec<super::GeneratedImageSlot> {
+    extra
+        .get("generated_images")
+        .and_then(|v| serde_json::from_value::<Vec<super::GeneratedImageSlot>>(v.clone()).ok())
+        .unwrap_or_default()
 }

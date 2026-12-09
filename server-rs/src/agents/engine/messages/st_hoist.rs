@@ -5,7 +5,6 @@ use super::st_assemble::AssembledMessagePreview;
 use crate::models::types::LlmMessage;
 use crate::parsing::st_preset::{StPresetDocument, StPromptItem};
 
-
 fn contains_dynamic_per_turn_macro(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
     [
@@ -151,7 +150,12 @@ pub fn apply_static_post_hoist(
 
     let mut hoist_idx: Vec<usize> = Vec::new();
     let mut keep_tail_idx: Vec<usize> = Vec::new();
-    for (i, p) in previews.iter().enumerate().take(messages.len()).skip(last_h + 1) {
+    for (i, p) in previews
+        .iter()
+        .enumerate()
+        .take(messages.len())
+        .skip(last_h + 1)
+    {
         let raw_content = raw_by_id
             .get(p.source_id.as_str())
             .map(|it| it.content.as_str())
@@ -177,11 +181,8 @@ pub fn apply_static_post_hoist(
 
     let old_msgs = std::mem::take(messages);
     let old_prevs = std::mem::take(previews);
-    let mut pairs: Vec<Option<(LlmMessage, AssembledMessagePreview)>> = old_msgs
-        .into_iter()
-        .zip(old_prevs)
-        .map(Some)
-        .collect();
+    let mut pairs: Vec<Option<(LlmMessage, AssembledMessagePreview)>> =
+        old_msgs.into_iter().zip(old_prevs).map(Some).collect();
 
     let mut new_msgs = Vec::with_capacity(pairs.len());
     let mut new_prevs = Vec::with_capacity(pairs.len());
@@ -215,4 +216,3 @@ pub fn apply_static_post_hoist(
     *previews = new_prevs;
     Some(post_start)
 }
-

@@ -2,11 +2,7 @@ use super::*;
 use serde_json::json;
 
 /// 测试用条目视图:只关心 id/comment/content,其余取缺省值
-fn test_view(
-    id: i64,
-    comment: &str,
-    content: &str,
-) -> crate::models::types::WorldBookEntryView {
+fn test_view(id: i64, comment: &str, content: &str) -> crate::models::types::WorldBookEntryView {
     crate::models::types::WorldBookEntryView {
         id,
         comment: comment.into(),
@@ -141,8 +137,7 @@ fn parses_regex_field() {
     // 只有正则无 content 的条目仍保留(有效)
     assert_eq!(entries[3].regex.as_deref(), Some("solo"));
     // 空 content + 无 keys + 无 regex 仍被过滤
-    let empty =
-        json!({ "uid": 9, "comment": "空", "content": "", "keys": [], "constant": false });
+    let empty = json!({ "uid": 9, "comment": "空", "content": "", "keys": [], "constant": false });
     assert!(collect_entries(&empty).is_empty());
 }
 

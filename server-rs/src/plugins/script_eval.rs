@@ -773,4 +773,3 @@ fn split_top_level(s: &str) -> Vec<String> {
     parts.push(s[start..].to_string());
     parts
 }
-

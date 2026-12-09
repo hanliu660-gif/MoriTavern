@@ -89,7 +89,13 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
     assert_eq!(resp.status(), StatusCode::OK);
 
     // 验证优化面板 prompt-preview 在原生 ST 预设模式下不再混入 runtime_prompt / custom_template
-    let (st_prev, prev_json) = send_json(app, "GET", "/api/settings/prompt-preview?mode=roleplay", json!({})).await;
+    let (st_prev, prev_json) = send_json(
+        app,
+        "GET",
+        "/api/settings/prompt-preview?mode=roleplay",
+        json!({}),
+    )
+    .await;
     assert_eq!(st_prev, StatusCode::OK);
     let sources: Vec<&str> = prev_json["layers"]
         .as_array()
@@ -97,10 +103,22 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
         .iter()
         .filter_map(|l| l["source"].as_str())
         .collect();
-    assert!(!sources.contains(&"runtime_prompt"), "纯净 ST 预设模式下不应展示 runtime_prompt: {sources:?}");
-    assert!(!sources.contains(&"custom_template"), "纯净 ST 预设模式下不应展示 custom_template: {sources:?}");
-    assert!(!sources.contains(&"default_template"), "纯净 ST 预设模式下不应展示 default_template: {sources:?}");
-    assert!(sources.iter().any(|s| s.starts_with("st_preset:")), "应展示启用的 ST 预设条目: {sources:?}");
+    assert!(
+        !sources.contains(&"runtime_prompt"),
+        "纯净 ST 预设模式下不应展示 runtime_prompt: {sources:?}"
+    );
+    assert!(
+        !sources.contains(&"custom_template"),
+        "纯净 ST 预设模式下不应展示 custom_template: {sources:?}"
+    );
+    assert!(
+        !sources.contains(&"default_template"),
+        "纯净 ST 预设模式下不应展示 default_template: {sources:?}"
+    );
+    assert!(
+        sources.iter().any(|s| s.starts_with("st_preset:")),
+        "应展示启用的 ST 预设条目: {sources:?}"
+    );
 
     // 验证 /api/presets/preview 展开了 {{// 注释}} 与 {{trim}} 且无残余宏
     let (st_p, p_json) = send_json(app, "GET", "/api/presets/preview", json!({})).await;
@@ -112,8 +130,18 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
     // 验证全预设通用三明治框架提取：历史前破限/召唤术完整保留（不再误杀），历史后 jailbreak 完整保留
     let doc_v2 = parse_st_preset_native(&meow_v2.to_string(), Some("meow2")).unwrap();
     let sw_v2 = extract_preset_framing_sandwich(&doc_v2, "矢车菊", "千夏");
-    let pre_text = sw_v2.pre.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
-    let post_text = sw_v2.post.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+    let pre_text = sw_v2
+        .pre
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let post_text = sw_v2
+        .post
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(pre_text.contains("虚构叙事沙盒"), "应保留历史前破限/召唤术");
     assert!(post_text.contains("推进剧情"), "应保留历史后 jailbreak");
 
@@ -144,7 +172,10 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
         ]
     });
     let doc_15 = parse_st_preset_native(&meow_15.to_string(), Some("meow15")).unwrap();
-    assert!(doc_15.prompt_order.iter().any(|e| e.identifier == "p1" && e.enabled));
+    assert!(doc_15
+        .prompt_order
+        .iter()
+        .any(|e| e.identifier == "p1" && e.enabled));
 
     // 形态 3：Ny-Gemini 1.4.x（缺省 role 锚点 + assistant 预填 + {{LastUserMessage}} + {{xbgetvar::...}} + 无斜杠正则）
     let ny_preset = json!({
@@ -187,18 +218,36 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
     let (st_p3, p3_json) = send_json(app, "GET", "/api/presets/preview", json!({})).await;
     assert_eq!(st_p3, StatusCode::OK);
     let p3_dump = p3_json.to_string();
-    assert!(!p3_dump.contains("{{xbgetvar::"), "{{xbgetvar}} 必须被展开/清空不泄露原文");
-    assert!(!p3_dump.contains("{{LastUserMessage}}"), "{{LastUserMessage}} 必须被展开");
-    assert!(p3_dump.contains("assistant"), "Ny-Gemini assistant 预填角色必须保留");
+    assert!(
+        !p3_dump.contains("{{xbgetvar::"),
+        "{{xbgetvar}} 必须被展开/清空不泄露原文"
+    );
+    assert!(
+        !p3_dump.contains("{{LastUserMessage}}"),
+        "{{LastUserMessage}} 必须被展开"
+    );
+    assert!(
+        p3_dump.contains("assistant"),
+        "Ny-Gemini assistant 预填角色必须保留"
+    );
 
     // 验证无斜杠正则与 Ny-结构越狱正则均正常生效
     let (st_ny, ny_json) = send_json(app, "GET", "/api/regex-scripts", json!({})).await;
     assert_eq!(st_ny, StatusCode::OK);
     let ny_scripts: Vec<RegexScript> = serde_json::from_value(ny_json["scripts"].clone()).unwrap();
-    let step1 = apply_prompt_regex_scripts("■<thinking>藏</thinking>hello testword", &ny_scripts, 2, 0, None);
+    let step1 = apply_prompt_regex_scripts(
+        "■<thinking>藏</thinking>hello testword",
+        &ny_scripts,
+        2,
+        0,
+        None,
+    );
     assert!(!step1.contains('■'));
     assert!(!step1.contains("藏"));
-    assert!(step1.contains("test\u{2060}word"), "Ny-结构越狱零宽插入必须生效");
+    assert!(
+        step1.contains("test\u{2060}word"),
+        "Ny-结构越狱零宽插入必须生效"
+    );
 
     // 形态 4：经典 Claude / DeepSeek 形态（ABSOLUTE @D0/@D2 + squash_system_messages + forbid_overrides）
     let classic = json!({
@@ -221,7 +270,11 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
     });
     let doc_classic = parse_st_preset_native(&classic.to_string(), Some("classic")).unwrap();
     assert!(doc_classic.sampling.squash_system_messages);
-    let abs_item = doc_classic.prompts.iter().find(|p| p.identifier == "abs_d2").unwrap();
+    let abs_item = doc_classic
+        .prompts
+        .iter()
+        .find(|p| p.identifier == "abs_d2")
+        .unwrap();
     assert_eq!(abs_item.injection_position, 1);
     assert_eq!(abs_item.injection_depth, Some(2));
     assert_eq!(abs_item.injection_order, 50);
@@ -255,10 +308,10 @@ async fn mainstream_st_presets_five_formats_and_pure_mode_matrix() {
         sanitize_background_output("<think_nya>喵思考</think_nya><game>最终摘要</game>"),
         "最终摘要"
     );
-    assert!(
-        detect_upstream_refusal("blockReason: PROHIBITED_CONTENT\nblockReasonMessage: The prompt could not be submitted.")
-            .is_some()
-    );
+    assert!(detect_upstream_refusal(
+        "blockReason: PROHIBITED_CONTENT\nblockReasonMessage: The prompt could not be submitted."
+    )
+    .is_some());
 
     // 形态 6：缓存护盾 API 读写闭环（默认开启 + 可热切换持久化）
     let (st_cg0, cg0) = send_json(app, "GET", "/api/diagnostics/cache-guard", json!({})).await;

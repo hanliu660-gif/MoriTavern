@@ -317,8 +317,7 @@ pub(super) fn call_mut_args(
                     if let (Some(slot), Some(after)) = (args.get_mut(i), borrowed.get(&p.name)) {
                         let same_ref_kind = matches!(
                             (&*slot, after),
-                            (JsValue::Obj(_), JsValue::Obj(_))
-                                | (JsValue::Arr(_), JsValue::Arr(_))
+                            (JsValue::Obj(_), JsValue::Obj(_)) | (JsValue::Arr(_), JsValue::Arr(_))
                         );
                         if same_ref_kind {
                             *slot = after.clone();
@@ -580,7 +579,11 @@ fn call_builtin(
                     env,
                     &cb,
                     None,
-                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                    &[
+                        item.clone(),
+                        JsValue::Num(i as f64),
+                        JsValue::Arr(items.clone()),
+                    ],
                 )?;
             }
             Ok(JsValue::Undefined)
@@ -594,7 +597,11 @@ fn call_builtin(
                     env,
                     &cb,
                     None,
-                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                    &[
+                        item.clone(),
+                        JsValue::Num(i as f64),
+                        JsValue::Arr(items.clone()),
+                    ],
                 )?;
                 out.push(r);
             }
@@ -609,7 +616,11 @@ fn call_builtin(
                     env,
                     &cb,
                     None,
-                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                    &[
+                        item.clone(),
+                        JsValue::Num(i as f64),
+                        JsValue::Arr(items.clone()),
+                    ],
                 )?;
                 if truthy(&r) {
                     out.push(item.clone());
@@ -625,7 +636,11 @@ fn call_builtin(
                     env,
                     &cb,
                     None,
-                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                    &[
+                        item.clone(),
+                        JsValue::Num(i as f64),
+                        JsValue::Arr(items.clone()),
+                    ],
                 )?;
                 if truthy(&r) {
                     return Ok(item.clone());

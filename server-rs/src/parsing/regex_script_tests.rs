@@ -618,7 +618,10 @@ fn run_on_edit_serde_roundtrip_and_is_edit_filtering() {
         &scripts,
         RegexApplyOptions::for_edit(PLACEMENT_AI_OUTPUT, false, true, Some(0), None),
     );
-    assert_eq!(on_edit, "X B", "is_edit=true 必须跳过 run_on_edit=false 的脚本");
+    assert_eq!(
+        on_edit, "X B",
+        "is_edit=true 必须跳过 run_on_edit=false 的脚本"
+    );
 
     let on_normal = apply_regex_scripts_with_options(
         "A B",

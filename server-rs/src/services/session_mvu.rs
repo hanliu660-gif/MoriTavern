@@ -9,9 +9,8 @@
 // 注意(check-arch 规则 E):services 生产代码严禁 `.expect(`。
 use crate::models::types::MessageRecord;
 use crate::parsing::assistant::{
-    clean_mvu_metadata, collect_init_vars, compute_delta_data, extract_initvar_blocks,
-    merge_deep, merge_init_vars_existing_wins, parse_init_var_content, parse_update_variable,
-    AssistantVars,
+    clean_mvu_metadata, collect_init_vars, compute_delta_data, extract_initvar_blocks, merge_deep,
+    merge_init_vars_existing_wins, parse_init_var_content, parse_update_variable, AssistantVars,
 };
 use crate::parsing::world_book::{character_book_entries, WorldEntry};
 use crate::services::character_service::CharacterService;
@@ -145,11 +144,7 @@ pub fn init_greeting_mvu(
         );
     }
     let mvu_val = build_mvu_snapshot(None, after_tree, delta_data);
-    let _ = sessions.merge_message_extra(
-        session_id,
-        greeting_msg_id,
-        json!({ "mvu": mvu_val }),
-    );
+    let _ = sessions.merge_message_extra(session_id, greeting_msg_id, json!({ "mvu": mvu_val }));
     true
 }
 
@@ -171,11 +166,7 @@ pub fn reparse_edited_assistant_mvu(
     }
 
     let all_msgs = sessions.get_messages(session_id);
-    let is_first_msg = edited_msg
-        .extra
-        .get("first_mes")
-        .and_then(|v| v.as_bool())
-        == Some(true)
+    let is_first_msg = edited_msg.extra.get("first_mes").and_then(|v| v.as_bool()) == Some(true)
         || all_msgs.first().map(|m| m.id) == Some(edited_msg.id);
 
     let initvar_blocks = if is_first_msg {

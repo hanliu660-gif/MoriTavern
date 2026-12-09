@@ -2,8 +2,8 @@ use super::*;
 use crate::config::AppConfig;
 use crate::models::db::Db;
 use std::fs;
-use std::path::Path;
 use std::io::Write;
+use std::path::Path;
 
 fn test_config(dir: &Path) -> AppConfig {
     let mut cfg = AppConfig::from_env();
@@ -30,7 +30,8 @@ fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         buf.write_all(&crc.to_le_bytes()).unwrap();
         buf.write_all(&len.to_le_bytes()).unwrap();
         buf.write_all(&len.to_le_bytes()).unwrap();
-        buf.write_all(&(name_bytes.len() as u16).to_le_bytes()).unwrap();
+        buf.write_all(&(name_bytes.len() as u16).to_le_bytes())
+            .unwrap();
         buf.write_all(&0u16.to_le_bytes()).unwrap();
         buf.write_all(name_bytes).unwrap();
         buf.write_all(data).unwrap();
@@ -45,7 +46,8 @@ fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         cd.write_all(&crc.to_le_bytes()).unwrap();
         cd.write_all(&len.to_le_bytes()).unwrap();
         cd.write_all(&len.to_le_bytes()).unwrap();
-        cd.write_all(&(name_bytes.len() as u16).to_le_bytes()).unwrap();
+        cd.write_all(&(name_bytes.len() as u16).to_le_bytes())
+            .unwrap();
         cd.write_all(&0u16.to_le_bytes()).unwrap();
         cd.write_all(&0u16.to_le_bytes()).unwrap();
         cd.write_all(&0u16.to_le_bytes()).unwrap();
@@ -146,17 +148,24 @@ fn merge_imports_characters_messages_and_sums_global_usage() {
     assert_eq!(scan.global_total_tokens, 120_000);
     assert_eq!(scan.asset_file_count, 1);
 
-    let report = execute_kedai_import(&staged, &dst_db, &cfg, &KedaiImportOptions::default()).unwrap();
+    let report =
+        execute_kedai_import(&staged, &dst_db, &cfg, &KedaiImportOptions::default()).unwrap();
     assert_eq!(report.mode, "merge");
     assert_eq!(report.global_total_tokens_after, 150_000);
     assert!(report.backup_path.is_some());
-    assert!(report.configs_copied.contains(&"user_persona.json".to_string()));
+    assert!(report
+        .configs_copied
+        .contains(&"user_persona.json".to_string()));
     assert_eq!(report.files_copied, 1);
     assert!(dst_dir.join("avatars").join("c-old.png").is_file());
 
     let conn = dst_db.read().unwrap();
-    let chars: i64 = conn.query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0)).unwrap();
-    let msgs: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+    let chars: i64 = conn
+        .query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0))
+        .unwrap();
+    let msgs: i64 = conn
+        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(chars, 2);
     assert_eq!(msgs, 2);
 
@@ -192,7 +201,9 @@ fn zip_upload_replace_mode_clones_exact_cumulative_usage() {
     assert_eq!(report.global_total_tokens_after, 555_000);
 
     let conn = dst_db.read().unwrap();
-    let chars: i64 = conn.query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0)).unwrap();
+    let chars: i64 = conn
+        .query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(chars, 1);
 
     let _ = fs::remove_dir_all(&src_dir);

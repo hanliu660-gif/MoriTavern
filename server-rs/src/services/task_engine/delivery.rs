@@ -599,7 +599,6 @@ pub(super) fn merge_note(existing: Option<&str>, note: &str) -> String {
     }
 }
 
-
 #[cfg(test)]
 #[path = "delivery_tests.rs"]
 mod tests;

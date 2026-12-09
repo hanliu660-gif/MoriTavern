@@ -618,8 +618,7 @@ fn bash_anchor_keeps_only_first_line() {
         LlmMessage::plain("system", "s"),
         LlmMessage::plain("user", "u"),
     ];
-    let long_cmd =
-        "cargo test --all\r\n&& echo 一堆后续输出\r\n".to_string() + &"z".repeat(400);
+    let long_cmd = "cargo test --all\r\n&& echo 一堆后续输出\r\n".to_string() + &"z".repeat(400);
     let args = format!("{{\"command\":{}}}", serde_json::Value::String(long_cmd));
     messages.extend(write_round("b0", "bash", &args));
     messages.extend(write_round("b1", "bash", "{\"command\":\"echo second\"}"));

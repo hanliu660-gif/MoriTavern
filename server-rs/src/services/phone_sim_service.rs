@@ -154,8 +154,17 @@ pub fn build_moments_injection_block(data_dir: &Path, session_id: &str) -> Optio
     }
     let mut lines = vec!["【角色最近的朋友圈动态（背景参考，自然带过勿生硬复述）】".to_string()];
     for m in data.moments.iter().take(2) {
-        let like_note = if m.liked_by_user { "（用户点过赞）" } else { "" };
-        lines.push(format!("- {}：{}{}", m.author_name, m.content.trim(), like_note));
+        let like_note = if m.liked_by_user {
+            "（用户点过赞）"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "- {}：{}{}",
+            m.author_name,
+            m.content.trim(),
+            like_note
+        ));
         for c in m.comments.iter().rev().take(2).rev() {
             lines.push(format!("  · {} 评论：{}", c.author, c.content.trim()));
         }
@@ -258,11 +267,19 @@ pub fn sanitize_npc_likes(
     card_name: &str,
     user_name: &str,
 ) -> Vec<String> {
-    let blocked: Vec<&str> = [author_name, card_name, user_name, "我", "你", "用户", "玩家"]
-        .into_iter()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let blocked: Vec<&str> = [
+        author_name,
+        card_name,
+        user_name,
+        "我",
+        "你",
+        "用户",
+        "玩家",
+    ]
+    .into_iter()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .collect();
     let mut out = Vec::new();
     for item in raw_likes {
         let name = item.trim();
@@ -283,11 +300,7 @@ pub fn sanitize_npc_likes(
 }
 
 /// 解析模型返回的真实角色发帖名：若非空、非玩家名/泛称且长度合理则采用，否则回退卡片默认名。
-pub fn resolve_author_override(
-    candidate: Option<&str>,
-    fallback: &str,
-    user_name: &str,
-) -> String {
+pub fn resolve_author_override(candidate: Option<&str>, fallback: &str, user_name: &str) -> String {
     let Some(raw) = candidate else {
         return fallback.to_string();
     };
@@ -369,7 +382,8 @@ mod tests {
 
     #[test]
     fn extracts_json_object_even_with_think_and_fences() {
-        let raw = "<think>构思中</think>\n```json\n{\"title\":\"雨夜\",\"content\":\"窗外下着雨\"}\n```";
+        let raw =
+            "<think>构思中</think>\n```json\n{\"title\":\"雨夜\",\"content\":\"窗外下着雨\"}\n```";
         let v = extract_json_object(raw).unwrap();
         assert_eq!(v["title"], "雨夜");
     }

@@ -201,7 +201,8 @@ pub fn decode_bundle_bytes(bytes: &[u8]) -> Result<SyncBundle, String> {
     if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
         let mut dec = GzDecoder::new(bytes);
         let mut raw = Vec::new();
-        dec.read_to_end(&mut raw).map_err(|e| format!("解压同步包失败: {e}"))?;
+        dec.read_to_end(&mut raw)
+            .map_err(|e| format!("解压同步包失败: {e}"))?;
         serde_json::from_slice(&raw).map_err(|e| format!("解析同步包 JSON 失败: {e}"))
     } else {
         serde_json::from_slice(bytes).map_err(|e| format!("解析同步包 JSON 失败: {e}"))
@@ -209,4 +210,3 @@ pub fn decode_bundle_bytes(bytes: &[u8]) -> Result<SyncBundle, String> {
 }
 
 // 真实局域网 IPv4 探测逻辑位于 lan_net.rs（已过滤 Clash TUN 198.18.0.0/15）
-

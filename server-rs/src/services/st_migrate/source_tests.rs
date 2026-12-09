@@ -65,13 +65,21 @@ fn detects_mobile_tt_sd_st_dirs_nested_extract_and_backup_zip() {
     let root = dir.path();
 
     // 1. TT dir under Download/TauriTavern
-    let tt = root.join("Download").join("TauriTavern").join("data").join("default-user");
+    let tt = root
+        .join("Download")
+        .join("TauriTavern")
+        .join("data")
+        .join("default-user");
     fs::create_dir_all(tt.join("characters")).unwrap();
     // 2. SD dir under SillyDroid
     let sd = root.join("SillyDroid").join("data").join("default-user");
     fs::create_dir_all(sd.join("worlds")).unwrap();
     // 3. ST dir under Documents/SillyTavern
-    let st = root.join("Documents").join("SillyTavern").join("data").join("default-user");
+    let st = root
+        .join("Documents")
+        .join("SillyTavern")
+        .join("data")
+        .join("default-user");
     fs::create_dir_all(st.join("chats")).unwrap();
     // 4. Nested extracted dir Download/酒馆导出/SillyTavern/data/alice
     let nested = root
@@ -85,18 +93,42 @@ fn detects_mobile_tt_sd_st_dirs_nested_extract_and_backup_zip() {
     let zip_path = root.join("Download").join("SillyDroid-2026-backup.zip");
     write_minimal_st_zip(&zip_path);
     // 6. Unrelated non-tavern ZIP & MoriTavern own dir must be ignored
-    fs::write(root.join("Download").join("random-photos.zip"), vec![0u8; 1024]).unwrap();
+    fs::write(
+        root.join("Download").join("random-photos.zip"),
+        vec![0u8; 1024],
+    )
+    .unwrap();
     fs::create_dir_all(root.join("Download").join("MoriTavern-Data").join("data")).unwrap();
 
     let found = detect_st_installs_in_mobile_roots(&[root.to_path_buf()]);
-    let paths: Vec<String> = found.iter().map(|x| x.root_path.replace('\\', "/")).collect();
-    assert!(paths.iter().any(|p| p.ends_with("/Download/TauriTavern")), "missing TT: {paths:?}");
-    assert!(paths.iter().any(|p| p.ends_with("/SillyDroid")), "missing SD: {paths:?}");
-    assert!(paths.iter().any(|p| p.ends_with("/Documents/SillyTavern")), "missing ST: {paths:?}");
-    assert!(paths.iter().any(|p| p.ends_with("/酒馆导出/SillyTavern")), "missing nested ST: {paths:?}");
+    let paths: Vec<String> = found
+        .iter()
+        .map(|x| x.root_path.replace('\\', "/"))
+        .collect();
     assert!(
-        found.iter().any(|x| x.layout == "backup-zip" && x.root_path.ends_with("SillyDroid-2026-backup.zip")),
+        paths.iter().any(|p| p.ends_with("/Download/TauriTavern")),
+        "missing TT: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p.ends_with("/SillyDroid")),
+        "missing SD: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p.ends_with("/Documents/SillyTavern")),
+        "missing ST: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p.ends_with("/酒馆导出/SillyTavern")),
+        "missing nested ST: {paths:?}"
+    );
+    assert!(
+        found.iter().any(
+            |x| x.layout == "backup-zip" && x.root_path.ends_with("SillyDroid-2026-backup.zip")
+        ),
         "missing backup-zip: {found:?}"
     );
-    assert!(!paths.iter().any(|p| p.contains("MoriTavern-Data")), "should ignore MoriTavern-Data");
+    assert!(
+        !paths.iter().any(|p| p.contains("MoriTavern-Data")),
+        "should ignore MoriTavern-Data"
+    );
 }

@@ -96,14 +96,38 @@ function cloneObj<T>(v: T): T {
   }
 }
 
+function toSchemaNode(raw: unknown): MvuObjectSchemaNode {
+  if (isPlainObject(raw) && raw.type === 'object') {
+    return {
+      type: 'object',
+      properties: isPlainObject(raw.properties)
+        ? (raw.properties as MvuObjectSchemaNode['properties'])
+        : {},
+      extensible: typeof raw.extensible === 'boolean' ? raw.extensible : undefined,
+      recursiveExtensible:
+        typeof raw.recursiveExtensible === 'boolean' ? raw.recursiveExtensible : undefined,
+      template: raw.template,
+    };
+  }
+  return { type: 'object', properties: {} };
+}
+
+function toRecordPayload(v: MvuVariables): Record<string, unknown> {
+  return {
+    stat_data: v.stat_data,
+    display_data: v.display_data,
+    delta_data: v.delta_data,
+    schema: v.schema,
+    initialized_lorebooks: v.initialized_lorebooks,
+  };
+}
+
 function normalizeMvuData(raw: Partial<MvuVariables> | Record<string, unknown> | null | undefined): MvuVariables {
   const src = isPlainObject(raw) ? raw : {};
   const stat = isPlainObject(src.stat_data) ? src.stat_data : {};
   const disp = isPlainObject(src.display_data) ? src.display_data : cloneObj(stat);
   const delta = isPlainObject(src.delta_data) ? src.delta_data : {};
-  const schema = isPlainObject(src.schema)
-    ? (src.schema as unknown as MvuObjectSchemaNode)
-    : ({ type: 'object', properties: {} } as MvuObjectSchemaNode);
+  const schema = toSchemaNode(src.schema);
   const books = isPlainObject(src.initialized_lorebooks)
     ? (src.initialized_lorebooks as Record<string, unknown[]>)
     : {};
@@ -174,7 +198,7 @@ export function createLodashShim(): Record<string, unknown> {
 
 /** 幂等挂载全部全局 API(window 级别) */
 export function installMvuGlobals(): void {
-  const w = window as unknown as Record<string, unknown>;
+  const w: Record<string, unknown> = window as object as Record<string, unknown>;
   if (installed && w.Mvu) return;
   installed = true;
 
@@ -188,7 +212,7 @@ export function installMvuGlobals(): void {
             ? msg.swipes_data[sw]
             : undefined) ??
           (isPlainObject(msg.data) ? msg.data : undefined) ??
-          (isPlainObject(msg.extra?.mvu) ? (msg.extra!.mvu as Record<string, unknown>) : undefined);
+          (isPlainObject(msg.extra?.mvu) ? (msg.extra.mvu as Record<string, unknown>) : undefined);
         if (raw && isPlainObject(raw.stat_data)) {
           return normalizeMvuData(raw);
         }
@@ -213,8 +237,8 @@ export function installMvuGlobals(): void {
       if (msg) {
         const sw = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
         if (!Array.isArray(msg.swipes_data)) msg.swipes_data = [];
-        msg.swipes_data[sw] = next as unknown as Record<string, unknown>;
-        msg.data = next as unknown as Record<string, unknown>;
+        msg.swipes_data[sw] = toRecordPayload(next);
+        msg.data = toRecordPayload(next);
         msg.extra = { ...(msg.extra ?? {}), mvu: next };
       }
     }
@@ -428,7 +452,7 @@ export function installMvuGlobals(): void {
     remove: () => undefined,
     clear: () => undefined,
     options: {},
-  } as unknown as Record<string, unknown>;
+  };
 }
 
 export { flushJqReady };

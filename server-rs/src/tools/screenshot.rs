@@ -895,7 +895,6 @@ mod win {
     }
 }
 
-
 #[cfg(test)]
 #[path = "screenshot_tests.rs"]
 mod tests;

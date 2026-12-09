@@ -27,20 +27,21 @@ pub async fn generate(
     req: &GenerateRequest,
     mut cancel: watch::Receiver<bool>,
 ) -> Result<GenerateOutput, String> {
-    let tpl = req
-        .comfy_workflow
-        .as_ref()
-        .ok_or_else(|| "ComfyUI 引擎需要先在工作台导入并绑定一个 API Format 工作流模板".to_string())?;
+    let tpl = req.comfy_workflow.as_ref().ok_or_else(|| {
+        "ComfyUI 引擎需要先在工作台导入并绑定一个 API Format 工作流模板".to_string()
+    })?;
     let base = trim_base(&profile.base_url);
     let client = build_http_client(120)?;
 
     let mut uploaded_image_name: Option<String> = None;
     let mut uploaded_mask_name: Option<String> = None;
     if let Some(init_bytes) = &req.init_image {
-        uploaded_image_name = Some(upload_comfy_image(&client, &base, "kedai_init.png", init_bytes).await?);
+        uploaded_image_name =
+            Some(upload_comfy_image(&client, &base, "kedai_init.png", init_bytes).await?);
     }
     if let Some(mask_bytes) = &req.mask_image {
-        uploaded_mask_name = Some(upload_comfy_image(&client, &base, "kedai_mask.png", mask_bytes).await?);
+        uploaded_mask_name =
+            Some(upload_comfy_image(&client, &base, "kedai_mask.png", mask_bytes).await?);
     }
 
     let workflow_obj = build_prompt_graph(
@@ -73,7 +74,12 @@ pub async fn generate(
     let submit_json: Value = serde_json::from_str(&submit_text)
         .map_err(|e| format!("解析 ComfyUI 提交响应失败(HTTP {}): {e}", status.as_u16()))?;
 
-    if !status.is_success() || submit_json.get("node_errors").and_then(|v| v.as_object()).is_some_and(|m| !m.is_empty()) {
+    if !status.is_success()
+        || submit_json
+            .get("node_errors")
+            .and_then(|v| v.as_object())
+            .is_some_and(|m| !m.is_empty())
+    {
         let node_err = submit_json
             .get("node_errors")
             .or_else(|| submit_json.get("error"))
@@ -109,7 +115,9 @@ pub async fn generate(
             if resp.status().is_success() {
                 if let Ok(val) = resp.json::<Value>().await {
                     if let Some(entry) = val.get(&prompt_id) {
-                        if let Some(status_str) = entry.pointer("/status/status_str").and_then(|v| v.as_str()) {
+                        if let Some(status_str) =
+                            entry.pointer("/status/status_str").and_then(|v| v.as_str())
+                        {
                             if status_str == "error" {
                                 let msg = entry
                                     .pointer("/status/messages")
@@ -186,7 +194,14 @@ pub fn build_prompt_graph(
     replace_placeholders_in_value(&mut graph, profile, req, uploaded_image, uploaded_mask);
 
     // 2. 应用节点级精确绑定（AI 自动绑定 / 手工绑定）
-    apply_bindings(&mut graph, &tpl.bindings, profile, req, uploaded_image, uploaded_mask);
+    apply_bindings(
+        &mut graph,
+        &tpl.bindings,
+        profile,
+        req,
+        uploaded_image,
+        uploaded_mask,
+    );
 
     Ok(graph)
 }
@@ -264,8 +279,18 @@ fn apply_bindings(
     uploaded_image: Option<&str>,
     uploaded_mask: Option<&str>,
 ) {
-    set_node_input(graph, &b.positive_node, &b.positive_field, json!(req.prompt));
-    set_node_input(graph, &b.negative_node, &b.negative_field, json!(req.negative_prompt));
+    set_node_input(
+        graph,
+        &b.positive_node,
+        &b.positive_field,
+        json!(req.prompt),
+    );
+    set_node_input(
+        graph,
+        &b.negative_node,
+        &b.negative_field,
+        json!(req.negative_prompt),
+    );
     set_node_input(graph, &b.width_node, &b.width_field, json!(req.width));
     set_node_input(graph, &b.height_node, &b.height_field, json!(req.height));
     set_node_input(graph, &b.seed_node, &b.seed_field, json!(req.seed));
@@ -357,7 +382,10 @@ async fn upload_comfy_image(
         .await
         .map_err(|e| format!("上传图像至 ComfyUI 失败: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("ComfyUI /upload/image 返回 HTTP {}", resp.status().as_u16()));
+        return Err(format!(
+            "ComfyUI /upload/image 返回 HTTP {}",
+            resp.status().as_u16()
+        ));
     }
     let val: Value = resp
         .json()

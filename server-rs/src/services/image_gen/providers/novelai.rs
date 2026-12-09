@@ -137,7 +137,11 @@ fn build_nai_payload(
 
     // Vibe Transfer（Milestone C）
     if !req.active_vibes.is_empty() {
-        let encodings: Vec<String> = req.active_vibes.iter().map(|v| v.encoding.clone()).collect();
+        let encodings: Vec<String> = req
+            .active_vibes
+            .iter()
+            .map(|v| v.encoding.clone())
+            .collect();
         let strengths: Vec<f32> = req.active_vibes.iter().map(|v| v.strength).collect();
         let infos: Vec<f32> = req
             .active_vibes
@@ -417,14 +421,20 @@ mod tests {
         assert_eq!(p["sm_dyn"], false);
         assert_eq!(p["uncond_scale"], 1.0);
         assert_eq!(p["extra_noise_seed"], 12345);
-        assert_eq!(p["v4_prompt"]["caption"]["base_caption"], "1girl, moonlit library");
+        assert_eq!(
+            p["v4_prompt"]["caption"]["base_caption"],
+            "1girl, moonlit library"
+        );
         assert_eq!(p["v4_negative_prompt"]["legacy_uc"], false);
     }
 
     #[tokio::test]
     async fn custom_nai_probe_targets_custom_host_and_tolerates_404_subscription() {
         use axum::{http::StatusCode, routing::get, Router};
-        let app = Router::new().route("/user/subscription", get(|| async { StatusCode::NOT_FOUND }));
+        let app = Router::new().route(
+            "/user/subscription",
+            get(|| async { StatusCode::NOT_FOUND }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -440,6 +450,9 @@ mod tests {
 
         let res = probe(&profile).await.unwrap();
         assert_eq!(res["ok"], true);
-        assert!(res["message"].as_str().unwrap_or("").contains("自定义 NAI 节点已连通"));
+        assert!(res["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("自定义 NAI 节点已连通"));
     }
 }

@@ -10,7 +10,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// 从本地 SQLite 与便携配置文件导出完整同步快照包（兼容既有全量调用）。
-pub fn export_sync_bundle(db: &Db, data_dir: &Path, device_name: &str) -> Result<SyncBundle, String> {
+pub fn export_sync_bundle(
+    db: &Db,
+    data_dir: &Path,
+    device_name: &str,
+) -> Result<SyncBundle, String> {
     export_sync_bundle_scoped(db, data_dir, device_name, &SyncScope::full())
 }
 
@@ -65,7 +69,9 @@ pub fn export_sync_bundle_scoped(
             .prepare("SELECT id, character_id, title, created_at, updated_at FROM sessions")
             .map_err(|e| e.to_string())?;
         let s_rows: Vec<(String, String, String, String, String)> = s_stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
             .map_err(|e| e.to_string())?
             .flatten()
             .collect();
@@ -94,14 +100,14 @@ pub fn export_sync_bundle_scoped(
                 .flatten()
                 .collect();
             let mut session_vars = BTreeMap::new();
-            if let Ok(vr) = v_stmt.query_map(params![&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            if let Ok(vr) = v_stmt.query_map(params![&id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
                 for (k, v) in vr.flatten() {
                     session_vars.insert(k, v);
                 }
             }
-            let assistant_vars: Option<String> = av_stmt
-                .query_row(params![&id], |r| r.get(0))
-                .ok();
+            let assistant_vars: Option<String> = av_stmt.query_row(params![&id], |r| r.get(0)).ok();
             sessions.push(SyncSession {
                 id,
                 character_id,
@@ -289,4 +295,3 @@ pub fn export_sync_bundle_scoped(
         session_compactions,
     })
 }
-

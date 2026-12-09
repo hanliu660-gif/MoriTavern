@@ -6,8 +6,7 @@ fn temp_workspace(tag: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("系统时间应晚于 epoch")
         .as_nanos();
-    let dir =
-        std::env::temp_dir().join(format!("kedai-wiring-{tag}-{}-{ns}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kedai-wiring-{tag}-{}-{ns}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("创建临时工作区失败");
     dir
@@ -134,9 +133,9 @@ fn html_inline_module_imports_are_checked() {
     .unwrap();
     let issues = wiring_issues(&ws, &["index.html".into(), "a.js".into()], "");
     assert!(
-        issues.iter().any(|i| i.contains("index.html")
-            && i.contains("B")
-            && i.contains("未被目标文件导出")),
+        issues
+            .iter()
+            .any(|i| i.contains("index.html") && i.contains("B") && i.contains("未被目标文件导出")),
         "HTML 内联脚本的导入也必须核对: {issues:?}"
     );
     let _ = std::fs::remove_dir_all(&ws);
@@ -389,8 +388,7 @@ fn global_wiring_scans_inline_scripts_of_html() {
 /// 落盘前的单文件检查也消费全局命名规则(模型手写内联时提前反馈)。
 #[test]
 fn single_file_text_issues_include_global_naming() {
-    let html =
-        "<html><script>global.MC_APP = {};\nvar a = requireGlobal('App');</script></html>";
+    let html = "<html><script>global.MC_APP = {};\nvar a = requireGlobal('App');</script></html>";
     let issues = single_file_text_issues("index.html", html);
     assert!(
         issues

@@ -44,14 +44,16 @@ fn hkdf_derive_32(ikm: &[u8], info: &[u8]) -> [u8; 32] {
 pub fn generate_kdf_salt() -> Result<String, String> {
     let rng = SystemRandom::new();
     let mut salt = [0u8; 16];
-    rng.fill(&mut salt).map_err(|_| "随机数生成失败".to_string())?;
+    rng.fill(&mut salt)
+        .map_err(|_| "随机数生成失败".to_string())?;
     Ok(STANDARD.encode(salt))
 }
 
 pub fn generate_vault_key() -> Result<[u8; 32], String> {
     let rng = SystemRandom::new();
     let mut key = [0u8; 32];
-    rng.fill(&mut key).map_err(|_| "生成主数据密钥失败".to_string())?;
+    rng.fill(&mut key)
+        .map_err(|_| "生成主数据密钥失败".to_string())?;
     Ok(key)
 }
 
@@ -179,7 +181,10 @@ pub fn decrypt_blob(vault_key: &[u8; 32], aad: &[u8], data: &[u8]) -> Result<Vec
 pub fn blind_media_id(vault_key: &[u8; 32], plaintext_sha256: &str) -> String {
     let idx_key = hkdf_derive_32(vault_key, b"mori-media-idx-v1");
     let key = hmac::Key::new(hmac::HMAC_SHA256, &idx_key);
-    let tag = hmac::sign(&key, plaintext_sha256.trim().to_ascii_lowercase().as_bytes());
+    let tag = hmac::sign(
+        &key,
+        plaintext_sha256.trim().to_ascii_lowercase().as_bytes(),
+    );
     let mut out = String::with_capacity(64);
     for b in tag.as_ref() {
         out.push_str(&format!("{b:02x}"));

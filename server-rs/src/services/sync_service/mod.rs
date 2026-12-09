@@ -9,25 +9,17 @@
 //! 3. **非破坏性增量合并 + 拉取前自动快照**：拉取合并前自动把本地数据库备份至
 //!    `DATA_DIR/backups/pre-sync-latest.db`；新会话双向保留，同 ID 会话仅当远端更新更全时才覆盖；
 //! 4. **媒体按 SHA-256 增量传输**：`avatars/` 与 `images/` 仅传对端缺失或哈希不同的文件。
-pub mod cloud;
-pub mod e2ee;
-pub mod lan_net;
-pub mod media;
-pub mod webdav;
 mod apply;
 mod bundle;
+pub mod cloud;
+pub mod e2ee;
 mod export;
+pub mod lan_net;
+pub mod media;
 #[cfg(test)]
 mod tests;
+pub mod webdav;
 
-pub use lan_net::{
-    detect_lan_ipv4, detect_lan_ipv4_candidates, discover_lan_peers, normalize_http_url,
-    spawn_lan_discovery_responder, DiscoveredLanPeer,
-};
-pub use media::{
-    merge_message_extra_json, resolve_existing_media_path, resolve_media_path, scan_media_manifest,
-    scan_media_manifest_scoped,
-};
 pub use apply::{
     apply_sync_bundle, apply_sync_bundle_mirror, apply_sync_bundle_scoped, prune_orphan_media,
     prune_orphan_media_scoped,
@@ -38,6 +30,14 @@ pub use bundle::{
     SyncSessionCompaction, SyncSessionUsage, SyncUserScript, SyncWorldBook,
 };
 pub use export::{export_sync_bundle, export_sync_bundle_scoped};
+pub use lan_net::{
+    detect_lan_ipv4, detect_lan_ipv4_candidates, discover_lan_peers, normalize_http_url,
+    spawn_lan_discovery_responder, DiscoveredLanPeer,
+};
+pub use media::{
+    merge_message_extra_json, resolve_existing_media_path, resolve_media_path, scan_media_manifest,
+    scan_media_manifest_scoped,
+};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -364,7 +364,10 @@ impl SyncService {
         &self.config
     }
 
-    pub fn update_config(&mut self, input: UpdateSyncConfigInput) -> Result<SyncConfigView, String> {
+    pub fn update_config(
+        &mut self,
+        input: UpdateSyncConfigInput,
+    ) -> Result<SyncConfigView, String> {
         let mut next = self.config.clone();
         if let Some(raw_dav) = input.webdav_url {
             let trimmed_dav = raw_dav.trim();
@@ -517,4 +520,3 @@ impl SyncService {
         }
     }
 }
-

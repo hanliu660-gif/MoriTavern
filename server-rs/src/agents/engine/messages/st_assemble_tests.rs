@@ -306,7 +306,11 @@ fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered
     assert_eq!(post_start, 5, "后置边界应在 hist_close 之前");
 
     // 摘要槽 / 长期记忆槽应落在静态前缀之后、hist_open 之前；召回槽应落在 hist_close/jailbreak/prefill 之前
-    assert!(insert_summary_slot_at(&mut msgs, "早期摘要", Some(hist_start)));
+    assert!(insert_summary_slot_at(
+        &mut msgs,
+        "早期摘要",
+        Some(hist_start)
+    ));
     hist_start += 1;
     post_start += 1;
     assert!(insert_memory_slot_at(
@@ -323,16 +327,31 @@ fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered
     ));
 
     let contents: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
-    let idx_rule = contents.iter().position(|c| c.contains("文学描写")).unwrap();
+    let idx_rule = contents
+        .iter()
+        .position(|c| c.contains("文学描写"))
+        .unwrap();
     let idx_summary = contents
         .iter()
         .position(|c| c.contains(super::inject::SUMMARY_SLOT_MARKER))
         .unwrap();
-    let idx_mem = contents.iter().position(|c| c.contains("【角色长期记忆】")).unwrap();
-    let idx_open = contents.iter().position(|c| c.contains("historyStart")).unwrap();
+    let idx_mem = contents
+        .iter()
+        .position(|c| c.contains("【角色长期记忆】"))
+        .unwrap();
+    let idx_open = contents
+        .iter()
+        .position(|c| c.contains("historyStart"))
+        .unwrap();
     let idx_hist_last = contents.iter().position(|c| *c == "继续").unwrap();
-    let idx_recall = contents.iter().position(|c| c.contains("【相关记忆召回】")).unwrap();
-    let idx_close = contents.iter().position(|c| c.contains("historyEnd")).unwrap();
+    let idx_recall = contents
+        .iter()
+        .position(|c| c.contains("【相关记忆召回】"))
+        .unwrap();
+    let idx_close = contents
+        .iter()
+        .position(|c| c.contains("historyEnd"))
+        .unwrap();
     let idx_prefill = contents.iter().position(|c| *c == "<think_nya>").unwrap();
 
     assert!(idx_rule < idx_summary);
@@ -402,10 +421,19 @@ fn stabilize_at_depth_clamps_sliding_absolute_and_author_note_to_tail_zero() {
     };
     let input = StAssembleInput {
         doc: &doc,
-        card: CardTexts { description: "", personality: "", scenario: "", mes_example: "" },
+        card: CardTexts {
+            description: "",
+            personality: "",
+            scenario: "",
+            mes_example: "",
+        },
         card_system_prompt: None,
         card_post_history: None,
-        persona: PersonaTexts { user_name: "U", user_description: "", block: None },
+        persona: PersonaTexts {
+            user_name: "U",
+            user_description: "",
+            block: None,
+        },
         world_before: &[],
         world_after: &[],
         world_em_top: &[],
@@ -426,7 +454,10 @@ fn stabilize_at_depth_clamps_sliding_absolute_and_author_note_to_tail_zero() {
     let (msgs, _) = assemble_st_preset_with_opts(&input, &mut mctx, true);
     let texts: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
     // 整个 H0..H5 保持连续完整不插队！SLIDING_D4 与 AN_D4 均落在 H5 之后、TAIL_JB 之前
-    assert_eq!(&texts[0..7], &["固定前缀", "H0", "H1", "H2", "H3", "H4", "H5"]);
+    assert_eq!(
+        &texts[0..7],
+        &["固定前缀", "H0", "H1", "H2", "H3", "H4", "H5"]
+    );
     assert!(texts[7..].contains(&"SLIDING_D4"));
     assert!(texts[7..].contains(&"AN_D4"));
     assert_eq!(*texts.last().unwrap(), "TAIL_JB");

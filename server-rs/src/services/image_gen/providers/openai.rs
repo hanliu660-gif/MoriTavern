@@ -62,7 +62,9 @@ pub async fn generate(
         call_images_endpoint(&client, &base, profile, &model, req, &size, cancel.clone()).await;
     match primary {
         Ok(out) => Ok(out),
-        Err(err) if profile.openai_fallback_chat && err.allow_chat_fallback && !*cancel.borrow() => {
+        Err(err)
+            if profile.openai_fallback_chat && err.allow_chat_fallback && !*cancel.borrow() =>
+        {
             tracing::info!(
                 profile_id = %profile.id,
                 primary_err = %err.message,

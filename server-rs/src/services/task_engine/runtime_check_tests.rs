@@ -38,7 +38,8 @@ fn inject_probe_handles_missing_head_and_body() {
 
 #[test]
 fn extract_report_decodes_percent_encoded_utf8() {
-    let json = r#"{"errors":[],"logs":[],"canvases":1,"namespaces":[{"name":"游戏入口","ready":true}]}"#;
+    let json =
+        r#"{"errors":[],"logs":[],"canvases":1,"namespaces":[{"name":"游戏入口","ready":true}]}"#;
     let encoded = encode_uri_component(json);
     let dom = format!("<html data-kedai-probe=\"{encoded}\"></html>");
     let decoded = extract_report(&dom).expect("应能解码探针属性");

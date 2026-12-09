@@ -33,14 +33,18 @@ pub async fn reset() -> Response {
 }
 
 pub async fn web_patch_status(State(state): State<Arc<AppState>>) -> Response {
-    Json(web_patch_service::get_web_patch_status(&state.config.data_dir)).into_response()
+    Json(web_patch_service::get_web_patch_status(
+        &state.config.data_dir,
+    ))
+    .into_response()
 }
 
 pub async fn web_patch_apply(
     State(state): State<Arc<AppState>>,
     JsonBody(req): JsonBody<ApplyWebPatchRequest>,
 ) -> Response {
-    match web_patch_service::download_and_install_web_patch(state.config.data_dir.clone(), req).await
+    match web_patch_service::download_and_install_web_patch(state.config.data_dir.clone(), req)
+        .await
     {
         Ok(st) => Json(st).into_response(),
         Err(msg) => validation(msg),

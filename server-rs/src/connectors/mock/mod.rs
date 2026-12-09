@@ -744,11 +744,10 @@ impl MockConnector {
     }
 }
 
-
 mod markers;
-use markers::*;
 /// 慢流哨兵与逐字延时判据见 `mock_timing`(独立模块,理由见其文件头)。
 pub(crate) use super::mock_timing::char_delay_for;
+use markers::*;
 
 impl Default for MockConnector {
     fn default() -> Self {

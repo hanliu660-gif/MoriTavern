@@ -175,9 +175,9 @@ describe('installMvuGlobals', () => {
       `<Update><JSONPatch>[{"op":"replace","path":"/NPC/Dr. Smith/hp","value":99},{"op":"copy","from":"/NPC/Dr. Smith/hp","path":"/backup"}]</JSONPatch></Update>`,
       cur,
     );
-    expect(parsedOut).toBeDefined();
-    expect(((parsedOut!.stat_data as Record<string, Record<string, Record<string, unknown>>>).NPC['Dr. Smith']).hp).toEqual([99, '更新']);
-    expect((parsedOut!.stat_data as Record<string, unknown>).backup).toEqual([99, '更新']);
+    if (!parsedOut) throw new Error('expected parsed MVU output');
+    expect(((parsedOut.stat_data as Record<string, Record<string, Record<string, unknown>>>).NPC['Dr. Smith']).hp).toEqual([99, '更新']);
+    expect((parsedOut.stat_data as Record<string, unknown>).backup).toEqual([99, '更新']);
     expect(seenEvents).toEqual(expect.arrayContaining(['started', 'parsed', 'single']));
 
     // 5. reloadInitVar 补齐 InitVar 初始种子

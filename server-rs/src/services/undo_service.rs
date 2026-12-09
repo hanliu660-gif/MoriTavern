@@ -638,7 +638,6 @@ impl UndoService {
         .ok()
         .flatten()
     }
-
 }
 
 #[path = "undo_service_restore.rs"]

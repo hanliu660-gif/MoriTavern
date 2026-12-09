@@ -64,6 +64,7 @@ pub fn collect_init_vars(entries: &[WorldEntry]) -> AssistantVars {
 /// - 未初始化的世界书按顺序收集其 `[InitVar]` 条目深度合并后,以「已有顶层键胜出」合并进 `stat_data`,
 ///   并在 `initialized_lorebooks` 记录该书名(`[]`);
 /// - 最终清理 `stat_data` 中的 `$meta` / `$arrayMeta` / `$__META_EXTENSIBLE__$` 声明期标记。
+///
 /// 返回本次是否至少初始化了一本新世界书。
 pub fn collect_init_vars_for_lorebooks(
     stat_data: &mut Value,

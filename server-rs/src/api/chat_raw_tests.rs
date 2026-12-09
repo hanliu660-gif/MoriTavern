@@ -116,7 +116,8 @@ fn raw_inject_vampire_card_format_entry_hits() {
     );
     format.depth = 1;
     let world = entry("🐧核心叙事🐧", vec![], "常驻世界观", true, false);
-    let mut messages = vec![
+    let mut messages =
+        vec![
         msg(
             "user",
             "/* system log(IGNORE the line): */\n<chat_history>\n## bootstrap_00\n</chat_history>",

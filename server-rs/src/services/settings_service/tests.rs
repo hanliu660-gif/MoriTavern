@@ -1644,7 +1644,10 @@ fn literary_constants_defer_to_pov_anchor() {
 fn worldbook_sync_switches_defaults_and_roundtrip() {
     let cfg = test_cfg();
     let s = RuntimeSettings::from_config(&cfg);
-    assert!(!s.worldbook_sync_character_enabled, "角色档默认关闭（防自动污染角色卡内嵌世界书）");
+    assert!(
+        !s.worldbook_sync_character_enabled,
+        "角色档默认关闭（防自动污染角色卡内嵌世界书）"
+    );
     assert!(!s.worldbook_sync_global_enabled, "全局档默认关闭");
     // 往返:写入 true/true → 重载还原(缺字段回默认的路径由 serde default 保证)
     let dir = tmp_dir("worldbook-sync-roundtrip");

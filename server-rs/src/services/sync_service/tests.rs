@@ -24,7 +24,11 @@ fn bundle_export_gzip_and_non_destructive_merge() {
             [],
         ).unwrap();
     }
-    std::fs::write(dir_a.path().join("user_persona.json"), r#"{"enabled":true,"name":"千夏"}"#).unwrap();
+    std::fs::write(
+        dir_a.path().join("user_persona.json"),
+        r#"{"enabled":true,"name":"千夏"}"#,
+    )
+    .unwrap();
 
     let bundle = export_sync_bundle(&db_a, dir_a.path(), "PC").unwrap();
     assert_eq!(bundle.characters.len(), 1);
@@ -102,7 +106,11 @@ fn mirror_sync_deletes_removed_items_creates_backup_and_preserves_settings() {
             [],
         ).unwrap();
     }
-    std::fs::write(dir_b.path().join("settings.json"), r#"{"api_key":"secret-stays-local"}"#).unwrap();
+    std::fs::write(
+        dir_b.path().join("settings.json"),
+        r#"{"api_key":"secret-stays-local"}"#,
+    )
+    .unwrap();
     std::fs::write(dir_b.path().join("group_chats.json"), r#"[{"id":"old"}]"#).unwrap();
     std::fs::create_dir_all(dir_b.path().join("avatars")).unwrap();
     std::fs::write(dir_b.path().join("avatars").join("orphan.png"), b"old").unwrap();
@@ -115,14 +123,33 @@ fn mirror_sync_deletes_removed_items_creates_backup_and_preserves_settings() {
     assert_eq!(report.sessions_deleted, 1);
     assert_eq!(report.world_books_deleted, 1);
     assert!(report.backup_created);
-    assert!(report.backup_path.as_deref().unwrap_or("").starts_with("backups/pre-mirror-"));
-    assert!(dir_b.path().join(report.backup_path.as_deref().unwrap()).is_file());
+    assert!(report
+        .backup_path
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("backups/pre-mirror-"));
+    assert!(dir_b
+        .path()
+        .join(report.backup_path.as_deref().unwrap())
+        .is_file());
 
     // B 端 c2 / s2 / wb2 已被清除，c1 描述与 s1 标题强制对齐 A，且 settings.json 毫发无损
     let conn = db_b.read().unwrap();
-    let char_count: i64 = conn.query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0)).unwrap();
-    let desc: String = conn.query_row("SELECT description FROM characters WHERE id = 'c1'", [], |r| r.get(0)).unwrap();
-    let title: String = conn.query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| r.get(0)).unwrap();
+    let char_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM characters", [], |r| r.get(0))
+        .unwrap();
+    let desc: String = conn
+        .query_row(
+            "SELECT description FROM characters WHERE id = 'c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let title: String = conn
+        .query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
     assert_eq!(char_count, 1);
     assert_eq!(desc, "new-desc");
     assert_eq!(title, "新标题");
@@ -203,10 +230,18 @@ fn scoped_sync_preserves_usage_memory_and_defaults_to_self_hosted_opt_in() {
 
     let conn_b = db_b.read().unwrap();
     let gt: i64 = conn_b
-        .query_row("SELECT total_tokens FROM global_usage WHERE id = 1", [], |r| r.get(0))
+        .query_row(
+            "SELECT total_tokens FROM global_usage WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     let st: i64 = conn_b
-        .query_row("SELECT total_tokens FROM session_usage WHERE session_id = 's1'", [], |r| r.get(0))
+        .query_row(
+            "SELECT total_tokens FROM session_usage WHERE session_id = 's1'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     let mem_cnt: i64 = conn_b
         .query_row("SELECT COUNT(*) FROM memory_entries", [], |r| r.get(0))

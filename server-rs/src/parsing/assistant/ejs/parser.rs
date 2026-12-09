@@ -163,50 +163,50 @@ impl<'a> Parser<'a> {
                     if decl_kw {
                         self.next();
                     }
-                    let names_opt: Option<Vec<String>> = if matches!(self.peek(), Tok::P(P::LBracket))
-                    {
-                        self.next();
-                        let mut ns = Vec::new();
-                        let mut ok = true;
-                        loop {
-                            match self.peek() {
-                                Tok::P(P::RBracket) => {
-                                    self.next();
-                                    break;
-                                }
-                                Tok::Ident(_) => {
-                                    if let Ok(n) = self.expect_ident("for 解构变量") {
-                                        ns.push(n);
-                                    } else {
+                    let names_opt: Option<Vec<String>> =
+                        if matches!(self.peek(), Tok::P(P::LBracket)) {
+                            self.next();
+                            let mut ns = Vec::new();
+                            let mut ok = true;
+                            loop {
+                                match self.peek() {
+                                    Tok::P(P::RBracket) => {
+                                        self.next();
+                                        break;
+                                    }
+                                    Tok::Ident(_) => {
+                                        if let Ok(n) = self.expect_ident("for 解构变量") {
+                                            ns.push(n);
+                                        } else {
+                                            ok = false;
+                                            break;
+                                        }
+                                        if matches!(self.peek(), Tok::P(P::Comma)) {
+                                            self.next();
+                                        } else if matches!(self.peek(), Tok::P(P::RBracket)) {
+                                            self.next();
+                                            break;
+                                        } else {
+                                            ok = false;
+                                            break;
+                                        }
+                                    }
+                                    _ => {
                                         ok = false;
                                         break;
                                     }
-                                    if matches!(self.peek(), Tok::P(P::Comma)) {
-                                        self.next();
-                                    } else if matches!(self.peek(), Tok::P(P::RBracket)) {
-                                        self.next();
-                                        break;
-                                    } else {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                                _ => {
-                                    ok = false;
-                                    break;
                                 }
                             }
-                        }
-                        if ok && !ns.is_empty() {
-                            Some(ns)
+                            if ok && !ns.is_empty() {
+                                Some(ns)
+                            } else {
+                                None
+                            }
+                        } else if let Ok(name) = self.expect_ident("for 循环变量") {
+                            Some(vec![name])
                         } else {
                             None
-                        }
-                    } else if let Ok(name) = self.expect_ident("for 循环变量") {
-                        Some(vec![name])
-                    } else {
-                        None
-                    };
+                        };
                     if let Some(names) = names_opt {
                         if matches!(self.peek(), Tok::Kw(Kw::Of)) {
                             self.next();

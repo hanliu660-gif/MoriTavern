@@ -193,10 +193,18 @@ impl UserPersonaConfig {
             self.character_bindings.clear();
             return;
         }
-        if !self.personas.iter().any(|p| p.id == self.default_persona_id) {
+        if !self
+            .personas
+            .iter()
+            .any(|p| p.id == self.default_persona_id)
+        {
             self.default_persona_id = self.personas[0].id.clone();
         }
-        if let Some(def) = self.personas.iter().find(|p| p.id == self.default_persona_id) {
+        if let Some(def) = self
+            .personas
+            .iter()
+            .find(|p| p.id == self.default_persona_id)
+        {
             self.name = def.name.clone();
             self.description = def.description.clone();
         }
@@ -603,9 +611,7 @@ mod tests {
         assert!(def.image_context().unwrap().contains("navy blazer"));
 
         // 绑定 char-b 到 m2 后自动切换
-        service
-            .set_character_binding("char-b", Some("m2"))
-            .unwrap();
+        service.set_character_binding("char-b", Some("m2")).unwrap();
         let bound = service.get().resolve_for_character(Some("char-b"));
         assert_eq!(bound.name, "骑士长");
         assert!(bound.image_context().unwrap().contains("silver armor"));

@@ -589,10 +589,7 @@ impl ImageGenConfig {
         ) {
             self.director.target_dialect = default_dialect();
         }
-        self.display.max_concurrency = self
-            .display
-            .max_concurrency
-            .clamp(1, MAX_CONCURRENCY_LIMIT);
+        self.display.max_concurrency = self.display.max_concurrency.clamp(1, MAX_CONCURRENCY_LIMIT);
         self.display.jpeg_quality = self.display.jpeg_quality.clamp(50, 100);
         if !matches!(self.display.layout.as_str(), "inline" | "bottom") {
             self.display.layout = default_layout();

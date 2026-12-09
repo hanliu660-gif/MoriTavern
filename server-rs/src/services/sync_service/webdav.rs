@@ -133,7 +133,10 @@ fn maybe_decrypt(
 ) -> Result<Vec<u8>, String> {
     if is_encrypted_blob(&bytes) {
         let Some(key) = e2ee_key else {
-            return Err("远端 WebDAV 数据已启用端到端加密，请先开启「WebDAV 端到端加密」并填写正确口令".into());
+            return Err(
+                "远端 WebDAV 数据已启用端到端加密，请先开启「WebDAV 端到端加密」并填写正确口令"
+                    .into(),
+            );
         };
         decrypt_blob(key, aad, &bytes)
     } else {
@@ -202,7 +205,13 @@ pub async fn run_webdav_sync(
 
     ensure_dir(&client, &base, &cfg.webdav_username, &pass).await?;
     if want_media {
-        ensure_dir(&client, &format!("{base}/media"), &cfg.webdav_username, &pass).await?;
+        ensure_dir(
+            &client,
+            &format!("{base}/media"),
+            &cfg.webdav_username,
+            &pass,
+        )
+        .await?;
         if include_avatars {
             ensure_dir(
                 &client,
@@ -289,9 +298,13 @@ pub async fn run_webdav_sync(
                 let Ok(dest) = resolve_media_path(data_dir, images_dir, rel) else {
                     continue;
                 };
-                if let Some(bytes) =
-                    get_bytes(&client, &format!("{base}/media/{rel}"), &cfg.webdav_username, &pass)
-                        .await?
+                if let Some(bytes) = get_bytes(
+                    &client,
+                    &format!("{base}/media/{rel}"),
+                    &cfg.webdav_username,
+                    &pass,
+                )
+                .await?
                 {
                     let aad = format!("mori-webdav-media-v1:{rel}");
                     let plain = maybe_decrypt(bytes, e2ee_key.as_ref(), aad.as_bytes())?;

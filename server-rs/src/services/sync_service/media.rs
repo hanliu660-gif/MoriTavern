@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 /// 校验并解析媒体相对路径（严格仅允许 `avatars/<单段文件名>` 或 `images/<单段文件名>`，严防路径穿越）。
 /// - `avatars/<file>` -> `<data_dir>/avatars/<file>`
 /// - `images/<file>`  -> `<images_dir>/<file>`（根模式下为 `<root>/outputs/images/<file>`）
-pub fn resolve_media_path(data_dir: &Path, images_dir: &Path, rel: &str) -> Result<PathBuf, String> {
+pub fn resolve_media_path(
+    data_dir: &Path,
+    images_dir: &Path,
+    rel: &str,
+) -> Result<PathBuf, String> {
     let cleaned = rel.trim().replace('\\', "/");
     let mut parts = cleaned.split('/');
     let dir = parts.next().unwrap_or("");
@@ -33,7 +37,11 @@ pub fn resolve_media_path(data_dir: &Path, images_dir: &Path, rel: &str) -> Resu
 }
 
 /// 读取媒体时的兼容查找：优先 `images_dir`（`<root>/outputs/images`），若缺失再兜底旧目录 `<data_dir>/images`。
-pub fn resolve_existing_media_path(data_dir: &Path, images_dir: &Path, rel: &str) -> Result<PathBuf, String> {
+pub fn resolve_existing_media_path(
+    data_dir: &Path,
+    images_dir: &Path,
+    rel: &str,
+) -> Result<PathBuf, String> {
     let primary = resolve_media_path(data_dir, images_dir, rel)?;
     if primary.is_file() {
         return Ok(primary);
@@ -56,7 +64,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn scan_dir_into(media: &mut BTreeMap<String, MediaEntry>, dir: &Path, prefix: &str, overwrite: bool) {
+fn scan_dir_into(
+    media: &mut BTreeMap<String, MediaEntry>,
+    dir: &Path,
+    prefix: &str,
+    overwrite: bool,
+) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
@@ -154,9 +167,15 @@ pub fn scan_media_manifest(data_dir: &Path, images_dir: &Path, device_name: &str
 /// 合并两条消息的 `extra` JSON：对 `generated_images`（艺术画廊槽位）、`image_refs` 与
 /// `memory_table_snapshot` 做无损并集，避免电脑与手机各自生图后同步互相覆盖。
 /// 返回 `(merged_json, changed_vs_base)`，`base_is_remote` 控制基础字段以哪一侧为准。
-pub fn merge_message_extra_json(local_raw: &str, remote_raw: &str, base_is_remote: bool) -> (String, bool) {
-    let local_val = serde_json::from_str::<Value>(local_raw).unwrap_or_else(|_| Value::Object(Map::new()));
-    let remote_val = serde_json::from_str::<Value>(remote_raw).unwrap_or_else(|_| Value::Object(Map::new()));
+pub fn merge_message_extra_json(
+    local_raw: &str,
+    remote_raw: &str,
+    base_is_remote: bool,
+) -> (String, bool) {
+    let local_val =
+        serde_json::from_str::<Value>(local_raw).unwrap_or_else(|_| Value::Object(Map::new()));
+    let remote_val =
+        serde_json::from_str::<Value>(remote_raw).unwrap_or_else(|_| Value::Object(Map::new()));
     let (base_obj, other_obj) = match (local_val.as_object(), remote_val.as_object()) {
         (Some(l), Some(r)) => {
             if base_is_remote {
@@ -166,7 +185,11 @@ pub fn merge_message_extra_json(local_raw: &str, remote_raw: &str, base_is_remot
             }
         }
         _ => {
-            let chosen = if base_is_remote { remote_raw } else { local_raw };
+            let chosen = if base_is_remote {
+                remote_raw
+            } else {
+                local_raw
+            };
             return (chosen.to_string(), false);
         }
     };
@@ -184,10 +207,10 @@ pub fn merge_message_extra_json(local_raw: &str, remote_raw: &str, base_is_remot
                 .unwrap_or_default();
             for oslot in other_slots {
                 let o_sid = oslot.get("slot_id").and_then(|v| v.as_str()).unwrap_or("");
-                if let Some(existing) = base_slots
-                    .iter_mut()
-                    .find(|s| s.get("slot_id").and_then(|v| v.as_str()).unwrap_or("") == o_sid && !o_sid.is_empty())
-                {
+                if let Some(existing) = base_slots.iter_mut().find(|s| {
+                    s.get("slot_id").and_then(|v| v.as_str()).unwrap_or("") == o_sid
+                        && !o_sid.is_empty()
+                }) {
                     if let (Some(b_items), Some(o_items)) = (
                         existing.get_mut("items").and_then(|v| v.as_array_mut()),
                         oslot.get("items").and_then(|v| v.as_array()),
@@ -258,11 +281,20 @@ pub fn merge_message_extra_json(local_raw: &str, remote_raw: &str, base_is_remot
     }
 
     if !changed {
-        let base_str = if base_is_remote { remote_raw } else { local_raw };
+        let base_str = if base_is_remote {
+            remote_raw
+        } else {
+            local_raw
+        };
         return (base_str.to_string(), false);
     }
     let out = serde_json::to_string(&Value::Object(merged)).unwrap_or_else(|_| {
-        if base_is_remote { remote_raw } else { local_raw }.to_string()
+        if base_is_remote {
+            remote_raw
+        } else {
+            local_raw
+        }
+        .to_string()
     });
     (out, true)
 }

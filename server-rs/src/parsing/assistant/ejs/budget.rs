@@ -107,7 +107,11 @@ pub(super) fn charge_step() -> Result<(), String> {
 /// 嵌套渲染(evalTemplate / getwi / getqr / getpreset 的内容渲染共用):
 /// 共享同一渲染上下文(重新拷贝引用),嵌套登记的注入清单合并回父级;
 /// 深度超限或渲染出错返回原文,保证模板不炸、不无限递归。
-pub(super) fn render_nested(env: &mut Env<'_, '_>, content: &str, locals: &[(&str, JsValue)]) -> String {
+pub(super) fn render_nested(
+    env: &mut Env<'_, '_>,
+    content: &str,
+    locals: &[(&str, JsValue)],
+) -> String {
     EVAL_TEMPLATE_DEPTH.with(|d| {
         if d.get() >= MAX_EVAL_TEMPLATE_DEPTH {
             return content.to_string();
@@ -131,4 +135,3 @@ pub(super) fn render_nested(env: &mut Env<'_, '_>, content: &str, locals: &[(&st
         out
     })
 }
-

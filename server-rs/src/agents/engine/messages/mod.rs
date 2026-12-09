@@ -19,9 +19,9 @@ mod context;
 mod finalize;
 mod inject;
 pub mod st_assemble;
-mod st_hoist;
 #[cfg(test)]
 mod st_assemble_tests;
+mod st_hoist;
 mod steps;
 mod trim;
 pub(crate) use trim::anchor_of;
@@ -30,12 +30,12 @@ pub(in crate::agents::engine) use trim::TOOL_ARGUMENTS_TRIMMED_PREFIX;
 pub(super) use build::{build_llm_messages_with_card, LiteraryTexts};
 pub(crate) use build::{CardTexts, PersonaTexts};
 pub(super) use context::CollectedCtx;
+pub(crate) use inject::is_inject_insertion_comment;
 pub(super) use inject::{
     append_memory_notice, apply_inject_insertions, inject_reflect_advice, insert_memory_slot_at,
     insert_recall_slot_at, insert_summary_slot_at, parse_inject_insertion, InjectAt,
     InjectInsertion,
 };
-pub(crate) use inject::is_inject_insertion_comment;
 pub(super) use steps::{
     draft_heal_budget, retreat_to_generating_step, step_params_for, with_step_prompt,
 };

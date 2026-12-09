@@ -209,4 +209,3 @@ fn validate_plugin_name(name: &str) -> Result<(), String> {
     }
     Ok(())
 }
-

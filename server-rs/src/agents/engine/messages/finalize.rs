@@ -29,63 +29,64 @@ impl AgentEngine {
             == crate::services::prompt_inject_service::InjectMode::StPreset
             && ctx.inject_snapshot.st_preset.is_some();
         let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
-        let (messages, mut protected_tail, mut st_history_start, mut post_history_start) = if let Some(doc) = ctx
-            .inject_snapshot
-            .st_preset
-            .as_ref()
-            .filter(|_| is_st_preset_mode)
-        {
-            let cg = crate::services::cache_guard::load(&self.compaction_data_dir());
-            super::st_assemble::assemble_for_engine(
-                doc,
-                ctx,
-                &req.user_input,
-                session_id,
-                &self.model(),
-                rctx.session_vars,
-                rctx.assistant_vars,
-                &mut scopes_guard,
-                cg.enabled && cg.hoist_static_post_rules,
-                cg.enabled && cg.stabilize_at_depth,
-            )
-        } else {
-            let (m, pt) = build_llm_messages_with_card(
-                &ctx.chara_name,
-                CardTexts {
-                    description: &ctx.chara_desc,
-                    personality: &ctx.personality,
-                    scenario: &ctx.scenario,
-                    mes_example: &ctx.mes_example,
-                },
-                PersonaTexts {
-                    user_name: &ctx.user_name,
-                    user_description: &ctx.user_description,
-                    block: ctx.user_persona_block.as_deref(),
-                },
-                &req.user_input,
-                &ctx.world_constant,
-                &ctx.world_triggered,
-                &ctx.history_tuples,
-                &ctx.history_images,
-                ctx.custom_prompt.as_deref(),
-                Some(&ctx.inject_snapshot),
-                ctx.preset_tail.as_deref(),
-                &ctx.preset_tail_role,
-                None,
-                &ctx.reflect_advice_role,
-                rctx.session_vars,
-                rctx.assistant_vars,
-                Some(&mut *scopes_guard),
-                // 文学能力包(LIT-2/LIT-3/LIT-6):四段文本(全 None 时行为与加参数前一致)
-                LiteraryTexts {
-                    default_suffix: ctx.literary_default_suffix,
-                    tail: ctx.literary_tail,
-                    note: ctx.literary_note,
-                    style: ctx.literary_style,
-                },
-            );
-            (m, pt, None, None)
-        };
+        let (messages, mut protected_tail, mut st_history_start, mut post_history_start) =
+            if let Some(doc) = ctx
+                .inject_snapshot
+                .st_preset
+                .as_ref()
+                .filter(|_| is_st_preset_mode)
+            {
+                let cg = crate::services::cache_guard::load(&self.compaction_data_dir());
+                super::st_assemble::assemble_for_engine(
+                    doc,
+                    ctx,
+                    &req.user_input,
+                    session_id,
+                    &self.model(),
+                    rctx.session_vars,
+                    rctx.assistant_vars,
+                    &mut scopes_guard,
+                    cg.enabled && cg.hoist_static_post_rules,
+                    cg.enabled && cg.stabilize_at_depth,
+                )
+            } else {
+                let (m, pt) = build_llm_messages_with_card(
+                    &ctx.chara_name,
+                    CardTexts {
+                        description: &ctx.chara_desc,
+                        personality: &ctx.personality,
+                        scenario: &ctx.scenario,
+                        mes_example: &ctx.mes_example,
+                    },
+                    PersonaTexts {
+                        user_name: &ctx.user_name,
+                        user_description: &ctx.user_description,
+                        block: ctx.user_persona_block.as_deref(),
+                    },
+                    &req.user_input,
+                    &ctx.world_constant,
+                    &ctx.world_triggered,
+                    &ctx.history_tuples,
+                    &ctx.history_images,
+                    ctx.custom_prompt.as_deref(),
+                    Some(&ctx.inject_snapshot),
+                    ctx.preset_tail.as_deref(),
+                    &ctx.preset_tail_role,
+                    None,
+                    &ctx.reflect_advice_role,
+                    rctx.session_vars,
+                    rctx.assistant_vars,
+                    Some(&mut *scopes_guard),
+                    // 文学能力包(LIT-2/LIT-3/LIT-6):四段文本(全 None 时行为与加参数前一致)
+                    LiteraryTexts {
+                        default_suffix: ctx.literary_default_suffix,
+                        tail: ctx.literary_tail,
+                        note: ctx.literary_note,
+                        style: ctx.literary_style,
+                    },
+                );
+                (m, pt, None, None)
+            };
         drop(scopes_guard);
         // 会话变量(session_vars 表):宏 {{setvar}}/{{addvar}} 写入、{{getvar}} 读取;
         // 展开过程中可能产生新变量,构建完成后写回持久化
@@ -232,8 +233,12 @@ impl AgentEngine {
             }
             // 通道 2 尾部追加:ST 预设模式下插在 `post_history_start`（历史末尾、破限/预填之前），
             // 避免压过预设尾部破限与预填；非 ST 模式沿用数组末尾。
-            if insert_recall_slot_at(&mut llm_messages, &recall_contents, notice, post_history_start)
-            {
+            if insert_recall_slot_at(
+                &mut llm_messages,
+                &recall_contents,
+                notice,
+                post_history_start,
+            ) {
                 memory_touched.extend(recall_ids);
                 if let Some(p) = post_history_start.as_mut() {
                     *p += 1;
@@ -253,7 +258,10 @@ impl AgentEngine {
                 .iter()
                 .rposition(|m| m.role == "user")
                 .unwrap_or(search_end);
-            llm_messages.insert(at, crate::models::types::LlmMessage::plain("system", mt_block));
+            llm_messages.insert(
+                at,
+                crate::models::types::LlmMessage::plain("system", mt_block),
+            );
             if let Some(p) = post_history_start.as_mut() {
                 if at <= *p {
                     *p += 1;
@@ -311,7 +319,8 @@ impl AgentEngine {
                 ctx.macro_meta.apply_to_ext(&mut depth_ext);
                 for inj in &ctx.world_at_depth {
                     let Some(d) = inj.at_depth else { continue };
-                    let expanded = expand_macros_with_ext(&inj.text, &mut depth_mctx, &depth_ext, false);
+                    let expanded =
+                        expand_macros_with_ext(&inj.text, &mut depth_mctx, &depth_ext, false);
                     if expanded.trim().is_empty() {
                         continue;
                     }
@@ -354,7 +363,8 @@ impl AgentEngine {
                         let expanded =
                             expand_macros_with_ext(&an.content, &mut depth_mctx, &depth_ext, false);
                         if !expanded.trim().is_empty() {
-                            let cg = crate::services::cache_guard::load(&self.compaction_data_dir());
+                            let cg =
+                                crate::services::cache_guard::load(&self.compaction_data_dir());
                             let eff_depth = if cg.enabled && cg.stabilize_at_depth && an.depth >= 2
                             {
                                 0
@@ -409,7 +419,9 @@ impl AgentEngine {
             session_id,
         );
         crate::services::cache_guard::record_sent_messages_with_boundary(
-            session_id, &llm_messages, post_history_start,
+            session_id,
+            &llm_messages,
+            post_history_start,
         );
         *rctx.llm_messages = llm_messages;
         memory_touched

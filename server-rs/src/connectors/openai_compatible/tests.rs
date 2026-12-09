@@ -1,9 +1,9 @@
 // OpenAI 兼容连接器单测(自 openai_compatible.rs 尾部 #[cfg(test)] 迁入)
 use super::sse_parser::{parse_usage, MAX_BAD_JSON_EVENTS};
 use super::*;
-use futures::StreamExt;
 use crate::models::llm_error::LlmErrorKind;
 use crate::models::types::{ToolCallArgs, ToolDefinition};
+use futures::StreamExt;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -23,7 +23,8 @@ fn test_params() -> GenerationParams {
         step_budget: None,
         semantic_guard: None,
         response_format: None,
-        focused_action: false, reasoning_effort: None,
+        focused_action: false,
+        reasoning_effort: None,
     }
 }
 

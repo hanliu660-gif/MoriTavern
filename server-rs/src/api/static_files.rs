@@ -589,7 +589,8 @@ mod resource_frame_tests {
                 && TEMPLATE.contains("window.replaceVariables = replaceVars;")
                 && TEMPLATE.contains("window.TavernHelper.replaceVariables = replaceVars;")
                 && TEMPLATE.contains("window.TavernHelper.getVariables = getVars;")
-                && TEMPLATE.contains("window.TavernHelper.insertOrAssignVariables = insertOrAssignVars;"),
+                && TEMPLATE
+                    .contains("window.TavernHelper.insertOrAssignVariables = insertOrAssignVars;"),
             "window.* 与 TavernHelper.* 必须共享同一变量视图与纯对象 replaceVariables 实现"
         );
         assert!(
@@ -600,7 +601,8 @@ mod resource_frame_tests {
         );
         assert!(
             TEMPLATE.contains("d.type === 'viewport' && typeof d.height === 'number'")
-                && TEMPLATE.contains("document.documentElement.style.setProperty('--TH-viewport-height'"),
+                && TEMPLATE
+                    .contains("document.documentElement.style.setProperty('--TH-viewport-height'"),
             "必须监听 viewport 消息并更新 --TH-viewport-height CSS 变量"
         );
     }
@@ -630,11 +632,15 @@ mod resource_frame_tests {
                 out.contains("e.jsyaml={}") && out.contains("window.YAML="),
                 "{name} 必须注入离线 js-yaml 并挂载 JSR 兼容 window.YAML"
             );
-            for method in ["parse:function", "stringify:function", "load:__kdYaml.load", "dump:__kdYaml.dump", "parseDocument:function", "toJS:function"] {
-                assert!(
-                    out.contains(method),
-                    "{name} window.YAML 缺少 {method}"
-                );
+            for method in [
+                "parse:function",
+                "stringify:function",
+                "load:__kdYaml.load",
+                "dump:__kdYaml.dump",
+                "parseDocument:function",
+                "toJS:function",
+            ] {
+                assert!(out.contains(method), "{name} window.YAML 缺少 {method}");
             }
         }
     }
@@ -654,8 +660,12 @@ mod resource_frame_tests {
                 html.contains("typeof m.compatScript === 'string' && m.compatScript"),
                 "{name} 必须在 boot 时执行 m.compatScript"
             );
-            let snap_pos = html.find("window.__KD_RUNTIME_SNAPSHOT__ = m.runtimeSnapshot").unwrap();
-            let compat_pos = html.find("typeof m.compatScript === 'string' && m.compatScript").unwrap();
+            let snap_pos = html
+                .find("window.__KD_RUNTIME_SNAPSHOT__ = m.runtimeSnapshot")
+                .unwrap();
+            let compat_pos = html
+                .find("typeof m.compatScript === 'string' && m.compatScript")
+                .unwrap();
             assert!(
                 snap_pos < compat_pos,
                 "{name} 必须先写入 runtimeSnapshot 再执行 compatScript"
@@ -673,16 +683,14 @@ mod resource_frame_tests {
                 "--TH-viewport-height",
                 "function __kdRewriteMinHeightVh(content)",
             ] {
-                assert!(
-                    html.contains(hook),
-                    "{name} 缺少宿主推送/视口钩子: {hook}"
-                );
+                assert!(html.contains(hook), "{name} 缺少宿主推送/视口钩子: {hook}");
             }
         }
     }
 
     #[test]
-    fn render_frame_preserves_module_scripts_and_has_offline_fallback_css_and_resource_frame_has_auto_deps() {
+    fn render_frame_preserves_module_scripts_and_has_offline_fallback_css_and_resource_frame_has_auto_deps(
+    ) {
         const RENDER_TEMPLATE: &str = include_str!("render_frame_template.html");
         assert!(
             !RENDER_TEMPLATE.contains("toLowerCase() !== 'module'"),

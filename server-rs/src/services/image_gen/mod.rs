@@ -55,36 +55,59 @@ pub struct ImageGenService {
 pub struct GenerateMessageInput {
     pub session_id: String,
     pub message_id: i64,
-    #[serde(default)] pub slot_id: Option<String>,
-    #[serde(default)] pub swipe_index: Option<usize>,
-    #[serde(default)] pub anchor_text: Option<String>,
-    #[serde(default)] pub prompt_override: Option<String>,
-    #[serde(default)] pub negative_override: Option<String>,
-    #[serde(default)] pub caption_override: Option<String>,
-    #[serde(default)] pub aspect_override: Option<String>,
-    #[serde(default)] pub profile_id_override: Option<String>,
-    #[serde(default)] pub style_id_override: Option<String>,
-    #[serde(default)] pub seed_override: Option<u64>,
-    #[serde(default)] pub position: Option<String>,
-    #[serde(default)] pub confirmed_spend: bool,
-    #[serde(default)] pub job_id: Option<String>,
+    #[serde(default)]
+    pub slot_id: Option<String>,
+    #[serde(default)]
+    pub swipe_index: Option<usize>,
+    #[serde(default)]
+    pub anchor_text: Option<String>,
+    #[serde(default)]
+    pub prompt_override: Option<String>,
+    #[serde(default)]
+    pub negative_override: Option<String>,
+    #[serde(default)]
+    pub caption_override: Option<String>,
+    #[serde(default)]
+    pub aspect_override: Option<String>,
+    #[serde(default)]
+    pub profile_id_override: Option<String>,
+    #[serde(default)]
+    pub style_id_override: Option<String>,
+    #[serde(default)]
+    pub seed_override: Option<u64>,
+    #[serde(default)]
+    pub position: Option<String>,
+    #[serde(default)]
+    pub confirmed_spend: bool,
+    #[serde(default)]
+    pub job_id: Option<String>,
     /// 由路由层注入的当前角色卡与绑定世界书外观摘录（内部字段，不从外部反序列化）
-    #[serde(default, skip_deserializing)] pub character_context: Option<String>,
+    #[serde(default, skip_deserializing)]
+    pub character_context: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DirectGenerateInput {
     pub prompt: String,
-    #[serde(default)] pub negative_prompt: String,
-    #[serde(default)] pub aspect: String,
-    #[serde(default)] pub profile_id: Option<String>,
-    #[serde(default)] pub style_id: Option<String>,
-    #[serde(default)] pub seed: Option<u64>,
-    #[serde(default)] pub caption: Option<String>,
-    #[serde(default)] pub confirmed_spend: bool,
-    #[serde(default)] pub job_id: Option<String>,
+    #[serde(default)]
+    pub negative_prompt: String,
+    #[serde(default)]
+    pub aspect: String,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub style_id: Option<String>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub confirmed_spend: bool,
+    #[serde(default)]
+    pub job_id: Option<String>,
     /// 试画时可选临时忽略已启用的全局参考图（便于单独验证纯文生图）
-    #[serde(default)] pub ignore_references: bool,
+    #[serde(default)]
+    pub ignore_references: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -95,10 +118,14 @@ pub struct InpaintInput {
     pub source_image_id: String,
     pub mask_base64: String,
     pub prompt: String,
-    #[serde(default)] pub negative_prompt: String,
-    #[serde(default)] pub denoising_strength: Option<f32>,
-    #[serde(default)] pub profile_id: Option<String>,
-    #[serde(default)] pub seed: Option<u64>,
+    #[serde(default)]
+    pub negative_prompt: String,
+    #[serde(default)]
+    pub denoising_strength: Option<f32>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub seed: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,7 +248,11 @@ impl ImageGenService {
         }
         let cfg = self.get_config();
         let active_vibes = active_vibe_items(&cfg).len();
-        let active_refs = cfg.nai_references.iter().filter(|r| r.enabled && !r.image_id.is_empty()).count();
+        let active_refs = cfg
+            .nai_references
+            .iter()
+            .filter(|r| r.enabled && !r.image_id.is_empty())
+            .count();
         estimate_anlas(
             profile,
             width,
@@ -253,12 +284,8 @@ impl ImageGenService {
             return Err("生图提示词不能为空".to_string());
         }
 
-        let (profile, decision) = decide_profile(
-            &cfg,
-            input.profile_id.as_deref(),
-            None,
-            prompt_trimmed,
-        )?;
+        let (profile, decision) =
+            decide_profile(&cfg, input.profile_id.as_deref(), None, prompt_trimmed)?;
 
         let style = input
             .style_id
@@ -266,8 +293,13 @@ impl ImageGenService {
             .and_then(|sid| cfg.style_presets.iter().find(|s| s.id == sid))
             .or_else(|| cfg.active_style());
 
-        let (final_prompt, final_neg) =
-            compose_final_prompt(prompt_trimmed, &input.negative_prompt, style, &cfg.character_dna, None);
+        let (final_prompt, final_neg) = compose_final_prompt(
+            prompt_trimmed,
+            &input.negative_prompt,
+            style,
+            &cfg.character_dna,
+            None,
+        );
 
         let aspect = if !input.aspect.trim().is_empty() {
             input.aspect.trim().to_string()
@@ -318,9 +350,7 @@ impl ImageGenService {
         self.finish_job(&job_id);
         let out = out_res?;
 
-        let image_ref = self
-            .images
-            .save("generated", &out.mime, &out.bytes)?;
+        let image_ref = self.images.save("generated", &out.mime, &out.bytes)?;
 
         let item = GeneratedImageItem {
             id: image_ref.id.clone(),
@@ -405,15 +435,16 @@ impl ImageGenService {
         let base_profile = cfg
             .profile_by_id(input.profile_id_override.as_deref().unwrap_or(""))
             .or_else(|| cfg.active_profile());
-        let base_profile_kind = base_profile
-            .map(|p| p.provider.clone())
-            .unwrap_or_default();
-        let base_model_name = base_profile
-            .map(|p| p.model.as_str())
-            .unwrap_or("");
+        let base_profile_kind = base_profile.map(|p| p.provider.clone()).unwrap_or_default();
+        let base_model_name = base_profile.map(|p| p.model.as_str()).unwrap_or("");
 
         let (raw_prompt, raw_neg, directed_aspect, directed_caption, directed_rating) =
-            if let Some(p_ov) = input.prompt_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(p_ov) = input
+                .prompt_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 (
                     p_ov.to_string(),
                     input.negative_override.clone().unwrap_or_default(),
@@ -424,22 +455,22 @@ impl ImageGenService {
             } else {
                 let inline_tags = extract_inline_tags(target_text, &cfg.tag_rules);
                 if let Some(first_tag) = inline_tags.first() {
-                    let resolved = first_tag.resolve_prompt(
-                        &base_profile_kind,
-                        &cfg.director.target_dialect,
-                    );
+                    let resolved =
+                        first_tag.resolve_prompt(&base_profile_kind, &cfg.director.target_dialect);
                     (
                         resolved,
                         first_tag.negative.clone(),
                         input.aspect_override.clone().unwrap_or_default(),
-                        input.caption_override.clone().or_else(|| {
-                            Some(first_tag.description.chars().take(18).collect())
-                        }),
+                        input
+                            .caption_override
+                            .clone()
+                            .or_else(|| Some(first_tag.description.chars().take(18).collect())),
                         None,
                     )
                 } else if cfg.director.enabled {
                     if let Some(conn) = director_connector {
-                        let recent = self.collect_recent_context(&input.session_id, input.message_id);
+                        let recent =
+                            self.collect_recent_context(&input.session_id, input.message_id);
                         let dna_summary = summarize_dna_for_director(&cfg.character_dna, char_id);
                         let char_sheet = input.character_context.as_deref().unwrap_or("");
                         let directed: DirectedScene = prompt_director::direct_scene(
@@ -457,15 +488,18 @@ impl ImageGenService {
                         (
                             directed.prompt,
                             directed.negative_prompt,
-                            if input.aspect_override.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                            if input
+                                .aspect_override
+                                .as_deref()
+                                .is_some_and(|s| !s.trim().is_empty())
+                            {
                                 input.aspect_override.clone().unwrap_or_default()
                             } else {
                                 directed.aspect
                             },
-                            input
-                                .caption_override
-                                .clone()
-                                .or_else(|| (!directed.caption.is_empty()).then_some(directed.caption)),
+                            input.caption_override.clone().or_else(|| {
+                                (!directed.caption.is_empty()).then_some(directed.caption)
+                            }),
                             Some(directed.rating),
                         )
                     } else {
@@ -503,13 +537,8 @@ impl ImageGenService {
             .as_deref()
             .and_then(|sid| cfg.style_presets.iter().find(|s| s.id == sid))
             .or_else(|| cfg.active_style());
-        let (final_prompt, final_neg) = compose_final_prompt(
-            &raw_prompt,
-            &raw_neg,
-            style,
-            &cfg.character_dna,
-            char_id,
-        );
+        let (final_prompt, final_neg) =
+            compose_final_prompt(&raw_prompt, &raw_neg, style, &cfg.character_dna, char_id);
 
         let aspect = if !directed_aspect.trim().is_empty() {
             directed_aspect.trim().to_string()
@@ -574,7 +603,9 @@ impl ImageGenService {
         };
 
         // 5. 原子合并至消息 extra.generated_images（严格绑定当前 swipe_index）
-        let swipe_index = input.swipe_index.unwrap_or_else(|| current_swipe_index(&msg.extra));
+        let swipe_index = input
+            .swipe_index
+            .unwrap_or_else(|| current_swipe_index(&msg.extra));
         let slot_id = input
             .slot_id
             .clone()
@@ -616,7 +647,9 @@ impl ImageGenService {
             profile.provider,
             ImageProviderKind::SdWebui | ImageProviderKind::Comfyui
         ) {
-            return Err("局部涂抹重绘 (Inpaint) 仅支持 SD WebUI / Forge 与 ComfyUI 引擎".to_string());
+            return Err(
+                "局部涂抹重绘 (Inpaint) 仅支持 SD WebUI / Forge 与 ComfyUI 引擎".to_string(),
+            );
         }
 
         let src_path = self
@@ -762,7 +795,14 @@ impl ImageGenService {
         rating: Option<&str>,
         limit: usize,
     ) -> Vec<GalleryEntry> {
-        gallery::list_gallery(&self.sessions, &self.images, session_id, character_id, rating, limit)
+        gallery::list_gallery(
+            &self.sessions,
+            &self.images,
+            session_id,
+            character_id,
+            rating,
+            limit,
+        )
     }
 
     /// Milestone B：将当前会话的正文与当前激活插画打包为纸质书页式自包含 HTML 图文纪念集。
@@ -850,7 +890,11 @@ impl ImageGenService {
                 || (profile.provider == ImageProviderKind::GeminiNative
                     && profile.gemini_use_refs));
         if want_refs {
-            for item in cfg.nai_references.iter().filter(|r| r.enabled && !r.image_id.is_empty()) {
+            for item in cfg
+                .nai_references
+                .iter()
+                .filter(|r| r.enabled && !r.image_id.is_empty())
+            {
                 if let Some(path) = self.images.file_path(&item.image_id) {
                     if let Ok(bytes) = std::fs::read(&path) {
                         active_references.push((item.clone(), bytes));
@@ -941,34 +985,5 @@ impl ImageGenService {
     }
 }
 
-fn active_vibe_items(cfg: &ImageGenConfig) -> Vec<NaiVibeItem> {
-    let Some(gid) = cfg.active_vibe_group_id.as_deref() else {
-        return Vec::new();
-    };
-    cfg.nai_vibes
-        .iter()
-        .find(|g| g.id == gid)
-        .map(|g| {
-            g.items
-                .iter()
-                .filter(|v| v.enabled && !v.encoding.trim().is_empty())
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn current_swipe_index(extra: &Value) -> usize {
-    extra
-        .get("swipe_id")
-        .or_else(|| extra.get("swipe_index"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize
-}
-
-pub fn read_slots_from_extra(extra: &Value) -> Vec<GeneratedImageSlot> {
-    extra
-        .get("generated_images")
-        .and_then(|v| serde_json::from_value::<Vec<GeneratedImageSlot>>(v.clone()).ok())
-        .unwrap_or_default()
-}
+pub use gallery::read_slots_from_extra;
+use gallery::{active_vibe_items, current_swipe_index};

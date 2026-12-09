@@ -323,7 +323,13 @@ async fn get_bytes(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
     (status, bytes)
 }
 
@@ -437,7 +443,8 @@ async fn st_migrate_local_zip_and_7_category_native_exports() {
     assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
     // 4.2 聊天 .jsonl
-    let (_, sess_raw) = get_bytes(&app, &format!("/api/chat/sessions?character_id={char_id}")).await;
+    let (_, sess_raw) =
+        get_bytes(&app, &format!("/api/chat/sessions?character_id={char_id}")).await;
     let sess_json: Value = serde_json::from_slice(&sess_raw).unwrap();
     let sid = sess_json["sessions"][0]["id"].as_str().unwrap();
     let (st, jsonl_bytes) =
@@ -546,7 +553,11 @@ async fn st_migrate_chunked_streaming_zip_and_local_zip_path() {
         json!({ "path": local_zip.to_string_lossy() }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "local zip scan failed: {local_zip_scan}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "local zip scan failed: {local_zip_scan}"
+    );
     assert_eq!(local_zip_scan["scan"]["characters"]["count"], 1);
     assert_eq!(local_zip_scan["scan"]["chats"]["count"], 1);
     assert_eq!(local_zip_scan["scan"]["skipped_secrets"], true);

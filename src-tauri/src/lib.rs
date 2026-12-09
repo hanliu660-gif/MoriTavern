@@ -37,8 +37,7 @@ struct FirstFrameGate {
 #[cfg(desktop)]
 impl FirstFrameGate {
     fn mark_ready(&self) {
-        self.ready
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.ready.store(true, std::sync::atomic::Ordering::SeqCst);
         self.notify.notify_waiters();
     }
 
@@ -83,7 +82,11 @@ fn reset_close_request(flag: &std::sync::atomic::AtomicBool) {
 /// 桌面端独立数据目录(Windows `%APPDATA%` / macOS `Application Support` / Linux `XDG_DATA_HOME`),与上游隔离共存。
 #[cfg(desktop)]
 fn fallback_app_data_dir() -> Result<PathBuf, String> {
-    let env_dir = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let env_dir = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     #[cfg(windows)]
     {
         env_dir("APPDATA")

@@ -34,8 +34,6 @@ pub(super) fn text_reply_chunks(reply: String, messages: &[LlmMessage]) -> Vec<L
     ]
 }
 
-
-
 /// 提取 [[reply:内容...]] 标记;内容取到首个 "]]"(无 "]]" 则取到行尾)。
 pub(super) fn extract_reply_marker(input: &str) -> Option<String> {
     let marker_end = input.find("[[reply:")?;
@@ -290,7 +288,9 @@ pub(super) fn extract_tool_loop_marker(input: &str) -> Option<(String, usize, St
 }
 
 /// 提取 [[tool_loop_fail:name|N args...]] 标记(前 N 轮正常、随后上游失败)。
-pub(super) fn extract_tool_loop_fail_marker(input: &str) -> Option<(String, usize, String, bool, bool)> {
+pub(super) fn extract_tool_loop_fail_marker(
+    input: &str,
+) -> Option<(String, usize, String, bool, bool)> {
     const MARK: &str = "[[tool_loop_fail:";
     let p = input.find(MARK)?;
     parse_tool_loop_marker(input, p, MARK.len(), false, false)
@@ -302,7 +302,9 @@ pub(super) fn extract_tool_loop_fail_marker(input: &str) -> Option<(String, usiz
 /// 标记只认末条 user,提醒后即失效(这是 planner 侦察提醒用例的有意语义,不要改)。
 /// 只读守卫用例需要「提醒后继续跑工具循环」,故单独提供 any 变体:标记从全量 user
 /// 消息中查找,且只认 `tool_loop_any` 前缀,不影响普通标记的既有失活行为。
-pub(super) fn extract_tool_loop_any_marker(input: &str) -> Option<(String, usize, String, bool, bool)> {
+pub(super) fn extract_tool_loop_any_marker(
+    input: &str,
+) -> Option<(String, usize, String, bool, bool)> {
     const MARK_ANY_TEXT: &str = "[[tool_loop_any_text:";
     const MARK_ANY: &str = "[[tool_loop_any:";
     if let Some(p) = input.find(MARK_ANY_TEXT) {
@@ -396,7 +398,10 @@ pub(super) fn system_contains_needle(messages: &[LlmMessage], needle: &str) -> b
 /// 与 [[tool:]] 的唯一差异 = **系统门控**:deep 模式的草稿/正文步在 mock 的
 /// `tool_offered`「空列表 = 全放行」语义下同样会命中 [[tool:]],无法只让反思步触发;
 /// 本钩子按 system 内容精确定位步骤(命中口径与 reply_if 完全一致)。
-pub(super) fn extract_tool_if_marker(input: &str, messages: &[LlmMessage]) -> Option<(String, String)> {
+pub(super) fn extract_tool_if_marker(
+    input: &str,
+    messages: &[LlmMessage],
+) -> Option<(String, String)> {
     const MARK: &str = "[[tool_if:";
     let start = input.find(MARK)?;
     let rest = &input[start + MARK.len()..];
@@ -497,4 +502,3 @@ pub(super) fn extract_fail_times_marker(input: &str) -> Option<(String, usize, S
     }
     Some((body, n, msg))
 }
-

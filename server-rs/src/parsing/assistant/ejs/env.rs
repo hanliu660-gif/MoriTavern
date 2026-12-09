@@ -229,7 +229,9 @@ pub(super) fn get_prop(recv: &JsValue, prop: &str) -> JsValue {
             "endsWith" => JsValue::Method(Builtin::StrEndsWith, Box::new(recv.clone())),
             "split" => JsValue::Method(Builtin::StrSplit, Box::new(recv.clone())),
             "trim" => JsValue::Method(Builtin::StrTrim, Box::new(recv.clone())),
-            "trimStart" | "trimLeft" => JsValue::Method(Builtin::StrTrimStart, Box::new(recv.clone())),
+            "trimStart" | "trimLeft" => {
+                JsValue::Method(Builtin::StrTrimStart, Box::new(recv.clone()))
+            }
             "trimEnd" | "trimRight" => JsValue::Method(Builtin::StrTrimEnd, Box::new(recv.clone())),
             "repeat" => JsValue::Method(Builtin::StrRepeat, Box::new(recv.clone())),
             "replace" => JsValue::Method(Builtin::StrReplace, Box::new(recv.clone())),

@@ -421,4 +421,3 @@ fn precheck_payload(snapshot_id: &str, payload_raw: &str) -> Result<Value, Strin
     }
     Ok(payload)
 }
-

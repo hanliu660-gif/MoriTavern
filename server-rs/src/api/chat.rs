@@ -696,7 +696,8 @@ pub async fn update_compact_prefs(
     JsonBody(prefs): JsonBody<crate::services::compaction_prefs::CompactionPrefs>,
 ) -> Response {
     match prefs.save(&state.config.data_dir) {
-        Ok(()) => Json(json!({ "ok": true, "prefs": state.engine.load_compaction_prefs() })).into_response(),
+        Ok(()) => Json(json!({ "ok": true, "prefs": state.engine.load_compaction_prefs() }))
+            .into_response(),
         Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

@@ -171,7 +171,16 @@ fn normalize_model_core(raw: &str) -> String {
     let stripped = lower.rsplit('/').next().unwrap_or(&lower);
     // 若包含已知模型族锚点，截去前面的中文/渠道前缀（如 抗截断-pg- / [满血]- 等）
     for anchor in [
-        "gemini-", "claude-", "gpt-", "o1-", "o3-", "o4-", "deepseek-", "qwen", "grok-", "llama-",
+        "gemini-",
+        "claude-",
+        "gpt-",
+        "o1-",
+        "o3-",
+        "o4-",
+        "deepseek-",
+        "qwen",
+        "grok-",
+        "llama-",
     ] {
         if let Some(pos) = stripped.find(anchor) {
             return stripped[pos..].to_string();
@@ -191,7 +200,9 @@ fn models_compatible(requested: &str, response: &str) -> bool {
     }
     // 兼容末尾版本号/日期差异（如 claude-sonnet-4-5 vs claude-sonnet-4-5-20250929）
     let req_base = req.trim_end_matches("-latest").trim_end_matches("-preview");
-    let resp_base = resp.trim_end_matches("-latest").trim_end_matches("-preview");
+    let resp_base = resp
+        .trim_end_matches("-latest")
+        .trim_end_matches("-preview");
     !req_base.is_empty()
         && !resp_base.is_empty()
         && (resp_base.starts_with(req_base) || req_base.starts_with(resp_base))
@@ -253,7 +264,8 @@ pub fn evaluate_route_health(obs: RouteHealthObservation) -> RouteHealthReport {
         suspect = true;
         reasons.push("上游返回 content_filter 截断".to_string());
     }
-    let has_thinking = obs.reasoning_chars > 0 || obs.reasoning_tokens > 0 || obs.has_thought_signature;
+    let has_thinking =
+        obs.reasoning_chars > 0 || obs.reasoning_tokens > 0 || obs.has_thought_signature;
     if looks_like_reasoning_tier_model(&obs.requested_model)
         && !has_thinking
         && obs.content_chars >= 180

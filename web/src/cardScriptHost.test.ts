@@ -30,12 +30,12 @@ import { sandboxScript } from './sandbox/boot-script';
 import { setHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
 import type { WorldBookEntry } from './api/types';
 
-const mockedGet = getCharacterWorldEntries as unknown as ReturnType<typeof vi.fn>;
-const mockedSave = saveCharacterWorldEntries as unknown as ReturnType<typeof vi.fn>;
+const mockedGet = vi.mocked(getCharacterWorldEntries);
+const mockedSave = vi.mocked(saveCharacterWorldEntries);
 // 新用例用 vi.mocked(类型安全,不再新增 as unknown as 逃逸)
 const mockedGetInject = vi.mocked(getPromptInject);
 const mockedSaveInject = vi.mocked(savePromptInject);
-const mockedExec = executeSandboxedCharacterScript as unknown as ReturnType<typeof vi.fn>;
+const mockedExec = vi.mocked(executeSandboxedCharacterScript);
 
 function entry(id: number, enabled: boolean, extra: Partial<WorldBookEntry> = {}): WorldBookEntry {
   return {
@@ -386,7 +386,7 @@ describe('ensureCardScriptSandbox(键控生命周期)', () => {
   it('启动前给容器设 data-kd-scope(运行期 <style> 作用域锚点),characterId 净化为合法 CSS 标识符', async () => {
     mockedExec.mockResolvedValue(vi.fn());
     const setAttribute = vi.fn();
-    const container = { setAttribute } as unknown as HTMLElement;
+    const container = { setAttribute } as Partial<HTMLElement> as HTMLElement;
     await ensureCardScriptSandbox(opts({ characterId: 'c/1:xx', container }));
     expect(setAttribute).toHaveBeenCalledWith('data-kd-scope', 'card-c-1-xx');
   });
@@ -461,7 +461,7 @@ describe('ensureOverlayRoot / cleanupCardScriptSandbox(卡级覆层根)', () => 
       characterId: 'c1',
       scriptHash: 'h1',
       scripts: [{ id: 'a', name: 'A', content: 'x();', enabled: true }],
-      container: container as unknown as HTMLElement,
+      container: container as object as HTMLElement,
       lorebookName: null,
       readMessages: () => [],
     });
@@ -482,7 +482,7 @@ describe('ensureOverlayRoot / cleanupCardScriptSandbox(卡级覆层根)', () => 
       characterId: 'c1',
       scriptHash: 'h1',
       scripts: [{ id: 'a', name: 'A', content: 'x();', enabled: true }],
-      container: container as unknown as HTMLElement,
+      container: container as object as HTMLElement,
       lorebookName: null,
       readMessages: () => [],
     });
@@ -499,7 +499,7 @@ describe('ensureOverlayRoot / cleanupCardScriptSandbox(卡级覆层根)', () => 
       characterId: 'c1',
       scriptHash: 'h1',
       scripts: [{ id: 'a', name: 'A', content: 'x();', enabled: true }],
-      container: container as unknown as HTMLElement,
+      container: container as object as HTMLElement,
       lorebookName: null,
       readMessages: () => [],
     };

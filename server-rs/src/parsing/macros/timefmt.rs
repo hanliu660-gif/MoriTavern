@@ -1,5 +1,7 @@
 // Moment.js 日期格式转换器与时间差人性化工具(供 {{datetimeformat::fmt}} / {{timeDiff::a::b}} / {{idleDuration}})。
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
+};
 
 /// 检测格式串在 `[...]` 字面量括号之外是否已包含 chrono `%` 占位符。
 fn has_chrono_percent_outside_brackets(fmt: &str) -> bool {

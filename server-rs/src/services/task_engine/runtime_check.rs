@@ -730,7 +730,6 @@ fn rfind_ci(hay: &str, needle: &str) -> Option<usize> {
         .find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
 }
 
-
 #[cfg(test)]
 #[path = "runtime_check_tests.rs"]
 mod tests;

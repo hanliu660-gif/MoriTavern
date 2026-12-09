@@ -268,7 +268,8 @@ fn nai_v5_bucket_crop_exclusivity_anlas_and_vibe_parse() {
     assert_eq!(est.estimated_anlas, 10);
     assert!(est.requires_confirmation);
 
-    let vibe_json = r#"{"name":"水彩氛围","encodings":{"v4-5full":{"abc":{"encoding":"AAAA1234"}}}}"#;
+    let vibe_json =
+        r#"{"name":"水彩氛围","encodings":{"v4-5full":{"abc":{"encoding":"AAAA1234"}}}}"#;
     let items = parse_naiv4vibe_json(vibe_json, "fallback").unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].encoding, "AAAA1234");
@@ -510,7 +511,11 @@ async fn openai_edits_with_refs_and_429_does_not_fallback() {
                 let b64 = b64_edit.clone();
                 async move {
                     let prompt = body.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
-                    let imgs = body.get("images").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+                    let imgs = body
+                        .get("images")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
                     assert!(prompt.contains("<image1>"));
                     assert_eq!(imgs, 1);
                     Json(json!({ "data": [{ "b64_json": b64 }] }))
@@ -544,15 +549,16 @@ async fn openai_edits_with_refs_and_429_does_not_fallback() {
 
     let mut cfg = svc.get_config();
     cfg.enabled = true;
-    cfg.nai_references.push(crate::services::image_gen::config::NaiReferenceItem {
-        id: "r1".into(),
-        name: "角色立绘".into(),
-        enabled: true,
-        image_id: ref_saved.id,
-        ref_type: "character".into(),
-        strength: 0.8,
-        prefer_same_outfit: true,
-    });
+    cfg.nai_references
+        .push(crate::services::image_gen::config::NaiReferenceItem {
+            id: "r1".into(),
+            name: "角色立绘".into(),
+            enabled: true,
+            image_id: ref_saved.id,
+            ref_type: "character".into(),
+            strength: 0.8,
+            prefer_same_outfit: true,
+        });
     cfg.profiles[0].base_url = format!("{base}/v1");
     cfg.profiles[0].model = "image-edit-v1".into();
     cfg.profiles[0].openai_use_edits_with_refs = true;

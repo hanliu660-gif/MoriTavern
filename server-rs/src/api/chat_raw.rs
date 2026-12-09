@@ -94,7 +94,10 @@ fn parse_raw_role(v: Option<&Value>) -> Result<String, &'static str> {
     }
 }
 
-fn cap_history(mut hist: Vec<GenerateRawMessage>, max_chat_history: Option<usize>) -> Vec<GenerateRawMessage> {
+fn cap_history(
+    mut hist: Vec<GenerateRawMessage>,
+    max_chat_history: Option<usize>,
+) -> Vec<GenerateRawMessage> {
     let Some(limit) = max_chat_history else {
         return hist;
     };

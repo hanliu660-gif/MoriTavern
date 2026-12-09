@@ -80,8 +80,8 @@ impl RouteGuardConfig {
 
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
         let path = data_dir.join("route_guard.json");
-        let text =
-            serde_json::to_string_pretty(self).map_err(|e| format!("序列化 route_guard 失败: {e}"))?;
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("序列化 route_guard 失败: {e}"))?;
         write_atomic(&path, text.as_bytes()).map_err(|e| format!("写入 route_guard.json 失败: {e}"))
     }
 }

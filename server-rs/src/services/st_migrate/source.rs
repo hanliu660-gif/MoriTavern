@@ -43,10 +43,7 @@ pub enum StSource {
 pub fn is_blocked_or_noise_path(rel_path: &str) -> bool {
     let lower = rel_path.replace('\\', "/").to_lowercase();
     let trimmed = lower.trim_start_matches('/');
-    if trimmed.ends_with("secrets.json")
-        || trimmed.ends_with("/.env")
-        || trimmed == ".env"
-    {
+    if trimmed.ends_with("secrets.json") || trimmed.ends_with("/.env") || trimmed == ".env" {
         return true;
     }
     for seg in trimmed.split('/') {
@@ -205,12 +202,7 @@ pub fn open_local_st_source(
             .map(str::trim)
             .filter(|u| !u.is_empty() && users.iter().any(|x| x == u))
             .map(ToString::to_string)
-            .or_else(|| {
-                users
-                    .iter()
-                    .find(|u| u.as_str() == "default-user")
-                    .cloned()
-            })
+            .or_else(|| users.iter().find(|u| u.as_str() == "default-user").cloned())
             .unwrap_or_else(|| users[0].clone());
         let user_dir = data_root.join(&active);
         return Ok(StSource::LocalDir {
@@ -434,7 +426,9 @@ fn scan_public_folder_for_candidates(
 }
 
 /// 给定共享存储根目录列表（Android `/storage/emulated/0` 或测试临时根），收集并验证 TT / SD / ST 目录与本地备份 ZIP。
-pub(crate) fn detect_st_installs_from_candidates(candidates: Vec<PathBuf>) -> Vec<DetectedStInstall> {
+pub(crate) fn detect_st_installs_from_candidates(
+    candidates: Vec<PathBuf>,
+) -> Vec<DetectedStInstall> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for cand in candidates {
@@ -499,7 +493,9 @@ pub(crate) fn detect_st_installs_from_candidates(candidates: Vec<PathBuf>) -> Ve
 
 /// Android 共享存储（`/storage/emulated/0`）TT / SD / ST 目录与备份 ZIP 自动探测核心逻辑（跨平台可单测）。
 #[cfg(any(target_os = "android", test))]
-pub(crate) fn detect_st_installs_in_mobile_roots(storage_roots: &[PathBuf]) -> Vec<DetectedStInstall> {
+pub(crate) fn detect_st_installs_in_mobile_roots(
+    storage_roots: &[PathBuf],
+) -> Vec<DetectedStInstall> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let fixed_rel_dirs = [
         // TauriTavern (TT) — 兼容公共目录及部分允许访问 Android/data 的机型
@@ -601,8 +597,16 @@ pub fn detect_local_st_installs() -> Vec<DetectedStInstall> {
             candidates.push(h.join("SillyTavern"));
             candidates.push(h.join("TauriTavern"));
             candidates.push(h.join("SillyDroid"));
-            candidates.push(h.join("Library").join("Application Support").join("com.tauritavern.client"));
-            candidates.push(h.join(".local").join("share").join("com.tauritavern.client"));
+            candidates.push(
+                h.join("Library")
+                    .join("Application Support")
+                    .join("com.tauritavern.client"),
+            );
+            candidates.push(
+                h.join(".local")
+                    .join("share")
+                    .join("com.tauritavern.client"),
+            );
             for sub in ["Desktop", "Documents", "Downloads"] {
                 scan_public_folder_for_candidates(&h.join(sub), &mut candidates, &mut budget, true);
             }
@@ -739,7 +743,11 @@ impl StSource {
                 }
             }
         }
-        if merged.is_object() { Some(merged) } else { None }
+        if merged.is_object() {
+            Some(merged)
+        } else {
+            None
+        }
     }
 
     /// 零读取扫描指定一层子目录的文件名列表（不读任何正文，内存零占用）。

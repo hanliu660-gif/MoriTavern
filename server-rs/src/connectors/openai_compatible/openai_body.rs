@@ -362,4 +362,3 @@ pub(super) fn to_openai_messages(
     flush_tool_images(&mut out, &mut pending_tool_images);
     out
 }
-

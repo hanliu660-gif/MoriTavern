@@ -125,7 +125,8 @@ pub fn index_zip_file(path: &Path) -> Result<Vec<ZipStreamEntryMeta>, String> {
             }
         }
     }
-    let eocd_rel = eocd_rel.ok_or_else(|| "未找到 ZIP 结束目录标记（文件可能未完整写入或不是标准 ZIP）".to_string())?;
+    let eocd_rel = eocd_rel
+        .ok_or_else(|| "未找到 ZIP 结束目录标记（文件可能未完整写入或不是标准 ZIP）".to_string())?;
     let eocd_abs = tail_start + eocd_rel as u64;
 
     let mut cd_size = r_u32(&tail, eocd_rel + 12) as u64;
@@ -262,9 +263,7 @@ pub fn extract_zip_entry(
         }
         8 => {
             let mut dec = DeflateDecoder::new(limited_comp).take((max_entry_bytes as u64) + 1);
-            let mut out = Vec::with_capacity(
-                (meta.uncomp_size as usize).min(4 * 1024 * 1024),
-            );
+            let mut out = Vec::with_capacity((meta.uncomp_size as usize).min(4 * 1024 * 1024));
             dec.read_to_end(&mut out)
                 .map_err(|e| format!("解压 Deflate 条目失败({}): {e}", meta.path))?;
             if out.len() > max_entry_bytes {
@@ -272,10 +271,7 @@ pub fn extract_zip_entry(
             }
             Ok(out)
         }
-        other => Err(format!(
-            "条目 {} 使用不支持的压缩方式 ({other})",
-            meta.path
-        )),
+        other => Err(format!("条目 {} 使用不支持的压缩方式 ({other})", meta.path)),
     }
 }
 
@@ -350,7 +346,11 @@ mod tests {
     #[test]
     fn indexes_and_streams_stored_and_deflated_entries_and_blocks_zip_slip() {
         let zip_bytes = build_test_zip(&[
-            ("default-user/characters/Alice.json", br#"{"name":"Alice"}"#, true),
+            (
+                "default-user/characters/Alice.json",
+                br#"{"name":"Alice"}"#,
+                true,
+            ),
             ("default-user/settings.json", br#"{"ok":true}"#, false),
             ("../evil.txt", b"hack", false),
         ]);
@@ -362,7 +362,10 @@ mod tests {
         assert!(entries.iter().all(|e| !e.path.contains("evil")));
 
         let mut f = File::open(&tmp).unwrap();
-        let alice = entries.iter().find(|e| e.path.ends_with("Alice.json")).unwrap();
+        let alice = entries
+            .iter()
+            .find(|e| e.path.ends_with("Alice.json"))
+            .unwrap();
         let extracted = extract_zip_entry(&mut f, alice, 1024 * 1024).unwrap();
         assert_eq!(extracted, br#"{"name":"Alice"}"#);
 

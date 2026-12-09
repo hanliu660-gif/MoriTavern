@@ -206,7 +206,9 @@ pub async fn prompt_preview(
             // 空值回退文案按模式区分:roleplay 空 = 用内置人设模板;
             // task 走到这里 = 覆盖层 Some("") 显式清空(None 已被 for_mode 注入任务默认词)
             let fallback = match mode {
-                AppMode::Task => "任务模式 Agent 系统提示词已显式清空,执行时仅注入下方三层固定提示词",
+                AppMode::Task => {
+                    "任务模式 Agent 系统提示词已显式清空,执行时仅注入下方三层固定提示词"
+                }
                 AppMode::Roleplay => "内置默认角色扮演 / 文学创作模板（运行时按角色展开）",
             };
             push_preview_layer(&mut layers, "default_template", "system", 5, fallback);

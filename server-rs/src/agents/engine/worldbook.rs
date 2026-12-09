@@ -131,8 +131,9 @@ pub(crate) fn inject_st_mvu_protocol_if_missing(
             .map(|s| s.to_string())
             .unwrap_or_else(|| state_block_text(vars))
     };
-    buckets.at_depth.push(
-        super::messages::st_assemble::DepthInjectItem {
+    buckets
+        .at_depth
+        .push(super::messages::st_assemble::DepthInjectItem {
             source_id: "mori-mvu-protocol".to_string(),
             source_name: "MVU 状态更新协议".to_string(),
             role: "system".to_string(),
@@ -140,8 +141,7 @@ pub(crate) fn inject_st_mvu_protocol_if_missing(
             depth: 0,
             order: 9999,
             kind: "absolute",
-        },
-    );
+        });
     true
 }
 
@@ -414,7 +414,8 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                 continue;
             }
             let rendered = render_assistant_content_with(&e.content, ctx);
-            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
+            let after_re =
+                apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
             if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
                     recursion_sources.push(after_re.clone());
@@ -520,7 +521,8 @@ pub(crate) fn collect_world_text_grouped_with_opts(
         }
         if !e.content.trim().is_empty() {
             let rendered = render_assistant_content_with(&e.content, ctx);
-            let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
+            let after_re =
+                apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
             if !after_re.trim().is_empty() {
                 if !e.st.prevent_recursion {
                     recursion_sources.push(after_re.clone());
@@ -597,7 +599,11 @@ pub(crate) fn collect_world_text_grouped_with_opts(
                 }
                 if !e.content.trim().is_empty() {
                     let rendered = render_assistant_content_with(&e.content, ctx);
-                    let after_re = apply_wi_regex(&rendered, e.depth.max(0) as u32, ctx.data.scopes.as_deref());
+                    let after_re = apply_wi_regex(
+                        &rendered,
+                        e.depth.max(0) as u32,
+                        ctx.data.scopes.as_deref(),
+                    );
                     if !after_re.trim().is_empty() {
                         if !e.st.prevent_recursion {
                             next_sources.push(after_re.clone());
@@ -793,10 +799,7 @@ fn expand_world_entry_keys<'a>(
     let eff_char = if !char_name.is_empty() {
         char_name
     } else {
-        ctx.data
-            .character
-            .map(|c| c.name.as_str())
-            .unwrap_or("")
+        ctx.data.character.map(|c| c.name.as_str()).unwrap_or("")
     };
     let char_desc = ctx
         .data

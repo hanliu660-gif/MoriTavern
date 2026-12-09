@@ -27,16 +27,16 @@ fn extract_settings_regex(settings: &Value) -> Vec<Value> {
 
 /// 从 `settings.json` 解析 `world_info.charLore`（角色额外世界书绑定）和 `world_info.globalSelect`
 /// 兼容旧版 ST（顶层 `world_info`）与 TauriTavern / 新版 ST（`world_info_settings.world_info`）
-fn extract_world_info_bindings(settings: &Value) -> (HashMap<String, Vec<String>>, HashSet<String>) {
+fn extract_world_info_bindings(
+    settings: &Value,
+) -> (HashMap<String, Vec<String>>, HashSet<String>) {
     let mut char_lore: HashMap<String, Vec<String>> = HashMap::new();
     let mut global_select: HashSet<String> = HashSet::new();
-    let wi = settings
-        .get("world_info")
-        .or_else(|| {
-            settings
-                .get("world_info_settings")
-                .and_then(|w| w.get("world_info"))
-        });
+    let wi = settings.get("world_info").or_else(|| {
+        settings
+            .get("world_info_settings")
+            .and_then(|w| w.get("world_info"))
+    });
     let Some(wi) = wi else {
         return (char_lore, global_select);
     };
@@ -106,7 +106,9 @@ fn parse_st_qr_entries(raw: &Value) -> Vec<QuickReplyRecord> {
     };
     let mut out = Vec::new();
     for (idx, item) in items.iter().enumerate() {
-        let Some(obj) = item.as_object() else { continue };
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
         let content = obj
             .get("message")
             .or_else(|| obj.get("content"))
@@ -134,7 +136,11 @@ fn parse_st_qr_entries(raw: &Value) -> Vec<QuickReplyRecord> {
         let enabled = obj
             .get("enabled")
             .and_then(|v| v.as_bool())
-            .unwrap_or_else(|| !obj.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false));
+            .unwrap_or_else(|| {
+                !obj.get("disabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            });
         out.push(QuickReplyRecord {
             id: 0,
             name: if name.is_empty() {
@@ -199,25 +205,29 @@ pub fn scan_st_source(source: &StSource, svcs: &StMigrateServices<'_>) -> StScan
     // 1. 角色卡（流式单文件读取，解析完立刻释放字节，杜绝 2GB 大包爆内存）
     let mut characters = ScanCategorySummary::default();
     let mut known_char_keys: HashSet<String> = existing_chars.clone();
-    source.for_each_subdir_file("characters", &["png", "charx", "json"], |rel_name, bytes| {
-        let stem = stem_of(rel_name);
-        let parsed_name = parse_character_card(&bytes, rel_name)
-            .ok()
-            .map(|c| c.name)
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| stem.clone());
-        characters.count += 1;
-        if existing_chars.contains(&parsed_name.to_lowercase())
-            || existing_chars.contains(&stem.to_lowercase())
-        {
-            characters.conflicts += 1;
-        }
-        known_char_keys.insert(stem.to_lowercase());
-        known_char_keys.insert(parsed_name.to_lowercase());
-        if characters.items.len() < 12 {
-            characters.items.push(parsed_name);
-        }
-    });
+    source.for_each_subdir_file(
+        "characters",
+        &["png", "charx", "json"],
+        |rel_name, bytes| {
+            let stem = stem_of(rel_name);
+            let parsed_name = parse_character_card(&bytes, rel_name)
+                .ok()
+                .map(|c| c.name)
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| stem.clone());
+            characters.count += 1;
+            if existing_chars.contains(&parsed_name.to_lowercase())
+                || existing_chars.contains(&stem.to_lowercase())
+            {
+                characters.conflicts += 1;
+            }
+            known_char_keys.insert(stem.to_lowercase());
+            known_char_keys.insert(parsed_name.to_lowercase());
+            if characters.items.len() < 12 {
+                characters.items.push(parsed_name);
+            }
+        },
+    );
 
     // 2. 聊天记录 .jsonl（流式逐条校验，校验完立刻释放内存）
     let mut chats = ScanCategorySummary::default();
@@ -383,74 +393,79 @@ pub fn execute_st_import(
                     embedded_book_names.insert(n);
                 }
             } else if let Some(w) = ext_w {
-                char_world_only_links.entry(w).or_insert_with(|| c.id.clone());
+                char_world_only_links
+                    .entry(w)
+                    .or_insert_with(|| c.id.clone());
             }
         }
     }
 
     // 1. 角色卡（流式单文件落库）
     if opts.characters {
-        source.for_each_subdir_file("characters", &["png", "charx", "json"], |rel_name, bytes| {
-            let stem = stem_of(rel_name);
-            let parsed = parse_character_card(&bytes, rel_name).ok();
-            let parsed_name = parsed
-                .as_ref()
-                .map(|c| c.name.clone())
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| stem.clone());
-            let dup = char_lookup
-                .get(&parsed_name.to_lowercase())
-                .or_else(|| char_lookup.get(&stem.to_lowercase()))
-                .cloned();
-            if skip_existing && dup.is_some() {
-                if let Some(cid) = dup {
-                    char_lookup.insert(stem.to_lowercase(), cid.clone());
-                    if let Some(card) = parsed.as_ref() {
-                        let (ext_w, cb_n, has_emb) = inspect_card_world_link(&card.data);
-                        if has_emb {
-                            if let Some(w) = ext_w {
-                                embedded_book_names.insert(w);
+        source.for_each_subdir_file(
+            "characters",
+            &["png", "charx", "json"],
+            |rel_name, bytes| {
+                let stem = stem_of(rel_name);
+                let parsed = parse_character_card(&bytes, rel_name).ok();
+                let parsed_name = parsed
+                    .as_ref()
+                    .map(|c| c.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| stem.clone());
+                let dup = char_lookup
+                    .get(&parsed_name.to_lowercase())
+                    .or_else(|| char_lookup.get(&stem.to_lowercase()))
+                    .cloned();
+                if skip_existing && dup.is_some() {
+                    if let Some(cid) = dup {
+                        char_lookup.insert(stem.to_lowercase(), cid.clone());
+                        if let Some(card) = parsed.as_ref() {
+                            let (ext_w, cb_n, has_emb) = inspect_card_world_link(&card.data);
+                            if has_emb {
+                                if let Some(w) = ext_w {
+                                    embedded_book_names.insert(w);
+                                }
+                                if let Some(n) = cb_n {
+                                    embedded_book_names.insert(n);
+                                }
+                            } else if let Some(w) = ext_w {
+                                char_world_only_links.entry(w).or_insert(cid);
                             }
-                            if let Some(n) = cb_n {
-                                embedded_book_names.insert(n);
-                            }
-                        } else if let Some(w) = ext_w {
-                            char_world_only_links.entry(w).or_insert(cid);
                         }
                     }
+                    report.characters.skipped += 1;
+                    return;
                 }
-                report.characters.skipped += 1;
-                return;
-            }
-            match svcs.characters.upload(&bytes, rel_name) {
-                Ok(rec) => {
-                    char_lookup.insert(stem.to_lowercase(), rec.id.clone());
-                    char_lookup.insert(rec.chara_name.to_lowercase(), rec.id.clone());
-                    char_lookup.insert(rec.name.to_lowercase(), rec.id.clone());
-                    if let Some(card) = parsed.as_ref() {
-                        let (ext_w, cb_n, has_emb) = inspect_card_world_link(&card.data);
-                        if has_emb {
-                            if let Some(w) = ext_w {
-                                embedded_book_names.insert(w);
+                match svcs.characters.upload(&bytes, rel_name) {
+                    Ok(rec) => {
+                        char_lookup.insert(stem.to_lowercase(), rec.id.clone());
+                        char_lookup.insert(rec.chara_name.to_lowercase(), rec.id.clone());
+                        char_lookup.insert(rec.name.to_lowercase(), rec.id.clone());
+                        if let Some(card) = parsed.as_ref() {
+                            let (ext_w, cb_n, has_emb) = inspect_card_world_link(&card.data);
+                            if has_emb {
+                                if let Some(w) = ext_w {
+                                    embedded_book_names.insert(w);
+                                }
+                                if let Some(n) = cb_n {
+                                    embedded_book_names.insert(n);
+                                }
+                            } else if let Some(w) = ext_w {
+                                char_world_only_links
+                                    .entry(w)
+                                    .or_insert_with(|| rec.id.clone());
                             }
-                            if let Some(n) = cb_n {
-                                embedded_book_names.insert(n);
-                            }
-                        } else if let Some(w) = ext_w {
-                            char_world_only_links.entry(w).or_insert_with(|| rec.id.clone());
                         }
+                        report.characters.imported += 1;
                     }
-                    report.characters.imported += 1;
+                    Err(e) => {
+                        report.characters.failed += 1;
+                        report.characters.details.push(format!("{rel_name}：{e}"));
+                    }
                 }
-                Err(e) => {
-                    report.characters.failed += 1;
-                    report
-                        .characters
-                        .details
-                        .push(format!("{rel_name}：{e}"));
-                }
-            }
-        });
+            },
+        );
     }
 
     // 2. 世界书 + 还原 world_info.charLore / globalSelect 绑定（防重复注入与非全局书误全开）
@@ -546,10 +561,7 @@ pub fn execute_st_import(
                 Ok(p) => p,
                 Err(e) => {
                     report.chats.failed += 1;
-                    report
-                        .chats
-                        .details
-                        .push(format!("{folder}/{fname}：{e}"));
+                    report.chats.details.push(format!("{folder}/{fname}：{e}"));
                     return;
                 }
             };
@@ -567,25 +579,20 @@ pub fn execute_st_import(
                 Ok(sess) => match svcs.sessions.import_chat(&sess.id, parsed.messages) {
                     Ok(_) => {
                         if let Some(stat_data) = last_mvu_stat {
-                            let avars = crate::parsing::assistant::AssistantVars::from_value(stat_data);
+                            let avars =
+                                crate::parsing::assistant::AssistantVars::from_value(stat_data);
                             let _ = svcs.sessions.save_assistant_vars(&sess.id, &avars);
                         }
                         report.chats.imported += 1;
                     }
                     Err(e) => {
                         report.chats.failed += 1;
-                        report
-                            .chats
-                            .details
-                            .push(format!("{folder}/{fname}：{e}"));
+                        report.chats.details.push(format!("{folder}/{fname}：{e}"));
                     }
                 },
                 Err(e) => {
                     report.chats.failed += 1;
-                    report
-                        .chats
-                        .details
-                        .push(format!("{folder}/{fname}：{e}"));
+                    report.chats.details.push(format!("{folder}/{fname}：{e}"));
                 }
             }
         });
@@ -597,8 +604,11 @@ pub fn execute_st_import(
             .preset_library
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let mut existing: HashSet<String> =
-            lib.list().into_iter().map(|p| p.name.to_lowercase()).collect();
+        let mut existing: HashSet<String> = lib
+            .list()
+            .into_iter()
+            .map(|p| p.name.to_lowercase())
+            .collect();
         source.for_each_subdir_file("OpenAI Settings", &["json"], |rel_name, bytes| {
             let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
                 return;
@@ -852,8 +862,10 @@ mod tt_audit_tests {
         println!("\n=== 3. Worldbooks ===");
         let mut wb_ok = 0usize;
         let mut wb_err = 0usize;
-        src.for_each_subdir_file("worlds", &["json"], |name, bytes| {
-            match serde_json::from_slice::<Value>(&bytes) {
+        src.for_each_subdir_file(
+            "worlds",
+            &["json"],
+            |name, bytes| match serde_json::from_slice::<Value>(&bytes) {
                 Ok(v) => {
                     let ents = collect_entries(&v);
                     wb_ok += 1;
@@ -863,8 +875,8 @@ mod tt_audit_tests {
                     wb_err += 1;
                     println!("  [WB FAIL] {name}: {e}");
                 }
-            }
-        });
+            },
+        );
 
         println!("\n=== 4. Chats ===");
         let mut ch_ok = 0usize;

@@ -53,7 +53,13 @@ fn swipe_without_mvu_rolls_back_to_previous_assistant_or_empty() {
     );
 
     // 2) 首条消息切回自带 mvu 的 swipe → 恢复该 swipe 的 stat_data
-    sync_swipe_assistant_vars(&svc, "s1", m0.id, Some(json!({ "hp": 100, "lv": 1 })), "开场白A");
+    sync_swipe_assistant_vars(
+        &svc,
+        "s1",
+        m0.id,
+        Some(json!({ "hp": 100, "lv": 1 })),
+        "开场白A",
+    );
     assert_eq!(
         svc.load_assistant_vars("s1").tree(),
         &json!({ "hp": 100, "lv": 1 })

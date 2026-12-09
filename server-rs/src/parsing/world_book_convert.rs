@@ -371,9 +371,18 @@ mod tests {
         });
         convert_world_book(&mut book);
         let parsed = crate::parsing::world_book::collect_entries(&book);
-        assert_eq!(parsed.iter().find(|e| e.id == 0).unwrap().role.as_deref(), Some("system"));
-        assert_eq!(parsed.iter().find(|e| e.id == 1).unwrap().role.as_deref(), Some("user"));
-        assert_eq!(parsed.iter().find(|e| e.id == 2).unwrap().role.as_deref(), Some("assistant"));
+        assert_eq!(
+            parsed.iter().find(|e| e.id == 0).unwrap().role.as_deref(),
+            Some("system")
+        );
+        assert_eq!(
+            parsed.iter().find(|e| e.id == 1).unwrap().role.as_deref(),
+            Some("user")
+        );
+        assert_eq!(
+            parsed.iter().find(|e| e.id == 2).unwrap().role.as_deref(),
+            Some("assistant")
+        );
     }
 
     /// 已规范条目原样保留(值不变)

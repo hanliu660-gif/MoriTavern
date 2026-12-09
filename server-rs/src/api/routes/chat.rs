@@ -82,10 +82,16 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
         // 角色卡资源页作者脚本的自由生成桥(吸血鬼卡开场白等;一次性、非流式、不写会话)
         .route("/api/chat/generate-raw", post(chat::generate_raw))
         .route("/api/chat/stop", post(chat::stop))
-        .route("/api/chat/compact", post(chat::compact).put(chat::update_compact))
+        .route(
+            "/api/chat/compact",
+            post(chat::compact).put(chat::update_compact),
+        )
         .route("/api/chat/compact/status", get(chat::compact_status))
         .route("/api/chat/compact/prefs", put(chat::update_compact_prefs))
-        .route("/api/chat/compact/consolidate", post(chat::consolidate_compact))
+        .route(
+            "/api/chat/compact/consolidate",
+            post(chat::consolidate_compact),
+        )
         .route("/api/chat/compact/rollback", post(chat::rollback_compact))
         .route("/api/chat/compact/clear", post(chat::clear_compact))
 }

@@ -125,10 +125,7 @@ impl GeminiParser {
             .and_then(Value::as_array)
             .and_then(|arr| arr.first())
         {
-            if let Some(parts) = cand
-                .pointer("/content/parts")
-                .and_then(Value::as_array)
-            {
+            if let Some(parts) = cand.pointer("/content/parts").and_then(Value::as_array) {
                 for part in parts {
                     let is_thought = part
                         .get("thought")

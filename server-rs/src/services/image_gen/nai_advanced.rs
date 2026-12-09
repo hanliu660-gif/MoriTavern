@@ -124,10 +124,7 @@ pub fn parse_naiv4vibe_json(raw: &str, fallback_name: &str) -> Result<Vec<NaiVib
                         .and_then(extract_first_encoding_from_map)
                 });
             if let Some(encoding) = enc {
-                let strength = item
-                    .get("strength")
-                    .and_then(|x| x.as_f64())
-                    .unwrap_or(0.6) as f32;
+                let strength = item.get("strength").and_then(|x| x.as_f64()).unwrap_or(0.6) as f32;
                 let info = item
                     .get("information_extracted")
                     .and_then(|x| x.as_f64())
@@ -196,9 +193,7 @@ pub fn pick_best_97_bucket(src_ratio: f64) -> (u32, u32) {
     let target_area: f64 = 1_572_864.0; // 1024 * 1536
 
     // 48 个竖向 + 1 个方形 + 48 个横向 = 97 桶
-    let ratios: Vec<f64> = (-48..=48)
-        .map(|i| (i as f64 / 48.0 * 1.15).exp())
-        .collect();
+    let ratios: Vec<f64> = (-48..=48).map(|i| (i as f64 / 48.0 * 1.15).exp()).collect();
     for r in ratios {
         let raw_w = (target_area * r).sqrt();
         let raw_h = (target_area / r).sqrt();

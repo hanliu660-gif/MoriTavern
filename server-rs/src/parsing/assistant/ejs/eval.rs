@@ -267,7 +267,9 @@ pub(super) fn eval_expr(env: &mut Env, expr: &Expr) -> Result<JsValue, String> {
                                 .iter()
                                 .map(|(k, v)| JsValue::Arr(vec![k.clone(), v.clone()])),
                         ),
-                        JsValue::Str(s) => out.extend(s.chars().map(|c| JsValue::Str(c.to_string()))),
+                        JsValue::Str(s) => {
+                            out.extend(s.chars().map(|c| JsValue::Str(c.to_string())))
+                        }
                         _ => {}
                     },
                 }

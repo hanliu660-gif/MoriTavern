@@ -52,7 +52,12 @@ fn query_string_set(conn: &Connection, sql: &str) -> HashSet<String> {
     rows.flatten().collect()
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path, overwrite: bool, copied: &mut usize) -> Result<(), String> {
+fn copy_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    overwrite: bool,
+    copied: &mut usize,
+) -> Result<(), String> {
     if !src.is_dir() {
         return Ok(());
     }
@@ -67,8 +72,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, overwrite: bool, copied: &mut usiz
             if !overwrite && target.exists() {
                 continue;
             }
-            fs::copy(&p, &target)
-                .map_err(|e| format!("复制文件 {} 失败: {e}", p.display()))?;
+            fs::copy(&p, &target).map_err(|e| format!("复制文件 {} 失败: {e}", p.display()))?;
             *copied += 1;
         }
     }
@@ -476,7 +480,8 @@ pub fn execute_kedai_import(
                 } else {
                     config.data_dir.join(sub)
                 };
-                if let Err(e) = copy_dir_recursive(&src_sub, &dst_sub, is_replace, &mut files_copied)
+                if let Err(e) =
+                    copy_dir_recursive(&src_sub, &dst_sub, is_replace, &mut files_copied)
                 {
                     warnings.push(e);
                 }
@@ -513,4 +518,3 @@ pub fn execute_kedai_import(
         warnings,
     })
 }
-

@@ -439,12 +439,17 @@ impl CharacterService {
             .collect();
         let file_name = format!(
             "{}_{}.json",
-            if safe_stem.is_empty() { "extracted" } else { &safe_stem },
+            if safe_stem.is_empty() {
+                "extracted"
+            } else {
+                &safe_stem
+            },
             &id[..8]
         );
         let file_path = self.data_dir.join("characters").join(&file_name);
         let json_str = serde_json::to_string_pretty(card_json).unwrap_or_else(|_| "{}".into());
-        std::fs::write(&file_path, json_str.as_bytes()).map_err(|e| format!("写角色文件失败: {e}"))?;
+        std::fs::write(&file_path, json_str.as_bytes())
+            .map_err(|e| format!("写角色文件失败: {e}"))?;
 
         let avatar_path = source_avatar_path
             .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_file())
@@ -511,7 +516,14 @@ impl CharacterService {
         first_mes: Option<&str>,
         alternate_greetings: Option<&[String]>,
     ) -> Option<CharacterRecord> {
-        self.update_with_tags(id, chara_name, description, first_mes, alternate_greetings, None)
+        self.update_with_tags(
+            id,
+            chara_name,
+            description,
+            first_mes,
+            alternate_greetings,
+            None,
+        )
     }
 
     /// 原子更新角色名称/设定/开场白/备用开场/标签，同步回写 data_raw（含 V3 data 子对象标签）。
@@ -712,7 +724,10 @@ impl CharacterService {
                     .and_then(|e| e.to_str())
                     .filter(|e| !e.is_empty())
                     .unwrap_or("png");
-                let dst = self.data_dir.join("avatars").join(format!("{new_id}.{ext}"));
+                let dst = self
+                    .data_dir
+                    .join("avatars")
+                    .join(format!("{new_id}.{ext}"));
                 std::fs::copy(&src_path, &dst)
                     .ok()
                     .map(|_| dst.to_string_lossy().to_string())
@@ -738,7 +753,10 @@ impl CharacterService {
         if let Err(e) = insert_res {
             return Some(Err(format!("写入副本数据库失败: {e}")));
         }
-        Some(self.get(&new_id).ok_or_else(|| "读取角色副本失败".to_string()))
+        Some(
+            self.get(&new_id)
+                .ok_or_else(|| "读取角色副本失败".to_string()),
+        )
     }
 
     /// 删除:删库记录 + 删原文件与头像文件,级联删会话/消息

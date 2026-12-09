@@ -184,6 +184,9 @@ mod tests {
     #[test]
     fn counts_summary_segments_accurately() {
         assert_eq!(count_summary_segments(""), 0);
-        assert_eq!(count_summary_segments("第一段\n\n第二段\n\n  \n\n第三段"), 3);
+        assert_eq!(
+            count_summary_segments("第一段\n\n第二段\n\n  \n\n第三段"),
+            3
+        );
     }
 }

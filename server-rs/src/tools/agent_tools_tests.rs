@@ -318,9 +318,7 @@ async fn test_write_and_replace_bubble() {
     let r4 = reg
         .execute(
             "replace",
-            &format!(
-                r#"{{"operations":[{{"target":"bubble","id":{mid},"action":"delete"}}]}}"#
-            ),
+            &format!(r#"{{"operations":[{{"target":"bubble","id":{mid},"action":"delete"}}]}}"#),
             ctx.clone(),
         )
         .await
@@ -661,11 +659,7 @@ async fn subtask_result_truncates_with_marker() {
 // ==================== 任务编排契约加固(审计 A/B/C/E/F) ====================
 
 /// 造一个满足 agent_subtasks FK 的真实会话,并授权敏感工具
-fn mk_authorized_session(
-    deps: &Arc<ToolDeps>,
-    reg: &ToolRegistry,
-    tools: &[&str],
-) -> ToolContext {
+fn mk_authorized_session(deps: &Arc<ToolDeps>, reg: &ToolRegistry, tools: &[&str]) -> ToolContext {
     deps.characters.seed_default_character();
     let session = deps
         .sessions

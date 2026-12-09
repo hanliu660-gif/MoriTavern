@@ -7,12 +7,12 @@ mod anthropic_parser;
 mod gemini;
 mod gemini_parser;
 mod openai_body;
-mod stream_pump;
 mod request_policy;
 mod responses_parser;
 mod retry;
 pub mod route_probe;
 mod sse_parser;
+mod stream_pump;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -22,20 +22,20 @@ mod tool_accum;
 use crate::models::llm_error::{LlmError, TransportFailure};
 use crate::models::types::{GenerationParams, LlmMessage, LlmStreamChunk};
 use anthropic::build_anthropic_body;
-use openai_body::{build_chat_body, build_responses_body, split_data_url, usable_images};
-#[cfg(test)]
-#[allow(unused_imports)]
-use openai_body::to_openai_messages;
-use stream_pump::{read_sse_stream, StreamParser};
 use anthropic_parser::AnthropicParser;
 use gemini::build_gemini_body;
 use gemini_parser::GeminiParser;
+#[cfg(test)]
+#[allow(unused_imports)]
+use openai_body::to_openai_messages;
+use openai_body::{build_chat_body, build_responses_body, split_data_url, usable_images};
 use reqwest::Client;
 use responses_parser::ResponsesParser;
 use retry::{log_retry, notify_retry, retry_delay, send_with_abort, wait_retry, MAX_ATTEMPTS};
 use serde_json::{json, Value};
 use sse_parser::SseParser;
 use std::time::Duration;
+use stream_pump::{read_sse_stream, StreamParser};
 use tokio::sync::{mpsc, watch};
 
 /// 接口方言取值(settings 层 `ConnectionProfile.api_style` 的线格式,serde 字符串):
@@ -480,7 +480,11 @@ impl OpenAiCompatibleConnector {
             if retryable && attempt < max_attempts {
                 if matches!(code, 502 | 503 | 504 | 524) && url_idx + 1 < urls.len() {
                     url_idx += 1;
-                    notify_retry(&tx, attempt, &format!("上游返回 {status}，已自动切换备用地址重试"));
+                    notify_retry(
+                        &tx,
+                        attempt,
+                        &format!("上游返回 {status}，已自动切换备用地址重试"),
+                    );
                 } else {
                     notify_retry(&tx, attempt, &format!("上游返回 {status}"));
                 }
@@ -517,4 +521,3 @@ pub fn connector_type(config_connector: &str) -> String {
         "mock".into()
     }
 }
-

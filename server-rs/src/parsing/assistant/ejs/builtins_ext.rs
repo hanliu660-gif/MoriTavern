@@ -50,7 +50,10 @@ pub(super) fn lodash_object() -> JsValue {
             "isPlainObject".into(),
             JsValue::Builtin(Builtin::LodashIsPlainObject),
         ),
-        ("cloneDeep".into(), JsValue::Builtin(Builtin::LodashCloneDeep)),
+        (
+            "cloneDeep".into(),
+            JsValue::Builtin(Builtin::LodashCloneDeep),
+        ),
         ("uniq".into(), JsValue::Builtin(Builtin::LodashUniq)),
         ("clamp".into(), JsValue::Builtin(Builtin::LodashClamp)),
         ("includes".into(), JsValue::Builtin(Builtin::LodashIncludes)),
@@ -520,14 +523,15 @@ fn eval_lodash_iteratee(
     col: &JsValue,
 ) -> Result<JsValue, String> {
     match iteratee {
-        JsValue::Fn(_) | JsValue::Builtin(_) | JsValue::Method(..) => {
-            call(env, iteratee, None, &[item.clone(), key_or_idx, col.clone()])
-        }
+        JsValue::Fn(_) | JsValue::Builtin(_) | JsValue::Method(..) => call(
+            env,
+            iteratee,
+            None,
+            &[item.clone(), key_or_idx, col.clone()],
+        ),
         JsValue::Str(_) | JsValue::Arr(_) => Ok(lodash_get(item, iteratee, None)),
         JsValue::Obj(pattern) => {
-            let matched = pattern
-                .iter()
-                .all(|(k, v)| loose_eq(&get_prop(item, k), v));
+            let matched = pattern.iter().all(|(k, v)| loose_eq(&get_prop(item, k), v));
             Ok(JsValue::Bool(matched))
         }
         JsValue::Undefined => Ok(item.clone()),
@@ -579,11 +583,31 @@ fn construct_date_ms(args: &[JsValue]) -> i64 {
     }
     let year = js_to_num(&args[0]) as i32;
     let month = (js_to_num(&args[1]) as u32).saturating_add(1).clamp(1, 12);
-    let day = args.get(2).map(|v| js_to_num(v) as u32).unwrap_or(1).clamp(1, 31);
-    let hour = args.get(3).map(|v| js_to_num(v) as u32).unwrap_or(0).min(23);
-    let min = args.get(4).map(|v| js_to_num(v) as u32).unwrap_or(0).min(59);
-    let sec = args.get(5).map(|v| js_to_num(v) as u32).unwrap_or(0).min(59);
-    let ms = args.get(6).map(|v| js_to_num(v) as u32).unwrap_or(0).min(999);
+    let day = args
+        .get(2)
+        .map(|v| js_to_num(v) as u32)
+        .unwrap_or(1)
+        .clamp(1, 31);
+    let hour = args
+        .get(3)
+        .map(|v| js_to_num(v) as u32)
+        .unwrap_or(0)
+        .min(23);
+    let min = args
+        .get(4)
+        .map(|v| js_to_num(v) as u32)
+        .unwrap_or(0)
+        .min(59);
+    let sec = args
+        .get(5)
+        .map(|v| js_to_num(v) as u32)
+        .unwrap_or(0)
+        .min(59);
+    let ms = args
+        .get(6)
+        .map(|v| js_to_num(v) as u32)
+        .unwrap_or(0)
+        .min(999);
     NaiveDate::from_ymd_opt(year, month, day)
         .and_then(|d| d.and_hms_milli_opt(hour, min, sec, ms))
         .and_then(|ndt| Local.from_local_datetime(&ndt).single())
@@ -727,8 +751,7 @@ pub(super) fn call_builtins_ext(
         Builtin::MapCtor => {
             let mut entries: Vec<(JsValue, JsValue)> = Vec::new();
             let upsert = |vec: &mut Vec<(JsValue, JsValue)>, k: JsValue, v: JsValue| {
-                if let Some((_, existing)) =
-                    vec.iter_mut().find(|(ek, _)| same_value_zero(ek, &k))
+                if let Some((_, existing)) = vec.iter_mut().find(|(ek, _)| same_value_zero(ek, &k))
                 {
                     *existing = v;
                 } else {
@@ -759,8 +782,7 @@ pub(super) fn call_builtins_ext(
                 let k = arg(0);
                 let v = arg(1);
                 let mut vec = m.borrow_mut();
-                if let Some((_, existing)) =
-                    vec.iter_mut().find(|(ek, _)| same_value_zero(ek, &k))
+                if let Some((_, existing)) = vec.iter_mut().find(|(ek, _)| same_value_zero(ek, &k))
                 {
                     *existing = v;
                 } else {
@@ -938,27 +960,16 @@ pub(super) fn call_builtins_ext(
             }
             Ok(JsValue::Undefined)
         }
-        Builtin::LodashSome => {
-            let col = arg(0);
-            let pred = arg(1);
+        Builtin::LodashSome | Builtin::LodashEvery => {
+            let is_every = matches!(b, Builtin::LodashEvery);
+            let (col, pred) = (arg(0), arg(1));
             for (k, v) in collection_entries(&col) {
-                let r = eval_lodash_iteratee(env, &pred, &v, k, &col)?;
-                if truthy(&r) {
-                    return Ok(JsValue::Bool(true));
+                let hit = truthy(&eval_lodash_iteratee(env, &pred, &v, k, &col)?);
+                if hit != is_every {
+                    return Ok(JsValue::Bool(!is_every));
                 }
             }
-            Ok(JsValue::Bool(false))
-        }
-        Builtin::LodashEvery => {
-            let col = arg(0);
-            let pred = arg(1);
-            for (k, v) in collection_entries(&col) {
-                let r = eval_lodash_iteratee(env, &pred, &v, k, &col)?;
-                if !truthy(&r) {
-                    return Ok(JsValue::Bool(false));
-                }
-            }
-            Ok(JsValue::Bool(true))
+            Ok(JsValue::Bool(is_every))
         }
         Builtin::LodashSumBy => {
             let col = arg(0);

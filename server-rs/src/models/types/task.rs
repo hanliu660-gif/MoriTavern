@@ -629,4 +629,3 @@ pub struct TaskFileChangeRecord {
     pub has_baseline: bool,
     pub created_at: String,
 }
-

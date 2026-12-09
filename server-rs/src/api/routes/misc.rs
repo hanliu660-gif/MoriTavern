@@ -17,16 +17,28 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/app-update/start", post(app_update::start))
         .route("/api/app-update/apply", post(app_update::apply))
         .route("/api/app-update/reset", post(app_update::reset))
-        .route("/api/app-update/web-patch/status", get(app_update::web_patch_status))
-        .route("/api/app-update/web-patch/apply", post(app_update::web_patch_apply))
-        .route("/api/app-update/web-patch/rollback", post(app_update::web_patch_rollback))
+        .route(
+            "/api/app-update/web-patch/status",
+            get(app_update::web_patch_status),
+        )
+        .route(
+            "/api/app-update/web-patch/apply",
+            post(app_update::web_patch_apply),
+        )
+        .route(
+            "/api/app-update/web-patch/rollback",
+            post(app_update::web_patch_rollback),
+        )
         // 数据位置(盘符选择):状态查询 + 选择/迁移(2026-11)
         .route(
             "/api/data-location",
             get(data_location::get).put(data_location::put),
         )
         // 多端增量同步(Phase 2.2: 零知识自建云账号 E2EE + 局域网直连配对 + 自动发现 + 标准/加密 WebDAV)
-        .route("/api/sync/config", get(sync::get_config).put(sync::update_config))
+        .route(
+            "/api/sync/config",
+            get(sync::get_config).put(sync::update_config),
+        )
         .route("/api/sync/cloud/info", get(sync::cloud_info))
         .route("/api/sync/cloud/register", post(sync::cloud_register))
         .route("/api/sync/cloud/login", post(sync::cloud_login))
@@ -88,7 +100,10 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         )
         // 导入导出
         .route("/api/export/chat", get(import_export::export_chat))
-        .route("/api/export/chat/clean", get(import_export::export_chat_clean))
+        .route(
+            "/api/export/chat/clean",
+            get(import_export::export_chat_clean),
+        )
         .route("/api/import/chat", post(import_export::import_chat))
         .route(
             "/api/export/chat/jsonl",
@@ -101,20 +116,35 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         // 原生 Kedai 整库探测、扫描与完整迁入（含全局/会话/任务累计用量与媒体/配置）
         .route("/api/kedai-migrate/detect", get(kedai_migrate::detect))
         .route("/api/kedai-migrate/scan", post(kedai_migrate::scan_local))
-        .route("/api/kedai-migrate/import", post(kedai_migrate::import_local))
+        .route(
+            "/api/kedai-migrate/import",
+            post(kedai_migrate::import_local),
+        )
         // 综合导出(IMPHUB bundle v1):一次取回当前模式可用的全部段(下载件 = 综合导入的输入)
         .route("/api/export/bundle", get(import_export::export_bundle))
-        .route("/api/export/rescue-bundle", get(import_export::export_rescue_bundle))
+        .route(
+            "/api/export/rescue-bundle",
+            get(import_export::export_rescue_bundle),
+        )
         // 综合导入原始文件归档(<root>/imports/;前端解析成功后回调,留档不参与解析)
         .route("/api/imports/archive", post(imports::archive))
         // 开放生态：扩展与皮肤工坊（本地 .zip/.json + 免 Git 仓库链接 + 安全模式）
         .route("/api/extensions", get(extensions::list))
-        .route("/api/extensions/install-bytes", post(extensions::install_bytes))
+        .route(
+            "/api/extensions/install-bytes",
+            post(extensions::install_bytes),
+        )
         .route("/api/extensions/install-url", post(extensions::install_url))
-        .route("/api/extensions/install-starter", post(extensions::install_starter))
+        .route(
+            "/api/extensions/install-starter",
+            post(extensions::install_starter),
+        )
         .route("/api/extensions/safe-mode", put(extensions::set_safe_mode))
         .route("/api/extensions/{id}/toggle", post(extensions::toggle))
-        .route("/api/extensions/{id}/update", post(extensions::update_from_source))
+        .route(
+            "/api/extensions/{id}/update",
+            post(extensions::update_from_source),
+        )
         .route("/api/extensions/{id}/entry", get(extensions::get_entry))
         .route("/api/extensions/{id}", delete(extensions::remove))
         // 插件(自定义工具)
@@ -223,29 +253,50 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
         .route("/api/audio/settings", put(audio::update_settings))
         .route("/api/audio/playlist", put(audio::update_playlist))
         // 多角色 TTS 语音朗读（Phase 3.2）
-        .route("/api/tts/config", get(tts::get_config).put(tts::update_config))
+        .route(
+            "/api/tts/config",
+            get(tts::get_config).put(tts::update_config),
+        )
         .route("/api/tts/synthesize", post(tts::synthesize))
         .route("/api/tts/cache/{filename}", get(tts::get_cached_audio))
         .route("/api/tts/cache", delete(tts::clear_cache))
         // 多角色群聊（Phase 4.1）
-        .route("/api/group-chat", get(group_chat::list_groups).post(group_chat::create_group))
+        .route(
+            "/api/group-chat",
+            get(group_chat::list_groups).post(group_chat::create_group),
+        )
         .route(
             "/api/group-chat/{session_id}",
             get(group_chat::get_group)
                 .put(group_chat::update_group)
                 .delete(group_chat::delete_group),
         )
-        .route("/api/group-chat/{session_id}/next", post(group_chat::set_next_speaker))
+        .route(
+            "/api/group-chat/{session_id}/next",
+            post(group_chat::set_next_speaker),
+        )
         // 全局默认副 API（记忆表 / 会话压缩 / 小手机 / 生图提词共用）与备用镜像地址容灾
-        .route("/api/settings/aux-api", get(aux_api::get_config).put(aux_api::put_config))
+        .route(
+            "/api/settings/aux-api",
+            get(aux_api::get_config).put(aux_api::put_config),
+        )
         .route(
             "/api/settings/connection-fallbacks",
             get(aux_api::get_fallbacks).put(aux_api::put_fallbacks),
         )
         // 剧情联动小手机（Phase 4.2：朋友圈 / 角色日记 / 小剧场）
-        .route("/api/phone-sim/config", get(phone_sim::get_config).put(phone_sim::update_config))
-        .route("/api/phone-sim/session/{session_id}", get(phone_sim::get_session_phone))
-        .route("/api/phone-sim/session/{session_id}/moment", post(phone_sim::generate_moment))
+        .route(
+            "/api/phone-sim/config",
+            get(phone_sim::get_config).put(phone_sim::update_config),
+        )
+        .route(
+            "/api/phone-sim/session/{session_id}",
+            get(phone_sim::get_session_phone),
+        )
+        .route(
+            "/api/phone-sim/session/{session_id}/moment",
+            post(phone_sim::generate_moment),
+        )
         .route(
             "/api/phone-sim/session/{session_id}/moment/{moment_id}/like",
             post(phone_sim::toggle_like_moment),
@@ -254,8 +305,14 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
             "/api/phone-sim/session/{session_id}/moment/{moment_id}/comment",
             post(phone_sim::comment_moment),
         )
-        .route("/api/phone-sim/session/{session_id}/diary", post(phone_sim::generate_diary))
-        .route("/api/phone-sim/session/{session_id}/theater", post(phone_sim::generate_theater))
+        .route(
+            "/api/phone-sim/session/{session_id}/diary",
+            post(phone_sim::generate_diary),
+        )
+        .route(
+            "/api/phone-sim/session/{session_id}/theater",
+            post(phone_sim::generate_theater),
+        )
         .route(
             "/api/phone-sim/session/{session_id}/item/{kind}/{item_id}",
             delete(phone_sim::delete_item),

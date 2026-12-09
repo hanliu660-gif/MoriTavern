@@ -283,7 +283,12 @@ pub fn build_extract_character_prompt(ch: &CharacterRecord, target_name: &str) -
     }
 
     if !ch.description.trim().is_empty() {
-        push_block(&mut source_blocks, &mut budget_left, "原卡描述", &ch.description);
+        push_block(
+            &mut source_blocks,
+            &mut budget_left,
+            "原卡描述",
+            &ch.description,
+        );
     }
     if let Some(raw) = ch.data_raw.as_ref() {
         for (key, label) in [("personality", "原卡性格"), ("scenario", "原卡背景")] {
@@ -338,7 +343,10 @@ pub fn build_extract_character_prompt(ch: &CharacterRecord, target_name: &str) -
     }
 
     let source_text = if source_blocks.is_empty() {
-        format!("（原卡「{}」正文极简，请结合角色名「{target}」补全清晰自然的人物设定）", ch.chara_name)
+        format!(
+            "（原卡「{}」正文极简，请结合角色名「{target}」补全清晰自然的人物设定）",
+            ch.chara_name
+        )
     } else {
         source_blocks.join("\n\n")
     };
@@ -359,7 +367,10 @@ pub fn build_extract_character_prompt(ch: &CharacterRecord, target_name: &str) -
 }
 
 /// 解析模型返回的提取 JSON，缺失字段安全兜底。
-pub fn parse_extracted_spec(raw: &str, fallback_name: &str) -> Result<ExtractedCharacterSpec, String> {
+pub fn parse_extracted_spec(
+    raw: &str,
+    fallback_name: &str,
+) -> Result<ExtractedCharacterSpec, String> {
     let Some(obj) = crate::services::phone_sim_service::extract_json_object(raw) else {
         return Err("模型未返回有效 JSON 格式的角色设定，请重试".into());
     };
@@ -469,7 +480,9 @@ mod tests {
         assert!(names.contains(&"星宫澪"), "names={names:?}");
         assert!(names.contains(&"艾露"), "names={names:?}");
         assert!(names.contains(&"星野梦见"), "names={names:?}");
-        assert!(!names.iter().any(|n| n.contains("mvu") || n.contains("规则") || n.contains("user")));
+        assert!(!names
+            .iter()
+            .any(|n| n.contains("mvu") || n.contains("规则") || n.contains("user")));
 
         let (sys, usr) = build_extract_character_prompt(&ch, "星宫澪");
         assert!(sys.contains("彻底剥离"));

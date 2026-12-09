@@ -75,7 +75,12 @@ fn align64(v: u32) -> u32 {
 
 /// 结合画幅比例与引擎分辨率档位（fast / standard / hd / custom）计算 64px 对齐的实际像素宽高。
 pub fn dimensions_for_profile(aspect: &str, profile: &ImageGenProfile) -> (u32, u32) {
-    match profile.resolution_preset.trim().to_ascii_lowercase().as_str() {
+    match profile
+        .resolution_preset
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "custom" => (align64(profile.width), align64(profile.height)),
         "fast" => match aspect.trim() {
             "2:3" => (576, 832),

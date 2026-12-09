@@ -283,9 +283,7 @@ pub(crate) fn js_to_json(v: &JsValue) -> serde_json::Value {
                 .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
                 .unwrap_or_default(),
         ),
-        JsValue::Set(s) => {
-            serde_json::Value::Array(s.borrow().iter().map(js_to_json).collect())
-        }
+        JsValue::Set(s) => serde_json::Value::Array(s.borrow().iter().map(js_to_json).collect()),
         JsValue::Map(m) => {
             let mut obj = serde_json::Map::new();
             for (k, v) in m.borrow().iter() {

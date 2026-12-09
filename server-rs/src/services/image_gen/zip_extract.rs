@@ -232,7 +232,10 @@ pub fn extract_png_prompt_metadata(bytes: &[u8]) -> Option<String> {
             None
         };
         if let Some((key, val)) = kv {
-            if matches!(key.as_str(), "parameters" | "Description" | "Comment" | "prompt") {
+            if matches!(
+                key.as_str(),
+                "parameters" | "Description" | "Comment" | "prompt"
+            ) {
                 let snippet: String = val.trim().chars().take(2400).collect();
                 if !snippet.is_empty() {
                     parts.push(format!("[{key}]\n{snippet}"));

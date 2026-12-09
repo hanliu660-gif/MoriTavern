@@ -113,10 +113,22 @@ pub fn default_tables() -> Vec<MemoryTableSchema> {
             inject_to_prompt: true,
             inject_to_image: false,
             columns: vec![
-                MemoryTableColumn { key: "name".into(), label: "人物".into() },
-                MemoryTableColumn { key: "role".into(), label: "身份".into() },
-                MemoryTableColumn { key: "relation".into(), label: "关系/态度".into() },
-                MemoryTableColumn { key: "status".into(), label: "当前状态".into() },
+                MemoryTableColumn {
+                    key: "name".into(),
+                    label: "人物".into(),
+                },
+                MemoryTableColumn {
+                    key: "role".into(),
+                    label: "身份".into(),
+                },
+                MemoryTableColumn {
+                    key: "relation".into(),
+                    label: "关系/态度".into(),
+                },
+                MemoryTableColumn {
+                    key: "status".into(),
+                    label: "当前状态".into(),
+                },
             ],
         },
         MemoryTableSchema {
@@ -127,10 +139,22 @@ pub fn default_tables() -> Vec<MemoryTableSchema> {
             inject_to_prompt: true,
             inject_to_image: true,
             columns: vec![
-                MemoryTableColumn { key: "name".into(), label: "人物".into() },
-                MemoryTableColumn { key: "outfit".into(), label: "当前着装".into() },
-                MemoryTableColumn { key: "accessories".into(), label: "发型/配饰".into() },
-                MemoryTableColumn { key: "detail".into(), label: "外貌/状态细节".into() },
+                MemoryTableColumn {
+                    key: "name".into(),
+                    label: "人物".into(),
+                },
+                MemoryTableColumn {
+                    key: "outfit".into(),
+                    label: "当前着装".into(),
+                },
+                MemoryTableColumn {
+                    key: "accessories".into(),
+                    label: "发型/配饰".into(),
+                },
+                MemoryTableColumn {
+                    key: "detail".into(),
+                    label: "外貌/状态细节".into(),
+                },
             ],
         },
         MemoryTableSchema {
@@ -141,10 +165,22 @@ pub fn default_tables() -> Vec<MemoryTableSchema> {
             inject_to_prompt: true,
             inject_to_image: false,
             columns: vec![
-                MemoryTableColumn { key: "name".into(), label: "名称".into() },
-                MemoryTableColumn { key: "kind".into(), label: "类型".into() },
-                MemoryTableColumn { key: "holder".into(), label: "归属/位置".into() },
-                MemoryTableColumn { key: "note".into(), label: "备注".into() },
+                MemoryTableColumn {
+                    key: "name".into(),
+                    label: "名称".into(),
+                },
+                MemoryTableColumn {
+                    key: "kind".into(),
+                    label: "类型".into(),
+                },
+                MemoryTableColumn {
+                    key: "holder".into(),
+                    label: "归属/位置".into(),
+                },
+                MemoryTableColumn {
+                    key: "note".into(),
+                    label: "备注".into(),
+                },
             ],
         },
         MemoryTableSchema {
@@ -155,10 +191,22 @@ pub fn default_tables() -> Vec<MemoryTableSchema> {
             inject_to_prompt: true,
             inject_to_image: false,
             columns: vec![
-                MemoryTableColumn { key: "time".into(), label: "时间/阶段".into() },
-                MemoryTableColumn { key: "place".into(), label: "地点".into() },
-                MemoryTableColumn { key: "summary".into(), label: "事件摘要".into() },
-                MemoryTableColumn { key: "impact".into(), label: "影响/伏笔".into() },
+                MemoryTableColumn {
+                    key: "time".into(),
+                    label: "时间/阶段".into(),
+                },
+                MemoryTableColumn {
+                    key: "place".into(),
+                    label: "地点".into(),
+                },
+                MemoryTableColumn {
+                    key: "summary".into(),
+                    label: "事件摘要".into(),
+                },
+                MemoryTableColumn {
+                    key: "impact".into(),
+                    label: "影响/伏笔".into(),
+                },
             ],
         },
     ]
@@ -191,7 +239,12 @@ fn sanitize_cell(raw: &str) -> String {
 fn sanitize_config(mut cfg: MemoryTableConfig) -> MemoryTableConfig {
     cfg.connection_id = cfg.connection_id.trim().to_string();
     cfg.model_override = cfg.model_override.trim().to_string();
-    cfg.custom_extract_prompt = cfg.custom_extract_prompt.trim().chars().take(1200).collect();
+    cfg.custom_extract_prompt = cfg
+        .custom_extract_prompt
+        .trim()
+        .chars()
+        .take(1200)
+        .collect();
     let heading = cfg.inject_heading.trim().to_string();
     cfg.inject_heading = if heading.is_empty() {
         default_heading()
@@ -398,7 +451,10 @@ pub fn format_image_context(
     if lines.is_empty() {
         None
     } else {
-        Some(format!("【当前记忆表服装/状态实时同步】\n{}", lines.join("\n")))
+        Some(format!(
+            "【当前记忆表服装/状态实时同步】\n{}",
+            lines.join("\n")
+        ))
     }
 }
 
@@ -470,11 +526,7 @@ pub fn parse_and_apply_delta(
     let mut applied = 0usize;
 
     for op in env.ops {
-        let Some(schema) = cfg
-            .tables
-            .iter()
-            .find(|t| t.enabled && t.id == op.table_id)
-        else {
+        let Some(schema) = cfg.tables.iter().find(|t| t.enabled && t.id == op.table_id) else {
             continue;
         };
         let col_len = schema.columns.len();
@@ -484,7 +536,9 @@ pub fn parse_and_apply_delta(
         let key_col = op.key_col.min(col_len - 1);
         let mut norm_row = Vec::with_capacity(col_len);
         for i in 0..col_len {
-            norm_row.push(sanitize_cell(op.row.get(i).map(|s| s.as_str()).unwrap_or("")));
+            norm_row.push(sanitize_cell(
+                op.row.get(i).map(|s| s.as_str()).unwrap_or(""),
+            ));
         }
         let key_val = norm_row.get(key_col).cloned().unwrap_or_default();
         if key_val.is_empty() && norm_row.iter().all(|c| c.is_empty()) {
@@ -606,11 +660,19 @@ mod tests {
         let cfg = MemoryTableConfig::default();
         assert!(!cfg.enabled);
         assert_eq!(cfg.tables.len(), 4);
-        assert!(cfg.tables.iter().any(|t| t.id == "outfit_appearance" && t.inject_to_image));
+        assert!(cfg
+            .tables
+            .iter()
+            .any(|t| t.id == "outfit_appearance" && t.inject_to_image));
         let mut snap = MemoryTableSnapshot::new();
         snap.insert(
             "outfit_appearance".into(),
-            vec![vec!["矢车菊".into(), "浅杏色开衫".into(), "蓝发卡".into(), "".into()]],
+            vec![vec![
+                "矢车菊".into(),
+                "浅杏色开衫".into(),
+                "蓝发卡".into(),
+                "".into(),
+            ]],
         );
         assert!(format_prompt_block(&cfg, &snap).is_none());
         assert!(format_image_context(&cfg, &snap).is_none());
@@ -619,9 +681,15 @@ mod tests {
     #[test]
     fn floor_snapshot_rolls_back_automatically_when_tail_messages_removed() {
         let mut s1 = MemoryTableSnapshot::new();
-        s1.insert("outfit_appearance".into(), vec![vec!["矢车菊".into(), "校服".into(), "".into(), "".into()]]);
+        s1.insert(
+            "outfit_appearance".into(),
+            vec![vec!["矢车菊".into(), "校服".into(), "".into(), "".into()]],
+        );
         let mut s2 = MemoryTableSnapshot::new();
-        s2.insert("outfit_appearance".into(), vec![vec!["矢车菊".into(), "睡衣".into(), "".into(), "".into()]]);
+        s2.insert(
+            "outfit_appearance".into(),
+            vec![vec!["矢车菊".into(), "睡衣".into(), "".into(), "".into()]],
+        );
 
         let msgs = vec![
             msg(1, "assistant", json!({ SNAPSHOT_EXTRA_KEY: s1 })),
@@ -648,7 +716,12 @@ mod tests {
         let mut base = MemoryTableSnapshot::new();
         base.insert(
             "outfit_appearance".into(),
-            vec![vec!["矢车菊".into(), "白衬衫".into(), "金铃铛".into(), "微汗".into()]],
+            vec![vec![
+                "矢车菊".into(),
+                "白衬衫".into(),
+                "金铃铛".into(),
+                "微汗".into(),
+            ]],
         );
 
         let raw = "```json\n{\"ops\":[\
@@ -673,7 +746,8 @@ mod tests {
         assert!(!img_ctx.contains("关键事件线"));
 
         // delete op
-        let del = r#"{"ops":[{"table_id":"event_timeline","op":"delete","key_col":0,"row":["午后"]}]}"#;
+        let del =
+            r#"{"ops":[{"table_id":"event_timeline","op":"delete","key_col":0,"row":["午后"]}]}"#;
         let (after_del, del_applied) = parse_and_apply_delta(&cfg, &next, del).unwrap();
         assert_eq!(del_applied, 1);
         assert!(!after_del.contains_key("event_timeline"));

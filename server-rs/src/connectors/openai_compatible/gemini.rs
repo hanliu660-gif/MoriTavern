@@ -82,8 +82,8 @@ pub(super) fn build_gemini_body(
                 if let Some(calls) = &m.tool_calls {
                     for tc in calls {
                         call_name_by_id.insert(tc.id.clone(), tc.name.clone());
-                        let args: Value = serde_json::from_str(&tc.arguments)
-                            .unwrap_or_else(|_| json!({}));
+                        let args: Value =
+                            serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
                         parts.push(json!({
                             "functionCall": {
                                 "name": tc.name,
@@ -320,10 +320,7 @@ mod tests {
             contents[0]["parts"][1]["inlineData"]["mimeType"],
             "image/png"
         );
-        assert_eq!(
-            contents[1]["parts"][0]["functionCall"]["name"],
-            "roll_dice"
-        );
+        assert_eq!(contents[1]["parts"][0]["functionCall"]["name"], "roll_dice");
         assert_eq!(
             contents[2]["parts"][0]["functionResponse"]["name"],
             "roll_dice"

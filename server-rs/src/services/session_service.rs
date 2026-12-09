@@ -936,7 +936,7 @@ impl SessionService {
             .get_messages(session_id)
             .into_iter()
             .rev()
-            .filter(|m| m.role == "assistant" && before_id.map_or(true, |bid| m.id < bid))
+            .filter(|m| m.role == "assistant" && before_id.is_none_or(|bid| m.id < bid))
             .find_map(|m| {
                 m.extra
                     .get("mvu")

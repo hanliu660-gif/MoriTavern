@@ -71,7 +71,7 @@ describe('useTavernRuntimeHub 统一三运行时宿主中枢', () => {
       chara_name: '铃',
       first_mes: '开场白',
       alternate_greetings: ['开场白2'],
-    } as unknown as CharacterRecord);
+    } as Partial<CharacterRecord> as CharacterRecord);
     const hub = useTavernRuntimeHub({
       messages,
       generating,

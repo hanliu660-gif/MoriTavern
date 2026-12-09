@@ -496,7 +496,10 @@ fn phase5_datetimeformat_moment_tokens_literals_and_chrono_fallback() {
     let mut c = ctx(&history, &mut vars);
     let out = expand_macros("{{datetimeformat::YYYY-[fixed]-MM}}", &mut c);
     assert!(out.contains("-fixed-"), "应展开字面量与年份: {out}");
-    assert!(!out.contains("YYYY") && !out.contains('['), "不应残留 Moment token: {out}");
+    assert!(
+        !out.contains("YYYY") && !out.contains('['),
+        "不应残留 Moment token: {out}"
+    );
 }
 
 #[test]
@@ -594,21 +597,9 @@ fn phase5_missing_macros_avatars_quoted_vars_greeting_and_swipe_ids() {
     );
     sv.write(Scope::Chat, "c.city", json!("雾港"));
     sv.write(Scope::Chat, "c.$tmp", json!(1));
-    sv.with_scope(
-        Scope::Character,
-        "",
-        json!({ "ch": { "role": "剑士" } }),
-    );
-    sv.with_scope(
-        Scope::Preset,
-        "",
-        json!({ "pr": { "style": "古典" } }),
-    );
-    sv.with_scope(
-        Scope::Global,
-        "",
-        json!({ "gl": { "ver": "5.0" } }),
-    );
+    sv.with_scope(Scope::Character, "", json!({ "ch": { "role": "剑士" } }));
+    sv.with_scope(Scope::Preset, "", json!({ "pr": { "style": "古典" } }));
+    sv.with_scope(Scope::Global, "", json!({ "gl": { "ver": "5.0" } }));
 
     let alts = vec!["备用开场1".to_string(), "备用开场2".to_string()];
     let mut c = ctx(&history, &mut vars);
@@ -667,13 +658,25 @@ fn phase5_missing_macros_avatars_quoted_vars_greeting_and_swipe_ids() {
     );
     let q_out = expand_macros_with_ext(q_tpl, &mut c, &ext, false);
     assert!(q_out.contains("title: \"Hello: World\""), "{q_out}");
-    assert!(!q_out.contains("$skip") && !q_out.contains("$tmp") && !q_out.contains("$meta") && !q_out.contains("$hidden"), "应剔除 $ 前缀键: {q_out}");
+    assert!(
+        !q_out.contains("$skip")
+            && !q_out.contains("$tmp")
+            && !q_out.contains("$meta")
+            && !q_out.contains("$hidden"),
+        "应剔除 $ 前缀键: {q_out}"
+    );
     assert!(q_out.contains("city: \"雾港\""), "{q_out}");
     assert!(q_out.contains("role: \"剑士\""), "{q_out}");
     assert!(q_out.contains("style: \"古典\""), "{q_out}");
     assert!(q_out.contains("ver: \"5.0\""), "{q_out}");
-    assert!(q_out.contains("name: \"Alice \\\"Wonder\\\"\""), "双引号应转义: {q_out}");
-    assert!(q_out.contains("\n  hp: 95"), "后续行应继承行首 2 空格缩进: {q_out}");
+    assert!(
+        q_out.contains("name: \"Alice \\\"Wonder\\\"\""),
+        "双引号应转义: {q_out}"
+    );
+    assert!(
+        q_out.contains("\n  hp: 95"),
+        "后续行应继承行首 2 空格缩进: {q_out}"
+    );
 
     // extract_swipe_ids_from_extra 1-based (last_swipe_id, current_swipe_id) 校验
     let extra = json!({ "swipes": ["v1", "v2", "v3"], "swipe_id": 1 });

@@ -113,7 +113,13 @@ pub async fn compat(
         .map(|sid| state.sessions.get_messages(sid))
         .unwrap_or_default();
 
-    let (inject_mode, active_preset_name, preset_has_update_tag, preset_prompt_count, preset_regex_scripts) = {
+    let (
+        inject_mode,
+        active_preset_name,
+        preset_has_update_tag,
+        preset_prompt_count,
+        preset_regex_scripts,
+    ) = {
         let mut cfg = state
             .prompt_inject
             .lock()
@@ -138,7 +144,13 @@ pub async fn compat(
             } else {
                 Vec::new()
             };
-            (mode_str, Some(doc.name.clone()), has_uv, doc.prompts.len(), pregs)
+            (
+                mode_str,
+                Some(doc.name.clone()),
+                has_uv,
+                doc.prompts.len(),
+                pregs,
+            )
         } else {
             (mode_str, None, false, 0, Vec::new())
         }
@@ -160,7 +172,8 @@ pub async fn compat(
 
     let cb_count = cb_entries.len();
     let standalone_count = standalone_entries.len();
-    let mut all_entries: Vec<(WorldEntry, &'static str)> = Vec::with_capacity(cb_count + standalone_count);
+    let mut all_entries: Vec<(WorldEntry, &'static str)> =
+        Vec::with_capacity(cb_count + standalone_count);
     for e in cb_entries {
         all_entries.push((e, "character_book"));
     }
@@ -196,7 +209,8 @@ pub async fn compat(
         .unwrap_or_default();
 
     let mut rctx_filter = RenderCtx::new(&mut avars);
-    let (gen_entries, normal_entries) = collect_generate_entries_with(&flat_entries, &mut rctx_filter);
+    let (gen_entries, normal_entries) =
+        collect_generate_entries_with(&flat_entries, &mut rctx_filter);
     let filtered_wb: Vec<WorldEntry> = normal_entries
         .into_iter()
         .filter(|e| !crate::agents::engine::messages::is_inject_insertion_comment(&e.comment))
@@ -305,11 +319,15 @@ pub async fn compat(
         } else {
             "not_matched"
         };
-        let is_active = matches!(activation, "constant" | "decorator_activate" | "keyword_round0");
+        let is_active = matches!(
+            activation,
+            "constant" | "decorator_activate" | "keyword_round0"
+        );
         let has_ejs = e.content.contains("<%");
         let raw_chars = e.content.chars().count();
         let (rendered_chars, ejs_errors, fell_back) = if is_active {
-            let (final_out, errs, fell) = render_assistant_content_diag(&e.content, &mut rctx_trace);
+            let (final_out, errs, fell) =
+                render_assistant_content_diag(&e.content, &mut rctx_trace);
             (final_out.chars().count(), errs, fell)
         } else {
             (0, Vec::new(), false)
@@ -360,7 +378,13 @@ pub async fn compat(
     // 正则摘要（全局 + 角色卡）
     let mut regex_list: Vec<Value> = Vec::new();
     {
-        let global = state.regex.lock().unwrap_or_else(|e| e.into_inner()).get().scripts.clone();
+        let global = state
+            .regex
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get()
+            .scripts
+            .clone();
         for s in global {
             regex_list.push(json!({
                 "scope": "global",

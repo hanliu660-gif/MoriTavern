@@ -21,7 +21,10 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/world-books/{id}",
             put(world_books::update).delete(world_books::delete),
         )
-        .route("/api/world-books/{id}/export", get(world_books::export_world_book))
+        .route(
+            "/api/world-books/{id}/export",
+            get(world_books::export_world_book),
+        )
         .route(
             "/api/world-books/{id}/entries",
             get(world_books::entries)
@@ -92,7 +95,10 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/user-persona",
             get(user_persona::get).put(user_persona::update),
         )
-        .route("/api/user-persona/binding", put(user_persona::update_binding))
+        .route(
+            "/api/user-persona/binding",
+            put(user_persona::update_binding),
+        )
         .route("/api/user-persona/export", get(user_persona::export_st))
         .route("/api/user-persona/import", post(user_persona::import_st))
         // 路由体检与保缓存反指纹微扰配置
@@ -151,7 +157,10 @@ pub(crate) fn content_routes() -> Router<Arc<AppState>> {
             "/api/image-gen/generate",
             post(image_gen::generate_for_message),
         )
-        .route("/api/image-gen/cancel/{job_id}", post(image_gen::cancel_job))
+        .route(
+            "/api/image-gen/cancel/{job_id}",
+            post(image_gen::cancel_job),
+        )
         .route(
             "/api/image-gen/messages/{session_id}/{message_id}/slot",
             patch(image_gen::mutate_slot),

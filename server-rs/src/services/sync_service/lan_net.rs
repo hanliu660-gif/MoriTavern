@@ -65,11 +65,23 @@ pub fn lan_ipv4_priority(ip: Ipv4Addr) -> u8 {
     let o = ip.octets();
     let is_dot_one = o[3] == 1;
     if o[0] == 192 && o[1] == 168 {
-        if is_dot_one { 40 } else { 10 }
+        if is_dot_one {
+            40
+        } else {
+            10
+        }
     } else if o[0] == 10 {
-        if is_dot_one { 50 } else { 20 }
+        if is_dot_one {
+            50
+        } else {
+            20
+        }
     } else if o[0] == 172 && (16..=31).contains(&o[1]) {
-        if is_dot_one { 60 } else { 30 }
+        if is_dot_one {
+            60
+        } else {
+            30
+        }
     } else if o[0] == 100 && (64..=127).contains(&o[1]) {
         80
     } else {
@@ -105,10 +117,7 @@ fn enumerate_os_interfaces() -> Vec<LanInterface> {
     let count = unsafe { (*table_ptr).dwNumEntries } as usize;
     let rows_ptr = unsafe { std::ptr::addr_of!((*table_ptr).table) as *const MIB_IPADDRROW_XP };
     let header_bytes = (rows_ptr as usize).saturating_sub(buf.as_ptr() as usize);
-    let max_rows = buf
-        .len()
-        .saturating_sub(header_bytes)
-        / std::mem::size_of::<MIB_IPADDRROW_XP>();
+    let max_rows = buf.len().saturating_sub(header_bytes) / std::mem::size_of::<MIB_IPADDRROW_XP>();
     let safe_count = count.min(max_rows);
 
     let mut out = Vec::new();
@@ -267,13 +276,19 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
     }
     if map.is_empty() {
         // 兜底：探测私网路由
-        for target in ["192.168.1.1:80", "10.0.0.1:80", "172.16.0.1:80", "8.8.8.8:80"] {
+        for target in [
+            "192.168.1.1:80",
+            "10.0.0.1:80",
+            "172.16.0.1:80",
+            "8.8.8.8:80",
+        ] {
             if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
                 if sock.connect(target).is_ok() {
                     if let Ok(SocketAddr::V4(a)) = sock.local_addr() {
                         let ip = *a.ip();
                         if !is_unusable_lan_ipv4(ip) {
-                            map.entry(ip).or_insert_with(|| default_slash24_broadcast(ip));
+                            map.entry(ip)
+                                .or_insert_with(|| default_slash24_broadcast(ip));
                         }
                     }
                 }
@@ -320,7 +335,10 @@ pub fn normalize_http_url(raw: &str) -> Result<String, String> {
     if replaced.is_empty() {
         return Err("请填写对方局域网地址（例如 192.168.1.5:57081）".to_string());
     }
-    if replaced.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if replaced
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err("地址不能包含空格或换行".to_string());
     }
     let with_scheme = if replaced.starts_with("http://") || replaced.starts_with("https://") {
@@ -400,8 +418,13 @@ pub fn spawn_lan_discovery_responder(
 
     // 通道 B：被动监听 0.0.0.0:57089 实时应答 probe 请求
     tokio::spawn(async move {
-        let Ok(sock) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, LAN_DISCOVERY_PORT)).await else {
-            tracing::warn!(port = LAN_DISCOVERY_PORT, "局域网自动发现 UDP 端口被占用，将通过主动广播信标通知对端");
+        let Ok(sock) =
+            UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, LAN_DISCOVERY_PORT)).await
+        else {
+            tracing::warn!(
+                port = LAN_DISCOVERY_PORT,
+                "局域网自动发现 UDP 端口被占用，将通过主动广播信标通知对端"
+            );
             return;
         };
         let _ = sock.set_broadcast(true);
@@ -449,7 +472,12 @@ pub async fn discover_lan_peers(
     self_host_id: Option<&str>,
     timeout_ms: u64,
 ) -> Vec<DiscoveredLanPeer> {
-    let nonce: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
+    let nonce: String = uuid::Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(8)
+        .collect();
     let probe = DiscoveryPacket {
         magic: DISCOVERY_MAGIC.to_string(),
         kind: "probe".to_string(),
@@ -473,10 +501,8 @@ pub async fn discover_lan_peers(
                 iface.broadcast,
                 LAN_DISCOVERY_PORT,
             ))];
-            let global_bcast = SocketAddr::V4(SocketAddrV4::new(
-                Ipv4Addr::BROADCAST,
-                LAN_DISCOVERY_PORT,
-            ));
+            let global_bcast =
+                SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::BROADCAST, LAN_DISCOVERY_PORT));
             if !targets.contains(&global_bcast) {
                 targets.push(global_bcast);
             }
@@ -495,9 +521,10 @@ pub async fn discover_lan_peers(
     }
 
     // 关键：同步尝试被动监听 0.0.0.0:57089，接收对端主机（尤其是开了 Windows 防火墙的电脑）每 700ms 主动出站广播的 announce 信标！
-    let passive_sock = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, LAN_DISCOVERY_PORT))
-        .await
-        .ok();
+    let passive_sock =
+        UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, LAN_DISCOVERY_PORT))
+            .await
+            .ok();
     if let Some(ref ps) = passive_sock {
         let _ = ps.set_broadcast(true);
     }
@@ -594,7 +621,11 @@ pub async fn discover_lan_peers(
         let fallback_ip = pkt
             .ips
             .iter()
-            .find(|s| s.parse::<Ipv4Addr>().ok().is_some_and(|v| !is_unusable_lan_ipv4(v)))
+            .find(|s| {
+                s.parse::<Ipv4Addr>()
+                    .ok()
+                    .is_some_and(|v| !is_unusable_lan_ipv4(v))
+            })
             .cloned()
             .or_else(|| match src.ip() {
                 IpAddr::V4(v4) => Some(v4.to_string()),

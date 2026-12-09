@@ -141,8 +141,11 @@ impl AgentEngine {
             )
         };
         let disable_rp_snip = self.load_compaction_prefs().disable_rp_snip;
-        let mut tuples =
-            if !disable_rp_snip && snip_mode == "auto" && snip_bytes > 0 && !projected.tuples.is_empty() {
+        let mut tuples = if !disable_rp_snip
+            && snip_mode == "auto"
+            && snip_bytes > 0
+            && !projected.tuples.is_empty()
+        {
             let history_tokens = {
                 let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
                 crate::agents::engine::compaction::count_projected_tokens(
@@ -170,14 +173,34 @@ impl AgentEngine {
         }
         // 群聊静态合并覆盖（ST generation_mode：append_disabled/append 合并成员完整设定与世界书进静态前缀，swap 切单卡）
         let group_overlay = crate::services::group_chat_service::resolve_group_static_overlay(
-            &self.compaction_data_dir(), session_id, &req.character_id, &req.user_input, &self.characters,
+            &self.compaction_data_dir(),
+            session_id,
+            &req.character_id,
+            &req.user_input,
+            &self.characters,
         );
-        let eff_char = group_overlay.as_ref().and_then(|g| g.swap_character.as_ref()).or(character.as_ref());
-        let eff_char_id = eff_char.map(|c| c.id.clone()).unwrap_or_else(|| req.character_id.clone());
-        let chara_name = eff_char.map(|c| c.chara_name.as_str()).unwrap_or("角色").to_string();
-        let mut chara_desc = eff_char.map(|c| c.description.as_str()).unwrap_or("").to_string();
-        if let Some(extra_cards) = group_overlay.as_ref().and_then(|g| g.static_cards_appendix.as_deref()) {
-            if !chara_desc.trim().is_empty() { chara_desc.push_str("\n\n"); }
+        let eff_char = group_overlay
+            .as_ref()
+            .and_then(|g| g.swap_character.as_ref())
+            .or(character.as_ref());
+        let eff_char_id = eff_char
+            .map(|c| c.id.clone())
+            .unwrap_or_else(|| req.character_id.clone());
+        let chara_name = eff_char
+            .map(|c| c.chara_name.as_str())
+            .unwrap_or("角色")
+            .to_string();
+        let mut chara_desc = eff_char
+            .map(|c| c.description.as_str())
+            .unwrap_or("")
+            .to_string();
+        if let Some(extra_cards) = group_overlay
+            .as_ref()
+            .and_then(|g| g.static_cards_appendix.as_deref())
+        {
+            if !chara_desc.trim().is_empty() {
+                chara_desc.push_str("\n\n");
+            }
             chara_desc.push_str(extra_cards);
         }
         // 世界书注入:主卡(或 swap 发言卡)内嵌 character_book + 独立世界书 + 群聊合并成员世界书（群聊自动过滤单卡 MVU/数值锁）
@@ -191,13 +214,23 @@ impl AgentEngine {
         let cb_recursive = eff_char
             .and_then(|c| c.data_raw.as_ref())
             .and_then(crate::parsing::world_book::character_book_recursive_scanning);
-        let extra_wb_members = group_overlay.map(|g| g.extra_worldbook_members).unwrap_or_default();
+        let extra_wb_members = group_overlay
+            .map(|g| g.extra_worldbook_members)
+            .unwrap_or_default();
         let world_entries_for_char = {
             let world_books = self.world_books.clone();
-            let wb_char_id = if group_merge_wb == Some(false) { String::new() } else { eff_char_id };
+            let wb_char_id = if group_merge_wb == Some(false) {
+                String::new()
+            } else {
+                eff_char_id
+            };
             crate::models::data_activity::spawn_blocking(move || {
                 let mut out = world_books.collect_entries_for_character(&wb_char_id);
-                crate::services::group_chat_service::extend_group_worldbook_entries(&mut out, &extra_wb_members, &world_books);
+                crate::services::group_chat_service::extend_group_worldbook_entries(
+                    &mut out,
+                    &extra_wb_members,
+                    &world_books,
+                );
                 out
             })
             .await
@@ -248,9 +281,16 @@ impl AgentEngine {
             s.sync_chat_flat(rctx.session_vars);
         }
         // 提示词注入配置快照(简单模式 + 楼层;若当前角色卡绑定了专属 ST 预设则自动覆盖且不污染全局)
-        let mut inject_snapshot = self.prompt_inject.lock().unwrap_or_else(|e| e.into_inner()).get().clone();
+        let mut inject_snapshot = self
+            .prompt_inject
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get()
+            .clone();
         crate::services::preset_library_service::PresetLibraryService::apply_character_binding(
-            &self.compaction_data_dir(), &req.character_id, &mut inject_snapshot,
+            &self.compaction_data_dir(),
+            &req.character_id,
+            &mut inject_snapshot,
         );
         // 用户设定快照(USERPERSONA-1 / Phase 2 多面具):优先当前角色专属绑定，其次全局默认
         let resolved_persona = self
@@ -267,11 +307,23 @@ impl AgentEngine {
         };
         let user_persona_block = resolved_persona.block();
         let base_mem_block = self.memory_tables.as_ref().and_then(|svc| {
-            let snap = crate::services::memory_table_service::resolve_session_snapshot(&history, None).snapshot;
-            crate::services::memory_table_service::format_prompt_block(&svc.lock().ok()?.get(), &snap)
+            let snap =
+                crate::services::memory_table_service::resolve_session_snapshot(&history, None)
+                    .snapshot;
+            crate::services::memory_table_service::format_prompt_block(
+                &svc.lock().ok()?.get(),
+                &snap,
+            )
         });
         let memory_table_block = crate::services::group_chat_service::enrich_phase4_prompt_block(
-            &self.compaction_data_dir(), session_id, &req.user_input, &user_name, &self.characters, &history, &mut tuples, base_mem_block,
+            &self.compaction_data_dir(),
+            session_id,
+            &req.user_input,
+            &user_name,
+            &self.characters,
+            &history,
+            &mut tuples,
+            base_mem_block,
         );
         // getpreset/getPresetPrompt 的预设楼层数据(启用的楼层,按配置顺序)
         let preset_prompts: Vec<PresetPromptCtx> = inject_snapshot
@@ -404,8 +456,10 @@ impl AgentEngine {
         // 世界书分组(C7+Phase3+Phase5):常态 + 激发 + 包含组竞争 + 8 档落桶 + 有界递归 + 会话级粘性/冷却
         // + placement=5 正则 + 预算裁剪 + match_* 额外扫描字段 + characterFilter + triggers
         let cache_guard = crate::services::cache_guard::load(&self.compaction_data_dir());
-        let max_recursion_depth =
-            crate::agents::engine::worldbook::effective_recursion_depth(cb_recursive, &world_entries);
+        let max_recursion_depth = crate::agents::engine::worldbook::effective_recursion_depth(
+            cb_recursive,
+            &world_entries,
+        );
         let max_triggered_chars = Some((((snip_max_context.max(4096) / 4).max(4096)) as usize) * 3);
         let mut world = {
             let mut timing_map = self.world_timing.lock().unwrap_or_else(|e| e.into_inner());
@@ -442,12 +496,13 @@ impl AgentEngine {
                         creator_notes: &macro_meta.char_creator_notes,
                         injected_scan_texts,
                     },
-                    character_filter_ctx: crate::agents::engine::worldbook::WorldCharacterFilterCtx {
-                        character_id: &req.character_id,
-                        character_name: &chara_name,
-                        character_avatar: &macro_meta.char_avatar_path,
-                        character_tags: macro_meta.character_tags.clone(),
-                    },
+                    character_filter_ctx:
+                        crate::agents::engine::worldbook::WorldCharacterFilterCtx {
+                            character_id: &req.character_id,
+                            character_name: &chara_name,
+                            character_avatar: &macro_meta.char_avatar_path,
+                            character_tags: macro_meta.character_tags.clone(),
+                        },
                 },
             )
         };
@@ -597,12 +652,7 @@ impl AgentEngine {
             let history_regex_macro_ctx = RegexMacroCtx::new(&user_name, &chara_name)
                 .with_session_vars(rctx.session_vars)
                 .with_scopes(&scopes_guard);
-            apply_history_prompt_regex(
-                tuples,
-                &prompt_regex,
-                history_regex_macro_ctx,
-                &cache_guard,
-            )
+            apply_history_prompt_regex(tuples, &prompt_regex, history_regex_macro_ctx, &cache_guard)
         };
         // 视觉能力包 D2:图像引用随历史携带(与 history_tuples 逐条对齐,project_history
         // 用同一过滤条件产出)。只保留最近 4 张并解析成 data URL——读盘走 park_worker
@@ -827,10 +877,12 @@ mod tests {
             RegexMacroCtx::new("U", "C"),
             &crate::services::cache_guard::CacheGuardConfig::default(),
         );
-        assert_eq!(out[0].1, "<think>SECRET</think> hi", "user 消息不跑 placement=6");
         assert_eq!(
-            out[1].1,
-            "<think>plan MASKED</think> reply SECRET ",
+            out[0].1, "<think>SECRET</think> hi",
+            "user 消息不跑 placement=6"
+        );
+        assert_eq!(
+            out[1].1, "<think>plan MASKED</think> reply SECRET ",
             "assistant 思考块跑 placement=6,正文跑 placement=2"
         );
     }
@@ -853,7 +905,11 @@ mod tests {
                 enabled: true,
                 min_depth: None,
                 max_depth: None,
-                placement: vec![PLACEMENT_USER_INPUT, PLACEMENT_AI_OUTPUT, PLACEMENT_REASONING],
+                placement: vec![
+                    PLACEMENT_USER_INPUT,
+                    PLACEMENT_AI_OUTPUT,
+                    PLACEMENT_REASONING,
+                ],
                 trim_strings: vec![],
                 substitute_regex: 2,
             },
@@ -882,6 +938,9 @@ mod tests {
             &crate::services::cache_guard::CacheGuardConfig::default(),
         );
         assert_eq!(out[0].1, "输入 [旅人:已过滤] 与 AXB+");
-        assert_eq!(out[1].1, "<think>思考 [旅人:已过滤]</think>回复 [旅人:已过滤]");
+        assert_eq!(
+            out[1].1,
+            "<think>思考 [旅人:已过滤]</think>回复 [旅人:已过滤]"
+        );
     }
 }

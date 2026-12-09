@@ -1,6 +1,8 @@
 // 同步快照导入（增量非破坏合并、镜像单向覆盖、回滚快照与孤立媒体清理）。
 use super::bundle::{SyncBundle, SyncReport};
-use super::media::{merge_message_extra_json, resolve_existing_media_path, scan_media_manifest_scoped};
+use super::media::{
+    merge_message_extra_json, resolve_existing_media_path, scan_media_manifest_scoped,
+};
 use super::{SyncScope, SYNCABLE_CONFIG_FILES};
 use crate::models::db::Db;
 use crate::utils::fs_atomic::write_atomic;
@@ -99,7 +101,11 @@ fn merge_usage_and_memory_tx(
             let np = lp.max(gu.total_prompt);
             let nc = lc.max(gu.total_completion);
             let nt = lt.max(gu.total_tokens);
-            let nu = if gu.updated_at > lu { &gu.updated_at } else { &lu };
+            let nu = if gu.updated_at > lu {
+                &gu.updated_at
+            } else {
+                &lu
+            };
             if np != lp || nc != lc || nt != lt {
                 let _ = tx.execute(
                     "INSERT INTO global_usage (id, total_prompt, total_completion, total_tokens, updated_at)
@@ -116,7 +122,11 @@ fn merge_usage_and_memory_tx(
         }
         for su in &bundle.session_usage {
             let s_exists: bool = tx
-                .query_row("SELECT 1 FROM sessions WHERE id = ?1", params![&su.session_id], |_| Ok(true))
+                .query_row(
+                    "SELECT 1 FROM sessions WHERE id = ?1",
+                    params![&su.session_id],
+                    |_| Ok(true),
+                )
                 .unwrap_or(false);
             if !s_exists {
                 continue;
@@ -133,7 +143,11 @@ fn merge_usage_and_memory_tx(
             let np = lp.max(su.total_prompt);
             let nc = lc.max(su.total_completion);
             let nt = lt.max(su.total_tokens);
-            let nu = if su.updated_at > lu { &su.updated_at } else { &lu };
+            let nu = if su.updated_at > lu {
+                &su.updated_at
+            } else {
+                &lu
+            };
             if local_missing || np != lp || nc != lc || nt != lt {
                 let _ = tx.execute(
                     "INSERT INTO session_usage (session_id, total_prompt, total_completion, total_tokens, updated_at)
@@ -221,7 +235,11 @@ fn merge_usage_and_memory_tx(
 }
 
 /// 将远端同步包非破坏性合并进本地数据库与便携配置文件（全量范围，兼容既有调用）。
-pub fn apply_sync_bundle(db: &Db, data_dir: &Path, bundle: &SyncBundle) -> Result<SyncReport, String> {
+pub fn apply_sync_bundle(
+    db: &Db,
+    data_dir: &Path,
+    bundle: &SyncBundle,
+) -> Result<SyncReport, String> {
     apply_sync_bundle_scoped(db, data_dir, bundle, &SyncScope::full())
 }
 
@@ -241,19 +259,31 @@ pub fn apply_sync_bundle_scoped(
     };
 
     let mut conn = db.write();
-    let tx = conn.transaction().map_err(|e| format!("开启事务失败: {e}"))?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("开启事务失败: {e}"))?;
 
     // 1. 合并角色卡（按 id 增量插入，缺失则新增，保留本地既有；avatar_path 归一化到本机 avatars/）
     if scope.characters_worldbooks {
         for ch in &bundle.characters {
             let exists: bool = tx
-                .query_row("SELECT 1 FROM characters WHERE id = ?1", params![&ch.id], |_| Ok(true))
+                .query_row(
+                    "SELECT 1 FROM characters WHERE id = ?1",
+                    params![&ch.id],
+                    |_| Ok(true),
+                )
                 .unwrap_or(false);
             let local_avatar = ch
                 .avatar_name
                 .as_deref()
                 .filter(|s| !s.is_empty())
-                .map(|name| data_dir.join("avatars").join(name).to_string_lossy().to_string());
+                .map(|name| {
+                    data_dir
+                        .join("avatars")
+                        .join(name)
+                        .to_string_lossy()
+                        .to_string()
+                });
             if !exists {
                 let local_file = data_dir
                     .join("characters")
@@ -305,7 +335,8 @@ pub fn apply_sync_bundle_scoped(
                 None => true,
                 Some((local_updated, local_count)) => {
                     s.updated_at > local_updated
-                        || (s.updated_at == local_updated && (s.messages.len() as i64) > local_count)
+                        || (s.updated_at == local_updated
+                            && (s.messages.len() as i64) > local_count)
                 }
             };
 
@@ -314,7 +345,9 @@ pub fn apply_sync_bundle_scoped(
                     .prepare("SELECT id, role, content, extra FROM messages WHERE session_id = ?1 ORDER BY id ASC")
                     .map_err(|e| e.to_string())?;
                 let rows = lstmt
-                    .query_map(params![&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                    .query_map(params![&s.id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })
                     .map_err(|e| e.to_string())?;
                 rows.flatten().collect()
             };
@@ -332,7 +365,11 @@ pub fn apply_sync_bundle_scoped(
                     let local_extra = local_msgs
                         .get(idx)
                         .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
-                        .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content))
+                        .or_else(|| {
+                            local_msgs
+                                .iter()
+                                .find(|(_, r, c, _)| *r == m.role && *c == m.content)
+                        })
                         .map(|(_, _, _, e)| e.as_str())
                         .unwrap_or("{}");
                     let (merged_extra, _) = merge_message_extra_json(local_extra, &m.extra, true);
@@ -369,9 +406,14 @@ pub fn apply_sync_bundle_scoped(
                     let matched = local_msgs
                         .get(idx)
                         .filter(|(_, r, c, _)| *r == m.role && *c == m.content)
-                        .or_else(|| local_msgs.iter().find(|(_, r, c, _)| *r == m.role && *c == m.content));
+                        .or_else(|| {
+                            local_msgs
+                                .iter()
+                                .find(|(_, r, c, _)| *r == m.role && *c == m.content)
+                        });
                     if let Some((lid, _, _, lextra)) = matched {
-                        let (merged_extra, changed) = merge_message_extra_json(lextra, &m.extra, false);
+                        let (merged_extra, changed) =
+                            merge_message_extra_json(lextra, &m.extra, false);
                         if changed {
                             let _ = tx.execute(
                                 "UPDATE messages SET extra = ?1 WHERE id = ?2",
@@ -394,7 +436,11 @@ pub fn apply_sync_bundle_scoped(
         for wb in &bundle.world_books {
             if let Some(cid) = &wb.character_id {
                 let ok: bool = tx
-                    .query_row("SELECT 1 FROM characters WHERE id = ?1", params![cid], |_| Ok(true))
+                    .query_row(
+                        "SELECT 1 FROM characters WHERE id = ?1",
+                        params![cid],
+                        |_| Ok(true),
+                    )
                     .unwrap_or(false);
                 if !ok {
                     continue;
@@ -425,7 +471,11 @@ pub fn apply_sync_bundle_scoped(
     if scope.configs {
         for qr in &bundle.quick_replies {
             let exists: bool = tx
-                .query_row("SELECT 1 FROM quick_replies WHERE name = ?1", params![&qr.name], |_| Ok(true))
+                .query_row(
+                    "SELECT 1 FROM quick_replies WHERE name = ?1",
+                    params![&qr.name],
+                    |_| Ok(true),
+                )
                 .unwrap_or(false);
             if !exists {
                 let _ = tx.execute(
@@ -445,7 +495,13 @@ pub fn apply_sync_bundle_scoped(
     }
 
     // 5. 合并累计用量与长期记忆/会话压缩
-    merge_usage_and_memory_tx(&tx, bundle, scope.chats_and_usage, scope.memory, &mut report);
+    merge_usage_and_memory_tx(
+        &tx,
+        bundle,
+        scope.chats_and_usage,
+        scope.memory,
+        &mut report,
+    );
 
     tx.commit().map_err(|e| format!("提交同步事务失败: {e}"))?;
     drop(conn);
@@ -461,7 +517,8 @@ pub fn apply_sync_bundle_scoped(
                 .ok()
                 .is_some_and(|cur| cur == *content);
             if !same {
-                write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入 {name} 失败: {e}"))?;
+                write_atomic(&target, content.as_bytes())
+                    .map_err(|e| format!("写入 {name} 失败: {e}"))?;
                 report.configs_updated += 1;
             }
         }
@@ -492,17 +549,27 @@ pub fn apply_sync_bundle_mirror(
     let keep_chars: HashSet<&str> = bundle.characters.iter().map(|c| c.id.as_str()).collect();
     let keep_sessions: HashSet<&str> = bundle.sessions.iter().map(|s| s.id.as_str()).collect();
     let keep_wbs: HashSet<&str> = bundle.world_books.iter().map(|w| w.id.as_str()).collect();
-    let keep_qrs: HashSet<&str> = bundle.quick_replies.iter().map(|q| q.name.as_str()).collect();
+    let keep_qrs: HashSet<&str> = bundle
+        .quick_replies
+        .iter()
+        .map(|q| q.name.as_str())
+        .collect();
     let keep_scripts: HashSet<&str> = bundle.user_scripts.iter().map(|u| u.id.as_str()).collect();
 
     let mut conn = db.write();
-    let tx = conn.transaction().map_err(|e| format!("开启镜像事务失败: {e}"))?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("开启镜像事务失败: {e}"))?;
 
     // 1. 删除源端不存在的会话、世界书、快速回复、脚本与角色（仅删差集，保留存活会话的本地用量统计）
     {
         let existing_sessions: Vec<String> = {
-            let mut st = tx.prepare("SELECT id FROM sessions").map_err(|e| e.to_string())?;
-            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            let mut st = tx
+                .prepare("SELECT id FROM sessions")
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
         for sid in existing_sessions {
@@ -515,8 +582,12 @@ pub fn apply_sync_bundle_mirror(
     }
     {
         let existing_wbs: Vec<String> = {
-            let mut st = tx.prepare("SELECT id FROM world_books").map_err(|e| e.to_string())?;
-            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            let mut st = tx
+                .prepare("SELECT id FROM world_books")
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
         for wid in existing_wbs {
@@ -529,8 +600,12 @@ pub fn apply_sync_bundle_mirror(
     }
     {
         let existing_qrs: Vec<String> = {
-            let mut st = tx.prepare("SELECT name FROM quick_replies").map_err(|e| e.to_string())?;
-            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            let mut st = tx
+                .prepare("SELECT name FROM quick_replies")
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
         for name in existing_qrs {
@@ -541,8 +616,12 @@ pub fn apply_sync_bundle_mirror(
     }
     {
         let existing_scripts: Vec<String> = {
-            let mut st = tx.prepare("SELECT id FROM user_scripts").map_err(|e| e.to_string())?;
-            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            let mut st = tx
+                .prepare("SELECT id FROM user_scripts")
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
         for uid in existing_scripts {
@@ -553,8 +632,12 @@ pub fn apply_sync_bundle_mirror(
     }
     {
         let existing_chars: Vec<String> = {
-            let mut st = tx.prepare("SELECT id FROM characters").map_err(|e| e.to_string())?;
-            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            let mut st = tx
+                .prepare("SELECT id FROM characters")
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
         for cid in existing_chars {
@@ -572,7 +655,13 @@ pub fn apply_sync_bundle_mirror(
             .avatar_name
             .as_deref()
             .filter(|s| !s.is_empty())
-            .map(|name| data_dir.join("avatars").join(name).to_string_lossy().to_string());
+            .map(|name| {
+                data_dir
+                    .join("avatars")
+                    .join(name)
+                    .to_string_lossy()
+                    .to_string()
+            });
         let local_file = data_dir
             .join("characters")
             .join(format!("{}.json", ch.id))
@@ -616,7 +705,13 @@ pub fn apply_sync_bundle_mirror(
                character_id = excluded.character_id,
                title = excluded.title,
                updated_at = excluded.updated_at",
-            params![&s.id, &s.character_id, &s.title, &s.created_at, &s.updated_at],
+            params![
+                &s.id,
+                &s.character_id,
+                &s.title,
+                &s.created_at,
+                &s.updated_at
+            ],
         )
         .map_err(|e| format!("镜像写入会话失败: {e}"))?;
         tx.execute("DELETE FROM messages WHERE session_id = ?1", params![&s.id])
@@ -629,7 +724,10 @@ pub fn apply_sync_bundle_mirror(
             .map_err(|e| format!("镜像写入消息失败: {e}"))?;
             report.messages_merged += 1;
         }
-        let _ = tx.execute("DELETE FROM session_vars WHERE session_id = ?1", params![&s.id]);
+        let _ = tx.execute(
+            "DELETE FROM session_vars WHERE session_id = ?1",
+            params![&s.id],
+        );
         for (k, v) in &s.session_vars {
             tx.execute(
                 "INSERT INTO session_vars (session_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)",
@@ -637,7 +735,10 @@ pub fn apply_sync_bundle_mirror(
             )
             .map_err(|e| e.to_string())?;
         }
-        let _ = tx.execute("DELETE FROM session_assistant_vars WHERE session_id = ?1", params![&s.id]);
+        let _ = tx.execute(
+            "DELETE FROM session_assistant_vars WHERE session_id = ?1",
+            params![&s.id],
+        );
         if let Some(av) = &s.assistant_vars {
             tx.execute(
                 "INSERT INTO session_assistant_vars (session_id, data_raw, updated_at) VALUES (?1, ?2, ?3)",
@@ -682,7 +783,10 @@ pub fn apply_sync_bundle_mirror(
 
     // 5. 对齐快速回复与用户脚本
     for qr in &bundle.quick_replies {
-        let _ = tx.execute("DELETE FROM quick_replies WHERE name = ?1", params![&qr.name]);
+        let _ = tx.execute(
+            "DELETE FROM quick_replies WHERE name = ?1",
+            params![&qr.name],
+        );
         let _ = tx.execute(
             "INSERT INTO quick_replies (name, label, content, enabled, position, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![&qr.name, &qr.label, &qr.content, qr.enabled, qr.position, qr.sort_order, &qr.created_at, &qr.updated_at],
@@ -710,7 +814,8 @@ pub fn apply_sync_bundle_mirror(
                 .ok()
                 .is_some_and(|cur| cur == *content);
             if !same {
-                write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入 {file} 失败: {e}"))?;
+                write_atomic(&target, content.as_bytes())
+                    .map_err(|e| format!("写入 {file} 失败: {e}"))?;
                 report.configs_updated += 1;
             }
         } else if target.is_file() && std::fs::remove_file(&target).is_ok() {
@@ -720,4 +825,3 @@ pub fn apply_sync_bundle_mirror(
 
     Ok(report)
 }
-

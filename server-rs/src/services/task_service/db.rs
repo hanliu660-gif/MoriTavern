@@ -155,7 +155,6 @@ pub(super) const TASK_COLS: &str = "id, title, status, plan, result, error, char
      created_at, updated_at, task_mode, executor_id, flow_id, flow_ids, connection_id, workspace, \
      tool_authorization";
 
-
 impl TaskService {
     /// 同步落库统一让出点(2026-09-16 性能批次 P-6)。
     ///
@@ -450,7 +449,6 @@ impl TaskService {
             }
         })
     }
-
 }
 
 #[cfg(test)]

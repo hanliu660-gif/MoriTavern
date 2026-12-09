@@ -155,9 +155,7 @@ async fn screenshot_refused_when_control_stopped_and_audited() {
     assert_eq!(rows[0].action, "read_screen");
     assert_eq!(rows[0].source, "chat");
     assert!(
-        rows[0].sha256.is_empty()
-            && rows[0].image_ref.is_empty()
-            && rows[0].png_bytes.is_none(),
+        rows[0].sha256.is_empty() && rows[0].image_ref.is_empty() && rows[0].png_bytes.is_none(),
         "被拒行不得带任何图像载荷痕迹"
     );
 

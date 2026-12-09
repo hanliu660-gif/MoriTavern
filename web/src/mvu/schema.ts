@@ -90,15 +90,20 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function cloneJson<T>(v: T): T {
+  const cloned = cloneJsonValue(v);
+  return cloned as T;
+}
+
+function cloneJsonValue(v: unknown): unknown {
   if (v === null || v === undefined || typeof v !== 'object') return v;
-  if (v instanceof Date) return new Date(v.getTime()) as unknown as T;
-  if (Array.isArray(v)) return v.map((item) => cloneJson(item)) as unknown as T;
+  if (v instanceof Date) return new Date(v.getTime());
+  if (Array.isArray(v)) return v.map((item) => cloneJsonValue(item));
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(v as Record<string, unknown>)) {
     if (FORBIDDEN_KEYS.has(k)) continue;
-    out[k] = cloneJson((v as Record<string, unknown>)[k]);
+    out[k] = cloneJsonValue((v as Record<string, unknown>)[k]);
   }
-  return out as T;
+  return out;
 }
 
 function deepMergeDefaults(template: unknown, value: unknown): unknown {
@@ -621,8 +626,9 @@ function makeZodNode(kind: string, meta?: Partial<ZodLikeDef>): ZodLikeSchema {
       if (cfg.nonEmpty && val.length === 0) throw new Error('Array must not be empty');
       if (cfg.minVal !== null && cfg.minVal !== undefined && val.length < cfg.minVal) throw new Error('Array too short');
       if (cfg.maxVal !== null && cfg.maxVal !== undefined && val.length > cfg.maxVal) throw new Error('Array too long');
-      if (cfg.item && typeof cfg.item.parse === 'function') {
-        val = val.map((it) => cfg.item!.parse!(it));
+      const itemParser = cfg.item?.parse;
+      if (typeof itemParser === 'function') {
+        val = val.map((it) => itemParser(it));
       }
     } else if (cfg.kind === 'object' && cfg.shape) {
       if (!isPlainObject(val)) throw new Error('Expected object');

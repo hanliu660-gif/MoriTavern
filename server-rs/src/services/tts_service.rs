@@ -166,7 +166,8 @@ impl TtsConfig {
             b.prompt_text = b.prompt_text.trim().to_string();
             b.speed = b.speed.clamp(0.5, 2.0);
         }
-        self.character_voices.retain(|b| !b.character_name.is_empty());
+        self.character_voices
+            .retain(|b| !b.character_name.is_empty());
     }
 
     pub fn merge_from_client(mut incoming: TtsConfig, existing: &TtsConfig) -> Self {
@@ -199,14 +200,16 @@ pub fn strip_non_spoken(raw: &str) -> String {
         Regex::new(r"(?is)<UpdateVariable>.*?</UpdateVariable>")
             .unwrap_or_else(|_| unreachable!("static regex"))
     });
-    let re_code = RE_CODE
-        .get_or_init(|| Regex::new(r"(?s)```.*?```").unwrap_or_else(|_| unreachable!("static regex")));
+    let re_code = RE_CODE.get_or_init(|| {
+        Regex::new(r"(?s)```.*?```").unwrap_or_else(|_| unreachable!("static regex"))
+    });
     let re_img = RE_IMG_TAG.get_or_init(|| {
         Regex::new(r"(?is)\[\s*(?:image|img|画图|插画)\s*:[^\]]*\]")
             .unwrap_or_else(|_| unreachable!("static regex"))
     });
-    let re_html = RE_HTML
-        .get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap_or_else(|_| unreachable!("static regex")));
+    let re_html = RE_HTML.get_or_init(|| {
+        Regex::new(r"(?s)<[^>]+>").unwrap_or_else(|_| unreachable!("static regex"))
+    });
     let re_md_link = RE_MD_LINK.get_or_init(|| {
         Regex::new(r"!?\[([^\]]*)\]\([^)]+\)").unwrap_or_else(|_| unreachable!("static regex"))
     });
@@ -234,7 +237,8 @@ fn resolve_binding<'a>(cfg: &'a TtsConfig, name: &str) -> Option<&'a TtsVoiceBin
 }
 
 fn has_spoken_chars(s: &str) -> bool {
-    s.chars().any(|c| c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    s.chars()
+        .any(|c| c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&c))
 }
 
 /// 将正文按中英文引号拆分为「旁白 / 对白」交替片段，并按角色绑定音色。
@@ -341,7 +345,9 @@ pub fn segment_for_tts(
             cfg.narrator_voice.clone()
         };
         let speed = binding.map(|b| b.speed).unwrap_or(cfg.speed);
-        let ref_audio_path = binding.map(|b| b.ref_audio_path.clone()).unwrap_or_default();
+        let ref_audio_path = binding
+            .map(|b| b.ref_audio_path.clone())
+            .unwrap_or_default();
         let prompt_text = binding.map(|b| b.prompt_text.clone()).unwrap_or_default();
 
         out.push(TtsSegmentPlan {

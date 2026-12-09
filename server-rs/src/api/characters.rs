@@ -511,7 +511,10 @@ pub async fn extract_single(
         }
     };
     if conn.type_name() != "mock" && conn.model().trim().is_empty() {
-        return err_status("未配置可用模型，请先在连接设置中配置模型", StatusCode::BAD_REQUEST);
+        return err_status(
+            "未配置可用模型，请先在连接设置中配置模型",
+            StatusCode::BAD_REQUEST,
+        );
     }
 
     let (_abort_tx, abort_rx) = tokio::sync::watch::channel(false);
@@ -545,10 +548,11 @@ pub async fn extract_single(
         return err_status(reason, StatusCode::BAD_GATEWAY);
     }
     let cleaned = crate::services::background_llm::sanitize_background_output(&raw_text);
-    let spec = match crate::services::character_extract::parse_extracted_spec(&cleaned, &target_name) {
-        Ok(s) => s,
-        Err(e) => return err_status(e, StatusCode::BAD_GATEWAY),
-    };
+    let spec =
+        match crate::services::character_extract::parse_extracted_spec(&cleaned, &target_name) {
+            Ok(s) => s,
+            Err(e) => return err_status(e, StatusCode::BAD_GATEWAY),
+        };
     let card_json =
         crate::services::character_extract::build_clean_v2_card_json(&spec, &source.chara_name);
     let src_avatar = if body.inherit_avatar {

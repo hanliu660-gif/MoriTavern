@@ -27,12 +27,12 @@ pub(crate) use html_resolve::{
     attr_value, html_inline_modules, html_local_refs, is_local_ref, is_relative_spec, read_text,
     strip_html_comments,
 };
-pub(crate) use js_parser::{parse_imports, strip_js_comments, ImportRef};
 use html_resolve::{
     find_case_insensitive, is_html_path, is_js_path, normalize_path, path_within, rel_of,
     resolve_module, resolve_ref,
 };
 use js_parser::{export_names_of_line, take_ident};
+pub(crate) use js_parser::{parse_imports, strip_js_comments, ImportRef};
 
 /// 单次扫描的文件数上限(声明文件 + 递归相对导入;防止异常工作区拖慢收尾)。
 const MAX_SCAN_FILES: usize = 64;
@@ -659,4 +659,3 @@ fn check_imported_names(rel: &str, import: &ImportRef, target: &Path, issues: &m
         }
     }
 }
-

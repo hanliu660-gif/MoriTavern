@@ -35,7 +35,10 @@ pub async fn guard(State(state): State<Arc<AppState>>, request: Request, next: N
         let allow_binary_chunk =
             path.starts_with("/api/st-migrate/upload/") && path.ends_with("/chunk");
         if has_request_body(request.method())
-            && !valid_content_type(request.headers().get(header::CONTENT_TYPE), allow_binary_chunk)
+            && !valid_content_type(
+                request.headers().get(header::CONTENT_TYPE),
+                allow_binary_chunk,
+            )
         {
             return reject(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,

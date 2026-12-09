@@ -71,16 +71,32 @@ pub struct WorldStFlags {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outlet_name: String,
     /// 额外扫描字段:用户设定描述(`matchPersonaDescription` / `match_persona_description`)
-    #[serde(default, alias = "matchPersonaDescription", skip_serializing_if = "is_false")]
+    #[serde(
+        default,
+        alias = "matchPersonaDescription",
+        skip_serializing_if = "is_false"
+    )]
     pub match_persona_description: bool,
     /// 额外扫描字段:角色卡描述(`matchCharacterDescription` / `match_character_description`)
-    #[serde(default, alias = "matchCharacterDescription", skip_serializing_if = "is_false")]
+    #[serde(
+        default,
+        alias = "matchCharacterDescription",
+        skip_serializing_if = "is_false"
+    )]
     pub match_character_description: bool,
     /// 额外扫描字段:角色性格(`matchCharacterPersonality` / `match_character_personality`)
-    #[serde(default, alias = "matchCharacterPersonality", skip_serializing_if = "is_false")]
+    #[serde(
+        default,
+        alias = "matchCharacterPersonality",
+        skip_serializing_if = "is_false"
+    )]
     pub match_character_personality: bool,
     /// 额外扫描字段:角色深度提示/作者注(`matchCharacterDepthPrompt` / `match_character_depth_prompt`)
-    #[serde(default, alias = "matchCharacterDepthPrompt", skip_serializing_if = "is_false")]
+    #[serde(
+        default,
+        alias = "matchCharacterDepthPrompt",
+        skip_serializing_if = "is_false"
+    )]
     pub match_character_depth_prompt: bool,
     /// 额外扫描字段:场景设定(`matchScenario` / `match_scenario`)
     #[serde(default, alias = "matchScenario", skip_serializing_if = "is_false")]
@@ -89,7 +105,11 @@ pub struct WorldStFlags {
     #[serde(default, alias = "matchCreatorNotes", skip_serializing_if = "is_false")]
     pub match_creator_notes: bool,
     /// 角色过滤器(`characterFilter` / `character_filter`)
-    #[serde(default, alias = "characterFilter", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        alias = "characterFilter",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub character_filter: Option<CharacterFilter>,
     /// 生成类型触发过滤(`triggers`: normal / continue / swipe / regenerate / quiet;空列表表示全类型)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -208,7 +228,8 @@ pub(crate) fn read_st_flags(v: &Value) -> WorldStFlags {
     let delay = read_i64(&["delay"], 0).max(0);
     let ignore_budget = read_bool(&["ignoreBudget", "ignore_budget"]);
     let outlet_name = read_str(&["outletName", "outlet_name"]).trim().to_string();
-    let match_persona_description = read_bool(&["match_persona_description", "matchPersonaDescription"]);
+    let match_persona_description =
+        read_bool(&["match_persona_description", "matchPersonaDescription"]);
     let match_character_description =
         read_bool(&["match_character_description", "matchCharacterDescription"]);
     let match_character_personality =

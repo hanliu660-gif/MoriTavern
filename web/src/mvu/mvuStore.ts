@@ -66,7 +66,18 @@ export function replayMvuVariables(
     deepMergeVars(vars.stat_data, snap.stat_data);
     deepMergeVars(vars.display_data, snap.display_data ?? snap.stat_data);
     if (snap.schema && typeof snap.schema === 'object' && !Array.isArray(snap.schema) && snap.schema.type === 'object') {
-      vars.schema = mergeMvuSchemas(vars.schema, snap.schema as unknown as MvuObjectSchemaNode);
+      const incomingSchema: MvuObjectSchemaNode = {
+        type: 'object',
+        properties:
+          snap.schema.properties && typeof snap.schema.properties === 'object' && !Array.isArray(snap.schema.properties)
+            ? (snap.schema.properties as MvuObjectSchemaNode['properties'])
+            : {},
+        extensible: typeof snap.schema.extensible === 'boolean' ? snap.schema.extensible : undefined,
+        recursiveExtensible:
+          typeof snap.schema.recursiveExtensible === 'boolean' ? snap.schema.recursiveExtensible : undefined,
+        template: snap.schema.template,
+      };
+      vars.schema = mergeMvuSchemas(vars.schema, incomingSchema);
     }
     if (snap.initialized_lorebooks && typeof snap.initialized_lorebooks === 'object' && !Array.isArray(snap.initialized_lorebooks)) {
       vars.initialized_lorebooks = {

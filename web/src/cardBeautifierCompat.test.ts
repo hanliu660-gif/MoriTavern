@@ -68,8 +68,8 @@ describe('酒馆现代美化卡完整兼容回归（嵌套正则 / 正文 Markdo
     ].join('\n');
 
     const res = renderScopedScripts(raw, scripts, 'm1', 0, { placement: 2, charName: '测试', userName: '千夏' });
-    expect(res).toBeTruthy();
-    const html = res!.html;
+    if (!res) throw new Error('expected scoped render result');
+    const html = res.html;
 
     // 1. 场景栏完整保留
     expect(html).toContain('class="ag-scene-bar"');
@@ -96,7 +96,7 @@ describe('酒馆现代美化卡完整兼容回归（嵌套正则 / 正文 Markdo
     expect(html).not.toContain('<img ');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).toContain('&lt;img src=x onerror=alert(2)&gt;');
-    expect(res!.blocks.every((b) => b.scripts.length === 0)).toBe(true);
+    expect(res.blocks.every((b) => b.scripts.length === 0)).toBe(true);
   });
 
   it('replayMvuVariables 正确回放开场白 <UpdateVariable><JSONPatch> 对象补丁与 RFC6902 op:add 档案', () => {
@@ -207,8 +207,8 @@ describe('酒馆现代美化卡完整兼容回归（嵌套正则 / 正文 Markdo
     expect(ops.some((o) => o.method === 'upsertStyle' && Array.isArray(o.args) && o.args[0] === 'ag-v1-theme-css')).toBe(true);
 
     const chatEl = hd.getElementById('chat');
-    expect(chatEl).toBeTruthy();
-    const stamps = chatEl!.querySelectorAll('.ag-seal-stamp');
+    if (!chatEl) throw new Error('expected #chat element');
+    const stamps = chatEl.querySelectorAll('.ag-seal-stamp');
     expect(stamps.length).toBe(1);
     stamps[0].textContent = '皇廷圣谕';
     expect(

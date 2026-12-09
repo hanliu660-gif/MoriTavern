@@ -334,10 +334,7 @@ impl CompiledJsRegex {
                     }
                 } else if has_dollar {
                     re.replace(input, |caps: &regex::Captures<'_>| {
-                        expand_js_replacement_with(
-                            |i| caps.get(i).map(|m| m.as_str()),
-                            replacement,
-                        )
+                        expand_js_replacement_with(|i| caps.get(i).map(|m| m.as_str()), replacement)
                     })
                     .into_owned()
                 } else {
@@ -360,10 +357,7 @@ impl CompiledJsRegex {
                     }
                 } else if has_dollar {
                     re.replace(input, |caps: &fancy_regex::Captures<'_>| {
-                        expand_js_replacement_with(
-                            |i| caps.get(i).map(|m| m.as_str()),
-                            replacement,
-                        )
+                        expand_js_replacement_with(|i| caps.get(i).map(|m| m.as_str()), replacement)
                     })
                     .into_owned()
                 } else {
@@ -446,7 +440,10 @@ pub(super) fn regex_exec(recv: Option<&JsValue>, input: &str) -> Result<JsValue,
         return Ok(JsValue::Null);
     };
     let re = build_js_regex(pat, flags)?;
-    Ok(re.captures_vec(input).map(JsValue::Arr).unwrap_or(JsValue::Null))
+    Ok(re
+        .captures_vec(input)
+        .map(JsValue::Arr)
+        .unwrap_or(JsValue::Null))
 }
 
 pub(super) fn str_match(recv: &str, arg0: &JsValue) -> Result<JsValue, String> {
@@ -464,7 +461,10 @@ pub(super) fn str_match(recv: &str, arg0: &JsValue) -> Result<JsValue, String> {
             Ok(JsValue::Arr(hits))
         }
     } else {
-        Ok(re.captures_vec(recv).map(JsValue::Arr).unwrap_or(JsValue::Null))
+        Ok(re
+            .captures_vec(recv)
+            .map(JsValue::Arr)
+            .unwrap_or(JsValue::Null))
     }
 }
 
@@ -583,7 +583,10 @@ pub(super) fn match_chat_messages(
             slice.iter().any(|m| re.is_match(&m.content))
         }
         JsValue::Arr(items) => {
-            let kws: Vec<String> = items.iter().map(|v| js_to_string(v).to_lowercase()).collect();
+            let kws: Vec<String> = items
+                .iter()
+                .map(|v| js_to_string(v).to_lowercase())
+                .collect();
             slice.iter().any(|m| {
                 let lower = m.content.to_lowercase();
                 kws.iter().any(|k| !k.is_empty() && lower.contains(k))
@@ -638,12 +641,7 @@ fn merge_sort_with_cb(
     let mut li = 0;
     let mut ri = 0;
     while li < left.len() && ri < right.len() {
-        let ord = super::exec::call(
-            env,
-            cb,
-            None,
-            &[left[li].clone(), right[ri].clone()],
-        )?;
+        let ord = super::exec::call(env, cb, None, &[left[li].clone(), right[ri].clone()])?;
         if super::value::js_to_num(&ord) <= 0.0 {
             out.push(left[li].clone());
             li += 1;
@@ -765,7 +763,11 @@ pub(super) fn call_ext_builtin(
                     env,
                     &cb,
                     None,
-                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                    &[
+                        item.clone(),
+                        JsValue::Num(i as f64),
+                        JsValue::Arr(items.clone()),
+                    ],
                 )?;
                 if truthy(&r) {
                     return Ok(JsValue::Bool(true));
@@ -781,7 +783,11 @@ pub(super) fn call_ext_builtin(
                     env,
                     &cb,
                     None,
-                    &[item.clone(), JsValue::Num(i as f64), JsValue::Arr(items.clone())],
+                    &[
+                        item.clone(),
+                        JsValue::Num(i as f64),
+                        JsValue::Arr(items.clone()),
+                    ],
                 )?;
                 if !truthy(&r) {
                     return Ok(JsValue::Bool(false));

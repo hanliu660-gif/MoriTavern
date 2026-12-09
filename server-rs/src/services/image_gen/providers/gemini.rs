@@ -70,10 +70,7 @@ pub async fn generate(
 
     let timeout = profile.timeout_secs.clamp(30, 900);
     let client = build_http_client(timeout)?;
-    let request = client
-        .post(&url)
-        .header("x-goog-api-key", key)
-        .json(&body);
+    let request = client.post(&url).header("x-goog-api-key", key).json(&body);
 
     let resp = tokio::select! {
         r = request.send() => r.map_err(|e| format!("Gemini 生图请求失败: {e}"))?,
@@ -99,7 +96,9 @@ pub async fn generate(
     let parts = parsed
         .pointer("/candidates/0/content/parts")
         .and_then(|v| v.as_array())
-        .ok_or_else(|| "Gemini 响应缺少 candidates[0].content.parts（可能触发安全策略）".to_string())?;
+        .ok_or_else(|| {
+            "Gemini 响应缺少 candidates[0].content.parts（可能触发安全策略）".to_string()
+        })?;
 
     for part in parts {
         let inline = part.get("inlineData").or_else(|| part.get("inline_data"));
@@ -121,7 +120,10 @@ pub async fn generate(
         }
     }
 
-    Err("Gemini 未返回图像数据（可能仅返回了拒绝文本，请尝试调整提示词或切到 NAI/SD 分流）".to_string())
+    Err(
+        "Gemini 未返回图像数据（可能仅返回了拒绝文本，请尝试调整提示词或切到 NAI/SD 分流）"
+            .to_string(),
+    )
 }
 
 pub async fn probe(profile: &ImageGenProfile) -> Result<Value, String> {
@@ -354,6 +356,9 @@ mod tests {
         let parts = build_gemini_parts(&prompt, &[ref_item]);
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0]["inlineData"]["mimeType"], "image/png");
-        assert!(parts[1]["text"].as_str().unwrap().contains("moonlit garden"));
+        assert!(parts[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("moonlit garden"));
     }
 }

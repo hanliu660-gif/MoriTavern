@@ -28,11 +28,12 @@ function cloneMvuVars(v: MvuVars): MvuVars {
 }
 
 function toSnapshotPayload(v: MvuVars): api.MvuSnapshot {
+  const schemaObj = v.schema ?? { type: 'object', properties: {} };
   return {
     stat_data: v.stat_data,
     display_data: v.display_data,
     delta_data: v.delta_data ?? {},
-    schema: (v.schema ?? { type: 'object', properties: {} }) as unknown as Record<string, unknown>,
+    schema: { ...schemaObj },
     initialized_lorebooks: v.initialized_lorebooks ?? {},
   };
 }

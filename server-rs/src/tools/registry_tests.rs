@@ -250,9 +250,7 @@ async fn test_register_and_execute() {
             description: "calculator".into(),
             parameters: serde_json::json!({}),
         },
-        Arc::new(|args, _ctx| {
-            Box::pin(async move { Ok(serde_json::to_string(&args).unwrap()) })
-        }),
+        Arc::new(|args, _ctx| Box::pin(async move { Ok(serde_json::to_string(&args).unwrap()) })),
     );
     let out = reg
         .execute("calculator", r#"{"x":1}"#, ctx())

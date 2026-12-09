@@ -14,8 +14,7 @@ fn parse_plugin_json_enforces_load_time_gates() {
     assert_eq!(parse_plugin_json(ok).unwrap().name, "weather_tool");
     // folder 是可选元数据:缺省空串,给了就透传
     assert_eq!(parse_plugin_json(ok).unwrap().folder, "");
-    let grouped =
-        r#"{"name":"a_tool","description":"d","script":"return 1","folder":"工具/天气"}"#;
+    let grouped = r#"{"name":"a_tool","description":"d","script":"return 1","folder":"工具/天气"}"#;
     assert_eq!(parse_plugin_json(grouped).unwrap().folder, "工具/天气");
 
     assert!(parse_plugin_json("{不是 JSON").is_err(), "非法 JSON 应拒");
@@ -27,12 +26,10 @@ fn parse_plugin_json_enforces_load_time_gates() {
     assert!(parse_plugin_json(r#"{"name":"a_tool","description":"d","script":""}"#).is_err());
     // 名称格式闸门(L19)对批量导入同样生效:大写/保留前缀都拒
     assert!(
-        parse_plugin_json(r#"{"name":"Weather","description":"d","script":"return 1"}"#)
-            .is_err()
+        parse_plugin_json(r#"{"name":"Weather","description":"d","script":"return 1"}"#).is_err()
     );
     assert!(
-        parse_plugin_json(r#"{"name":"mcp_tool","description":"d","script":"return 1"}"#)
-            .is_err()
+        parse_plugin_json(r#"{"name":"mcp_tool","description":"d","script":"return 1"}"#).is_err()
     );
     // 脚本语法闸门(PLGM 1.2):形态错误在写入前拦下
     assert!(parse_plugin_json(
@@ -278,9 +275,9 @@ fn validate_and_eval_agree_on_corpus() {
         ),
         ("x = 1\nreturn x", json!({})),
         ("return 1 + 2", json!({})),
-        ("return bar(args.x)", json!({})), // 校验拒绝 → 求值也失败
+        ("return bar(args.x)", json!({})),  // 校验拒绝 → 求值也失败
         ("if (x) { return 1 }", json!({})), // 校验拒绝 → 求值也失败
-        ("return \"未闭合", json!({})),    // 校验拒绝 → 求值也失败
+        ("return \"未闭合", json!({})),     // 校验拒绝 → 求值也失败
     ];
     for (script, args) in corpus {
         let v = validate_script(script);

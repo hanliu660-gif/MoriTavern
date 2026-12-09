@@ -4,9 +4,7 @@
 //   2. 顶层 regex_scripts[] (部分导出格式)
 // 用途:AI 输出(或输入)中的占位符/变量标记按正则替换为 display HTML(如状态栏、提示词标记),
 //       替换结果用于前端可选 HTML 渲染,不注入 LLM system。
-use crate::parsing::macros::{
-    expand_macros_readonly, expand_macros_readonly_for_regex, MacroCtx,
-};
+use crate::parsing::macros::{expand_macros_readonly, expand_macros_readonly_for_regex, MacroCtx};
 use crate::parsing::scopes::{Scope, ScopeVars};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -845,7 +843,10 @@ pub fn to_st_regex_json(s: &RegexScript) -> Value {
     m.insert("id".into(), Value::String(s.id.clone()));
     m.insert("scriptName".into(), Value::String(s.script_name.clone()));
     m.insert("findRegex".into(), Value::String(s.find_regex.clone()));
-    m.insert("replaceString".into(), Value::String(s.replace_string.clone()));
+    m.insert(
+        "replaceString".into(),
+        Value::String(s.replace_string.clone()),
+    );
     m.insert(
         "trimStrings".into(),
         Value::Array(s.trim_strings.iter().cloned().map(Value::String).collect()),

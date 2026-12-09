@@ -101,7 +101,10 @@ async fn run_phone_llm(
 ) -> Result<String, String> {
     let conn = resolve_phone_connector(state, cfg).await?;
     let sw = crate::services::background_llm::resolve_background_framing(
-        &state.config.data_dir, &state.prompt_inject, "", "用户",
+        &state.config.data_dir,
+        &state.prompt_inject,
+        "",
+        "用户",
     );
     let tail_rule = if expect_json {
         "严格按系统提示要求的 JSON 格式输出，严禁输出任何思考标签、选项标签或正文外包裹标签。"
@@ -128,9 +131,13 @@ async fn run_phone_llm(
         step_budget: None,
         semantic_guard: None,
         response_format: None,
-        focused_action: false, reasoning_effort: None,
+        focused_action: false,
+        reasoning_effort: None,
     };
-    let chunks = conn.generate(&msgs, params, abort_rx).await.map_err(|e| e.to_string())?;
+    let chunks = conn
+        .generate(&msgs, params, abort_rx)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut text = String::new();
     for ch in chunks {
         if let LlmStreamChunk::Token(t) = ch {
@@ -179,7 +186,9 @@ fn load_story_context(
         .as_ref()
         .map(|c| c.description.chars().take(360).collect())
         .unwrap_or_default();
-    let author_avatar = ch.as_ref().and_then(|c| avatar_basename(c.avatar_path.as_deref()));
+    let author_avatar = ch
+        .as_ref()
+        .and_then(|c| avatar_basename(c.avatar_path.as_deref()));
 
     let user_name = state
         .user_persona
@@ -215,7 +224,12 @@ fn load_story_context(
                     .unwrap_or(&author_name)
             };
             let masked = crate::services::background_llm::apply_prompt_regex_for_background(
-                &m.role, &m.content, 8usize.saturating_sub(i + 1) as u32, &scripts, &author_name, &user_name,
+                &m.role,
+                &m.content,
+                8usize.saturating_sub(i + 1) as u32,
+                &scripts,
+                &author_name,
+                &user_name,
             );
             let body: String = clean_message_for_compaction(&masked)
                 .chars()
@@ -243,7 +257,10 @@ pub async fn update_config(
     JsonBody(cfg): JsonBody<PhoneSimConfig>,
 ) -> Response {
     match cfg.save(&state.config.data_dir) {
-        Ok(()) => Json(json!({ "ok": true, "config": PhoneSimConfig::load(&state.config.data_dir) })).into_response(),
+        Ok(()) => {
+            Json(json!({ "ok": true, "config": PhoneSimConfig::load(&state.config.data_dir) }))
+                .into_response()
+        }
         Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
@@ -382,10 +399,11 @@ pub async fn comment_moment(
         return validation("评论内容不能为空");
     }
     let cfg = PhoneSimConfig::load(&state.config.data_dir);
-    let (_, author_desc, _, user_name, recent_story) = match load_story_context(&state, &session_id, None) {
-        Ok(v) => v,
-        Err(e) => return validation(e),
-    };
+    let (_, author_desc, _, user_name, recent_story) =
+        match load_story_context(&state, &session_id, None) {
+            Ok(v) => v,
+            Err(e) => return validation(e),
+        };
     let mut data = load_session_phone_data(&state.config.data_dir, &session_id);
     let Some((author_name, moment_content, existing_comments)) = data
         .moments
@@ -413,7 +431,8 @@ pub async fn comment_moment(
         &recent_story,
     );
     // 评论回复给足 1024 token（兼容思考型副模型），且绝不静默吞错
-    let (reply_opt, reply_error) = match run_phone_llm(&state, &cfg, &sys, &usr, 1024, false).await {
+    let (reply_opt, reply_error) = match run_phone_llm(&state, &cfg, &sys, &usr, 1024, false).await
+    {
         Ok(raw) => {
             // 兜底：若模型仍返回 JSON（如 {"reply":"..."} / {"content":"..."}），自动提取正文
             let unpacked = extract_json_object(&raw)
@@ -486,11 +505,29 @@ pub async fn generate_diary(
                 &author_name,
                 &user_name,
             ),
-            obj.get("title").and_then(|v| v.as_str()).unwrap_or("私密备忘").trim().to_string(),
-            obj.get("mood").and_then(|v| v.as_str()).unwrap_or("心事").trim().to_string(),
-            obj.get("content").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&raw).to_string(),
+            obj.get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("私密备忘")
+                .trim()
+                .to_string(),
+            obj.get("mood")
+                .and_then(|v| v.as_str())
+                .unwrap_or("心事")
+                .trim()
+                .to_string(),
+            obj.get("content")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&raw)
+                .to_string(),
         ),
-        None => (author_name.clone(), "此刻心声".to_string(), "微妙".to_string(), raw),
+        None => (
+            author_name.clone(),
+            "此刻心声".to_string(),
+            "微妙".to_string(),
+            raw,
+        ),
     };
     let entry = SecretDiaryEntry {
         id: uuid::Uuid::new_v4().to_string(),
@@ -532,8 +569,17 @@ pub async fn generate_theater(
     };
     let (title, content) = match extract_json_object(&raw) {
         Some(obj) => (
-            obj.get("title").and_then(|v| v.as_str()).unwrap_or(&theme).trim().to_string(),
-            obj.get("content").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&raw).to_string(),
+            obj.get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&theme)
+                .trim()
+                .to_string(),
+            obj.get("content")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&raw)
+                .to_string(),
         ),
         None => (theme.clone(), raw),
     };

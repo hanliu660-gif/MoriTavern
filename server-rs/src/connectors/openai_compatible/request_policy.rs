@@ -116,7 +116,11 @@ impl OpenAiCompatibleConnector {
             } else {
                 format!("{trimmed}/v1beta")
             };
-            let model_name = self.model.trim().strip_prefix("models/").unwrap_or(self.model.trim());
+            let model_name = self
+                .model
+                .trim()
+                .strip_prefix("models/")
+                .unwrap_or(self.model.trim());
             return format!("{normalized}/models/{model_name}:streamGenerateContent?alt=sse");
         }
         let normalized = if self.style != ApiStyle::Anthropic

@@ -115,7 +115,8 @@ pub struct CoreServices {
     /// 剧情分支树元数据服务(Phase 3.3; DATA_DIR/branch_meta.json)
     pub branch_meta: Arc<Mutex<crate::services::branch_meta_service::BranchMetaService>>,
     /// 角色档案游玩时长追踪服务(DATA_DIR/character_playtime.json)
-    pub character_playtime: Arc<Mutex<crate::services::character_stats_service::CharacterPlaytimeService>>,
+    pub character_playtime:
+        Arc<Mutex<crate::services::character_stats_service::CharacterPlaytimeService>>,
     /// 多角色群聊服务(Phase 4.1; DATA_DIR/group_chats.json)
     pub group_chat: Arc<Mutex<crate::services::group_chat_service::GroupChatService>>,
     /// 数据位置(盘符选择):状态查询、旧数据迁移与指针写入(2026-11 批次)
@@ -196,9 +197,9 @@ impl AppState {
         let memory_tables = Arc::new(Mutex::new(
             crate::services::memory_table_service::MemoryTableService::load(&config.data_dir),
         ));
-        let tts = Arc::new(Mutex::new(
-            crate::services::tts_service::TtsService::load(&config.data_dir),
-        ));
+        let tts = Arc::new(Mutex::new(crate::services::tts_service::TtsService::load(
+            &config.data_dir,
+        )));
         let branch_meta = Arc::new(Mutex::new(
             crate::services::branch_meta_service::BranchMetaService::load(&config.data_dir),
         ));
@@ -409,9 +410,9 @@ impl AppState {
         let route_guard = Arc::new(Mutex::new(
             crate::services::route_guard_service::RouteGuardService::new(config.data_dir.clone()),
         ));
-        let sync = Arc::new(Mutex::new(
-            crate::services::sync_service::SyncService::new(config.data_dir.clone()),
-        ));
+        let sync = Arc::new(Mutex::new(crate::services::sync_service::SyncService::new(
+            config.data_dir.clone(),
+        )));
 
         // 全局正则库(IMPHUB ⑥):跨角色的显示层正则;渲染侧消费点在前端
         // (与卡级脚本合并后应用),后端只负责整体读写与落盘

@@ -115,7 +115,12 @@ pub async fn extract_and_persist_with_mode(
             Some(sessions.get_messages(&sid_q))
         })
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("读取会话失败: {e}")))?
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("读取会话失败: {e}"),
+            )
+        })?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "会话不存在".to_string()))?;
 
     let target_msg = if let Some(mid) = target_message_id {
@@ -127,7 +132,12 @@ pub async fn extract_and_persist_with_mode(
             .or_else(|| msgs.last())
             .cloned()
     }
-    .ok_or_else(|| (StatusCode::BAD_REQUEST, "当前会话尚无消息可抽取".to_string()))?;
+    .ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "当前会话尚无消息可抽取".to_string(),
+        )
+    })?;
 
     // 增量模式取目标楼层之前的最近快照作为基底；全会话回扫从空表重建（保留最近 32 条剧情）
     let base_snap = if full_scan {
@@ -171,7 +181,10 @@ pub async fn extract_and_persist_with_mode(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     let sw = crate::services::background_llm::resolve_background_framing(
-        &state.config.data_dir, &state.prompt_inject, "", "用户",
+        &state.config.data_dir,
+        &state.prompt_inject,
+        "",
+        "用户",
     );
     let llm_msgs = crate::services::background_llm::build_background_sandwich(
         &sw,
@@ -194,7 +207,8 @@ pub async fn extract_and_persist_with_mode(
         step_budget: None,
         semantic_guard: None,
         response_format: Some(crate::models::types::ResponseFormat::Json),
-        focused_action: false, reasoning_effort: None,
+        focused_action: false,
+        reasoning_effort: None,
     };
     let chunks = conn
         .generate(&llm_msgs, params, abort_rx)
@@ -222,7 +236,12 @@ pub async fn extract_and_persist_with_mode(
     state
         .db_call(move || sessions2.merge_message_extra(&sid_w, mid, snap_val))
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("保存快照失败: {e}")))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("保存快照失败: {e}"),
+            )
+        })?;
 
     Ok((mid, merged, applied))
 }
@@ -328,7 +347,9 @@ pub async fn save_session_snapshot(
                 msgs.last()
             };
             let Some(m) = target else {
-                return Some(Err("当前会话还没有任何消息，请先发送一条消息后再保存表格快照"));
+                return Some(Err(
+                    "当前会话还没有任何消息，请先发送一条消息后再保存表格快照",
+                ));
             };
             let patch = json!({ SNAPSHOT_EXTRA_KEY: &clean });
             sessions.merge_message_extra(&sid, m.id, patch);

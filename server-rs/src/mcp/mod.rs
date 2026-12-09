@@ -658,7 +658,6 @@ fn prefixed_tool_name(sanitized_server: &str, tool: &str) -> String {
     name
 }
 
-
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
 mod tests;

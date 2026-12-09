@@ -167,7 +167,12 @@ fn tracker() -> &'static Mutex<TrackerStore> {
 /// FNV-1a 64-bit 确定性内容哈希（跨调用稳定、零外部依赖）
 fn fnv1a_64(role: &str, content: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in role.as_bytes().iter().chain([0xffu8].iter()).chain(content.as_bytes().iter()) {
+    for b in role
+        .as_bytes()
+        .iter()
+        .chain([0xffu8].iter())
+        .chain(content.as_bytes().iter())
+    {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
@@ -399,24 +404,30 @@ mod tests {
         let m_u2 = LlmMessage::plain("user", "第二轮用户输入");
         let m_post = LlmMessage::plain("system", "后置预设规则".repeat(15).as_str());
 
-        let r1 = record_sent_messages(sid, &[m_sys.clone(), m_u1.clone(), m_a1.clone(), m_post.clone()]);
+        let r1 = record_sent_messages(
+            sid,
+            &[m_sys.clone(), m_u1.clone(), m_a1.clone(), m_post.clone()],
+        );
         assert_eq!(r1.first_diff_kind, "first_turn");
         assert!(r1.post_history_tokens > 0);
 
         // 正常追加一轮：前 3 条完全稳定
         let r2 = record_sent_messages(
             sid,
-            &[m_sys.clone(), m_u1.clone(), m_a1.clone(), m_u2.clone(), m_post.clone()],
+            &[
+                m_sys.clone(),
+                m_u1.clone(),
+                m_a1.clone(),
+                m_u2.clone(),
+                m_post.clone(),
+            ],
         );
         assert_eq!(r2.first_diff_kind, "normal_append");
         assert!(r2.local_stable_ratio.unwrap() > 0.7);
 
         // 模拟前置系统（如动态世界书 before_char）变动
         let m_sys_changed = LlmMessage::plain("system", "变动后的系统提示词".repeat(40).as_str());
-        let r3 = record_sent_messages(
-            sid,
-            &[m_sys_changed, m_u1, m_a1, m_u2, m_post],
-        );
+        let r3 = record_sent_messages(sid, &[m_sys_changed, m_u1, m_a1, m_u2, m_post]);
         assert_eq!(r3.first_diff_kind, "prefix_mutated");
         assert_eq!(r3.first_diff_index, Some(0));
     }

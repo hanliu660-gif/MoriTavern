@@ -185,10 +185,46 @@ pub async fn generate_direct(
 }
 
 const APPEARANCE_KEYWORDS: &[&str] = &[
-    "外貌", "外观", "长相", "容貌", "发型", "发色", "长发", "短发", "刘海", "双马尾", "马尾",
-    "瞳", "眼睛", "眸", "身高", "体型", "身材", "肤色", "服装", "衣着", "穿着", "服饰",
-    "配饰", "发饰", "耳饰", "项链", "脚踝", "铃铛", "特征", "立绘", "appearance", "hair",
-    "eye", "outfit", "dress", "wear", "body", "face", "skin", "accessory",
+    "外貌",
+    "外观",
+    "长相",
+    "容貌",
+    "发型",
+    "发色",
+    "长发",
+    "短发",
+    "刘海",
+    "双马尾",
+    "马尾",
+    "瞳",
+    "眼睛",
+    "眸",
+    "身高",
+    "体型",
+    "身材",
+    "肤色",
+    "服装",
+    "衣着",
+    "穿着",
+    "服饰",
+    "配饰",
+    "发饰",
+    "耳饰",
+    "项链",
+    "脚踝",
+    "铃铛",
+    "特征",
+    "立绘",
+    "appearance",
+    "hair",
+    "eye",
+    "outfit",
+    "dress",
+    "wear",
+    "body",
+    "face",
+    "skin",
+    "accessory",
 ];
 
 /// 按「当前剧情命中关键词 > 外貌描述关键词 > 常态条目」智能筛选世界书词条，避免盲截前几条丢掉人物外貌；
@@ -268,7 +304,10 @@ fn extract_card_extra_field(data_raw: Option<&Value>, key: &str, max_chars: usiz
     let s = raw
         .get(key)
         .and_then(|v| v.as_str())
-        .or_else(|| raw.pointer(&format!("/data/{key}")).and_then(|v| v.as_str()))
+        .or_else(|| {
+            raw.pointer(&format!("/data/{key}"))
+                .and_then(|v| v.as_str())
+        })
         .unwrap_or("")
         .trim();
     if s.is_empty() {
@@ -302,11 +341,7 @@ fn load_character_avatar_ref(
 }
 
 /// 从会话关联的角色卡、智能筛选世界书与（仅当启用且非空时）用户人设提取外观设定，自动喂给副 API 导演防止人物跑偏。
-fn build_character_context(
-    state: &AppState,
-    session_id: &str,
-    scene_hint: &str,
-) -> Option<String> {
+fn build_character_context(state: &AppState, session_id: &str, scene_hint: &str) -> Option<String> {
     let session = state.sessions.get(session_id)?;
     let ch = state.characters.get(&session.character_id)?;
     let mut parts = Vec::new();
@@ -331,21 +366,18 @@ fn build_character_context(
         parts.push(format!("世界背景：{scenario}"));
     }
 
-    let wb_entries = state
-        .world_books
-        .collect_entries_for_character(&ch.id);
+    let wb_entries = state.world_books.collect_entries_for_character(&ch.id);
     let wb = select_relevant_worldbook_excerpt(&wb_entries, scene_hint, 3000);
     if !wb.trim().is_empty() {
         parts.push(format!("世界书外观与相关设定：\n{wb}"));
     }
 
     // 用户人设（按当前角色绑定面具解析，仅启用且外貌/设定非空时注入，绝不传空值）
-    if let Some(p_block) = state
-        .user_persona
-        .lock()
-        .ok()
-        .and_then(|svc| svc.get().resolve_for_character(Some(&ch.id)).image_context())
-    {
+    if let Some(p_block) = state.user_persona.lock().ok().and_then(|svc| {
+        svc.get()
+            .resolve_for_character(Some(&ch.id))
+            .image_context()
+    }) {
         parts.push(p_block);
     }
 
@@ -448,10 +480,13 @@ pub async fn mutate_slot(
     Path((session_id, message_id)): Path<(String, i64)>,
     JsonBody(body): JsonBody<SlotMutateBody>,
 ) -> ApiResult {
-    match state
-        .image_gen
-        .mutate_slot(&session_id, message_id, &body.slot_id, &body.action, body.index)
-    {
+    match state.image_gen.mutate_slot(
+        &session_id,
+        message_id,
+        &body.slot_id,
+        &body.action,
+        body.index,
+    ) {
         Ok(slots) => ok_json(json!({ "ok": true, "slots": slots })),
         Err(e) => validation(e),
     }
@@ -586,7 +621,14 @@ pub async fn extract_dna(
     };
     match state
         .image_gen
-        .extract_dna(&conn, &ch.id, display_name, &card_desc, &wb_excerpt, avatar_ref)
+        .extract_dna(
+            &conn,
+            &ch.id,
+            display_name,
+            &card_desc,
+            &wb_excerpt,
+            avatar_ref,
+        )
         .await
     {
         Ok(dna) => ok_json(json!({ "ok": true, "dna": dna })),
@@ -845,7 +887,12 @@ mod tests {
         let entries = vec![
             mk_wb("历史年表", &["纪元"], "三百年前建立的古代帝国历史。", true),
             mk_wb("停用设定", &["矢车菊"], "不应出现", false),
-            mk_wb("矢车菊外貌", &["矢车菊"], "银白色长发配矢车菊花饰，天蓝色眼眸。", true),
+            mk_wb(
+                "矢车菊外貌",
+                &["矢车菊"],
+                "银白色长发配矢车菊花饰，天蓝色眼眸。",
+                true,
+            ),
             mk_wb("苏天晴特征", &["苏天晴"], "粉红高马尾，血色竖瞳。", true),
         ];
         let out = select_relevant_worldbook_excerpt(&entries, "苏天晴托着腮看前辈", 120);

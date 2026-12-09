@@ -140,7 +140,10 @@ pub async fn create_group(
     let mut member_ids = Vec::new();
     for id in body.member_ids {
         let clean = id.trim().to_string();
-        if !clean.is_empty() && !member_ids.contains(&clean) && state.characters.get(&clean).is_some() {
+        if !clean.is_empty()
+            && !member_ids.contains(&clean)
+            && state.characters.get(&clean).is_some()
+        {
             member_ids.push(clean);
         }
     }
@@ -161,12 +164,22 @@ pub async fn create_group(
 
     let session = match state.sessions.create(&host_char_id, Some(&group_name)) {
         Ok(s) => s,
-        Err(e) => return err_status(format!("创建群聊会话失败: {e}"), StatusCode::INTERNAL_SERVER_ERROR),
+        Err(e) => {
+            return err_status(
+                format!("创建群聊会话失败: {e}"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
     };
 
     // 写入群聊开场白：自定义文案 > 选定成员卡 first_mes > 简短入场提示
     let mut opening_extra = json!({ "group_opening": true });
-    let opening = if let Some(custom) = body.greeting.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let opening = if let Some(custom) = body
+        .greeting
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         custom.to_string()
     } else if let Some(gcid) = body
         .greeting_character_id
@@ -223,7 +236,9 @@ pub async fn create_group(
         last_speaker_id: None,
         muted_ids: body.muted_ids,
         stage_prompt: body.stage_prompt,
-        merge_worldbooks: body.merge_worldbooks.unwrap_or_else(default_merge_worldbooks),
+        merge_worldbooks: body
+            .merge_worldbooks
+            .unwrap_or_else(default_merge_worldbooks),
         updated_at: String::new(),
     };
     let saved = {
@@ -278,7 +293,9 @@ pub async fn update_group(
             prev.as_ref()
                 .map(|g| g.generation_mode.clone())
                 .unwrap_or_else(default_generation_mode),
-            prev.as_ref().map(|g| g.stage_prompt.clone()).unwrap_or_default(),
+            prev.as_ref()
+                .map(|g| g.stage_prompt.clone())
+                .unwrap_or_default(),
             prev.map(|g| g.merge_worldbooks)
                 .unwrap_or_else(default_merge_worldbooks),
         )

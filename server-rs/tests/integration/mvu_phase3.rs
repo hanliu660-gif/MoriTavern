@@ -29,7 +29,11 @@ fn app_with_state() -> &'static (axum::Router, MvuTestHandles) {
             });
         })
         .expect("构建测试应用失败");
-        let handles = holder.lock().unwrap().take().expect("未捕获 MvuTestHandles");
+        let handles = holder
+            .lock()
+            .unwrap()
+            .take()
+            .expect("未捕获 MvuTestHandles");
         (app, handles)
     })
 }
@@ -73,7 +77,8 @@ async fn greeting_initvar_and_update_variable_populate_session_vars_on_create_an
 </JSONPatch>
 </Update>"#;
 
-    let alt_greeting_1 = "备用开场白\n<UpdateVariable>_.set('好感', 88);_.add('基础', 12);</UpdateVariable>";
+    let alt_greeting_1 =
+        "备用开场白\n<UpdateVariable>_.set('好感', 88);_.add('基础', 12);</UpdateVariable>";
     let alt_greeting_2 = "普通无标签开场白";
 
     let cid = upload_card(
@@ -108,7 +113,10 @@ async fn greeting_initvar_and_update_variable_populate_session_vars_on_create_an
     let sid = sess["id"].as_str().unwrap().to_string();
 
     let vars = state.sessions.load_assistant_vars(&sid);
-    assert_eq!(vars.get_value("角色.好感度"), Some(&json!([10, "初次见面"])));
+    assert_eq!(
+        vars.get_value("角色.好感度"),
+        Some(&json!([10, "初次见面"]))
+    );
     assert_eq!(vars.get_value("角色.背包"), Some(&json!(["木剑", "干粮"])));
     assert_eq!(vars.get_value("金币"), Some(&json!(75.0)));
     assert!(

@@ -306,9 +306,10 @@ describe('renderScopedScripts', () => {
     ];
     const text = '<UpdateVariable>_.set("a",1,2)</UpdateVariable> PH';
     const r = renderScopedScripts(text, scripts, 'm9');
-    expect(r!.html).not.toContain('UpdateVariable');
-    expect(r!.html).not.toContain('_.set');
-    expect(r!.html).toContain('hit');
+    if (!r) throw new Error('expected render result');
+    expect(r.html).not.toContain('UpdateVariable');
+    expect(r.html).not.toContain('_.set');
+    expect(r.html).toContain('hit');
   });
 
   it('状态栏渲染脚本优先于包裹脚本(碧蓝卡场景:ui 手机界面不被「状态栏代码块」吞掉)', () => {
@@ -328,13 +329,13 @@ describe('renderScopedScripts', () => {
       markdown_only: false,
     };
     const r = renderScopedScripts('正文 <StatusPlaceHolderImpl/>', [wrap, ui], 'bl');
-    expect(r).not.toBeNull();
+    if (!r) throw new Error('expected render result');
     // ui 脚本应命中并渲染界面(而不是被包裹脚本先吞掉)
-    expect(r!.html).toContain('手机界面');
-    expect(r!.blocks.some((b) => b.scripts.some((s) => s.includes('window.__ui')))).toBe(true);
+    expect(r.html).toContain('手机界面');
+    expect(r.blocks.some((b) => b.scripts.some((s) => s.includes('window.__ui')))).toBe(true);
     // 包裹脚本不应命中(占位符已被渲染脚本消费),不得残留围栏
-    expect(r!.html).not.toContain('```');
-    expect(r!.html).not.toContain('数据');
+    expect(r.html).not.toContain('```');
+    expect(r.html).not.toContain('数据');
   });
 
   it('包裹脚本替换值被清洗后为空 → 不产生空容器', () => {
@@ -347,11 +348,12 @@ describe('renderScopedScripts', () => {
       markdown_only: false,
     };
     const r = renderScopedScripts('前文 <StatusPlaceHolderImpl/>', [wrap], 'bl2');
+    if (!r) throw new Error('expected render result');
     // 正文仍渲染(前文),但不得出现空的 scoped 容器或围栏残留
-    expect(r!.html).toContain('前文');
-    expect(r!.html).not.toContain('data-kd-scope');
-    expect(r!.html).not.toContain('```');
-    expect(r!.blocks).toHaveLength(0);
+    expect(r.html).toContain('前文');
+    expect(r.html).not.toContain('data-kd-scope');
+    expect(r.html).not.toContain('```');
+    expect(r.blocks).toHaveLength(0);
   });
 
   it('隐藏类脚本(markdown_only + 空替换)先剥除 thinking/剧情等块,只留开场剧情', () => {
@@ -373,13 +375,14 @@ describe('renderScopedScripts', () => {
     };
     const text = '<thinking>给AI看的计划</thinking>\n开场剧情内容 <StatusPlaceHolderImpl/>\n<now_plot>隐藏的剧情指导</now_plot>';
     const r = renderScopedScripts(text, [hideThinking, hidePlot, ui], 'hide');
+    if (!r) throw new Error('expected render result');
     // 开场剧情保留,思考块/剧情指导被剥除,界面占位符被 ui 脚本渲染
-    expect(r!.html).toContain('开场剧情内容');
-    expect(r!.html).toContain('手机界面');
-    expect(r!.html).not.toContain('给AI看的计划');
-    expect(r!.html).not.toContain('隐藏的剧情指导');
-    expect(r!.html).not.toContain('<thinking');
-    expect(r!.html).not.toContain('<now_plot');
+    expect(r.html).toContain('开场剧情内容');
+    expect(r.html).toContain('手机界面');
+    expect(r.html).not.toContain('给AI看的计划');
+    expect(r.html).not.toContain('隐藏的剧情指导');
+    expect(r.html).not.toContain('<thinking');
+    expect(r.html).not.toContain('<now_plot');
     // 纯隐藏块场景(无渲染脚本命中)→ null(调用方走 markdown + stripHiddenPlaceholders 路径)
     const r2 = renderScopedScripts('<thinking>x</thinking> 正文', [hideThinking], 'hide2');
     expect(r2).toBeNull();
@@ -398,9 +401,10 @@ describe('renderScopedScripts', () => {
       enabled: true,
     };
     const r = renderScopedScripts('正文 <StatusPlaceHolderImpl/>', [hideForAi, ui], 'ph');
+    if (!r) throw new Error('expected render result');
     // prompt_only=true 的隐藏脚本不应剥掉占位符;渲染脚本仍渲染界面
-    expect(r!.html).toContain('手机界面');
-    expect(r!.html).not.toContain('StatusPlaceHolderImpl');
+    expect(r.html).toContain('手机界面');
+    expect(r.html).not.toContain('StatusPlaceHolderImpl');
 
     // destructive(!markdown_only && !prompt_only) 隐藏脚本在显示层生效
     const destructiveHide: RegexScript = {
@@ -409,8 +413,9 @@ describe('renderScopedScripts', () => {
       replace_string: '', enabled: true,
     };
     const r2 = renderScopedScripts('<noise>杂讯</noise> 正文 <StatusPlaceHolderImpl/>', [destructiveHide, ui], 'ph2');
-    expect(r2!.html).toContain('手机界面');
-    expect(r2!.html).not.toContain('杂讯');
+    if (!r2) throw new Error('expected r2');
+    expect(r2.html).toContain('手机界面');
+    expect(r2.html).not.toContain('杂讯');
   });
 });
 
@@ -1147,9 +1152,9 @@ describe('Phase 4: 单遍顺序正则、原始 flags、run_on_edit 与 <script> 
       },
     ];
     const r = renderScopedScripts('<secret>真相</secret>', scripts, 'seq1');
-    expect(r).not.toBeNull();
-    expect(r!.html).toContain('class="secret-box"');
-    expect(r!.html).toContain('真相');
+    if (!r) throw new Error('expected render result');
+    expect(r.html).toContain('class="secret-box"');
+    expect(r.html).toContain('真相');
   });
 
   it('不强制追加 g flag:作者省略 g 时仅替换首个命中', () => {
@@ -1164,10 +1169,10 @@ describe('Phase 4: 单遍顺序正则、原始 flags、run_on_edit 与 <script> 
       },
     ];
     const r = renderScopedScripts('Apple and apple and APPLE', firstOnly, 'flag1');
-    expect(r).not.toBeNull();
-    const hits = r!.html.match(/class="hit"/g) ?? [];
+    if (!r) throw new Error('expected render result');
+    const hits = r.html.match(/class="hit"/g) ?? [];
     expect(hits).toHaveLength(1);
-    expect(r!.html).toContain('<span class="hit">Apple</span> and apple and APPLE');
+    expect(r.html).toContain('<span class="hit">Apple</span> and apple and APPLE');
 
     const hideOnce: RegexScript[] = [
       {
@@ -1204,10 +1209,10 @@ describe('Phase 4: 单遍顺序正则、原始 flags、run_on_edit 与 <script> 
       },
     ];
     const editRes = renderScopedScripts('AAA BBB', scripts, 'ed1', 0, { isEdit: true });
-    expect(editRes).not.toBeNull();
-    expect(editRes!.html).toContain('AAA');
-    expect(editRes!.html).toContain('<b>YES</b>');
-    expect(editRes!.html).not.toContain('<b>NO</b>');
+    if (!editRes) throw new Error('expected editRes');
+    expect(editRes.html).toContain('AAA');
+    expect(editRes.html).toContain('<b>YES</b>');
+    expect(editRes.html).not.toContain('<b>NO</b>');
   });
 
   it('<script> 内 $1 捕获保留 JSON/字符串引号并转义 </script,同时非脚本 HTML 严格保持 F-P0-4 转义', () => {
@@ -1229,8 +1234,8 @@ describe('Phase 4: 单遍顺序正则、原始 flags、run_on_edit 与 <script> 
 
     // 1) 内联沙箱模式(framePages=false):blocks[0].scripts[0] 保留可用 JSON/模板字符串且转义 </script
     const inlineRes = renderScopedScripts(msg, [script], 'sc1', 0, undefined, false);
-    expect(inlineRes).not.toBeNull();
-    const jsCode = inlineRes!.blocks[0].scripts[0];
+    if (!inlineRes) throw new Error('expected inlineRes');
+    const jsCode = inlineRes.blocks[0].scripts[0];
     expect(jsCode).not.toContain('&quot;');
     expect(jsCode).not.toContain('&#39;');
     expect(jsCode.toLowerCase()).not.toContain('</script');
@@ -1243,8 +1248,8 @@ describe('Phase 4: 单遍顺序正则、原始 flags、run_on_edit 与 <script> 
     expect(evalOut.obj).toEqual(JSON.parse(payloadJson));
     expect(evalOut.raw).toBe(payloadJson);
     // HTML 区域仍严格 HTML 转义(F-P0-4)
-    expect(inlineRes!.html).toContain('&lt;/script&gt;&lt;img');
-    expect(inlineRes!.html).not.toContain('<img onerror');
+    expect(inlineRes.html).toContain('&lt;/script&gt;&lt;img');
+    expect(inlineRes.html).not.toContain('<img onerror');
 
     // 2) 整页隔离文档模式(framePages=true):inlineCardPayload 同样保留 <script> 捕获并转义 </script
     const frameRes = renderScopedScripts(msg, [script], 'sc2', 0, undefined, true);

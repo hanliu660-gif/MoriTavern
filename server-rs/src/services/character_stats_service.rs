@@ -129,10 +129,7 @@ impl CharacterPlaytimeService {
             return Ok(self.get(character_id));
         }
         let now_epoch = Utc::now().timestamp();
-        let entry = self
-            .entries
-            .entry(character_id.to_string())
-            .or_default();
+        let entry = self.entries.entry(character_id.to_string()).or_default();
         if entry.tracked_since_epoch.is_none() {
             entry.tracked_since_epoch = Some(now_epoch.saturating_sub(clamped as i64));
         }
@@ -494,7 +491,10 @@ mod tests {
         // 无 cutoff 时全部走历史聚类：30 + 120 + 180 + 60 = 390 秒
         assert_eq!(estimate_historical_playtime_seconds(&hist, None), 390);
         // cutoff = 1_200 时仅前两条（1_000, 1_120）计入历史：30 + 120 = 150 秒
-        assert_eq!(estimate_historical_playtime_seconds(&hist, Some(1_200)), 150);
+        assert_eq!(
+            estimate_historical_playtime_seconds(&hist, Some(1_200)),
+            150
+        );
 
         let rec = svc.record("c1", Some("s1"), 95).unwrap();
         assert_eq!(rec.tracked_seconds, 95);
@@ -553,7 +553,10 @@ mod tests {
         assert_eq!(ov.greeting_count, 2);
         assert_eq!(ov.stats.message_count, 2);
         assert_eq!(ov.stats.user_chars, 3);
-        assert_eq!(ov.stats.assistant_chars, "潮汐退去后的礁石闪着微光。".chars().count());
+        assert_eq!(
+            ov.stats.assistant_chars,
+            "潮汐退去后的礁石闪着微光。".chars().count()
+        );
         assert!(ov.stats.assistant_ratio > ov.stats.user_ratio);
         assert_eq!(ov.stats.assistant_ratio + ov.stats.user_ratio, 100);
         assert_eq!(ov.stats.playtime_seconds, 150); // 30s base + 120s gap

@@ -7,11 +7,11 @@ use serde_json::{json, Map, Value};
 use super::ejs;
 use super::json5_repair::parse_json_tolerant;
 use super::patch::PatchOp;
+use super::vars_path::json_values_equal;
 pub use super::vars_path::{
     compute_delta_data, escape_json_pointer_segment, format_json_pointer, split_path,
     unescape_json_pointer_segment,
 };
-use super::vars_path::json_values_equal;
 
 // ===================== 变量树 =====================
 
@@ -188,9 +188,9 @@ impl AssistantVars {
                 value,
                 ..
             } => apply_assign(&mut self.tree, path, key_or_index.as_ref(), value.clone()),
-            PatchOp::Delta { path, value, .. } => {
-                self.add(path, *value).map_err(|e| format!("delta 失败({path}): {e}"))
-            }
+            PatchOp::Delta { path, value, .. } => self
+                .add(path, *value)
+                .map_err(|e| format!("delta 失败({path}): {e}")),
             PatchOp::Remove { path, .. } => {
                 let segs = split_path(path);
                 remove_path(&mut self.tree, &segs);
@@ -485,9 +485,7 @@ fn apply_assign(
                             deep_merge_object(map, inc);
                             Ok(())
                         } else {
-                            Err(format!(
-                                "assign/insert 拒绝用非对象覆写对象容器({path})"
-                            ))
+                            Err(format!("assign/insert 拒绝用非对象覆写对象容器({path})"))
                         }
                     }
                     _ => Err(format!("assign/insert 目标不是数组或对象({path})")),
@@ -728,7 +726,10 @@ mod tests {
             Some(&json!({ "武器": "铁剑", "防具": "皮甲" }))
         );
         // 原先是字符串槽位时保持原样，不误转
-        assert_eq!(vars.get_value("备注"), Some(&json!(r#"["不该强转成数组"]"#)));
+        assert_eq!(
+            vars.get_value("备注"),
+            Some(&json!(r#"["不该强转成数组"]"#))
+        );
     }
 
     #[test]

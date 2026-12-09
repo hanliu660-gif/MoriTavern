@@ -130,7 +130,8 @@ pub(super) fn extract_anthropic_meta(v: &Value) -> Option<LlmStreamChunk> {
             })
         }
         "content_block_delta" => {
-            let is_sig = v.pointer("/delta/type").and_then(Value::as_str) == Some("signature_delta")
+            let is_sig = v.pointer("/delta/type").and_then(Value::as_str)
+                == Some("signature_delta")
                 && has_non_empty_str(v.pointer("/delta/signature"));
             if !is_sig {
                 return None;
@@ -187,7 +188,9 @@ fn short_nonce() -> String {
 
 /// 仅对普通自然段行尾加 1~2 个普通 ASCII 空格（跳过代码块、XML/MVU 标签与 JSON 行，严禁零宽字符）。
 fn apply_soft_trailing_spaces(text: &str, nonce: &str) -> String {
-    let seed = nonce.bytes().fold(0u32, |acc, b| acc.wrapping_mul(31) ^ u32::from(b));
+    let seed = nonce
+        .bytes()
+        .fold(0u32, |acc, b| acc.wrapping_mul(31) ^ u32::from(b));
     let mut in_fence = false;
     let mut out_lines: Vec<String> = Vec::new();
     let mut touched = 0usize;
@@ -285,7 +288,10 @@ mod tests {
             LlmMessage::plain("system", "Fixed 16k system prompt"),
             LlmMessage::plain("user", "第一轮历史"),
             LlmMessage::plain("assistant", "第一轮回复"),
-            LlmMessage::plain("user", "```json\n{\"a\":1}\n```\n<UpdateVariable>\n正常对话句子"),
+            LlmMessage::plain(
+                "user",
+                "```json\n{\"a\":1}\n```\n<UpdateVariable>\n正常对话句子",
+            ),
         ];
 
         assert!(apply_outgoing_perturbation(&msgs, PerturbMode::Off).is_none());

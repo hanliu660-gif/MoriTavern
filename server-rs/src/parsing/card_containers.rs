@@ -175,7 +175,8 @@ where
                         max_entry_bytes / (1024 * 1024)
                     ));
                 }
-                let data = extract_local_entry(buf, local_offset, method, comp_size, max_entry_bytes)?;
+                let data =
+                    extract_local_entry(buf, local_offset, method, comp_size, max_entry_bytes)?;
                 total_bytes = total_bytes.saturating_add(data.len());
                 if total_bytes > max_total_bytes {
                     return Err(format!(

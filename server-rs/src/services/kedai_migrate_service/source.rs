@@ -1,7 +1,5 @@
 // Kedai 源数据探测、暂存与只读扫描。
-use super::{
-    DetectedKedaiInstall, KedaiScanReport, StagedKedaiSource, ASSET_DIRS, CONFIG_FILES,
-};
+use super::{DetectedKedaiInstall, KedaiScanReport, StagedKedaiSource, ASSET_DIRS, CONFIG_FILES};
 use crate::parsing::card_containers::read_zip_entries_filtered;
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
@@ -19,8 +17,9 @@ fn make_temp_stage_dir(prefix: &str, fallback_parent: Option<&Path>) -> Result<P
         Err(first_err) => {
             if let Some(parent) = fallback_parent {
                 let fallback = parent.join(".tmp-kedai-migrate").join(&leaf);
-                fs::create_dir_all(&fallback)
-                    .map_err(|e| format!("创建临时暂存目录失败: {e}（主路径亦失败: {first_err}）"))?;
+                fs::create_dir_all(&fallback).map_err(|e| {
+                    format!("创建临时暂存目录失败: {e}（主路径亦失败: {first_err}）")
+                })?;
                 return Ok(fallback);
             }
             Err(format!("创建临时暂存目录失败: {first_err}"))
@@ -73,10 +72,22 @@ pub fn detect_local_kedai_installs(current_data_dir: &Path) -> Vec<DetectedKedai
     #[cfg(target_os = "android")]
     {
         for (label, rel) in [
-            ("原生 Kedai 公共目录（Download/Kedai-Data）", "/storage/emulated/0/Download/Kedai-Data/data"),
-            ("原生 Kedai 公共目录（Download/Kedai-Data）", "/storage/emulated/0/Download/Kedai-Data"),
-            ("原生 Kedai 文档目录（Documents/Kedai-Data）", "/storage/emulated/0/Documents/Kedai-Data/data"),
-            ("原生 Kedai 根目录（Kedai-Data）", "/storage/emulated/0/Kedai-Data/data"),
+            (
+                "原生 Kedai 公共目录（Download/Kedai-Data）",
+                "/storage/emulated/0/Download/Kedai-Data/data",
+            ),
+            (
+                "原生 Kedai 公共目录（Download/Kedai-Data）",
+                "/storage/emulated/0/Download/Kedai-Data",
+            ),
+            (
+                "原生 Kedai 文档目录（Documents/Kedai-Data）",
+                "/storage/emulated/0/Documents/Kedai-Data/data",
+            ),
+            (
+                "原生 Kedai 根目录（Kedai-Data）",
+                "/storage/emulated/0/Kedai-Data/data",
+            ),
         ] {
             let p = PathBuf::from(rel);
             if p.join("kedai.db").is_file() {
@@ -241,10 +252,14 @@ pub fn open_uploaded_kedai_source(
         let norm = raw_name.replace('\\', "/");
         let clean = norm.trim_start_matches('/');
         let rel = PathBuf::from(clean);
-        if rel
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
-        {
+        if rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
             continue;
         }
         let dest = stage.join(&rel);
@@ -277,14 +292,12 @@ pub fn open_uploaded_kedai_source(
     verify_sqlite_file(&db_path)?;
 
     let data_dir = db_path.parent().map(|p| p.to_path_buf());
-    let root_dir = data_dir
-        .as_ref()
-        .and_then(|d| {
-            d.file_name()
-                .and_then(|n| n.to_str())
-                .filter(|n| n.eq_ignore_ascii_case("data"))
-                .and_then(|_| d.parent().map(|p| p.to_path_buf()))
-        });
+    let root_dir = data_dir.as_ref().and_then(|d| {
+        d.file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| n.eq_ignore_ascii_case("data"))
+            .and_then(|_| d.parent().map(|p| p.to_path_buf()))
+    });
 
     Ok(StagedKedaiSource {
         label: file_name.to_string(),
@@ -313,9 +326,8 @@ fn verify_sqlite_file(path: &Path) -> Result<(), String> {
 }
 
 pub(super) fn table_exists(conn: &Connection, schema: &str, table: &str) -> bool {
-    let sql = format!(
-        "SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1"
-    );
+    let sql =
+        format!("SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1");
     conn.query_row(&sql, [table], |_| Ok(())).is_ok()
 }
 
@@ -335,7 +347,10 @@ fn sum_column(conn: &Connection, table: &str, col: &str) -> i64 {
     conn.query_row(&sql, [], |row| row.get(0)).unwrap_or(0)
 }
 
-fn collect_asset_stats(data_dir: Option<&Path>, root_dir: Option<&Path>) -> (bool, Vec<String>, usize, u64) {
+fn collect_asset_stats(
+    data_dir: Option<&Path>,
+    root_dir: Option<&Path>,
+) -> (bool, Vec<String>, usize, u64) {
     let mut has_settings = false;
     let mut configs = Vec::new();
     let mut file_count = 0usize;
@@ -429,4 +444,3 @@ pub fn scan_kedai_source(source: &StagedKedaiSource) -> Result<KedaiScanReport, 
         db_size_bytes,
     })
 }
-

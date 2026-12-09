@@ -51,7 +51,10 @@ pub fn load_map(data_dir: &Path) -> HashMap<String, Vec<String>> {
         .unwrap_or_default()
 }
 
-pub fn save_map(data_dir: &Path, raw: HashMap<String, Vec<String>>) -> Result<HashMap<String, Vec<String>>, String> {
+pub fn save_map(
+    data_dir: &Path,
+    raw: HashMap<String, Vec<String>>,
+) -> Result<HashMap<String, Vec<String>>, String> {
     let clean = sanitize_map(raw);
     let payload = ConnectionFallbacksFile {
         fallbacks: clean.clone(),

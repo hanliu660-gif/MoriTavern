@@ -662,7 +662,13 @@ fn stabilize_at_depth_hoists_static_constant_an_and_d4_but_clamps_dynamic_and_tr
     static_d4.position = 4; // @D4
     static_d4.depth = 4;
 
-    let mut dynamic_d4 = entry("动态状态", vec![], "当前好感度：{{getvar::affection}}", true, true);
+    let mut dynamic_d4 = entry(
+        "动态状态",
+        vec![],
+        "当前好感度：{{getvar::affection}}",
+        true,
+        true,
+    );
     dynamic_d4.id = 3;
     dynamic_d4.position = 4; // @D4 但含动态宏，不可提到静态前缀！
     dynamic_d4.depth = 4;
@@ -687,13 +693,29 @@ fn stabilize_at_depth_hoists_static_constant_an_and_d4_but_clamps_dynamic_and_tr
 
     // 1) 纯静态常驻 ANBottom(3) 与 @D4(4) 全部进入 after_char 静态前缀，不再落入滑动区
     assert!(grouped.st_buckets.an_bottom.is_empty());
-    assert!(grouped.st_buckets.after_char.iter().any(|s| s.contains("纯静态角色B设定")));
-    assert!(grouped.st_buckets.after_char.iter().any(|s| s.contains("纯静态主角A设定")));
+    assert!(grouped
+        .st_buckets
+        .after_char
+        .iter()
+        .any(|s| s.contains("纯静态角色B设定")));
+    assert!(grouped
+        .st_buckets
+        .after_char
+        .iter()
+        .any(|s| s.contains("纯静态主角A设定")));
     // 2) 动态宏常驻条目与绿灯触发 @D4 均不进静态前缀，而是压到 depth=0（历史末尾）
-    assert!(!grouped.st_buckets.after_char.iter().any(|s| s.contains("好感度")));
+    assert!(!grouped
+        .st_buckets
+        .after_char
+        .iter()
+        .any(|s| s.contains("好感度")));
     assert_eq!(grouped.st_buckets.at_depth.len(), 2);
     for d in &grouped.st_buckets.at_depth {
-        assert_eq!(d.depth, 0, "动态或触发型 @D>=2 应压到 depth=0: {:?}", d.source_id);
+        assert_eq!(
+            d.depth, 0,
+            "动态或触发型 @D>=2 应压到 depth=0: {:?}",
+            d.source_id
+        );
     }
 }
 
@@ -706,12 +728,24 @@ fn effective_recursion_depth_respects_character_book_flag_and_delay_entries() {
     delayed_disabled.st.delay_until_recursion = true;
 
     // 默认未声明 recursive_scanning 且无启用的 delay_until_recursion → 0（防索引条目引爆整本世界书）
-    assert_eq!(effective_recursion_depth(None, std::slice::from_ref(&normal)), 0);
-    assert_eq!(effective_recursion_depth(None, &[normal.clone(), delayed_disabled]), 0);
+    assert_eq!(
+        effective_recursion_depth(None, std::slice::from_ref(&normal)),
+        0
+    );
+    assert_eq!(
+        effective_recursion_depth(None, &[normal.clone(), delayed_disabled]),
+        0
+    );
     // 显式关闭即使存在 delay_until_recursion 也必须为 0
-    assert_eq!(effective_recursion_depth(Some(false), &[normal.clone(), delayed.clone()]), 0);
+    assert_eq!(
+        effective_recursion_depth(Some(false), &[normal.clone(), delayed.clone()]),
+        0
+    );
     // 显式开启或条目显式声明 delay_until_recursion → 3
-    assert_eq!(effective_recursion_depth(Some(true), std::slice::from_ref(&normal)), 3);
+    assert_eq!(
+        effective_recursion_depth(Some(true), std::slice::from_ref(&normal)),
+        3
+    );
     assert_eq!(effective_recursion_depth(None, &[normal, delayed]), 3);
 }
 
@@ -722,7 +756,11 @@ fn inject_st_mvu_protocol_adds_update_variable_at_d0_only_when_missing() {
 
     // 1) 空变量树不注入
     let mut b0 = StWorldBuckets::default();
-    assert!(!inject_st_mvu_protocol_if_missing(&mut b0, &empty_vars, None));
+    assert!(!inject_st_mvu_protocol_if_missing(
+        &mut b0,
+        &empty_vars,
+        None
+    ));
     assert!(b0.at_depth.is_empty());
 
     // 2) 非空变量树且世界书尚未包含 <UpdateVariable> → 自动补挂 @D0 协议
@@ -787,7 +825,10 @@ fn macro_keys_trigger_entries_in_worldbook_collection_and_recursion() {
         &mut rctx,
         WorldScanOptions {
             max_recursion_depth: 2,
-            regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx::new("旅人", "爱丽丝")),
+            regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx::new(
+                "旅人",
+                "爱丽丝",
+            )),
             session_vars: Some(&session_vars),
             ..Default::default()
         },
@@ -798,9 +839,18 @@ fn macro_keys_trigger_entries_in_worldbook_collection_and_recursion() {
         .map(|x| x.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(all_text.contains("令牌触发了"), "user 宏关键词应触发: {all_text}");
-    assert!(all_text.contains("拔刀设定"), "char 正则宏关键词应触发: {all_text}");
-    assert!(all_text.contains("暗道深处设定"), "递归轮 globalvar 宏关键词应触发: {all_text}");
+    assert!(
+        all_text.contains("令牌触发了"),
+        "user 宏关键词应触发: {all_text}"
+    );
+    assert!(
+        all_text.contains("拔刀设定"),
+        "char 正则宏关键词应触发: {all_text}"
+    );
+    assert!(
+        all_text.contains("暗道深处设定"),
+        "递归轮 globalvar 宏关键词应触发: {all_text}"
+    );
 }
 
 #[test]
@@ -851,7 +901,8 @@ fn worldbook_placement_regex_expands_session_and_global_vars() {
         WorldScanOptions {
             prompt_regex: &[wi_regex],
             regex_macros: Some(crate::parsing::regex_script::RegexMacroCtx::new(
-                "旅人", "爱丽丝",
+                "旅人",
+                "爱丽丝",
             )),
             session_vars: Some(&session_vars),
             ..Default::default()
@@ -869,13 +920,31 @@ fn worldbook_placement_regex_expands_session_and_global_vars() {
 /// - 额外分析阶段(is_extra_analysis = true)反过来保留 `[mvu_update]` 并排除仅含 `[mvu_plot]` 的条目。
 #[test]
 fn filters_mvu_update_and_mvu_plot_entries_by_stage_while_preserving_initvar() {
-    let mut e_update_const = entry("[mvu_update]变量更新规则", vec![], "仅供更新阶段规则", true, true);
+    let mut e_update_const = entry(
+        "[mvu_update]变量更新规则",
+        vec![],
+        "仅供更新阶段规则",
+        true,
+        true,
+    );
     e_update_const.id = 1;
-    let mut e_update_trig = entry("[MVU_UPDATE]触发更新规则", vec!["触发词"], "触发更新规则", false, true);
+    let mut e_update_trig = entry(
+        "[MVU_UPDATE]触发更新规则",
+        vec!["触发词"],
+        "触发更新规则",
+        false,
+        true,
+    );
     e_update_trig.id = 2;
     let mut e_plot = entry("[mvu_plot]剧情设定", vec![], "正文剧情核心设定", true, true);
     e_plot.id = 3;
-    let mut e_both = entry("[mvu_plot][mvu_update]共享状态", vec![], "双阶段共享内容", true, true);
+    let mut e_both = entry(
+        "[mvu_plot][mvu_update]共享状态",
+        vec![],
+        "双阶段共享内容",
+        true,
+        true,
+    );
     e_both.id = 4;
     let mut e_normal = entry("普通设定", vec![], "常规世界观", true, true);
     e_normal.id = 5;
@@ -906,10 +975,22 @@ fn filters_mvu_update_and_mvu_plot_entries_by_stage_while_preserving_initvar() {
         .map(|i| i.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!story_all.contains("仅供更新阶段规则"), "常规剧情应排除常驻 [mvu_update]: {story_all}");
-    assert!(!story_all.contains("触发更新规则"), "常规剧情应排除触发 [MVU_UPDATE]: {story_all}");
-    assert!(story_all.contains("正文剧情核心设定"), "常规剧情应保留 [mvu_plot]");
-    assert!(story_all.contains("双阶段共享内容"), "常规剧情应保留双标条目");
+    assert!(
+        !story_all.contains("仅供更新阶段规则"),
+        "常规剧情应排除常驻 [mvu_update]: {story_all}"
+    );
+    assert!(
+        !story_all.contains("触发更新规则"),
+        "常规剧情应排除触发 [MVU_UPDATE]: {story_all}"
+    );
+    assert!(
+        story_all.contains("正文剧情核心设定"),
+        "常规剧情应保留 [mvu_plot]"
+    );
+    assert!(
+        story_all.contains("双阶段共享内容"),
+        "常规剧情应保留双标条目"
+    );
     assert!(story_all.contains("常规世界观"), "常规剧情应保留普通条目");
     let bucket_joined = story.st_buckets.before_char.join("\n");
     assert!(!bucket_joined.contains("仅供更新阶段规则"));
@@ -934,10 +1015,22 @@ fn filters_mvu_update_and_mvu_plot_entries_by_stage_while_preserving_initvar() {
         .map(|i| i.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(extra_all.contains("仅供更新阶段规则"), "额外分析应保留 [mvu_update]");
-    assert!(extra_all.contains("触发更新规则"), "额外分析应保留触发 [MVU_UPDATE]");
-    assert!(!extra_all.contains("正文剧情核心设定"), "额外分析应排除仅含 [mvu_plot] 的条目");
-    assert!(extra_all.contains("双阶段共享内容"), "额外分析应保留双标条目");
+    assert!(
+        extra_all.contains("仅供更新阶段规则"),
+        "额外分析应保留 [mvu_update]"
+    );
+    assert!(
+        extra_all.contains("触发更新规则"),
+        "额外分析应保留触发 [MVU_UPDATE]"
+    );
+    assert!(
+        !extra_all.contains("正文剧情核心设定"),
+        "额外分析应排除仅含 [mvu_plot] 的条目"
+    );
+    assert!(
+        extra_all.contains("双阶段共享内容"),
+        "额外分析应保留双标条目"
+    );
 }
 
 #[test]
@@ -968,8 +1061,14 @@ fn phase5_message_count_timing_sticky_cooldown_delay() {
         },
     );
     let t2: String = g2.triggered.iter().map(|i| i.text.as_str()).collect();
-    assert!(!t2.contains("延迟内容"), "msg_count=2 < delay=3 不应触发: {t2}");
-    assert!(t2.contains("火焰爆发"), "msg_count=2 首次命中火焰应触发: {t2}");
+    assert!(
+        !t2.contains("延迟内容"),
+        "msg_count=2 < delay=3 不应触发: {t2}"
+    );
+    assert!(
+        t2.contains("火焰爆发"),
+        "msg_count=2 首次命中火焰应触发: {t2}"
+    );
 
     // 3 条消息(无关键词): delay=3 满足若含关键词; 火焰仍在 sticky 期内(3 <= 4) 即使无关键词也保持触发
     let h3 = vec![
@@ -988,8 +1087,14 @@ fn phase5_message_count_timing_sticky_cooldown_delay() {
         },
     );
     let t3: String = g3.triggered.iter().map(|i| i.text.as_str()).collect();
-    assert!(t3.contains("延迟内容"), "msg_count=3 >= delay=3 应触发: {t3}");
-    assert!(t3.contains("火焰爆发"), "msg_count=3 在 sticky 窗口(<=4)内应保持激活: {t3}");
+    assert!(
+        t3.contains("延迟内容"),
+        "msg_count=3 >= delay=3 应触发: {t3}"
+    );
+    assert!(
+        t3.contains("火焰爆发"),
+        "msg_count=3 在 sticky 窗口(<=4)内应保持激活: {t3}"
+    );
 
     // 5 条消息(超过 sticky_until=4，落在 cooldown_until=6 内): 即使新消息再次提及火焰也处于冷却期被拦截
     let h5 = vec![
@@ -1010,7 +1115,10 @@ fn phase5_message_count_timing_sticky_cooldown_delay() {
         },
     );
     let t5: String = g5.triggered.iter().map(|i| i.text.as_str()).collect();
-    assert!(!t5.contains("火焰爆发"), "msg_count=5 在 cooldown(<=6)内不应重触发: {t5}");
+    assert!(
+        !t5.contains("火焰爆发"),
+        "msg_count=5 在 cooldown(<=6)内不应重触发: {t5}"
+    );
 
     // 7 条消息(超过 cooldown_until=6): 再次提及火焰可重新激活
     let mut h7 = h5;
@@ -1027,7 +1135,10 @@ fn phase5_message_count_timing_sticky_cooldown_delay() {
         },
     );
     let t7: String = g7.triggered.iter().map(|i| i.text.as_str()).collect();
-    assert!(t7.contains("火焰爆发"), "msg_count=7 冷却结束后应重新激活: {t7}");
+    assert!(
+        t7.contains("火焰爆发"),
+        "msg_count=7 冷却结束后应重新激活: {t7}"
+    );
 }
 
 #[test]
@@ -1065,7 +1176,10 @@ fn phase5_extra_scan_fields_match_flags_and_parsing() {
     assert!(st.match_scenario);
     assert!(st.match_creator_notes);
     assert_eq!(st.triggers, vec!["normal", "continue"]);
-    let cf = st.character_filter.as_ref().expect("应解析 characterFilter");
+    let cf = st
+        .character_filter
+        .as_ref()
+        .expect("应解析 characterFilter");
     assert!(!cf.is_exclude);
     assert_eq!(cf.names, vec!["Alice.png"]);
     assert_eq!(cf.tags, vec!["fantasy"]);
@@ -1090,13 +1204,7 @@ fn phase5_extra_scan_fields_match_flags_and_parsing() {
     let e_disabled = make(7, "雪山客栈", "未开开关不应命中");
 
     let entries = vec![
-        e_persona,
-        e_desc,
-        e_pers,
-        e_depth,
-        e_scen,
-        e_notes,
-        e_disabled,
+        e_persona, e_desc, e_pers, e_depth, e_scen, e_notes, e_disabled,
     ];
     let history = vec![message("user", "普通寒暄不含上述任何词")];
     let mut vars = AssistantVars::new();
@@ -1213,10 +1321,19 @@ fn phase5_character_filter_and_triggers_and_multi_group_split() {
         .collect();
     assert!(text1.contains("爱丽丝专属"), "{text1}");
     assert!(text1.contains("非科幻专属"), "{text1}");
-    assert!(!text1.contains("续写触发"), "normal 不应触发 continue 条目: {text1}");
+    assert!(
+        !text1.contains("续写触发"),
+        "normal 不应触发 continue 条目: {text1}"
+    );
     assert!(text1.contains("双组胜出"), "{text1}");
-    assert!(!text1.contains("组A不应出现"), "逗号拆分后 groupA 应被阻断: {text1}");
-    assert!(!text1.contains("组B不应出现"), "逗号拆分后 groupB 应被阻断: {text1}");
+    assert!(
+        !text1.contains("组A不应出现"),
+        "逗号拆分后 groupA 应被阻断: {text1}"
+    );
+    assert!(
+        !text1.contains("组B不应出现"),
+        "逗号拆分后 groupB 应被阻断: {text1}"
+    );
     assert!(text1.contains("必定常驻"), "{text1}");
 
     // 2) Bob (tags=["sci-fi"]) + continue: 爱丽丝专属✗, 非科幻专属✗, 仅续写✓
@@ -1242,8 +1359,14 @@ fn phase5_character_filter_and_triggers_and_multi_group_split() {
         .chain(g2.triggered.iter())
         .map(|i| i.text.as_str())
         .collect();
-    assert!(!text2.contains("爱丽丝专属"), "Bob 不在 names 白名单: {text2}");
-    assert!(!text2.contains("非科幻专属"), "sci-fi 标签应被排除: {text2}");
+    assert!(
+        !text2.contains("爱丽丝专属"),
+        "Bob 不在 names 白名单: {text2}"
+    );
+    assert!(
+        !text2.contains("非科幻专属"),
+        "sci-fi 标签应被排除: {text2}"
+    );
     assert!(text2.contains("续写触发"), "continue 应触发: {text2}");
 }
 
@@ -1366,7 +1489,10 @@ fn phase5_merge_dynamic_injections_and_should_scan_work() {
         },
     );
     assert!(
-        grouped.triggered.iter().any(|i| i.text.contains("暗号设定")),
+        grouped
+            .triggered
+            .iter()
+            .any(|i| i.text.contains("暗号设定")),
         "should_scan=true 的动态注入应触发世界书"
     );
 }

@@ -837,13 +837,16 @@ pub(in crate::agents::engine) fn assemble_for_engine(
         },
         control_prompts: &[],
     };
-    let (mut msgs, mut previews) = assemble_st_preset_with_opts(&input, &mut mctx, stabilize_at_depth);
+    let (mut msgs, mut previews) =
+        assemble_st_preset_with_opts(&input, &mut mctx, stabilize_at_depth);
     let post_start = if hoist_static_post_rules {
         apply_static_post_hoist(&mut msgs, &mut previews, doc)
     } else {
-        previews.iter().rposition(|p| p.kind == "history").map(|i| i + 1)
+        previews
+            .iter()
+            .rposition(|p| p.kind == "history")
+            .map(|i| i + 1)
     };
     let history_start = find_history_boundary_start(&previews);
     (msgs, 0, history_start, post_start)
 }
-

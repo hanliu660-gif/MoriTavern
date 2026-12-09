@@ -182,7 +182,10 @@ pub fn check_self_update_capability(
         UpdatePlatform::Android => (true, None),
         UpdatePlatform::Windows => {
             let Some(exe) = exe_path else {
-                return (false, Some("无法定位当前程序路径，请使用浏览器下载覆盖".into()));
+                return (
+                    false,
+                    Some("无法定位当前程序路径，请使用浏览器下载覆盖".into()),
+                );
             };
             let lower = exe.to_string_lossy().replace('\\', "/").to_lowercase();
             let file_name = exe
@@ -193,7 +196,10 @@ pub fn check_self_update_capability(
             if file_name.starts_with("mori-server") {
                 return (
                     false,
-                    Some("当前为独立后端开发模式，请使用正式便携版 MoriTavern.exe 体验一键覆盖升级".into()),
+                    Some(
+                        "当前为独立后端开发模式，请使用正式便携版 MoriTavern.exe 体验一键覆盖升级"
+                            .into(),
+                    ),
                 );
             }
             if lower.contains("/target/debug/") || lower.contains("/target/release/") {
@@ -219,7 +225,10 @@ pub fn check_self_update_capability(
                 }
                 Err(_) => (
                     false,
-                    Some("当前程序目录无写入权限，请将便携版移到非系统保护目录或用浏览器手动更新".into()),
+                    Some(
+                        "当前程序目录无写入权限，请将便携版移到非系统保护目录或用浏览器手动更新"
+                            .into(),
+                    ),
                 ),
             }
         }
@@ -274,7 +283,9 @@ pub fn validate_update_url(raw_url: &str, platform: UpdatePlatform) -> Result<St
         | UpdatePlatform::Unsupported => &[],
     };
     if !allowed_prefixes.iter().any(|p| lower.starts_with(p)) {
-        return Err("拒绝非官方白名单更新地址（仅允许 ota.huyasi.top 与官方 GitHub Releases）".into());
+        return Err(
+            "拒绝非官方白名单更新地址（仅允许 ota.huyasi.top 与官方 GitHub Releases）".into(),
+        );
     }
     Ok(url.to_string())
 }
@@ -390,8 +401,7 @@ fn resolve_download_dir(platform: UpdatePlatform) -> Result<PathBuf, String> {
             {
                 let dir = crate::services::native_bridge_android::get_update_cache_dir()?;
                 let p = PathBuf::from(dir);
-                std::fs::create_dir_all(&p)
-                    .map_err(|e| format!("创建更新缓存目录失败: {e}"))?;
+                std::fs::create_dir_all(&p).map_err(|e| format!("创建更新缓存目录失败: {e}"))?;
                 Ok(p)
             }
             #[cfg(not(target_os = "android"))]
@@ -533,9 +543,10 @@ async fn run_download_job(
         ));
     }
 
-    let staged_path = tokio::task::spawn_blocking(move || stage_verified_package(platform, &part_path))
-        .await
-        .map_err(|e| format!("解包校验线程异常: {e}"))??;
+    let staged_path =
+        tokio::task::spawn_blocking(move || stage_verified_package(platform, &part_path))
+            .await
+            .map_err(|e| format!("解包校验线程异常: {e}"))??;
 
     let mut st = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     if st.generation != generation {
@@ -547,7 +558,9 @@ async fn run_download_job(
     st.staged_path = Some(staged_path);
     st.message = Some(match platform {
         UpdatePlatform::Windows => "SHA-256 校验通过，新版程序已就绪，点击即可覆盖并重启".into(),
-        UpdatePlatform::Android => "SHA-256 校验通过，新版 APK 已就绪，点击即可拉起系统覆盖安装".into(),
+        UpdatePlatform::Android => {
+            "SHA-256 校验通过，新版 APK 已就绪，点击即可拉起系统覆盖安装".into()
+        }
         UpdatePlatform::Macos
         | UpdatePlatform::Linux
         | UpdatePlatform::Ios
@@ -609,8 +622,7 @@ fn stage_verified_package(platform: UpdatePlatform, part_path: &Path) -> Result<
         }
         UpdatePlatform::Android => {
             // 确认是合法 ZIP/APK 魔数（PK\x03\x04）
-            let head = std::fs::read(part_path)
-                .map_err(|e| format!("读取已下载 APK 失败: {e}"))?;
+            let head = std::fs::read(part_path).map_err(|e| format!("读取已下载 APK 失败: {e}"))?;
             if head.len() < 4 || &head[0..4] != b"PK\x03\x04" {
                 let _ = std::fs::remove_file(part_path);
                 return Err("下载文件不是合法的 APK 安装包".into());
@@ -909,10 +921,8 @@ mod tests {
         let mut fake_pe = vec![0u8; 2048];
         fake_pe[0] = b'M';
         fake_pe[1] = b'Z';
-        let zip = build_minimal_stored_zip(&[
-            ("README.txt", b"hello"),
-            ("MoriTavern.exe", &fake_pe),
-        ]);
+        let zip =
+            build_minimal_stored_zip(&[("README.txt", b"hello"), ("MoriTavern.exe", &fake_pe)]);
         let extracted = extract_windows_exe_from_zip(&zip).unwrap();
         assert_eq!(extracted.len(), 2048);
         assert_eq!(&extracted[0..2], b"MZ");

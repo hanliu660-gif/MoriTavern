@@ -2,9 +2,7 @@
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::workspace::validate_workspace;
-use crate::api::{
-    db_err, err_with_code, not_found, validation, ErrorCode, WithStatus,
-};
+use crate::api::{db_err, err_with_code, not_found, validation, ErrorCode, WithStatus};
 use crate::models::types::{
     SseEvent, TaskApproveExecMode, TaskFollowupMode, TaskRunMode, TaskStatus, TaskStep,
 };
@@ -30,7 +28,10 @@ use detail::{TaskDetailResponse, TaskUsageTotalResponse};
 // `tasks::task_artifacts` 等旧名字引用,签名与线格式不变。
 pub use artifacts::{scratch_cleanup, task_artifact_download, task_artifacts};
 pub use attachments::{attachment_delete, attachment_list, attachment_upload};
-pub use changes::{file_change_diff, file_change_rollback, file_change_rollback_all, file_changes, file_changes_patch, ChangePathQuery};
+pub use changes::{
+    file_change_diff, file_change_rollback, file_change_rollback_all, file_changes,
+    file_changes_patch, ChangePathQuery,
+};
 pub use tool_authorizations::list_tool_authorizations;
 pub use trace::list_trace;
 
@@ -456,7 +457,6 @@ pub async fn list_calls(State(state): State<Arc<AppState>>, Path(id): Path<Strin
         Ok(calls) => Json(json!({ "calls": calls })).into_response(),
     }
 }
-
 
 /// 全部任务 token 累计(侧栏任务模式「全局累计」)。
 pub async fn usage_total(State(state): State<Arc<AppState>>) -> Response {

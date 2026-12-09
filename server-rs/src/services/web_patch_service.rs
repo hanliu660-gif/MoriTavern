@@ -64,7 +64,11 @@ pub fn core_semver(raw: &str) -> String {
         .split('.')
         .take(3)
         .collect();
-    if parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+    if parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
         parts.join(".")
     } else {
         trimmed.to_string()
@@ -187,7 +191,11 @@ pub fn install_web_patch_bytes(
 
     let mut hasher = Sha256::new();
     hasher.update(zip_bytes);
-    let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if actual != expected {
         return Err(format!(
             "热补丁 SHA-256 校验失败：期望 {}…，实际 {}…",
@@ -205,8 +213,7 @@ pub fn install_web_patch_bytes(
     .map_err(|e| format!("热补丁压缩包解析失败: {e}"))?;
 
     // 剥离可能存在的单层 dist/ 前缀
-    let strip_dist = !entries.contains_key("index.html")
-        && entries.contains_key("dist/index.html");
+    let strip_dist = !entries.contains_key("index.html") && entries.contains_key("dist/index.html");
     let mut normalized: Vec<(String, Vec<u8>)> = Vec::with_capacity(entries.len());
     let mut has_index = false;
     for (k, v) in entries {
@@ -248,8 +255,8 @@ pub fn install_web_patch_bytes(
             applied_at: chrono::Utc::now().to_rfc3339(),
             file_count: normalized.len(),
         };
-        let meta_json =
-            serde_json::to_string_pretty(&meta).map_err(|e| format!("序列化补丁元数据失败: {e}"))?;
+        let meta_json = serde_json::to_string_pretty(&meta)
+            .map_err(|e| format!("序列化补丁元数据失败: {e}"))?;
         std::fs::write(staging.join("patch.json"), meta_json)
             .map_err(|e| format!("写入 patch.json 失败: {e}"))?;
         Ok(normalized.len())
@@ -394,8 +401,10 @@ mod tests {
         buf.write_all(b"PK\x05\x06").unwrap();
         buf.write_all(&0u16.to_le_bytes()).unwrap();
         buf.write_all(&0u16.to_le_bytes()).unwrap();
-        buf.write_all(&(entries.len() as u16).to_le_bytes()).unwrap();
-        buf.write_all(&(entries.len() as u16).to_le_bytes()).unwrap();
+        buf.write_all(&(entries.len() as u16).to_le_bytes())
+            .unwrap();
+        buf.write_all(&(entries.len() as u16).to_le_bytes())
+            .unwrap();
         buf.write_all(&(cd.len() as u32).to_le_bytes()).unwrap();
         buf.write_all(&cd_off.to_le_bytes()).unwrap();
         buf.write_all(&0u16.to_le_bytes()).unwrap();

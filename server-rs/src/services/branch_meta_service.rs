@@ -154,7 +154,10 @@ impl BranchMetaService {
                 .get(&s.id)
                 .and_then(|m| m.parent_session_id.as_deref())
                 .filter(|pid| *pid != s.id.as_str() && id_set.contains(*pid));
-            children.entry(valid_parent).or_default().push(s.id.as_str());
+            children
+                .entry(valid_parent)
+                .or_default()
+                .push(s.id.as_str());
         }
 
         // 同级按 updated_at 降序排列，星标优先
@@ -226,7 +229,17 @@ impl BranchMetaService {
             }
         }
 
-        dfs(None, 0, &children, &by_id, self, stats, fork_excerpts, &mut visited, &mut out);
+        dfs(
+            None,
+            0,
+            &children,
+            &by_id,
+            self,
+            stats,
+            fork_excerpts,
+            &mut visited,
+            &mut out,
+        );
         // 环兜底：未访问节点全部以根层级补齐
         for s in sessions {
             if visited.insert(s.id.as_str()) {
@@ -268,7 +281,13 @@ pub fn fork_excerpts_for_sessions(
     for (sid, msg_id) in fork_pairs {
         if let Ok(raw) = stmt.query_row([msg_id], |r| r.get::<_, String>(0)) {
             let clean = strip_dirty_tags_for_reading(&raw).replace(['\r', '\n'], " ");
-            let excerpt: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(42).collect();
+            let excerpt: String = clean
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(42)
+                .collect();
             if !excerpt.is_empty() {
                 out.insert(sid.clone(), excerpt);
             }
@@ -420,7 +439,9 @@ pub fn format_clean_markdown(
     let mut lines = vec![
         format!("# {title}"),
         String::new(),
-        format!("> 角色：{char_name} · 主角：{user_name} · 干净阅读版（已自动剔除思维链与变量标签）"),
+        format!(
+            "> 角色：{char_name} · 主角：{user_name} · 干净阅读版（已自动剔除思维链与变量标签）"
+        ),
         String::new(),
         "---".to_string(),
         String::new(),
@@ -433,7 +454,11 @@ pub fn format_clean_markdown(
         if body.is_empty() {
             continue;
         }
-        let speaker = if m.role == "user" { user_name } else { char_name };
+        let speaker = if m.role == "user" {
+            user_name
+        } else {
+            char_name
+        };
         lines.push(format!("### {speaker}"));
         lines.push(String::new());
         lines.push(body);

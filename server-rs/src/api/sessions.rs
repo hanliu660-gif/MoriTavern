@@ -365,14 +365,21 @@ pub async fn session_tree(
     let res = state
         .db_call(move || {
             let list = sessions_svc.list_by_character(&cid_q);
-            let stats = crate::services::branch_meta_service::session_stats_for_character(&db, &cid_q);
+            let stats =
+                crate::services::branch_meta_service::session_stats_for_character(&db, &cid_q);
             let fork_pairs: Vec<(String, i64)> = {
                 let guard = branch_meta_ref.lock().unwrap_or_else(|e| e.into_inner());
                 list.iter()
-                    .filter_map(|s| guard.get(&s.id).fork_from_message_id.map(|mid| (s.id.clone(), mid)))
+                    .filter_map(|s| {
+                        guard
+                            .get(&s.id)
+                            .fork_from_message_id
+                            .map(|mid| (s.id.clone(), mid))
+                    })
                     .collect()
             };
-            let excerpts = crate::services::branch_meta_service::fork_excerpts_for_sessions(&db, &fork_pairs);
+            let excerpts =
+                crate::services::branch_meta_service::fork_excerpts_for_sessions(&db, &fork_pairs);
             (list, stats, excerpts)
         })
         .await;

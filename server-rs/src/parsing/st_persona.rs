@@ -72,7 +72,9 @@ pub fn parse_st_personas_json(raw: &Value) -> Result<ParsedStPersonas, String> {
             .map(str::trim)
             .unwrap_or("")
             .to_string();
-        let desc_entry = desc_map.and_then(|m| m.get(&key)).and_then(|v| v.as_object());
+        let desc_entry = desc_map
+            .and_then(|m| m.get(&key))
+            .and_then(|v| v.as_object());
         let description = desc_entry
             .and_then(|d| d.get("description"))
             .and_then(|v| v.as_str())
@@ -80,11 +82,19 @@ pub fn parse_st_personas_json(raw: &Value) -> Result<ParsedStPersonas, String> {
             .unwrap_or("")
             .to_string();
         let mut char_links = Vec::new();
-        if let Some(conns) = desc_entry.and_then(|d| d.get("connections")).and_then(|v| v.as_array()) {
+        if let Some(conns) = desc_entry
+            .and_then(|d| d.get("connections"))
+            .and_then(|v| v.as_array())
+        {
             for c in conns {
                 let kind = c.get("type").and_then(|v| v.as_str()).unwrap_or("");
                 if kind.eq_ignore_ascii_case("character") {
-                    if let Some(cid) = c.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                    if let Some(cid) = c
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
                         char_links.push(cid.to_string());
                     }
                 }
@@ -118,10 +128,7 @@ pub fn parse_st_personas_json(raw: &Value) -> Result<ParsedStPersonas, String> {
 
 /// 将 Kedai 面具列表导出为 SillyTavern Persona Management 可直接 Restore 的 JSON。
 /// 使用 `kedai-<id>.png` 安全键(绝不输出 `user-default.png` 引发 ST 缺头像红错)。
-pub fn export_st_personas_json(
-    items: &[(String, String, String)],
-    default_id: &str,
-) -> Value {
+pub fn export_st_personas_json(items: &[(String, String, String)], default_id: &str) -> Value {
     let mut personas = Map::new();
     let mut descriptions = Map::new();
     let mut default_key = String::new();
@@ -134,7 +141,13 @@ pub fn export_st_personas_json(
         }
         let safe_id: String = id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let key = if safe_id.is_empty() {
             format!("kedai-persona-{}.png", idx + 1)
@@ -208,8 +221,16 @@ mod tests {
     #[test]
     fn export_and_reparse_roundtrip_avoids_user_default_png() {
         let items = vec![
-            ("default".to_string(), "千夏".to_string(), "主角设定".to_string()),
-            ("mask-2".to_string(), "旅人".to_string(), "异界来客".to_string()),
+            (
+                "default".to_string(),
+                "千夏".to_string(),
+                "主角设定".to_string(),
+            ),
+            (
+                "mask-2".to_string(),
+                "旅人".to_string(),
+                "异界来客".to_string(),
+            ),
         ];
         let exported = export_st_personas_json(&items, "mask-2");
         let text = serde_json::to_string(&exported).unwrap();

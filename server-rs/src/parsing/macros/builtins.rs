@@ -177,11 +177,12 @@ pub(super) fn lookup_spec(lower: &str) -> Option<MacroSpec> {
         "pick" => Some(MacroSpec::list(1)),
 
         // ST 18 变量宏 + 别名 + Kedai 既有 var + 小白X/Ny-Gemini 扩展别名(xbgetvar/xbsetvar)
-        "getvar" | "xbgetvar" | "var" | "incvar" | "decvar" | "hasvar" | "varexists" | "deletevar"
-        | "flushvar" | "getglobalvar" | "xbgetglobalvar" | "incglobalvar" | "decglobalvar" | "hasglobalvar"
-        | "globalvarexists" | "deleteglobalvar" | "flushglobalvar" => Some(MacroSpec::fixed(1)),
-        "setvar" | "xbsetvar" | "addvar" | "getvarkey" | "getvarindex" | "setglobalvar" | "addglobalvar"
-        | "getglobalvarkey" | "getglobalvarindex" => Some(MacroSpec::fixed(2)),
+        "getvar" | "xbgetvar" | "var" | "incvar" | "decvar" | "hasvar" | "varexists"
+        | "deletevar" | "flushvar" | "getglobalvar" | "xbgetglobalvar" | "incglobalvar"
+        | "decglobalvar" | "hasglobalvar" | "globalvarexists" | "deleteglobalvar"
+        | "flushglobalvar" => Some(MacroSpec::fixed(1)),
+        "setvar" | "xbsetvar" | "addvar" | "getvarkey" | "getvarindex" | "setglobalvar"
+        | "addglobalvar" | "getglobalvarkey" | "getglobalvarindex" => Some(MacroSpec::fixed(2)),
         "setvarkey" | "setvarindex" | "setglobalvarkey" | "setglobalvarindex" => {
             Some(MacroSpec::fixed(3))
         }
@@ -380,16 +381,13 @@ pub(super) fn invoke_builtin(
                 format!("0-{}", ctx.history.len() - 1)
             }
         }
-        "lastswipeid" => ctx
-            .last_swipe_id
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| {
-                if ctx.history.is_empty() {
-                    String::new()
-                } else {
-                    "1".to_string()
-                }
-            }),
+        "lastswipeid" => ctx.last_swipe_id.map(|n| n.to_string()).unwrap_or_else(|| {
+            if ctx.history.is_empty() {
+                String::new()
+            } else {
+                "1".to_string()
+            }
+        }),
         "currentswipeid" => ctx
             .current_swipe_id
             .map(|n| n.to_string())
@@ -501,7 +499,9 @@ pub(super) fn invoke_builtin(
         }
 
         // Global 变量家族(9)
-        "getglobalvar" | "xbgetglobalvar" => get_global_raw(&args[0], ctx, state).unwrap_or_default(),
+        "getglobalvar" | "xbgetglobalvar" => {
+            get_global_raw(&args[0], ctx, state).unwrap_or_default()
+        }
         "setglobalvar" => {
             set_global(&args[0], &args[1], ctx, state);
             String::new()
@@ -702,10 +702,9 @@ fn eval_random(args: &[String], arg_sep: ArgSep) -> String {
         if arg_sep == ArgSep::SingleColon && !raw.contains("::") && !raw.contains("\\,") {
             let comma_parts: Vec<&str> = raw.split(',').map(str::trim).collect();
             if comma_parts.len() == 2 {
-                if let (Ok(min), Ok(max)) = (
-                    comma_parts[0].parse::<i64>(),
-                    comma_parts[1].parse::<i64>(),
-                ) {
+                if let (Ok(min), Ok(max)) =
+                    (comma_parts[0].parse::<i64>(), comma_parts[1].parse::<i64>())
+                {
                     return rand_range(min, max).to_string();
                 }
             } else if comma_parts.len() == 1 {

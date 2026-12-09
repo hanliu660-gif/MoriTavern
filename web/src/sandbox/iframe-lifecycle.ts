@@ -393,7 +393,7 @@ export async function executeSandboxedCharacterScript(
         } else if (utf8Bytes(message) > MAX_MESSAGE_BYTES) {
           throw new Error('角色卡脚本消息过大');
         } else if (
-          context.runtimeHub?.handleFrameMessage(message as unknown as Record<string, unknown>, {
+          context.runtimeHub?.handleFrameMessage({ ...message }, {
             channel: CHANNEL,
             nonce,
             win: iframe.contentWindow,

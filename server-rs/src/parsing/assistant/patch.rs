@@ -231,7 +231,6 @@ fn extract_json_patch(block: &str) -> Option<Vec<PatchOp>> {
     }
 }
 
-
 /// 解析 JSON Patch 数组(支持 Value::Array 或围栏/JSON 字符串化的数组)为操作序列;
 /// 支持 replace/set/insert/delta/add/addvar/remove/move(op 大小写不敏感),失败记 warn。
 pub fn parse_patch_array(v: &Value) -> Option<Vec<PatchOp>> {
@@ -661,7 +660,8 @@ mod tests {
         );
 
         // 行内代码提及 `<UpdateVariable>` 属于说明文案而非截断协议块，不得截断后续正文
-        let quoted = "仅在未走工具时才使用 `<UpdateVariable>` 文本协议作为回退。\n后续正文应完整保留。";
+        let quoted =
+            "仅在未走工具时才使用 `<UpdateVariable>` 文本协议作为回退。\n后续正文应完整保留。";
         let (clean_quoted, ops_quoted) = parse_update_variable(quoted);
         assert_eq!(clean_quoted, quoted);
         assert!(ops_quoted.is_empty());

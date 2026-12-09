@@ -183,10 +183,9 @@ pub(crate) async fn execute_generation(
         None
     };
     if is_main_rp_reply {
-        let perturb_mode =
-            crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
-                &rg_cfg.perturb_mode,
-            );
+        let perturb_mode = crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
+            &rg_cfg.perturb_mode,
+        );
         if perturb_mode != crate::connectors::openai_compatible::route_probe::PerturbMode::Off {
             let base_slice = prepared.as_deref().unwrap_or(messages);
             if let Some(perturbed) =

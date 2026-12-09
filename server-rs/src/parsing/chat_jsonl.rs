@@ -255,10 +255,7 @@ pub fn format_st_jsonl(
             .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
         {
             if let Some(map) = row.as_object_mut() {
-                map.insert(
-                    "variables".into(),
-                    json!([{ "stat_data": stat_data }]),
-                );
+                map.insert("variables".into(), json!([{ "stat_data": stat_data }]));
             }
         }
         lines.push(row.to_string());

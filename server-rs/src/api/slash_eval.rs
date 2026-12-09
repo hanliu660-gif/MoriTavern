@@ -39,10 +39,7 @@ fn extract_card_str(data_raw: Option<&Value>, key: &str) -> String {
         .to_string()
 }
 
-fn build_session_vars_snapshot(
-    chat_flat: &HashMap<String, String>,
-    chat_tree: &Value,
-) -> Value {
+fn build_session_vars_snapshot(chat_flat: &HashMap<String, String>, chat_tree: &Value) -> Value {
     let mut merged = Map::new();
     for (k, v) in chat_flat {
         merged.insert(k.clone(), Value::String(v.clone()));
@@ -106,10 +103,7 @@ pub async fn eval_slash(
                 .unwrap_or_else(|e| e.into_inner())
                 .get()
                 .resolve_for_character(Some(&session.character_id));
-            let user_name = resolved_persona
-                .user_name()
-                .unwrap_or("用户")
-                .to_string();
+            let user_name = resolved_persona.user_name().unwrap_or("用户").to_string();
             let user_description = if resolved_persona.enabled {
                 resolved_persona.description
             } else {

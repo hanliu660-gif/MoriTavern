@@ -51,27 +51,27 @@ pub use mori_media::image_service;
 // 全栈生图服务(A+B+C:5大后端/双轨提词/社区标签/DNA/分流/画廊/Inpaint)
 pub mod image_gen;
 // 原生 Kedai 整库探测、只读扫描与完整迁入（含全部累计 Token 用量、配置与媒体目录）
-pub mod kedai_migrate_service;
 pub mod kaleido_state_service;
+pub mod kedai_migrate_service;
 // Android Keystore 桥接(JNI)与共享 JNI 桥基础设施(已拆至独立 crate mori-secrets)
 #[cfg(target_os = "android")]
-pub use mori_secrets::keystore_android;
-#[cfg(target_os = "android")]
 pub use mori_secrets::jni_bridge;
+#[cfg(target_os = "android")]
+pub use mori_secrets::keystore_android;
 pub mod memory_service;
 // Android 原生能力桥接(外链/分享/前台服务保活),仅 android 目标编译
 #[cfg(target_os = "android")]
 pub mod native_bridge_android;
-pub mod pov;
 pub mod phone_sim_service;
+pub mod pov;
 pub mod preset_library_service;
 pub mod prompt_inject_service;
 pub mod prompt_kit;
 pub mod quick_reply_service;
 // 全局正则库(IMPHUB ⑥；已拆至独立 crate mori-media)
 pub use mori_media::regex_service;
-pub mod route_guard_service;
 pub mod memory_table_service;
+pub mod route_guard_service;
 // 多端增量同步引擎(LAN/WebDAV/E2EE Cloud；已拆至独立 crate mori-sync)
 pub use mori_sync::sync_service;
 pub mod runtime_prompt_service;

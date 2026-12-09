@@ -10,9 +10,7 @@
 use crate::models::types::LlmMessage;
 use crate::parsing::macros::{expand_macros_readonly, MacroCtx};
 use crate::parsing::regex_script::{apply_prompt_regex_scripts, RegexMacroCtx, RegexScript};
-use crate::parsing::st_preset::{
-    StPresetDocument, StPromptItem, INJECTION_POSITION_ABSOLUTE,
-};
+use crate::parsing::st_preset::{StPresetDocument, StPromptItem, INJECTION_POSITION_ABSOLUTE};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -119,13 +117,19 @@ fn is_structural_noise(name: &str, content: &str) -> bool {
     }
     let name_t = name.trim();
     if (name_t.starts_with("----") && name_t.ends_with("----"))
-        || trimmed.chars().all(|c| matches!(c, '-' | '=' | '_' | '*' | '/' | ' '))
+        || trimmed
+            .chars()
+            .all(|c| matches!(c, '-' | '=' | '_' | '*' | '/' | ' '))
     {
         return true;
     }
     // 极短的纯开闭 XML 壳（如 `<char>` / `</user>` / `</history>`）
     let char_len = trimmed.chars().count();
-    if char_len <= 24 && trimmed.starts_with('<') && trimmed.ends_with('>') && !trimmed.contains('\n') {
+    if char_len <= 24
+        && trimmed.starts_with('<')
+        && trimmed.ends_with('>')
+        && !trimmed.contains('\n')
+    {
         return true;
     }
     false
@@ -259,9 +263,21 @@ pub fn extract_preset_framing_sandwich(
         }
         let role = normalize_role(&item.role);
         if before_history {
-            push_with_budget(&mut sandwich.pre, role, expanded, &mut pre_used, MAX_PRE_FRAMING_CHARS);
+            push_with_budget(
+                &mut sandwich.pre,
+                role,
+                expanded,
+                &mut pre_used,
+                MAX_PRE_FRAMING_CHARS,
+            );
         } else if is_post_framing_candidate(item, &expanded) {
-            push_with_budget(&mut sandwich.post, role, expanded, &mut post_used, MAX_POST_FRAMING_CHARS);
+            push_with_budget(
+                &mut sandwich.post,
+                role,
+                expanded,
+                &mut post_used,
+                MAX_POST_FRAMING_CHARS,
+            );
         }
     }
     sandwich
@@ -440,18 +456,29 @@ mod tests {
         let sw = extract_preset_framing_sandwich(&doc, "矢车菊", "千夏");
         assert_eq!(sw.pre.len(), 2, "历史前两条核心破限必须完整保留");
         assert!(sw.pre[1].content.contains("真神下场破限协议"));
-        assert_eq!(sw.post.len(), 2, "历史后 jailbreak 与 assistant prefill 必须保留");
+        assert_eq!(
+            sw.post.len(),
+            2,
+            "历史后 jailbreak 与 assistant prefill 必须保留"
+        );
         assert_eq!(sw.post[1].role, "assistant");
 
         let built = build_background_sandwich(&sw, "摘要系统", "历史记录", "只输出纯文本摘要");
         assert_eq!(built.len(), 7);
-        assert!(built.last().unwrap().content.contains("[最高优先级后台任务输出格式约束]"));
+        assert!(built
+            .last()
+            .unwrap()
+            .content
+            .contains("[最高优先级后台任务输出格式约束]"));
     }
 
     #[test]
     fn sanitizes_leaked_think_and_rp_tags_from_background_output() {
         let dirty = "<think_nya>先思考一下喵</think_nya>\n<game>{\"summary\":\"雨夜相遇\"}</game><comment>猫猫点评</comment>";
-        assert_eq!(sanitize_background_output(dirty), "{\"summary\":\"雨夜相遇\"}");
+        assert_eq!(
+            sanitize_background_output(dirty),
+            "{\"summary\":\"雨夜相遇\"}"
+        );
         let dirty2 = "<think>reasoning</think>\n剧情摘要正文";
         assert_eq!(sanitize_background_output(dirty2), "剧情摘要正文");
     }
