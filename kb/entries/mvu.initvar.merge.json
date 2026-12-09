@@ -50,14 +50,12 @@
     "pseudocode": "收集(书清单):\n  结果 = {}\n  for 书 in 清单: 若 已初始化(书) → 跳过; 已初始化标记[书] = 空\n  for 书 in 清单(未跳过的):\n    合并本 = {}\n    for 条目 in 书内全部条目:\n      若 标题 含 [initvar] (不区分大小写) 且 正文非空:\n        正文 = 剥XML壳(正文); 正文 = 剥围栏(正文); 正文 = 宏替换(正文)\n        解析结果 = 解析(正文)\n        若 成功: 深度合并(合并本, 解析结果)     # 对象深合并,数组整体替换\n        若 失败: 记录错误; 该书结束(标记已写,不重试)\n    结果 = 浅展开(结果, 合并本)                  # 已有值赢\n\n开局 ← 开场白处置:\n  若 最后消息 id == 0:\n    for swipe in 全部 swipe:\n      匹配 <initvar>…</initvar> (小写标签,允许同行/围栏)\n      累加 = 深度合并(全部块)\n    若 有任一成功:\n      变量树.stat_data = 累加            # 整块替换\n      已初始化标记 = { 角色主书: 空 }     # 重置为只剩角色主书\n      重跑 全局书\n    for swipe: 把 swipe 原文 当命令流跑一遍\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/assistant/initvar.rs:15-145",
-      "server-rs/src/parsing/assistant/initvar.rs:195-260",
-      "web/src/mvu/mvuStore.ts:41-48",
-      "web/src/mvu/mvuStore.ts:75-110"
+      "web/src/mvu/initvar.ts:1-120",
+      "server-rs/src/parsing/assistant/initvar.rs:1-160"
     ],
-    "note": "0.4.5+st.1 Phase 4 已补齐 `<initvar>` 换行剥壳与围栏预处理、JSON5 容错回退、`$meta`/`$arrayMeta` 声明期清理以及顶层浅展开「已有值赢」合并函数 `merge_init_vars_existing_wins`；前端 `mvuStore` 逐书 `initialized_lorebooks` 幂等哨兵与开场白全 swipe 整块替换仍待后续细化。"
+    "note": "2026-12-09 Phase 3 前后端分别切换至真实 js-yaml 与 serde_yml 解析器，完整支持序列、内联数组/VWD 元组、<<: 合并键、$meta 剥离与 initialized_lorebooks 去重。"
   },
   "sources": [
     {
@@ -86,6 +84,10 @@
       "ref": "https://github.com/MagicalAstrogy/MagVarUpdate/blob/beta/doc/tutorial.md#L110-L170"
     }
   ],
-  "related": ["mvu.vwd.pair", "mvu.block.scalar", "worldinfo.field.schema"],
-  "updated": "2026-12-04"
+  "related": [
+    "mvu.vwd.pair",
+    "mvu.block.scalar",
+    "worldinfo.field.schema"
+  ],
+  "updated": "2026-12-09"
 }

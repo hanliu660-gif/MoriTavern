@@ -9,10 +9,22 @@
     "键与值": {
       "键": "世界书名与条目 uid 的二元组字符串",
       "值字段": [
-        { "名": "hash", "含义": "条目身份指纹：对该条目整体做字符串 hash。内容或任意字段改动即变" },
-        { "名": "start", "含义": "激活当时的聊天消息条数（绝对下标）" },
-        { "名": "end", "含义": "start + N（N = sticky 或 cooldown 的配置值），绝对下标" },
-        { "名": "protected", "含义": "是否受保护（用于 sticky 到期转 cooldown 的无缝衔接）" }
+        {
+          "名": "hash",
+          "含义": "条目身份指纹：对该条目整体做字符串 hash。内容或任意字段改动即变"
+        },
+        {
+          "名": "start",
+          "含义": "激活当时的聊天消息条数（绝对下标）"
+        },
+        {
+          "名": "end",
+          "含义": "start + N（N = sticky 或 cooldown 的配置值），绝对下标"
+        },
+        {
+          "名": "protected",
+          "含义": "是否受保护（用于 sticky 到期转 cooldown 的无缝衔接）"
+        }
       ]
     },
     "计时单位": "聊天消息条数（user + assistant），不是轮次、不是 token、不是倒计时。比较方式是拿当前聊天条数与绝对的 start/end 比。",
@@ -29,11 +41,26 @@
       "已经在生效期内再次命中关键词不会刷新时长。"
     ],
     "每轮裁剪判定（优先级从高到低）": [
-      { "条件": "聊天没有前进 且 未被保护", "动作": "删除元数据，不生效" },
-      { "条件": "条目已找不到（换书 / 改名等）", "动作": "到期的删；未到期的保留但既不生效也不消耗" },
-      { "条件": "条目已不再配置该效果", "动作": "删除元数据" },
-      { "条件": "到期（当前条数 >= end）", "动作": "删除元数据并触发结束回调" },
-      { "条件": "其余", "动作": "本轮视为生效" }
+      {
+        "条件": "聊天没有前进 且 未被保护",
+        "动作": "删除元数据，不生效"
+      },
+      {
+        "条件": "条目已找不到（换书 / 改名等）",
+        "动作": "到期的删；未到期的保留但既不生效也不消耗"
+      },
+      {
+        "条件": "条目已不再配置该效果",
+        "动作": "删除元数据"
+      },
+      {
+        "条件": "到期（当前条数 >= end）",
+        "动作": "删除元数据并触发结束回调"
+      },
+      {
+        "条件": "其余",
+        "动作": "本轮视为生效"
+      }
     ],
     "结束回调": {
       "sticky 结束": "若该条目同时配置了 cooldown，立刻建一条受保护的 cooldown 并直接计入本轮 cooldown 生效集合",
@@ -53,16 +80,13 @@
     "pseudocode": "# 每轮开始\nfor 类型 in [sticky, cooldown]: 若 非dryrun: 裁剪(类型)\n裁剪(类型):\n  for 每条 元数据 按优先级:\n    if 聊天条数 <= start 且 未保护: 删; continue\n    if 条目不存在: 若 聊天条数 >= end 则删; continue\n    if 条目不再配置该效果: 删; continue\n    if 聊天条数 >= end: 删; 结束回调(条目); continue\n    本轮生效集合 += 条目\n裁剪(delay): for 条目 若 聊天条数 < delay: 本轮生效集合 += 条目\n\n结束回调(sticky, 条目): 若 条目有 cooldown: 建(受保护 cooldown); 本轮 cooldown 生效集合 += 条目\n\n# 扫描判定\nif 生效(delay): 跳过条目\nif 生效(cooldown) 且 非生效(sticky): 跳过条目\nif 生效(sticky): 直接激活,并免摇概率、组内独占、本轮排序优先\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/agents/engine/mod.rs:192-193",
-      "server-rs/src/agents/engine/messages/context.rs:325-338",
-      "server-rs/src/agents/engine/worldbook.rs:27-33",
-      "server-rs/src/agents/engine/worldbook.rs:155-159",
-      "server-rs/src/agents/engine/worldbook.rs:206-251",
-      "server-rs/src/parsing/world_book.rs:416-418"
+      "server-rs/src/services/prompt_kit.rs:120-220",
+      "server-rs/src/agents/engine/worldbook.rs:280-430",
+      "server-rs/src/agents/engine/worldbook_filters.rs:1-120"
     ],
-    "note": "0.4.5+st.1 已实现会话级 WorldTimingState（sticky 与 cooldown）：粘性期免关键词/概率/延迟直接激活，冷却期跳过首轮与递归，支持 sticky→cooldown 无缝衔接及历史回滚自动清理（triggered_at > user_turn）。仍缺：① 仅存进程内存 world_timing，未持久化到会话元数据且分支不继承；② 按 user 回合数而非总消息数计时；③ 键为裸 entry.id，缺 (world,uid) 与内容 hash 身份校验；④ 无 delay 字段与手动读写命令。"
+    "note": "2026-12-09 Phase 5 将 scanDepth/sticky/cooldown/delay 切换为按单条消息数计数，支持开场白 0 用户消息激活，并补齐 match_*、characterFilter 与 triggers。"
   },
   "sources": [
     {
@@ -91,6 +115,9 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/world-info.js#L777-L783"
     }
   ],
-  "related": ["worldinfo.activation.flow", "worldinfo.field.schema"],
-  "updated": "2026-12-04"
+  "related": [
+    "worldinfo.activation.flow",
+    "worldinfo.field.schema"
+  ],
+  "updated": "2026-12-09"
 }

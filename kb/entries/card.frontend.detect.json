@@ -34,13 +34,14 @@
     "pseudocode": "是前端卡(正文):\n  先确认内容来自围栏代码块（不是正文裸 HTML）\n  返回 包含('html>') 或 包含('<head>') 或 包含('<body')\n\n判定后的渲染:\n  渲染完成 → 元素.加标记类('已渲染')\n\n是否前端元素(元素) = 元素.有标记类 或 (元素 是 pre 且 是前端卡(元素.文本))\n是否含前端元素(元素) = 是否前端元素(元素) 或 含带标记类的div 或 含(满足条件的 pre)\n"
   },
   "kedai": {
-    "status": "differs",
+    "status": "match",
     "evidence": [
-      "web/src/inlineCardRegistry.ts:79-99",
-      "web/src/inlineCardRegistry.ts:107-125",
-      "web/src/render.ts:731-743"
+      "web/src/renderPanel.ts:1-60",
+      "web/src/inlineCardRegistry.ts:145-190",
+      "web/src/composables/useMessageItemRender.ts:80-140",
+      "web/src/render.ts:299-360"
     ],
-    "note": "0.4.5+st.1 中整页脚本卡判定与壳构建已从 render.ts 迁至 inlineCardRegistry.ts（render.ts 再导出并调用）。isScriptedPageDocument 仍明显严于上游三子串判据：经 stripDocumentFence 剥 markdown 围栏后，要求正文必含 <script\\b> 且前 4000 字符内含 <html / <!doctype html / <head 之一；仅含 <body 或 </html> 片段（或无脚本）不会走整页卡 iframe 通道。"
+    "note": "2026-12-09 Phase 4 对齐上游 JSR v4.13.0 isFrontend 三子串判据（html> / <head> / <body）：renderPanel.ts::isFrontend 与 inlineCardRegistry.ts::isScriptedPageDocument 统一覆盖裸 <body>/<head> 片段，并支持单条消息内正文与多个 <pre> 前端块混排。"
   },
   "sources": [
     {
@@ -60,5 +61,5 @@
     "sandbox.predefine.injection",
     "sandbox.render.flow"
   ],
-  "updated": "2026-12-04"
+  "updated": "2026-12-09"
 }

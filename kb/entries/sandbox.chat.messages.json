@@ -41,9 +41,24 @@
       "字段落点有**双写**：`extra` 同时写「消息本体」与「当前页信息数组」；`message` 在有页数组时**同时写页数组对应项**。"
     ],
     "refresh 三态（最易错：`none` 不是「不落盘」）": [
-      { "值": "none", "落盘": "**仍然落盘**（防抖保存）", "界面": "不碰 DOM", "陷阱": "「none = 完全不落盘」是错的" },
-      { "值": "affected（默认）", "落盘": "**防抖**保存", "界面": "只刷新受影响的那几条消息", "陷阱": "「只重渲染」的语义，不重载整页" },
-      { "值": "all", "落盘": "**立即**保存（不是防抖）", "界面": "**整个聊天重载**，会触发 `CHAT_CHANGED` 事件", "陷阱": "用错了会连带重置一大堆界面状态；若 all 也用防抖，重载可能读不到刚写的值" }
+      {
+        "值": "none",
+        "落盘": "**仍然落盘**（防抖保存）",
+        "界面": "不碰 DOM",
+        "陷阱": "「none = 完全不落盘」是错的"
+      },
+      {
+        "值": "affected（默认）",
+        "落盘": "**防抖**保存",
+        "界面": "只刷新受影响的那几条消息",
+        "陷阱": "「只重渲染」的语义，不重载整页"
+      },
+      {
+        "值": "all",
+        "落盘": "**立即**保存（不是防抖）",
+        "界面": "**整个聊天重载**，会触发 `CHAT_CHANGED` 事件",
+        "陷阱": "用错了会连带重置一大堆界面状态；若 all 也用防抖，重载可能读不到刚写的值"
+      }
     ],
     "refresh 的额外边界": [
       "**结构性增删（新建 / 删除 / 旋转消息）不接受 `none`**：托管聊天界面下会直接抛错。`setChatMessages` 不受此限。",
@@ -69,14 +84,13 @@
     "pseudocode": "解析范围(文本, 最小, 最大):\n  文本 = 展开宏(文本)\n  若 文本 匹配 单个整数:\n    值 = clamp(整数 < 0 ? 最大 + 整数 + 1 : 整数, 最小, 最大)   # 负数是 1-based 深度\n    起 = 止 = 值\n  否则若 文本 匹配 两个整数用连字符:\n    起, 止 = 排序(夹住(两个整数))\n  否则: 返回 空(⇒ 调用方返回空数组)\n\n取消息(范围, 选项):\n  结果范围 = 解析范围(范围, 0, 聊天长度-1)\n  若 空: 返回 []\n  for id in 结果范围:\n    消息 = 聊天[id]\n    角色 = 推导角色(消息)            # 旁白+用户 = 'unknown'(过滤不到)\n    若 角色 不匹配 选项.role: 跳过\n    若 隐藏状态 不匹配 选项.hide_state: 跳过\n    若 选项.include_swipes:\n      页数组 = 补齐三数组(消息)\n      结果 += { id, 名, 角色, 隐藏, 页号, 页数组, 页变量数组, 页信息数组 }\n    否则:\n      结果 += { id, 名, 角色, 隐藏, 正文, 当前页变量, 当前页信息, 页号, 页数组, 页变量数组 }\n  返回 深拷贝(结果)\n\n写消息(条目列表, refresh):\n  合并 = 按 id 排序分组后 浅合并(后覆盖前), 每个 id 先负转正\n  for 条目 in 合并:\n    消息 = 聊天[条目.id]\n    若 条目 有 'message' 或 'data' 字段(含值未定义):   # 单页分支\n      按字段逐个写(含 extra 双写、message 双写)\n    否则:                                            # 多页分支\n      取最长, 夹页号, 三数组对齐, 整组写回\n  落盘与刷新(refresh)                                  # none 也落盘(防抖); all 立即落盘并重载聊天\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "web/src/sandbox/tavern-compat-shim.ts:53-90",
-      "web/src/cardScriptHost.ts:200-290",
-      "web/src/cardScriptHost.ts:365-445",
-      "web/src/utils/scriptPrivilege.ts:1-40"
+      "web/src/sandbox/th-runtime/chat-worldbook.ts:1-100",
+      "web/src/composables/useTavernRuntimeHub.ts:242-310",
+      "web/src/cardScriptHost.ts:210-310"
     ],
-    "note": "0.4.5+st.1 Phase 4 已在沙箱与宿主实装 ST 完整 range 解析（`{{lastMessageId}}` 宏展开、负数深度、区间反转与越界夹紧）、`include_swipes` 不对称双形态与 `role`/`hide_state` 过滤、同步 `getLastMessageId` 缓存，以及由独立「高权限脚本写入」开关（默认关闭）控权的 `createChatMessages`/`deleteChatMessages`/`lorebook-create`/`generate-raw` RPC 通道。"
+    "note": "2026-12-09 Phase 2 对齐同步 getChatMessages(range, { include_swipes })、同步 getLastMessageId/getCurrentMessageId 与高权限门控下的 set/create/deleteChatMessages。"
   },
   "sources": [
     {
@@ -110,6 +124,10 @@
       "ref": "https://github.com/N0VI028/JS-Slash-Runner/blob/main/src/function/chat_message.ts#L341-L488"
     }
   ],
-  "related": ["sandbox.event.table", "sandbox.render.flow", "card.chat.jsonl"],
-  "updated": "2026-12-04"
+  "related": [
+    "sandbox.event.table",
+    "sandbox.render.flow",
+    "card.chat.jsonl"
+  ],
+  "updated": "2026-12-09"
 }

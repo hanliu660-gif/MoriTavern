@@ -524,11 +524,17 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     cleanupCardScriptSandboxIfLoaded();
     return;
   }
+  // 会话历史仍在加载且尚无消息时延后首次启动，避免空历史先启沙箱 #1 再被强杀重建 #2 造成跨帧握手竞态
+  if ((loadingHistory.value || !currentSessionId.value) && messages.value.length === 0 && !force) {
+    return;
+  }
   // 列表项无 data_raw(体积大):卡级脚本与主世界书名必须读详情缓存
   const detail = await store.fetchCharacterDetail(id);
   // await 期间可能已切卡/撤授权/哈希升级:以最新值为准,失效则放弃本次启动
   if (currentCharacterId.value !== id || !currentScriptAuthorized.value || currentScriptHash.value !== hash) return;
-  const rawBookEntries = (detail?.data_raw as { character_book?: { entries?: unknown } } | undefined)?.character_book?.entries;
+  const rawBookEntries =
+    (detail?.data_raw as { character_book?: { entries?: unknown }; data?: { character_book?: { entries?: unknown } } } | undefined)?.character_book?.entries ??
+    (detail?.data_raw as { data?: { character_book?: { entries?: unknown } } } | undefined)?.data?.character_book?.entries;
   const boundBookScripts = [
     ...worldbookBoundScriptsOf(rawBookEntries),
     ...worldBooks.value.flatMap((wb) => (wb.enabled !== false && wb.data_raw ? worldbookBoundScriptsOf(wb.data_raw) : [])),
@@ -572,14 +578,16 @@ watch([currentCharacterId, currentScriptAuthorized, currentScriptHash], () => {
   void syncCardScriptSandbox();
 });
 
-// 历史首次非空时重建一次卡级脚本沙箱(使启动期扫描历史的脚本拿到首屏消息)
+// 历史加载就绪后确保卡级脚本沙箱干净启动一次（避免空消息预启动后强杀重建）
 let cardSandboxHistoryReady = false;
 watch(
-  () => `${currentSessionId.value ?? ''}\u0001${messages.value.length}`,
+  () => `${currentSessionId.value ?? ''}\u0001${messages.value.length}\u0001${loadingHistory.value ? 1 : 0}`,
   () => {
+    if (loadingHistory.value || !currentSessionId.value) return;
     const hasHistory = messages.value.length > 0;
     if (!hasHistory) {
       cardSandboxHistoryReady = false;
+      void syncCardScriptSandbox();
       return;
     }
     if (cardSandboxHistoryReady) return;

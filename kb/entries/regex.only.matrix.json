@@ -10,10 +10,38 @@
       "仅改提示词（Alter Outgoing Prompt）": "脚本只在组装送入模型的提示词时生效，落盘内容不变"
     },
     "四态真值表": [
-      { "仅显示": false, "仅提示词": false, "效果": "**直接改写聊天记录本身**（不可逆）⇒ 显示与提示词天然一致", "在显示面跑": "否", "在提示词面跑": "否", "在源改写阶段跑": "**是**" },
-      { "仅显示": true, "仅提示词": false, "效果": "只在界面显示时改，落盘不变", "在显示面跑": "是", "在提示词面跑": "否", "在源改写阶段跑": "否" },
-      { "仅显示": false, "仅提示词": true, "效果": "只在进提示词时改，落盘不变 ⇒ **「不发送」的实现方式**（把不该给模型看的块从 prompt 里删掉，但界面照常显示）", "在显示面跑": "否", "在提示词面跑": "是", "在源改写阶段跑": "否" },
-      { "仅显示": true, "仅提示词": true, "效果": "两处都改但不落盘 ⇒ 所见与所发可能不同；迁移来的老脚本多为此组合", "在显示面跑": "是", "在提示词面跑": "是", "在源改写阶段跑": "否" }
+      {
+        "仅显示": false,
+        "仅提示词": false,
+        "效果": "**直接改写聊天记录本身**（不可逆）⇒ 显示与提示词天然一致",
+        "在显示面跑": "否",
+        "在提示词面跑": "否",
+        "在源改写阶段跑": "**是**"
+      },
+      {
+        "仅显示": true,
+        "仅提示词": false,
+        "效果": "只在界面显示时改，落盘不变",
+        "在显示面跑": "是",
+        "在提示词面跑": "否",
+        "在源改写阶段跑": "否"
+      },
+      {
+        "仅显示": false,
+        "仅提示词": true,
+        "效果": "只在进提示词时改，落盘不变 ⇒ **「不发送」的实现方式**（把不该给模型看的块从 prompt 里删掉，但界面照常显示）",
+        "在显示面跑": "否",
+        "在提示词面跑": "是",
+        "在源改写阶段跑": "否"
+      },
+      {
+        "仅显示": true,
+        "仅提示词": true,
+        "效果": "两处都改但不落盘 ⇒ 所见与所发可能不同；迁移来的老脚本多为此组合",
+        "在显示面跑": "是",
+        "在提示词面跑": "是",
+        "在源改写阶段跑": "否"
+      }
     ],
     "为什么「两个都不勾」只在源阶段跑": {
       "理由": "源改写发生在更早阶段（生成结果落盘、用户输入落盘、开场白载入），既然聊天记录本身已经被改过，显示与组装提示词时再改一遍就是重复。源码注释明确表达了这一点。",
@@ -35,16 +63,14 @@
     ]
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:20-24",
-      "server-rs/src/parsing/regex_script.rs:157-158",
-      "server-rs/src/parsing/regex_script.rs:398-400",
-      "server-rs/src/agents/engine/messages/context.rs:478",
-      "web/src/render.ts:552-555",
-      "web/src/render.ts:669-671"
+      "server-rs/src/parsing/regex_script.rs:20-45",
+      "server-rs/src/parsing/regex_script.rs:385-425",
+      "server-rs/src/agents/engine/messages/context.rs:475-505",
+      "web/src/render.ts:299-360"
     ],
-    "note": "0.4.5+st.1 已补齐 prompt_only 开关与后端提示词管线，四态真值表中有三态已对齐：(true,false) 仅显示、(false,true) 仅提示词（支持「不发送」过滤，显示层由 isPromptOnlyDisplaySkip 跳过）、(true,true) 双面均跑且不改落盘。残留差异：仅 (false,false) 不一致——Kedai 无落盘源改写阶段，该组合改为在提示词面与显示面（非空替换）同时运行，而显示面隐藏类空替换仍要求 markdown_only=true。"
+    "note": "2026-12-09 Phase 4 对齐四态真值表：无损策略下，!markdown_only && !prompt_only 在展示层与提示词层双侧执行，prompt_only 仅在提示词层执行，markdown_only 仅在展示层执行。"
   },
   "sources": [
     {
@@ -63,6 +89,11 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/index.js#L848-L868"
     }
   ],
-  "related": ["regex.engine.chain", "regex.placement.constants", "regex.call.sites", "regex.migration"],
-  "updated": "2026-12-04"
+  "related": [
+    "regex.engine.chain",
+    "regex.placement.constants",
+    "regex.call.sites",
+    "regex.migration"
+  ],
+  "updated": "2026-12-09"
 }

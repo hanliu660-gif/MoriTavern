@@ -68,15 +68,15 @@
     "pseudocode": "若 入参 非字符串 → 告警, 输出空串\n若 扩展被全局禁用 或 入参为空 或 placement 未传 → 输出入参\nfor 脚本 in 全部脚本(全局→预设→角色卡):\n  若 非 ( (仅显示 ∧ 显示面) ∨ (仅提示词 ∧ 提示词面) ∨ (两都不勾 ∧ 非显示 ∧ 非提示词) ): 跳过\n  若 编辑态 ∧ 未勾编辑时运行: 跳过\n  若 传入了深度数值:\n    若 下限有效 ∧ 下限 >= -1 ∧ 深度 < 下限: 跳过\n    若 上限有效 ∧ 上限 >= 0 ∧ 深度 > 上限: 跳过\n  若 脚本.placement 不包含 placement: 跳过\n  输出 = 执行替换(脚本, 输出)\n输出 输出\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:389-413",
-      "server-rs/src/agents/engine/messages/context.rs:465-511",
+      "server-rs/src/parsing/regex_script.rs:385-560",
+      "server-rs/src/agents/engine/messages/context.rs:465-520",
       "web/src/utils/regexMerge.ts:20-29",
-      "web/src/render.ts:545-562",
-      "web/src/render.ts:665-700"
+      "web/src/utils/regexReplace.ts:1-120",
+      "web/src/render.ts:299-410"
     ],
-    "note": "0.4.5+st.1 已在前后端统一「全局→角色卡」合并级联顺序，并补齐 prompt_only/markdown_only、placement、min_depth/max_depth 过滤（后端 apply_prompt_regex_scripts + 前端 render.ts）。仍缺/差异：① 显示面与提示词面分处 TS/Rust，无统一五道门与全局停用开关；② 门 1 缺「两不勾仅源改写」约束；③ 缺门 2（isEdit/runOnEdit）；④ min_depth 用 Option<u32> 不认 -1；⑤ 空 placement 放行；⑥ 前端会对状态栏渲染脚本重排提前，且无独立预设桶授权。"
+    "note": "2026-12-09 Phase 4 统一前端 renderScopedScripts 为单遍顺序链路（global -> preset -> scoped），尊重原始 flags（不再强加 g）与 run_on_edit 门控。"
   },
   "sources": [
     {
@@ -100,6 +100,11 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/script.js#L4501-L4508"
     }
   ],
-  "related": ["regex.placement.constants", "regex.only.matrix", "regex.substitute.modes", "regex.call.sites"],
-  "updated": "2026-12-04"
+  "related": [
+    "regex.placement.constants",
+    "regex.only.matrix",
+    "regex.substitute.modes",
+    "regex.call.sites"
+  ],
+  "updated": "2026-12-09"
 }

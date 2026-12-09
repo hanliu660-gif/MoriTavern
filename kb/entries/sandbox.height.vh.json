@@ -33,8 +33,14 @@
       "**vh 改写只在楼层 iframe 里做，脚本 iframe 不做**（两者用途不同：楼层要展示布局，脚本只是逻辑容器）。"
     ],
     "两条互不依赖的视口通道（别混）": [
-      { "通道": "视口高度变量", "机制": "iframe 脚本把「父窗内高」写进一个 CSS 变量；父窗 resize 时通过消息通知 iframe 重新更新" },
-      { "通道": "内容高度回写", "机制": "iframe 测 body 高度并直接写 frameElement（见上）" },
+      {
+        "通道": "视口高度变量",
+        "机制": "iframe 脚本把「父窗内高」写进一个 CSS 变量；父窗 resize 时通过消息通知 iframe 重新更新"
+      },
+      {
+        "通道": "内容高度回写",
+        "机制": "iframe 测 body 高度并直接写 frameElement（见上）"
+      },
       "结论：**两条互不依赖**。一条坏不会自动由另一条兜住，复刻时两条都要实现（或明确取舍）。"
     ],
     "与宿主侧「只有 min-height 才改」的后果": "若卡用 `height: 100vh`（非常常见），改写不生效 ⇒ 在 iframe 里它等于「iframe 自身视口高度的 100%」，而 iframe 高度是动态的 ⇒ 视觉上会出现「内容被裁 / 高度抖动」。这是上游的既有限制，复刻若想更好就必须自己扩到 `height`（但那会与上游行为不同）。",
@@ -50,14 +56,14 @@
     "pseudocode": "高度同步(iframe 内):\n  已排程 = 假\n  测并写回():\n    已排程 = 假\n    高 = body.scrollHeight\n    若 高 非有限 或 <= 0: 返回\n    frameElement.style.height = 高 + 'px'\n  请求测量():\n    若 已排程: 返回\n    已排程 = 真\n    若有 rAF: rAF(测并写回) 否则 500ms节流(测并写回)\n  挂观察器(body → 请求测量)\n  就绪后: 请求测量()                       # 首屏必须主动测一次\n\nvh 改写(内容文本):\n  若 内容 不含任何 min-height 模式: 返回 原内容\n  对四个位置做替换:\n    'min-height: Nvh' → 100vh ? var(--视口高度) : calc(var(--视口高度) * N/100)\n    style=\"min-height: Nvh\" 同上\n    .style.minHeight = \"Nvh\" 同上\n    setProperty('min-height', \"Nvh\") 同上\n  返回 替换后内容\n\n# 只处理 min-height;脚本 iframe 不调用\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/api/resource_frame_template.html:1290-1340",
-      "web/src/composables/useResourceFrames.ts:416-429",
-      "web/src/inlineCardRegistry.ts:119-121",
-      "web/src/sandbox/boot/runtime-compat.ts:38-48"
+      "web/src/renderPanel.ts:25-115",
+      "web/src/composables/useResourceFrames.ts:185-261",
+      "web/src/components/RenderPanelHost.vue:80-160",
+      "server-rs/src/api/resource_frame_template.html:2620-2750"
     ],
-    "note": "Kedai 整页卡宿主 /resource-frame.html 为不透明源（保留安全边界，不开放 allow-same-origin），采用 postMessage(type:'height') 回传高度；0.4.5+st.1 Phase 4 已补齐 `--TH-viewport-height` CSS 变量及宿主 `viewport` 高度消息接收通道，使依赖视口高度变量的卡片正确排版。"
+    "note": "2026-12-09 Phase 1/2 在 resource-frame 与 render-frame 双端完成 vh -> var(--TH-viewport-height) 改写与宿主视口高度实时推送。"
   },
   "sources": [
     {
@@ -81,6 +87,9 @@
       "ref": "https://github.com/N0VI028/JS-Slash-Runner/blob/main/src/iframe/adjust_viewport.js#L1-L8"
     }
   ],
-  "related": ["sandbox.render.flow", "sandbox.jquery.two_hosts"],
-  "updated": "2026-12-04"
+  "related": [
+    "sandbox.render.flow",
+    "sandbox.jquery.two_hosts"
+  ],
+  "updated": "2026-12-09"
 }

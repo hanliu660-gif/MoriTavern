@@ -22,16 +22,15 @@
     }
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "web/src/inlineCardRegistry.ts:92-125",
-      "web/src/sandbox/tavern-compat-shim.ts:10-92",
-      "server-rs/src/api/resource_frame_template.html:236-353",
-      "server-rs/src/api/resource_frame_template.html:381-551",
-      "web/src/render.ts:650-777",
-      "web/src/render.ts:886-955"
+      "web/src/inlineCardRegistry.ts:92-185",
+      "web/src/sandbox/th-runtime/index.ts:1-150",
+      "web/src/composables/useTavernRuntimeHub.ts:1-120",
+      "web/src/render.ts:299-410",
+      "web/src/utils/htmlSanitizeRules.ts:1-120"
     ],
-    "note": "Kedai 已支持整页脚本卡（inlineCardRegistry + /resource-frame.html）、远程 HTTPS 资源页、Scoped CSS/脚本渲染、TavernHelper/Mvu/脚本按钮垫片与资源页内 generate RPC；但缺少 HUD 四阶段模块开关与历史压缩引擎、楼层绑定媒体随删清理钩子、ST 1.14+ 原生扩展与跨插件公共 API，且普通沙箱禁用 generateRaw、无次级生图 API 桥。"
+    "note": "2026-12-09 Phase 2/4/5 统一三类沙箱运行时与同步镜像中枢，补齐非正则直出 HTML 样式/作用域 <style>、.custom-* 双选择器兼容、离线 YAML 与世界书绑定脚本。"
   },
   "sources": [
     {
@@ -51,5 +50,5 @@
     "sandbox.chat.messages",
     "sandbox.event.table"
   ],
-  "updated": "2026-12-04"
+  "updated": "2026-12-09"
 }

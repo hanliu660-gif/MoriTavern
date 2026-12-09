@@ -142,16 +142,15 @@
     ]
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/agents/engine/messages/context.rs:465-511",
-      "server-rs/src/parsing/regex_script.rs:389-413",
-      "web/src/components/ChatMessageItem.vue:329-365",
-      "web/src/components/ChatMessageItem.vue:393-411",
-      "web/src/render.ts:650-722",
-      "web/src/render.ts:860-884"
+      "server-rs/src/agents/engine/messages/context.rs:465-520",
+      "server-rs/src/parsing/regex_script.rs:335-420",
+      "web/src/composables/useMessageItemRender.ts:150-240",
+      "web/src/components/ChatMessageItem.vue:329-395",
+      "web/src/render.ts:299-410"
     ],
-    "note": "0.4.5+st.1 仅落地 12 处中的 2 处：① 后端提示词历史清洗（context.rs 对非 system 历史调 apply_prompt_regex_scripts，传 placement=1/2 与 depth）；② 前端助手消息显示渲染（ChatMessageItem.vue 对 assistant 走 renderScopedScripts/stripHiddenPlaceholders，传 placement=2 与 depth；用户气泡走 userHtml 仅做 markdown 不跑正则）。其余 10 处均缺：无源改写（落盘/开场白）、无编辑态 isEdit、无世界书(5)、无 Slash(3)、无思考块(6)及手动 /regex。"
+    "note": "2026-12-09 Phase 1/4 全链路齐备：后端 context.rs 与 worldbook.rs 覆盖 placement 1/2/5/6，前端覆盖 placement=1(用户)、2(AI)、6(思考) 展示正则与 runOnEdit 字段往返。"
   },
   "sources": [
     {
@@ -175,6 +174,11 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L281-L381"
     }
   ],
-  "related": ["regex.engine.chain", "regex.only.matrix", "regex.placement.constants", "worldinfo.position.slots"],
-  "updated": "2026-12-04"
+  "related": [
+    "regex.engine.chain",
+    "regex.only.matrix",
+    "regex.placement.constants",
+    "worldinfo.position.slots"
+  ],
+  "updated": "2026-12-09"
 }

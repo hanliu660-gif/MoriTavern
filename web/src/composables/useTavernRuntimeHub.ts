@@ -182,6 +182,7 @@ function presetDocToSnapshot(doc: StPresetDocument | null | undefined, fallbackN
 export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
   const frames = new Map<string, RegisteredHubFrame>();
   const sharedGlobals: Record<string, unknown> = {};
+  const sharedGlobalOwners = new Map<string, string>();
   const scopeVars: TavernRuntimeSnapshot['variables'] = {
     global: {},
     preset: {},
@@ -202,6 +203,12 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
   function cleanupFrameOwnership(key: string): void {
     clearOwnerInjectedPrompts(key);
     clearOwnerMacroLikes(key);
+    for (const [gName, owner] of sharedGlobalOwners) {
+      if (owner === key) {
+        sharedGlobalOwners.delete(gName);
+        delete sharedGlobals[gName];
+      }
+    }
   }
 
   function pruneDisconnected(): void {
@@ -536,6 +543,8 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     if (!name) return;
     const plainVal = safePlain(value);
     sharedGlobals[name] = plainVal;
+    if (sourceKey) sharedGlobalOwners.set(name, sourceKey);
+    else sharedGlobalOwners.delete(name);
     pruneDisconnected();
     for (const [k, rec] of frames) {
       if (sourceKey && k === sourceKey) continue;
@@ -753,6 +762,8 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     stopWatches.push(
       watch(opts.currentCharacterId, () => {
         cleanupHostStyleBridge(opts.scrollArea?.value);
+        for (const k of Object.keys(sharedGlobals)) delete sharedGlobals[k];
+        sharedGlobalOwners.clear();
         scopeVars.chat = {};
         scopeVars.character = {};
         chatWorldbookName = null;

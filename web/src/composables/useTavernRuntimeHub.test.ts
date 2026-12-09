@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTavernRuntimeHub } from './useTavernRuntimeHub';
 import { broadcastCardEvent } from '../utils/sandboxBroadcast';
@@ -169,5 +169,35 @@ describe('useTavernRuntimeHub 统一三运行时宿主中枢', () => {
     hub.dispose();
     expect(container.querySelector('style[data-kd-host-style-id="theme-1"]')).toBeNull();
     expect(chat.getAttribute('data-theme')).toBeNull();
+  });
+
+  it('沙箱卸载或切角色时同步清理其登记的 sharedGlobals，防止重建竞态提前放行 waitGlobalInitialized', async () => {
+    const cid = ref<string | null>('c1');
+    const hub = useTavernRuntimeHub({ currentCharacterId: cid });
+    hubs.push(hub);
+
+    const fSb1 = makeMockWin();
+    hub.registerFrame({ win: fSb1.win, nonce: 'sb1', channel: 'kedai-sandbox-v1', kind: 'sandbox' });
+    hub.handleFrameMessage(
+      { type: 'global-init', name: 'CardBridge', value: { ok: true } },
+      { channel: 'kedai-sandbox-v1', nonce: 'sb1', win: fSb1.win },
+    );
+    expect(hub.buildSnapshot().sharedGlobals).toEqual({ CardBridge: { ok: true } });
+
+    // 沙箱 #1 卸载后，其登记的全局一并清除
+    hub.unregisterFrame('kedai-sandbox-v1', 'sb1');
+    expect(hub.buildSnapshot().sharedGlobals).toEqual({});
+
+    // 切角色时同样清空全局表
+    const fSb2 = makeMockWin();
+    hub.registerFrame({ win: fSb2.win, nonce: 'sb2', channel: 'kedai-sandbox-v1', kind: 'sandbox' });
+    hub.handleFrameMessage(
+      { type: 'global-init', name: 'CharALib', value: 1 },
+      { channel: 'kedai-sandbox-v1', nonce: 'sb2', win: fSb2.win },
+    );
+    expect(hub.buildSnapshot().sharedGlobals).toEqual({ CharALib: 1 });
+    cid.value = 'c2';
+    await nextTick();
+    expect(hub.buildSnapshot().sharedGlobals).toEqual({});
   });
 });

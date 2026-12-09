@@ -7,9 +7,24 @@
   "spec": {
     "字段": "每个正则脚本有一个「查找正则是否做宏替换」的枚举，取值 0/1/2。落库可能是字符串，**判定前必须转数字**。",
     "三档": [
-      { "值": 0, "名": "不做替换", "语义": "查找正则原样拿去编译。若里面写了宏（双花括号），通常会被当作正则语法（量词花括号一般直接编译失败）", "适用": "纯静态正则" },
-      { "值": 1, "名": "原样替换", "语义": "先做宏展开，把宏的值**原样拼进**正则字符串", "适用": "宏值本身就是合法的正则片段（高级用法）" },
-      { "值": 2, "名": "转义替换", "语义": "先做宏展开，但**每个宏的值先被转义**再拼进正则", "适用": "宏值是字面文本（角色名、变量内容）—— 这是**安全档**" }
+      {
+        "值": 0,
+        "名": "不做替换",
+        "语义": "查找正则原样拿去编译。若里面写了宏（双花括号），通常会被当作正则语法（量词花括号一般直接编译失败）",
+        "适用": "纯静态正则"
+      },
+      {
+        "值": 1,
+        "名": "原样替换",
+        "语义": "先做宏展开，把宏的值**原样拼进**正则字符串",
+        "适用": "宏值本身就是合法的正则片段（高级用法）"
+      },
+      {
+        "值": 2,
+        "名": "转义替换",
+        "语义": "先做宏展开，但**每个宏的值先被转义**再拼进正则",
+        "适用": "宏值是字面文本（角色名、变量内容）—— 这是**安全档**"
+      }
     ],
     "转义表（值档 2）": {
       "控制字符": "换行 / 回车 / 制表 / 垂直制表 / 换页 / 空字符 → 各自的转义序列",
@@ -41,18 +56,15 @@
     "pseudocode": "档 = 数字(脚本.替换模式)\n若 档 == 0: 模式串 = 脚本.查找正则\n若 档 == 1: 模式串 = 展开宏(脚本.查找正则)\n若 档 == 2: 模式串 = 展开宏(脚本.查找正则, 值转义器 = 正则元字符转义)\n其它: 告警; 模式串 = 脚本.查找正则\n正则对象 = 缓存.取(模式串); 若 编译失败 → 输出原串\n取出后 若 带全局/粘滞标志 → 匹配位置清零\n输出 = replace(正则对象, 替换串中的引用逐项求值 且 求值后展开宏)\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:38-40",
-      "server-rs/src/parsing/regex_script.rs:163-165",
-      "server-rs/src/parsing/regex_script.rs:278-298",
-      "server-rs/src/parsing/regex_script.rs:362-383",
-      "server-rs/src/parsing/regex_script.rs:416-424",
-      "web/src/render.ts:587-594",
-      "web/src/render.ts:701-708",
-      "web/src/api/types/character.ts:62-63"
+      "server-rs/src/parsing/regex_script.rs:38-60",
+      "server-rs/src/parsing/regex_script.rs:455-510",
+      "web/src/utils/regexReplace.ts:1-120",
+      "web/src/render.ts:299-350",
+      "web/src/render.ts:608-625"
     ],
-    "note": "0.4.5+st.1 已在后端 apply_prompt_regex_scripts 实现 substitute_regex 三档（0=无 / 1=原文 / 2=regex::escape）并补齐 fancy-regex 前瞻回退与 g 标志区分。仍缺/差异：① 仅展开 {{user}}/{{USER}}/{{char}}/{{CHAR}} 四个宏，未接完整宏引擎；② get_u32 不兼容字符串数字 \"1\"/\"2\"；③ 前端 render.ts 完全不消费 substitute_regex（恒按 0 档且强制加 g）；④ 提示词正则未做 LRU 编译缓存。"
+    "note": "2026-12-09 Phase 4 前后端均升级为全宏只读求值（大小写不敏感，覆盖 {{user}}/{{char}}/{{getvar::}}/{{getglobalvar::}}），substitute_regex 0/1/2（RAW/ESCAPED）完整对齐。"
   },
   "sources": [
     {
@@ -76,6 +88,10 @@
       "ref": "https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/extensions/regex/engine.js#L419-L465"
     }
   ],
-  "related": ["regex.engine.chain", "regex.only.matrix", "regex.replace.semantics"],
-  "updated": "2026-12-04"
+  "related": [
+    "regex.engine.chain",
+    "regex.only.matrix",
+    "regex.replace.semantics"
+  ],
+  "updated": "2026-12-09"
 }

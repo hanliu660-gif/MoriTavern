@@ -6,12 +6,42 @@
   "authority": "src",
   "spec": {
     "顶层结构（五个具名字段 + 一个开放索引）": [
-      { "字段": "`initialized_lorebooks`", "类型": "记录（书名字符串 → 数组）", "语义": "已初始化过的世界书清单。**同时充当幂等哨兵**：处理前先判「该书是否已在表里」，在则跳过。", "注意": "当前实现里值恒为空数组；旧格式（字符串数组）有迁移路径。" },
-      { "字段": "`stat_data`", "类型": "三态可嵌套的树 + 两个元数据钩子", "语义": "**真正的变量值**。值可以是对象 / 数组 / 原始值任意嵌套；对象可挂 `$meta`、数组可挂 `$arrayMeta`。", "注意": "还挂一个可选的内部字段用于「一次更新过程内」传递展示/增量数据，**持久化时必须剥掉**。" },
-      { "字段": "`schema`", "类型": "对象 schema 节点 + 三个根级开关", "语义": "由 `stat_data` 生成的校验/扩展性描述。根级可带三个开关（严格模板 / 数组模板拼接 / 严格写入）。", "注意": "生成前会**克隆**，因为生成过程会就地删元数据。" },
-      { "字段": "`display_data`", "类型": "记录", "语义": "**已废弃**。值是字符串形式的变化描述 `旧值 -> 新值 (原因)`。", "注意": "仍被完整写入并持久化，但上游注释明确「不再需要」。**可以保留，但不应当作契约依赖。**" },
-      { "字段": "`delta_data`", "类型": "记录", "语义": "**已废弃**，同 display_data 的废弃状态。", "注意": "同上。" },
-      { "字段": "开放索引", "类型": "任意", "语义": "允许携带额外键（不参与 MVU 核心逻辑）。", "注意": "—" }
+      {
+        "字段": "`initialized_lorebooks`",
+        "类型": "记录（书名字符串 → 数组）",
+        "语义": "已初始化过的世界书清单。**同时充当幂等哨兵**：处理前先判「该书是否已在表里」，在则跳过。",
+        "注意": "当前实现里值恒为空数组；旧格式（字符串数组）有迁移路径。"
+      },
+      {
+        "字段": "`stat_data`",
+        "类型": "三态可嵌套的树 + 两个元数据钩子",
+        "语义": "**真正的变量值**。值可以是对象 / 数组 / 原始值任意嵌套；对象可挂 `$meta`、数组可挂 `$arrayMeta`。",
+        "注意": "还挂一个可选的内部字段用于「一次更新过程内」传递展示/增量数据，**持久化时必须剥掉**。"
+      },
+      {
+        "字段": "`schema`",
+        "类型": "对象 schema 节点 + 三个根级开关",
+        "语义": "由 `stat_data` 生成的校验/扩展性描述。根级可带三个开关（严格模板 / 数组模板拼接 / 严格写入）。",
+        "注意": "生成前会**克隆**，因为生成过程会就地删元数据。"
+      },
+      {
+        "字段": "`display_data`",
+        "类型": "记录",
+        "语义": "**已废弃**。值是字符串形式的变化描述 `旧值 -> 新值 (原因)`。",
+        "注意": "仍被完整写入并持久化，但上游注释明确「不再需要」。**可以保留，但不应当作契约依赖。**"
+      },
+      {
+        "字段": "`delta_data`",
+        "类型": "记录",
+        "语义": "**已废弃**，同 display_data 的废弃状态。",
+        "注意": "同上。"
+      },
+      {
+        "字段": "开放索引",
+        "类型": "任意",
+        "语义": "允许携带额外键（不参与 MVU 核心逻辑）。",
+        "注意": "—"
+      }
     ],
     "结构判定（loose）": "「是 MvuData」的判定只看**两个顶层键存在**：`stat_data` 与 `schema` 都存在即算。⇒ **不校验类型、不校验版本**，这是宽松判定，复刻时不要加严。",
     "stat_data 的元数据钩子（`$meta` / `$arrayMeta`）": {
@@ -25,16 +55,40 @@
       "`$arrayMeta`": "挂在数组元素上，作用类似对象上的 `$meta`。"
     },
     "schema 的三个根级开关": [
-      { "开关": "严格模板（strictTemplate）", "作用": "禁止「原始值 → 单元素数组」这类隐式模板转换" },
-      { "开关": "数组模板拼接（concatTemplateArray）", "作用": "决定数组模板是「拼接」还是「覆盖」" },
-      { "开关": "严格写入（strictSet）", "作用": "开启后赋值不再保留「值-描述对」的描述位（见 mvu.vwd.pair）" }
+      {
+        "开关": "严格模板（strictTemplate）",
+        "作用": "禁止「原始值 → 单元素数组」这类隐式模板转换"
+      },
+      {
+        "开关": "数组模板拼接（concatTemplateArray）",
+        "作用": "决定数组模板是「拼接」还是「覆盖」"
+      },
+      {
+        "开关": "严格写入（strictSet）",
+        "作用": "开启后赋值不再保留「值-描述对」的描述位（见 mvu.vwd.pair）"
+      }
     ],
     "schema 节点的字段": [
-      { "字段": "type", "说明": "固定为对象（叶子节点有别的 type）" },
-      { "字段": "properties", "说明": "键 → 子 schema（每个子节点可带 `required`）" },
-      { "字段": "extensible", "说明": "**能否被插入新键**；它直接决定「插入/合并」类命令是否被拒绝（见 mvu.updatevariable.commands）" },
-      { "字段": "template", "说明": "新元素的模板（新建消息时用来补默认值）" },
-      { "字段": "recursiveExtensible", "说明": "扩展性是否向下递归" }
+      {
+        "字段": "type",
+        "说明": "固定为对象（叶子节点有别的 type）"
+      },
+      {
+        "字段": "properties",
+        "说明": "键 → 子 schema（每个子节点可带 `required`）"
+      },
+      {
+        "字段": "extensible",
+        "说明": "**能否被插入新键**；它直接决定「插入/合并」类命令是否被拒绝（见 mvu.updatevariable.commands）"
+      },
+      {
+        "字段": "template",
+        "说明": "新元素的模板（新建消息时用来补默认值）"
+      },
+      {
+        "字段": "recursiveExtensible",
+        "说明": "扩展性是否向下递归"
+      }
     ],
     "schema 与「值-描述对」的关系（结构性事实，容易想当然）": "**schema 层完全不感知值-描述对**：一对 `[值, 描述]` 在 schema 里就是「一个数组、元素类型是值的类型、不可扩展」。⇒ 值-描述语义只在**读写旧值时**生效（见 mvu.vwd.pair），不在 schema 校验层。复刻时若在 schema 层给值-描述对特殊处理，会与上游不一致。",
     "持久化的落点（变量到底存在哪）": {
@@ -56,16 +110,14 @@
     "pseudocode": "MvuData = {\n  initialized_lorebooks: { 书名 → [] },        # 幂等哨兵\n  stat_data: 树(对象/数组/原始值可嵌套, 可挂 $meta / $arrayMeta),\n  schema: { type:'object', properties:{...}, extensible?, template?, recursiveExtensible? } + 三个根级开关,\n  display_data?: 记录,                          # 已废弃\n  delta_data?: 记录,                            # 已废弃\n  ...额外键\n}\n\n是MvuData(v) = v.stat_data 存在 ∧ v.schema 存在      # loose\n\n# 持久化前\n剥掉 stat_data 上的内部字段\n删掉对象上的 $meta\n删掉数组里的 哨兵元素 与 $arrayMeta 元素\n"
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "web/src/mvu/unwrap.ts:1-13",
-      "web/src/mvu/variables.ts:8-15",
-      "server-rs/src/parsing/assistant/vars.rs:12-17",
-      "server-rs/src/parsing/assistant/initvar.rs:25-36",
-      "web/src/sandbox/lodash-zod-shim.ts:207-210",
-      "web/src/sandbox/lodash-zod-shim.ts:292-320"
+      "web/src/mvu/mvuStore.ts:1-140",
+      "web/src/mvu/schema.ts:1-120",
+      "web/src/mvu/host.ts:1-180",
+      "server-rs/src/parsing/assistant/vars_path.rs:1-120"
     ],
-    "note": "Kedai 前端采用 `stat_data`/`display_data` 双树（后端 `AssistantVars` 仅存裸值树 `tree`）。沙箱垫片 `lodash-zod-shim.ts` 已提供轻量 `z` 链式桩与 `registerMvuSchema`（推入数组供卡脚本不报错），但 `MvuData` 仍缺 `schema` 校验驱动、`delta_data`、`$meta`/`$arrayMeta` 声明期清理与 `initialized_lorebooks` 幂等哨兵。"
+    "note": "2026-12-09 Phase 3 补齐 6 字段 MvuData（stat_data/display_data/delta_data/schema/initialized_lorebooks/$meta）、真实 delta_data 差分与完整 Mvu 全局 API。"
   },
   "sources": [
     {
@@ -94,6 +146,10 @@
       "ref": "https://github.com/MagicalAstrogy/MagVarUpdate/blob/beta/src/util.ts#L20-L32"
     }
   ],
-  "related": ["mvu.vwd.pair", "mvu.parse.fallback", "mvu.initvar.merge"],
-  "updated": "2026-12-04"
+  "related": [
+    "mvu.vwd.pair",
+    "mvu.parse.fallback",
+    "mvu.initvar.merge"
+  ],
+  "updated": "2026-12-09"
 }

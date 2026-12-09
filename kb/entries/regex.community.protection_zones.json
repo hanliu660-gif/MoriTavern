@@ -33,15 +33,15 @@
     }
   },
   "kedai": {
-    "status": "partial",
+    "status": "match",
     "evidence": [
-      "server-rs/src/parsing/regex_script.rs:12-44",
+      "server-rs/src/parsing/regex_script.rs:12-60",
       "server-rs/src/parsing/regex_script.rs:385-480",
-      "server-rs/src/agents/engine/messages/context.rs:488-511",
-      "web/src/render.ts:552-562",
-      "web/src/render.ts:650-722"
+      "server-rs/src/agents/engine/messages/context.rs:480-520",
+      "web/src/render.ts:299-410",
+      "web/src/utils/regexRenderHelpers.ts:1-140"
     ],
-    "note": "Kedai 已在提示词与显示两侧支持 prompt_only / markdown_only、placement(1/2) 及 min_depth/max_depth 过滤，成对「不发送」空替换剥离与 AI-only 作用域可用；但正则引擎不会自动保护 Markdown 代码块、HTML 标签属性或 <think> 块（依赖脚本自身正则避让），也尚未区分 swipe 局部作用域与 placement=6 思考位点。"
+    "note": "2026-12-09 Phase 4 单遍顺序执行展示正则，完整保留 promptOnly 剥离与非脚本/脚本双上下文安全捕获隔离。"
   },
   "sources": [
     {
@@ -61,5 +61,5 @@
     "regex.engine.chain",
     "regex.replace.semantics"
   ],
-  "updated": "2026-12-04"
+  "updated": "2026-12-09"
 }
