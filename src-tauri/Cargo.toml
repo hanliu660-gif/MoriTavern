@@ -1,6 +1,6 @@
 [package]
 name = "mori-desktop"
-version = "0.5.0"
+version = "0.5.1"
 description = "Kedai 桌面应用(Tauri 壳 + 内嵌 Rust 服务)"
 edition = "2021"
 license = "MIT"
