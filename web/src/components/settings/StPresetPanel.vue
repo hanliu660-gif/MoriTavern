@@ -8,6 +8,11 @@ import { useAppStore } from '../../store';
 import { FLOOR_ROLE_LABELS } from '../../composables/usePromptInject';
 
 const PAGE_SIZE = 40;
+const BUILTIN_DEFAULT_PRESET_ID = '__builtin_default__';
+
+interface PresetOptionItem extends api.PresetLibraryMeta {
+  is_builtin?: boolean;
+}
 
 const PINNED_IDS = new Set([
   'main',
@@ -86,12 +91,43 @@ watch([activeDoc, filterQuery, onlyEnabled], () => {
   visibleLimit.value = PAGE_SIZE;
 });
 
-const selectedMeta = computed(
-  () => presets.value.find((p) => p.id === selectedId.value) ?? null,
+const effectiveActiveId = computed<string>(() => {
+  const draftId = props.draft.active_preset_id?.trim() ?? '';
+  if (draftId && props.draft.st_preset && presets.value.some((p) => p.id === draftId)) {
+    return draftId;
+  }
+  if (!props.draft.st_preset) {
+    return BUILTIN_DEFAULT_PRESET_ID;
+  }
+  const serverActive = presets.value.find((p) => p.is_active)?.id;
+  return serverActive ?? BUILTIN_DEFAULT_PRESET_ID;
+});
+
+const presetOptions = computed<PresetOptionItem[]>(() => {
+  const activeId = effectiveActiveId.value;
+  const builtin: PresetOptionItem = {
+    id: BUILTIN_DEFAULT_PRESET_ID,
+    name: '默认预设',
+    updated_at: 0,
+    prompt_count: 0,
+    has_sampling: false,
+    is_active: activeId === BUILTIN_DEFAULT_PRESET_ID,
+    is_builtin: true,
+  };
+  const imported: PresetOptionItem[] = presets.value.map((p) => ({
+    ...p,
+    is_active: p.id === activeId,
+  }));
+  return [builtin, ...imported];
+});
+
+const selectedMeta = computed<PresetOptionItem | null>(
+  () => presetOptions.value.find((p) => p.id === selectedId.value) ?? null,
 );
-const activePresetMeta = computed(
-  () => presets.value.find((p) => p.is_active) ?? null,
+const activePresetMeta = computed<PresetOptionItem | null>(
+  () => presetOptions.value.find((p) => p.is_active) ?? null,
 );
+const isBuiltinSelected = computed(() => selectedId.value === BUILTIN_DEFAULT_PRESET_ID);
 
 function setMsg(text: string, err = false): void {
   feedback.value = text;
@@ -107,12 +143,9 @@ async function refreshList(): Promise<void> {
   try {
     const res = await api.listPresets();
     presets.value = res.presets;
-    selectedId.value =
-      res.active_id ??
-      props.draft.active_preset_id ??
-      res.presets[0]?.id ??
-      '';
+    selectedId.value = effectiveActiveId.value;
   } catch (e) {
+    selectedId.value = effectiveActiveId.value;
     setMsg(`加载预设库失败：${(e as Error).message}`, true);
   }
 }
@@ -154,9 +187,28 @@ async function onActivateSelected(): Promise<void> {
   if (!selectedId.value || busy.value) return;
   busy.value = true;
   try {
+    if (selectedId.value === BUILTIN_DEFAULT_PRESET_ID) {
+      const nextCfg: api.PromptInjectConfig = {
+        ...(JSON.parse(JSON.stringify(props.draft)) as api.PromptInjectConfig),
+        mode: 'st_preset',
+        active_preset_id: null,
+        st_preset: null,
+      };
+      await store.savePromptInjectConfig(nextCfg);
+      const synced = store.promptInject
+        ? (JSON.parse(JSON.stringify(store.promptInject)) as api.PromptInjectConfig)
+        : nextCfg;
+      emit('synced', synced);
+      void store.loadPresetRegexScripts(store.currentCharacterId);
+      setMsg('已切换为「默认预设」（使用内置角色扮演提示词，已停用第三方预设正则与脚本）');
+      return;
+    }
     const res = await api.activatePreset(selectedId.value);
     presets.value = res.presets;
     emit('synced', res.config);
+    if (typeof store.loadPromptInject === 'function') {
+      void store.loadPromptInject().catch(() => {});
+    }
     void store.loadPresetRegexScripts(store.currentCharacterId);
     setMsg(`已切换预设「${res.preset.name}」（未覆盖当前采样参数，已同步该预设专属正则）`);
   } catch (err) {
@@ -167,7 +219,7 @@ async function onActivateSelected(): Promise<void> {
 }
 
 async function onApplySampling(): Promise<void> {
-  if (!selectedId.value || busy.value) return;
+  if (!selectedId.value || isBuiltinSelected.value || busy.value) return;
   busy.value = true;
   try {
     const res = await api.applyPresetSampling(selectedId.value);
@@ -193,17 +245,20 @@ async function onApplySampling(): Promise<void> {
 }
 
 async function onDeleteSelected(): Promise<void> {
-  if (!selectedId.value || busy.value) return;
+  if (!selectedId.value || isBuiltinSelected.value || busy.value) return;
   busy.value = true;
   try {
     const res = await api.deletePreset(selectedId.value);
     presets.value = res.presets;
-    selectedId.value = res.active_id ?? res.presets[0]?.id ?? '';
     await store.loadPromptInject();
     void store.loadPresetRegexScripts(store.currentCharacterId);
     if (store.promptInject) {
-      emit('synced', JSON.parse(JSON.stringify(store.promptInject)) as api.PromptInjectConfig);
+      const base = JSON.parse(JSON.stringify(store.promptInject)) as api.PromptInjectConfig;
+      const synced: api.PromptInjectConfig =
+        !base.active_preset_id && !base.st_preset ? { ...base, mode: 'st_preset' } : base;
+      emit('synced', synced);
     }
+    selectedId.value = res.active_id ?? BUILTIN_DEFAULT_PRESET_ID;
     setMsg('已从预设库删除');
   } catch (err) {
     setMsg(`删除失败：${(err as Error).message}`, true);
@@ -271,6 +326,22 @@ async function loadPreview(): Promise<void> {
   previewOpen.value = true;
   previewLoading.value = true;
   try {
+    if (isBuiltinSelected.value) {
+      const res = await api.getPromptPreview(
+        store.currentSessionId ?? undefined,
+        store.currentCharacterId ?? undefined,
+        'roleplay',
+      );
+      previewList.value = (res.layers ?? []).map((layer, idx) => ({
+        index: idx,
+        role: layer.role,
+        source_id: layer.source,
+        source_name: layer.source,
+        kind: 'relative',
+        content: layer.content,
+      }));
+      return;
+    }
     const res = await api.previewPresetMessages({
       sessionId: store.currentSessionId,
       characterId: store.currentCharacterId,
@@ -301,10 +372,13 @@ onMounted(() => {
       </div>
       <div class="sv-inp-row st-preset-picker-row">
         <label class="sv-inp-tag">预设库</label>
-        <select v-model="selectedId" aria-label="预设库" class="sv-select st-preset-select" :disabled="busy || !presets.length">
-          <option v-if="!presets.length" value="">尚未导入预设</option>
-          <option v-for="p in presets" :key="p.id" :value="p.id">
-            {{ p.name }}{{ p.is_active ? '（当前）' : '' }}（{{ p.prompt_count }} 项）
+        <select v-model="selectedId" aria-label="预设库" class="sv-select st-preset-select" :disabled="busy">
+          <option v-for="p in presetOptions" :key="p.id" :value="p.id">
+            {{
+              p.is_builtin
+                ? `${p.name}（${p.is_active ? '当前 · 内置' : '内置'}）`
+                : `${p.name}${p.is_active ? '（当前）' : ''}（${p.prompt_count} 项）`
+            }}
           </option>
         </select>
         <input
@@ -325,7 +399,7 @@ onMounted(() => {
         >
           切换激活
         </button>
-        <button type="button" class="sv-btn ghost" :disabled="busy" @click="triggerFilePick">导入 ST 预设</button>
+        <button type="button" class="sv-btn ghost" :disabled="busy" @click="triggerFilePick">导入预设</button>
       </div>
       <label class="st-regex-toggle">
         <input v-model="importPresetRegex" type="checkbox" :disabled="busy" />
@@ -361,7 +435,8 @@ onMounted(() => {
       <button
         type="button"
         class="sv-btn danger"
-        :disabled="busy || !selectedId"
+        :disabled="busy || !selectedId || isBuiltinSelected"
+        :title="isBuiltinSelected ? '自带的默认预设不可删除' : '从预设库删除选中预设'"
         @click="onDeleteSelected"
       >
         删除预设
@@ -495,11 +570,7 @@ onMounted(() => {
       </div>
     </template>
     <div v-else class="sv-note inject-empty">
-      {{
-        presets.length > 0
-          ? `预设库已有 ${presets.length} 份预设，请选择上方预设后点「切换激活」立即启用。`
-          : '点击上方「导入 ST 预设」导入 SillyTavern 原生预设 JSON。'
-      }}
+      当前正在使用森屿酒馆自带的「默认预设」（内置角色扮演系统提示词 + 角色设定 + 世界书 + 对话历史，不叠加第三方预设正则与脚本）。点击上方「预览完整消息」可查看完整提示词，或点「导入预设」导入外部预设并随时切回。
     </div>
   </div>
 </template>

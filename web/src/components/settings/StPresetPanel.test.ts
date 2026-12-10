@@ -193,4 +193,118 @@ describe('StPresetPanel', () => {
     expect(getRegexSpy).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain('同步导入 8 条预设正则');
   });
+
+  it('includes built-in 默认预设 in library, renames import button to 导入预设, and previews built-in layers', async () => {
+    vi.spyOn(api, 'listPresets').mockResolvedValue({
+      ok: true,
+      active_id: null,
+      presets: [],
+    });
+    const previewSpy = vi.spyOn(api, 'getPromptPreview').mockResolvedValue({
+      ok: true,
+      mode: 'roleplay',
+      note: '',
+      layers: [
+        { source: 'runtime_prompt', role: 'system', layer: 5, order: 0, content: '内置角色扮演默认提示词' },
+      ],
+      warnings: [],
+    });
+
+    const draft: api.PromptInjectConfig = {
+      mode: 'st_preset',
+      simple: {
+        word_count_enabled: false,
+        word_count: 200,
+        paraphrase_enabled: false,
+        dialogue_enabled: false,
+        perspective_enabled: false,
+        perspective: '第三人称',
+      },
+      floors: [],
+      active_preset_id: null,
+      st_preset: null,
+    };
+
+    const wrapper = mount(StPresetPanel, { props: { draft } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('默认预设');
+    expect(wrapper.text()).not.toContain('未激活');
+    expect(wrapper.text()).not.toContain('导入 ST 预设');
+    expect(wrapper.findAll('button').some((b) => b.text().trim() === '导入预设')).toBe(true);
+
+    const deleteBtn = wrapper.findAll('button').find((b) => b.text().trim() === '删除预设');
+    expect(deleteBtn?.attributes('disabled')).toBeDefined();
+
+    const previewBtn = wrapper.findAll('button').find((b) => b.text().includes('预览完整消息'));
+    expect(previewBtn).toBeTruthy();
+    await previewBtn!.trigger('click');
+    await flushPromises();
+
+    expect(previewSpy).toHaveBeenCalledWith(undefined, undefined, 'roleplay');
+    expect(wrapper.text()).toContain('内置角色扮演默认提示词');
+  });
+
+  it('switches from an imported preset back to built-in 默认预设 and clears st_preset cleanly', async () => {
+    vi.spyOn(api, 'listPresets').mockResolvedValue({
+      ok: true,
+      active_id: 'p-fox',
+      presets: [
+        { id: 'p-fox', name: '狐神抚', updated_at: 2, prompt_count: 220, has_sampling: true, is_active: true },
+      ],
+    });
+    const saveSpy = vi.spyOn(api, 'savePromptInject').mockImplementation(async (cfg) => cfg);
+    const activeRegexSpy = vi.spyOn(api, 'getActivePresetRegexScripts').mockResolvedValue([]);
+
+    const draft: api.PromptInjectConfig = {
+      mode: 'st_preset',
+      simple: {
+        word_count_enabled: false,
+        word_count: 200,
+        paraphrase_enabled: false,
+        dialogue_enabled: false,
+        perspective_enabled: false,
+        perspective: '第三人称',
+      },
+      floors: [],
+      active_preset_id: 'p-fox',
+      st_preset: {
+        name: '狐神抚',
+        prompts: [],
+        prompt_order: [],
+        sampling: {},
+      },
+    };
+
+    const wrapper = mount(StPresetPanel, { props: { draft } });
+    await flushPromises();
+
+    const select = wrapper.find('select[aria-label="预设库"]');
+    const options = select.findAll('option');
+    expect(options[0].text()).toContain('默认预设');
+    expect(options[1].text()).toContain('狐神抚');
+
+    await select.setValue('__builtin_default__');
+    const activateBtn = wrapper.findAll('button').find((b) => b.text().trim() === '切换激活');
+    expect(activateBtn?.attributes('disabled')).toBeUndefined();
+    await activateBtn!.trigger('click');
+    await flushPromises();
+
+    expect(saveSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'st_preset',
+        active_preset_id: null,
+        st_preset: null,
+      }),
+    );
+    expect(activeRegexSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('synced')?.[0]?.[0]).toEqual(
+      expect.objectContaining({
+        mode: 'st_preset',
+        active_preset_id: null,
+        st_preset: null,
+      }),
+    );
+    expect(wrapper.text()).toContain('已切换为「默认预设」');
+  });
 });
