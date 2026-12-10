@@ -103,10 +103,12 @@ describe('默认模式偏好', () => {
     expect(readDefaultAppMode(throwingStorage)).toBeNull();
   });
 
-  it('写入后可读回', () => {
+  it('写入后可读回，传 null 清除回退「记住上次」', () => {
     const s = memStorage();
     writeDefaultAppMode(s, 'task');
     expect(readDefaultAppMode(s)).toBe('task');
+    writeDefaultAppMode(s, null);
+    expect(readDefaultAppMode(s)).toBeNull();
   });
 });
 

@@ -87,6 +87,13 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
   () => `${appMode.value}:${activeTaskBadgeCount.value}`,
 );
 
+function switchMainAppMode(mode: 'roleplay' | 'task'): void {
+  store.setAppMode(mode);
+  // 侧栏主开关切换模式时，若此前固定了不同的启动默认模式，自动切回「记住上次」避免重启弹回
+  if (store.defaultAppMode !== null && store.defaultAppMode !== mode) {
+    store.setDefaultAppMode?.(null);
+  }
+}
 </script>
 
 <template>
@@ -181,14 +188,14 @@ const { hasThumb: appModeHasThumb, thumbStyle: appModeThumbStyle } = useSlidingI
     <button
       :class="{ active: appMode === 'roleplay' }"
       title="角色扮演模式:与角色进行沉浸式对话与文学创作"
-      @click="store.setAppMode('roleplay')"
+      @click="switchMainAppMode('roleplay')"
     >
       <span class="sv-appmode-idx sv-tnum">01</span>角色扮演
     </button>
     <button
       :class="{ active: appMode === 'task' }"
       title="任务模式：下达目标，自动拆解计划并派子智能体执行"
-      @click="store.setAppMode('task')"
+      @click="switchMainAppMode('task')"
     >
       <span class="sv-appmode-idx sv-tnum">02</span>任务
       <span

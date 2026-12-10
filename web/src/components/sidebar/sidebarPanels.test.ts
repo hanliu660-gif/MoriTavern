@@ -89,6 +89,20 @@ describe('C-2A 侧栏面板拆分', () => {
     expect(store.setAppMode).toHaveBeenCalledWith('roleplay');
   });
 
+  it('SidebarTop:若存在冲突的固定启动模式，切到角色扮演时自动切回记住上次', async () => {
+    const store = freshStore();
+    store.appMode = 'task';
+    store.defaultAppMode = 'task';
+    store.setAppMode = vi.fn();
+    store.setDefaultAppMode = vi.fn();
+    const wrapper = mount(SidebarTop);
+    const roleplay = wrapper.findAll('.sv-appmode button').find((b) => b.text().includes('角色扮演'));
+    if (!roleplay) throw new Error('角色扮演按钮应存在');
+    await roleplay.trigger('click');
+    expect(store.setAppMode).toHaveBeenCalledWith('roleplay');
+    expect(store.setDefaultAppMode).toHaveBeenCalledWith(null);
+  });
+
   it('CharacterListPanel:列表渲染、搜索 action 与点击选中', async () => {
     const store = freshStore();
     store.characters = [makeCharacter(), makeCharacter({ id: 'c2', chara_name: '阿岚' })];

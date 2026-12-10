@@ -512,14 +512,13 @@ export const useTaskStore = defineStore('app.task', () => {
   }
 
   /**
-   * 设置「启动默认模式」(首启引导第一问与「综合设置 → 界面」共用)。
-   * 写偏好的同时**立即切换**当前模式:用户改这个设置项的意图就是「现在用它」,
-   * 只写偏好会让界面在下次启动前毫无变化(且与首启引导「选完即进入」的手感一致)。
+   * 设置「启动默认模式」（null = 记住上次退出时所在的模式，为默认行为；
+   * 显式指定 roleplay / task 时固定每次启动进入该模式并立即切换）。
    */
-  function setDefaultAppMode(mode: AppMode): void {
+  function setDefaultAppMode(mode: AppMode | null): void {
     defaultAppMode.value = mode;
     writeDefaultAppMode(localStorage, mode);
-    if (appMode.value !== mode) setAppMode(mode);
+    if (mode && appMode.value !== mode) setAppMode(mode);
   }
 
   // ===== 任务事件 SSE 订阅(WP5)与兜底轮询(拆入 stores/taskEvents.ts) =====

@@ -86,18 +86,19 @@ beforeEach(() => {
 });
 
 describe('首启教程 · 三问', () => {
-  it('第一问渲染两个选项与「决定每次启动」的说明', () => {
+  it('第一问渲染两个选项与「记住上次模式」的说明', () => {
     const { wrapper } = mountTour();
     expect(wrapper.text()).toContain('偏好选择');
     expect(wrapper.text()).toContain('1. 角色扮演');
     expect(wrapper.text()).toContain('2. 任务');
-    expect(wrapper.text()).toContain('此次选择将决定每次启动 MoriTavern 后默认进入的模式');
+    expect(wrapper.text()).toContain('默认记住你上次使用的模式');
   });
 
-  it('第一问作答即落盘偏好并进入第二问', async () => {
-    const { wrapper } = mountTour();
+  it('第一问作答即切入所选模式、不锁死默认启动模式并进入第二问', async () => {
+    const { wrapper, store } = mountTour();
     await clickText(wrapper, '1. 角色扮演');
-    expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBe('roleplay');
+    expect(store.appMode).toBe('roleplay');
+    expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBeNull();
     expect(wrapper.text()).toContain('是否开始教学流程');
     expect(wrapper.text()).toContain('1. 快速上手');
     expect(wrapper.text()).toContain('4. 不需要，直接开聊');
@@ -301,11 +302,12 @@ describe('首启教程 · 带我去设置(浮条形态)', () => {
 });
 
 describe('首启教程 · 跳过与完成', () => {
-  it('第一问就点 ✕ 跳过:偏好已落盘、标记已写、教程关闭', async () => {
+  it('第一问就点 ✕ 跳过:不锁死默认启动模式、标记已写、教程关闭', async () => {
     const { wrapper, store } = mountTour();
     await clickText(wrapper, '1. 角色扮演');
     await clickText(wrapper, '✕');
-    expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBe('roleplay');
+    expect(store.appMode).toBe('roleplay');
+    expect(localStorage.getItem(DEFAULT_APP_MODE_KEY)).toBeNull();
     expect(shouldShowOnboarding(localStorage)).toBe(false);
     expect(store.onboardingOpen).toBe(false);
     // 用户自己没开过设置,结束时不碰它

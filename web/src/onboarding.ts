@@ -6,8 +6,8 @@
 
 /** 首启引导完成标记键:无此键 = 第一次使用(损坏值按未走过处理,只会多弹一次) */
 export const ONBOARDING_KEY = 'kedai.onboarding.v1';
-/** 启动默认模式偏好键(缺省 = 未设) */
-export const DEFAULT_APP_MODE_KEY = 'kedai.default-app-mode.v1';
+/** 启动默认模式锁定键（缺省 = 记住上次；升至 v2 以自动退役旧版首启引导留下的强锁） */
+export const DEFAULT_APP_MODE_KEY = 'kedai.default-app-mode.v2';
 
 /** 顶层运行模式(与 task store 的 appMode 同域) */
 export type AppMode = 'roleplay' | 'task';
@@ -66,6 +66,7 @@ export type TutorialStepId =
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 /** 首启引导的落盘状态 */
@@ -147,9 +148,14 @@ export function readDefaultAppMode(storage: StorageLike): AppMode | null {
   }
 }
 
-export function writeDefaultAppMode(storage: StorageLike, mode: AppMode): void {
+export function writeDefaultAppMode(storage: StorageLike, mode: AppMode | null): void {
   try {
-    storage.setItem(DEFAULT_APP_MODE_KEY, mode);
+    if (mode === null) {
+      if (typeof storage.removeItem === 'function') storage.removeItem(DEFAULT_APP_MODE_KEY);
+      else storage.setItem(DEFAULT_APP_MODE_KEY, '');
+    } else {
+      storage.setItem(DEFAULT_APP_MODE_KEY, mode);
+    }
   } catch {
     /* 忽略 */
   }

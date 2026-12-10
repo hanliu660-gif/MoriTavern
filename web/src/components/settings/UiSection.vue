@@ -108,9 +108,18 @@ function stepFontSize(delta: number): void {
       <div class="sv-data-row">
         <div class="info">
           <b>默认模式</b>
-          <span>决定每次启动 MoriTavern 后默认进入的模式（未设置时按上次使用过的模式进入）。点击即切换并保存，首次启动的引导里选的也是这一项。</span>
+          <span>默认记住上次退出时所在的模式；也可按需固定每次启动默认进入角色扮演或任务。</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
+          <button
+            type="button"
+            class="sv-btn ghost"
+            :class="{ 'sv-btn-on': store.defaultAppMode === null }"
+            :aria-pressed="store.defaultAppMode === null"
+            @click="store.setDefaultAppMode(null)"
+          >
+            记住上次
+          </button>
           <button
             type="button"
             class="sv-btn ghost"
@@ -118,7 +127,7 @@ function stepFontSize(delta: number): void {
             :aria-pressed="store.defaultAppMode === 'roleplay'"
             @click="store.setDefaultAppMode('roleplay')"
           >
-            角色扮演
+            固定角色扮演
           </button>
           <button
             type="button"
@@ -127,7 +136,7 @@ function stepFontSize(delta: number): void {
             :aria-pressed="store.defaultAppMode === 'task'"
             @click="store.setDefaultAppMode('task')"
           >
-            任务
+            固定任务
           </button>
         </div>
       </div>

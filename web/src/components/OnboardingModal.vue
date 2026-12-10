@@ -17,7 +17,7 @@ import {
   buildTutorialPlan,
   planBranches,
   readDefaultAppMode,
-  writeDefaultAppMode,
+  readOnboarding,
   writeOnboarding,
   type AppMode,
   type SettingsNavRequest,
@@ -36,7 +36,9 @@ type Screen =
   | { kind: 'done' };
 
 const screenIndex = ref(0);
-const preference = ref<AppMode | null>(readDefaultAppMode(localStorage));
+const preference = ref<AppMode | null>(
+  readDefaultAppMode(localStorage) ?? readOnboarding(localStorage)?.preferredMode ?? null,
+);
 const scope = ref<TutorialScope | null>(null);
 const storageStatus = ref<api.DataLocationStatus | null>(null);
 const storageChosen = ref(true);
@@ -151,7 +153,8 @@ const bothPlanLen = computed(() =>
 
 function pickPreference(mode: AppMode): void {
   preference.value = mode;
-  writeDefaultAppMode(localStorage, mode);
+  // 立即切换进所选模式并记住上次使用状态，不再永久锁死启动默认模式
+  store.setAppMode(mode);
   screenIndex.value = 1;
 }
 
@@ -334,7 +337,7 @@ useDialogFocus(modalMask, () => {
           </div>
 
           <p class="ob-note">
-            此次选择将决定每次启动 MoriTavern 后默认进入的模式；后续可在「综合设置 › 外观与体验 · 界面」随时修改。
+            MoriTavern 默认记住你上次使用的模式，后续可随时在侧栏自由切换，也可在「综合设置 › 外观与体验 · 界面」固定启动模式。
           </p>
         </template>
 
