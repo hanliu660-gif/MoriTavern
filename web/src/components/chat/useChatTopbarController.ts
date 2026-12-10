@@ -80,6 +80,7 @@ export function useChatTopbarController() {
       const res = await bindCharacterPreset(cid, presetId);
       presetBindings.value = res.character_bindings ?? {};
       moreOpen.value = false;
+      void store.loadPresetRegexScripts(cid);
       const label = presetId
         ? (presetList.value.find((p) => p.id === presetId)?.name || '专属预设')
         : '跟随全局预设';

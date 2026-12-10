@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  splitJsRegex,
+  compileRegexScript,
   substituteFindMacros,
   substituteReplaceMacros,
   applyTrimStrings,
@@ -8,6 +10,23 @@ import {
 import { stripHiddenPlaceholders } from '../render';
 
 describe('utils/regexReplace (ST regex 5-gate helpers)', () => {
+  it('defaults slashless ST regexes to global g while preserving explicit /.../flags', () => {
+    expect(splitJsRegex('<fox_tip>[\\s\\S]*?<\\/fox_tip>')).toEqual({
+      pattern: '<fox_tip>[\\s\\S]*?<\\/fox_tip>',
+      flags: 'g',
+    });
+    expect(splitJsRegex('/foo/')).toEqual({ pattern: 'foo', flags: '' });
+    expect(splitJsRegex('/foo/gi')).toEqual({ pattern: 'foo', flags: 'gi' });
+
+    const slashless = compileRegexScript('<fox_tip>[\\s\\S]*?<\\/fox_tip>');
+    expect(slashless?.global).toBe(true);
+    expect('a<fox_tip>1</fox_tip>b<fox_tip>2</fox_tip>c'.replace(slashless!, '')).toBe('abc');
+
+    const explicitNoG = compileRegexScript('/<fox_tip>[\\s\\S]*?<\\/fox_tip>/');
+    expect(explicitNoG?.global).toBe(false);
+    expect('a<fox_tip>1</fox_tip>b<fox_tip>2</fox_tip>c'.replace(explicitNoG!, '')).toBe('ab<fox_tip>2</fox_tip>c');
+  });
+
   it('handles substitute_regex modes 0 (NONE), 1 (RAW), and 2 (ESCAPED)', () => {
     const ctx = { userName: 'A.B(1)', charName: '林*晚' };
     expect(substituteFindMacros('{{user}}|{{char}}', 0, ctx)).toBe('{{user}}|{{char}}');

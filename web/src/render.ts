@@ -14,6 +14,7 @@ import {
   extractFallbackThinkBlocks,
   foldFallbackThinkTags,
   injectFontAwesomeFallbackIcons,
+  scriptTargetsPresentThinkTag,
   stripEsmSyntax,
 } from './utils/htmlCompat';
 import {
@@ -230,6 +231,16 @@ function isInlineReplacement(value: string): boolean {
   return !BLOCK_HTML_RE.test(value);
 }
 
+const PH_SEGMENT_RE = /(\uE000KDAI_PH_\d+_[^\uE001]+\uE001)/g;
+
+/** 判断替换模板是否纯文本（不含任何 HTML 标签或代码围栏，先剥除捕获引用避免 $<tag> 误判） */
+function isPlainTextReplaceTemplate(replaceString: string, macros?: DisplayMacroCtx): boolean {
+  const staticTpl = (macros ? substituteReplaceMacros(replaceString, macros) : replaceString)
+    .replace(/{{match}}/gi, '')
+    .replace(/\$<[^>]+>|\$\d+/g, '');
+  return isInlineReplacement(staticTpl) && !/<[a-zA-Z!/]/.test(staticTpl);
+}
+
 /** 轻量单遍正则渲染(纯文本转义 + 脚本 HTML 占位还原;严格遵循原始 flags 与单遍顺序) */
 export function renderScriptedHtml(
   text: string,
@@ -247,6 +258,28 @@ export function renderScriptedHtml(
     if (!re) continue;
     if (!script.replace_string || !script.replace_string.trim()) {
       source = source.replace(re, '');
+      continue;
+    }
+    if (isPlainTextReplaceTemplate(script.replace_string, macros)) {
+      let hit = false;
+      const runPlain = (seg: string): string => {
+        re.lastIndex = 0;
+        return seg.replace(re, (...args: unknown[]) => {
+          hit = true;
+          const expanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
+          return macros ? substituteReplaceMacros(expanded, macros) : expanded;
+        });
+      };
+      if (!source.includes('\uE000KDAI_PH_')) {
+        source = runPlain(source);
+      } else {
+        const parts = source.split(PH_SEGMENT_RE);
+        for (let i = 0; i < parts.length; i += 2) {
+          if (!parts[i] || (!re.global && hit)) continue;
+          parts[i] = runPlain(parts[i]);
+        }
+        source = parts.join('');
+      }
       continue;
     }
     source = source.replace(re, (...args: unknown[]) => {
@@ -335,7 +368,7 @@ export function renderScopedScripts(
 
   let lastThinkScriptIdx = -1;
   for (let i = 0; i < scripts.length; i++) {
-    if (shouldRunDisplayScript(scripts[i], depth, macros) && /think_nya|report_nya/i.test(scripts[i].find_regex)) {
+    if (shouldRunDisplayScript(scripts[i], depth, macros) && scriptTargetsPresentThinkTag(source, scripts[i].find_regex)) {
       lastThinkScriptIdx = i;
     }
   }
@@ -404,7 +437,64 @@ export function renderScopedScripts(
       continue;
     }
 
-    // 2) 非空替换串：按单遍顺序替换 source，并向未被本条吞并的前序非脚本占位符传播嵌套/串联匹配
+    // 1.5) 纯文本替换脚本（无 HTML 标签与代码围栏，如 OS分割 / 思维链标签转义 / 杀八股）：
+    // 就地改写 source 与前序非脚本占位符捕获，避免把整段正文包成不透明占位符截断或覆盖后续 HTML/iframe 美化正则
+    if (isPlainTextReplaceTemplate(script.replace_string, macros)) {
+      let scriptHit = false;
+      const applyPlain = (input: string): string => {
+        if (!input.includes('\uE000KDAI_PH_')) {
+          re.lastIndex = 0;
+          return input.replace(re, (...args: unknown[]) => {
+            scriptHit = true;
+            const expanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
+            return macros ? substituteReplaceMacros(expanded, macros) : expanded;
+          });
+        }
+        const parts = input.split(PH_SEGMENT_RE);
+        for (let i = 0; i < parts.length; i += 2) {
+          if (!parts[i] || (!re.global && scriptHit)) continue;
+          re.lastIndex = 0;
+          parts[i] = parts[i].replace(re, (...args: unknown[]) => {
+            scriptHit = true;
+            const expanded = expandReplaceRefs(script.replace_string, args, script.trim_strings, macros);
+            return macros ? substituteReplaceMacros(expanded, macros) : expanded;
+          });
+        }
+        return parts.join('');
+      };
+
+      const beforeSource = source;
+      source = applyPlain(source);
+      if (source !== beforeSource) mutatedByRender = true;
+      if (!re.global && scriptHit) continue;
+
+      for (let pi = 0; pi < placeholders.length; pi++) {
+        const prev = placeholders[pi];
+        if (prev.cancelled || prev.preBuiltHtml !== undefined || (!re.global && scriptHit)) continue;
+        if (/<script\b/i.test(prev.template) || isScriptedPageDocument(prev.template)) continue;
+        let capChanged = false;
+        for (const cap of prev.captures) {
+          if (!cap.raw || (!re.global && scriptHit)) continue;
+          if (isTokenInsideHtmlTag(prev.template, cap.token)) continue;
+          const beforeCap = cap.raw;
+          cap.raw = applyPlain(cap.raw);
+          if (cap.raw !== beforeCap) {
+            capChanged = true;
+            mutatedByRender = true;
+          }
+        }
+        if (capChanged && prev.isPlainTextTemplate) {
+          let expanded = prev.template;
+          for (const { token, raw } of prev.captures) {
+            if (expanded.includes(token)) expanded = expanded.split(token).join(raw);
+          }
+          prev.plainExpanded = expanded;
+        }
+      }
+      continue;
+    }
+
+    // 2) HTML / 代码围栏替换串：按单遍顺序替换 source，并向未被本条吞并的前序非脚本占位符传播嵌套/串联匹配
     const prevCount = placeholders.length;
     let scriptHit = false;
     const replaceIntoPlaceholder = (input: string, isNested: boolean): string => {
@@ -456,15 +546,27 @@ export function renderScopedScripts(
       const prev = placeholders[pi];
       if (prev.cancelled || prev.preBuiltHtml !== undefined || capturedPhs.has(prev.ph) || (!re.global && scriptHit)) continue;
       if (/<script\b/i.test(prev.template) || isScriptedPageDocument(prev.template)) continue;
+      let capChanged = false;
       for (const cap of prev.captures) {
         if (!cap.raw || (!re.global && scriptHit)) continue;
         if (isTokenInsideHtmlTag(prev.template, cap.token)) continue;
+        const beforeCap = cap.raw;
         cap.raw = replaceIntoPlaceholder(cap.raw, !prev.isPlainTextTemplate);
+        if (cap.raw !== beforeCap) capChanged = true;
       }
-      if (!re.global && scriptHit) continue;
+      if (!re.global && scriptHit) {
+        if (capChanged && prev.isPlainTextTemplate) {
+          let expanded = prev.template;
+          for (const { token, raw } of prev.captures) {
+            if (expanded.includes(token)) expanded = expanded.split(token).join(raw);
+          }
+          prev.plainExpanded = expanded;
+        }
+        continue;
+      }
       const beforeTpl = prev.template;
       const nextTpl = replaceIntoPlaceholder(beforeTpl, !prev.isPlainTextTemplate && !/^\s*```/.test(beforeTpl));
-      if (nextTpl !== beforeTpl) {
+      if (nextTpl !== beforeTpl || (capChanged && prev.isPlainTextTemplate)) {
         prev.template = nextTpl;
         if (prev.isPlainTextTemplate) {
           let expanded = nextTpl;

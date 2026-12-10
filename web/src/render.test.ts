@@ -1061,8 +1061,8 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     expect(r.html).toContain('正文开始：千夏抬起头。');
     expect(r.html).not.toContain('think_nya');
     expect(r.html).not.toContain('KDAI_PH');
-    // 占位符索引 1 为外层折叠脚本(索引 0 为内层转义脚本)
-    const payload = inlineCardPayload(inlineCardNonce('m9-1'));
+    // 思维链标签转义为纯文本就地替换不占占位符，折叠脚本登记在索引 0
+    const payload = inlineCardPayload(inlineCardNonce('m9-0'));
     if (!payload) throw new Error('折叠脚本应登记为隔离文档载荷');
     expect(payload.html).toContain('cat-collapsible');
     expect(payload.html).toContain('喵呜——检查');

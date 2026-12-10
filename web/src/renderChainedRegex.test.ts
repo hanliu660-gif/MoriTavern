@@ -1,7 +1,8 @@
 // 回归测试:社区大型预设(Atelier / Nemo_Engine)成对渲染+空哨兵清理正则与嵌套 KDAI_PH 占位符逆序还原。
 import { describe, it, expect } from 'vitest';
 import type { RegexScript } from './api';
-import { renderScopedScripts, renderScriptedHtml } from './render';
+import { renderScopedScripts, renderScriptedHtml, inlineCardNonce } from './render';
+import { inlineCardPayload, resetInlineCards } from './inlineCardRegistry';
 import { foldFallbackThinkTags } from './utils/htmlCompat';
 import { renderAssistantMessageHtml } from './composables/useMessageItemRender';
 
@@ -259,5 +260,147 @@ describe('foldFallbackThinkTags: 思维链兜底折叠与预设正则优先', ()
     expect(html).toContain('<details class="sv-think-fold"><summary>思考过程（未闭合） ·');
     expect(html).toContain('<div class="ag-prose">正式剧情正文。</div>');
     expect(html).toContain('<div class="ag-status-bar">角色卡状态栏</div>');
+  });
+
+  it('前序纯文本跨段正则(如 OS分割)不截断也不抹除后续整页思维链/行动选项/双语字幕美化正则', () => {
+    resetInlineCards();
+    const foxLikeScripts: RegexScript[] = [
+      {
+        id: 'os-split',
+        script_name: 'OS分割',
+        find_regex: '([\\s\\S]*)\\[OS\\]([\\s\\S]*)',
+        replace_string: '$1[OS]$2\n',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+        max_depth: 5,
+      },
+      {
+        id: 'fox-think',
+        script_name: '【思维链美化 · 表裏】',
+        find_regex: '/([\\s\\S]*)<\\/(think_?fox~?)>/',
+        replace_string:
+          '```\n<!DOCTYPE html><html><body><div id="rawText" style="display:none;">$1</div><script>const t=document.getElementById("rawText").textContent;</script></body></html>\n```',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+        max_depth: 2,
+      },
+      {
+        id: 'fox-selc',
+        script_name: '【行动选项美化 · 狐策】',
+        find_regex: '<fox_selc>[\\s\\S]*?<\\/fox_selc>',
+        replace_string:
+          '```\n<!DOCTYPE html><html><body><div class="fox-selc-ui">狐策</div><script>window.__ok=1;</script></body></html>\n```',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+        max_depth: 2,
+      },
+      {
+        id: 'fox-bi',
+        script_name: '【双语字幕美化】',
+        find_regex: '/<bi>\\s*([\\s\\S]*?)\\s*[|｜]\\s*([\\s\\S]*?)\\s*<\\/bi>/g',
+        replace_string: '<div class="bi-b"><span class="bi-o">$1</span><span class="bi-t">$2</span></div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+        max_depth: 2,
+      },
+    ];
+    const msg = [
+      '<think_fox~>',
+      '【部分零 · 角色感知边界】矢车菊意识模糊',
+      '[OS]',
+      '【部分二 · 导演思路】控制节奏',
+      '</think_fox~>',
+      '正文对话：<bi>Hold on | 等等</bi>',
+      '<fox_selc>1. 扶起她</fox_selc>',
+    ].join('\n');
+    const html = renderAssistantMessageHtml({
+      m: { id: 88, role: 'assistant', content: '', extra: {} },
+      text: msg,
+      scopeId: 'm88',
+      depth: 0,
+      scripts: foxLikeScripts,
+      renderHtml: true,
+      scriptAuthorized: true,
+      charName: '矢车菊',
+      userName: '千夏',
+    });
+    expect(html).toContain('sv-inline-card');
+    expect(html).toContain('class="bi-b"');
+    expect(html).toContain('Hold on');
+    expect(html).not.toContain('think_fox');
+    expect(html).not.toContain('sv-think-fold');
+    expect(html).not.toContain('KDAI_PH');
+    const thinkDoc = inlineCardPayload(inlineCardNonce('msg-88-0'))?.html ?? '';
+    expect(thinkDoc).toContain('【部分零 · 角色感知边界】');
+    expect(thinkDoc).toContain('[OS]');
+    expect(thinkDoc).toContain('【部分二 · 导演思路】');
+    const selcDoc = inlineCardPayload(inlineCardNonce('msg-88-1'))?.html ?? '';
+    expect(selcDoc).toContain('fox-selc-ui');
+  });
+
+  it('通用兜底思维链折叠覆盖任意社区预设标签变体(无硬编码)，且内部提及 </think> 不提前截断', () => {
+    for (const tag of ['think_fox~', 'think_custom~', 'thinking', 'cot', 'reasoning', 'scratchpad', 'deep_think']) {
+      const open = `<${tag}>`;
+      const close = `</${tag}>`;
+      const raw = `${open}\n内部推演：注意不要提前写 </think> 闭合。\n${close}\n\n正式剧情。`;
+      const out = foldFallbackThinkTags(raw);
+      expect(out).toContain('<details class="sv-think-fold"><summary>思考过程 ·');
+      expect(out).not.toContain('（未闭合）');
+      expect(out).toContain('正式剧情。');
+      expect(out).not.toContain(open);
+    }
+
+    // 未闭合/流式中的 <think_fox~> 在 <fox_selc> 前止损，不吞掉行动选项与正文
+    const streaming = '<think_fox~>\n【开始思考】正在规划剧情\n<fox_selc>1. 继续推进</fox_selc>';
+    const folded = foldFallbackThinkTags(streaming);
+    expect(folded).toContain('<details class="sv-think-fold"><summary>思考过程（未闭合） ·');
+    expect(folded).toContain('<fox_selc>1. 继续推进</fox_selc>');
+  });
+
+  it('角色卡无关的 <thought> 正则不会延后 <think_fox~> 兜底隔离，防止卡级 <content> 正则误闯思维链', () => {
+    const cardScripts: RegexScript[] = [
+      {
+        id: 'card-content',
+        script_name: '正文卷轴',
+        find_regex: '/<content>([\\s\\S]*?)(?:<\\/content>|$)/gi',
+        replace_string: '<div class="ag-prose">$1</div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+      {
+        id: 'card-thought',
+        script_name: '内心独白',
+        find_regex: '/<thought>([\\s\\S]*?)<\\/thought>/gi',
+        replace_string: '<div class="inner-thought">$1</div>',
+        enabled: true,
+        markdown_only: true,
+        prompt_only: false,
+        placement: [2],
+      },
+    ];
+    const html = renderAssistantMessageHtml({
+      m: { id: 89, role: 'assistant', content: '', extra: {} },
+      text: '<think_fox~>\n检查格式：要输出 `<content>` 块。\n</think_fox~>\n<content>真正正文</content>',
+      scopeId: 'm89',
+      depth: 0,
+      scripts: cardScripts,
+      renderHtml: true,
+      scriptAuthorized: true,
+      charName: '矢车菊',
+      userName: '千夏',
+    });
+    expect(html).toContain('<details class="sv-think-fold"><summary>思考过程 ·');
+    expect(html).toContain('<div class="ag-prose">真正正文</div>');
+    expect(html.match(/ag-prose/g)?.length).toBe(1);
   });
 });

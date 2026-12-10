@@ -70,17 +70,17 @@ export function substituteFindMacros(
   return substituteReplaceMacros(pattern, macros, mode === 2 ? escapeRegexLiteral : undefined);
 }
 
-/** JS 风格正则拆分为 (pattern, flags);非 /.../ 形式按普通字符串处理 */
+/** JS 风格正则拆分为 (pattern, flags);非 /.../ 形式按 ST / 后端口径默认启用全局匹配 g */
 export function splitJsRegex(input: string): { pattern: string; flags: string } | null {
   const t = input.trim();
   if (t.length >= 2 && t.startsWith('/')) {
     const m = /^\/([\s\S]*)\/([dgimsuvy]*)$/.exec(t);
     if (m) return { pattern: m[1], flags: m[2] };
   }
-  return { pattern: t, flags: '' };
+  return { pattern: t, flags: 'g' };
 }
 
-/** 编译 ST 正则脚本(忠实保留原始 flags,未含 g 时仅替换首个命中) */
+/** 编译 ST 正则脚本(带 /.../ 包裹时忠实保留原始 flags;无斜杠包裹时默认全局 g，与 ST 及后端一致) */
 export function compileRegexScript(
   findRegex: string,
   substituteRegex?: number,

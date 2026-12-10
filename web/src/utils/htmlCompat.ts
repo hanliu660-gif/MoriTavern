@@ -457,14 +457,52 @@ export function formatFencedYamlCards(text: string): string {
   });
 }
 
-const FALLBACK_THINK_HINT_RE = /<(?:think_nya|report_nya)~?\s*>/i;
-const FALLBACK_THINK_FENCE_OR_CLOSED_RE =
-  /(^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$)|<(think_nya|report_nya)~?\s*>([\s\S]*?)<\/(?:think_nya|report_nya|think)~?\s*>(?:\s*<!--\s*<\/think>\s*-->)?/gim;
+// 通用思维链标签名（零预设硬编码：覆盖标准 <think>/<thinking>/<thought>/<cot>/<reasoning>/<scratchpad>
+// 及各类社区自定义变体 <think_nya~>/<think_fox~>/<thinkfox~>/<think_xxx>/<xxx_think>/<report_nya> 等）
+const THINK_TAG_NAME_SRC =
+  '(?:think(?:[-_][a-z0-9_-]{1,24}|[a-z0-9]{2,16})?|thought(?:[-_][a-z0-9_-]{1,24}|s)?|cot(?:[-_][a-z0-9_-]{1,24})?|reasoning|scratchpad|[a-z0-9]{1,16}[-_]think|report_nya)';
+const FALLBACK_THINK_HINT_RE = new RegExp(`<${THINK_TAG_NAME_SRC}~?\\s*>`, 'i');
+const FALLBACK_THINK_FENCE_OR_CLOSED_RE = new RegExp(
+  `(^\\\`\\\`\\\`[^\\r\\n]*\\r?\\n[\\s\\S]*?^\\\`\\\`\\\`[ \\t]*$)|<(${THINK_TAG_NAME_SRC})~?\\s*>([\\s\\S]*?)</\\2~?\\s*>(?:\\s*<!--\\s*</think>\\s*-->)?`,
+  'gim',
+);
 const FALLBACK_FENCE_SCAN_RE = /^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$/gm;
-const FALLBACK_THINK_OPEN_RE = /<(think_nya|report_nya)~?\s*>/i;
-// 未闭合思维链的止损边界：绝不吞掉尾部追加的状态栏占位符，也不吞掉另起一行正式开始的正文/选项块
+const FALLBACK_THINK_OPEN_RE = new RegExp(`<(${THINK_TAG_NAME_SRC})~?\\s*>`, 'i');
+// 未闭合思维链的止损边界：绝不吞掉尾部追加的状态栏占位符，也不吞掉另起一行正式开始的正文/选项/变量块
 const UNCLOSED_THINK_STOP_RE =
-  /(?:^|\r?\n)[ \t]*<(?:StatusPlaceHolderImpl\b|(?:ag_scene|content|choices)\b[^>]*>)/i;
+  /(?:^|\r?\n)[ \t]*<(?:StatusPlaceHolderImpl\b|(?:ag_scene|content|choices|options|summary|fox_selc|fox_front|UpdateVariable|VariableUpdate|JSONPatch)\b[^>]*>)/i;
+
+const THINK_FAMILY_DETECTORS: ReadonlyArray<{ sourceRe: RegExp; scriptRe: RegExp }> = [
+  {
+    sourceRe: /<(?:think(?:[-_][a-z0-9_-]{1,24}|[a-z0-9]{2,16})?|[a-z0-9]{1,16}[-_]think|report_nya)~?\s*>/i,
+    scriptRe: /think|report_nya/i,
+  },
+  {
+    sourceRe: /<thought(?:[-_][a-z0-9_-]{1,24}|s)?~?\s*>/i,
+    scriptRe: /thought/i,
+  },
+  {
+    sourceRe: /<cot(?:[-_][a-z0-9_-]{1,24})?~?\s*>/i,
+    scriptRe: /\bcot\b|<\/?cot/i,
+  },
+  {
+    sourceRe: /<reasoning~?\s*>/i,
+    scriptRe: /reasoning/i,
+  },
+  {
+    sourceRe: /<scratchpad~?\s*>/i,
+    scriptRe: /scratchpad/i,
+  },
+];
+
+/** 判断正则脚本的 find_regex 是否面向 source 中实际出现的思维链标签家族（确保预设自带美化/清理优先运行） */
+export function scriptTargetsPresentThinkTag(source: string, findRegex: string): boolean {
+  if (!source || !findRegex || !FALLBACK_THINK_HINT_RE.test(source)) return false;
+  for (const { sourceRe, scriptRe } of THINK_FAMILY_DETECTORS) {
+    if (sourceRe.test(source) && scriptRe.test(findRegex)) return true;
+  }
+  return false;
+}
 
 function splitUnclosedThinkTail(rest: string): { thinkBody: string; remainder: string } {
   const stop = UNCLOSED_THINK_STOP_RE.exec(rest);
@@ -485,7 +523,7 @@ function buildFallbackThinkDetails(tag: string, rawBody: string, unclosed: boole
 }
 
 /**
- * 提取并回调替换未被预设正则消费的 `<think_nya~?>` / `<report_nya~?>`（含未闭合截断段），
+ * 提取并回调替换未被预设正则消费的各类思维链标签块（含未闭合截断段），
  * 顶层代码围栏内示例文本原样保留；供 `foldFallbackThinkTags` 与 `render.ts` 角色卡正则前隔离共用。
  */
 export function extractFallbackThinkBlocks(
@@ -499,7 +537,7 @@ export function extractFallbackThinkBlocks(
     FALLBACK_THINK_FENCE_OR_CLOSED_RE,
     (full, fence: string | undefined, tag: string | undefined, body: string | undefined) => {
       if (fence !== undefined) return fence;
-      const details = buildFallbackThinkDetails(tag ?? 'think_nya', body ?? '', false);
+      const details = buildFallbackThinkDetails(tag ?? 'think', body ?? '', false);
       return details ? onBlock(details) : '';
     },
   );
@@ -537,8 +575,8 @@ export function extractFallbackThinkBlocks(
 
 /**
  * 前端内置思维链兜底折叠：
- * 仅对未被预设正则消费的 `<think_nya~?>` / `<report_nya~?>` 生效（含未闭合截断段），
- * 代码围栏内示例文本原样保留，避免预设未加载、版本标签不匹配或流式截断时裸露整段思维链。
+ * 仅对未被预设正则消费的通用思维链标签生效（含未闭合截断段），
+ * 代码围栏内示例文本原样保留，避免预设未加载、标签变体未命中或流式截断时裸露整段思维链。
  */
 export function foldFallbackThinkTags(text: string): string {
   return extractFallbackThinkBlocks(text, (details) => details);
