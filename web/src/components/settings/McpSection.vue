@@ -408,4 +408,11 @@ onMounted(() => void loadStatus());
   gap: var(--space-2);
   margin-left: auto;
 }
+@media (max-width: 767px) {
+  .kd-mcp-sticky-bar {
+    position: static;
+    bottom: auto;
+    box-shadow: none;
+  }
+}
 </style>

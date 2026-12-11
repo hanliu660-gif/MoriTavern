@@ -162,7 +162,7 @@ const grantedCount = computed(() => grants.value.session.length + grants.value.r
       <input v-model.number="timeout" type="number" min="30" max="1800" step="10" class="sv-input inject-num" />
       <span class="sv-note">秒(30-1800,默认 300);仅影响需要授权的聊天路径</span>
     </div>
-    <button class="sv-btn ghost sv-btn-fill" :disabled="saving" @click="savePolicy">
+    <button class="sv-btn primary sv-btn-fill" :disabled="saving" @click="savePolicy">
       {{ saving ? '保存中...' : '保存授权策略' }}
     </button>
 

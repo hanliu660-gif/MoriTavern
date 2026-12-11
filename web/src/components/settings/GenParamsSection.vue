@@ -823,4 +823,11 @@ function onTeamBudgetUnlimitedChange(event: Event): void {
 .kd-gp-bar-hint { font-size: var(--text-xs); color: var(--sv-ink-dim); }
 .kd-gp-bar-hint b { color: var(--sv-ink); font-weight: 700; }
 .kd-gp-save-btn { margin-left: auto; }
+@media (max-width: 767px) {
+  .kd-gp-sticky-bar {
+    position: static;
+    bottom: auto;
+    box-shadow: none;
+  }
+}
 </style>

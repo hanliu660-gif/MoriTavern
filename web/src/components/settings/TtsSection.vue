@@ -217,14 +217,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-show="props.show" class="sv-card kd-tts-wrap">
+  <section v-show="props.show" class="sv-field kd-tts-wrap">
     <div class="kd-tts-head">
-      <div>
-        <h3 class="sv-section-title">多角色语音朗读（TTS）</h3>
-        <p class="sv-help">
-          开启后会在角色回复底栏显示极简「朗读」按钮，自动拆离旁白与引号对白并按角色分配专属音色，音频自动本地缓存秒播。
-        </p>
-      </div>
+      <div class="sv-field-label"><span class="sv-supreme blue" /> 多角色语音朗读（TTS）</div>
       <button
         type="button"
         class="sv-btn primary sv-btn-sm"
@@ -232,8 +227,11 @@ onBeforeUnmount(() => {
         @click="save"
       >{{ saving ? '保存中…' : '保存设置' }}</button>
     </div>
+    <p class="sv-note kd-tts-intro">
+      开启后会在角色回复底栏显示极简「朗读」按钮，自动拆离旁白与引号对白并按角色分配专属音色，音频自动本地缓存秒播。
+    </p>
 
-    <div v-if="loading && !draft" class="sv-help">正在加载配置…</div>
+    <div v-if="loading && !draft" class="sv-note">正在加载配置…</div>
 
     <template v-else-if="draft">
       <!-- 一键预设条 -->
@@ -276,7 +274,7 @@ onBeforeUnmount(() => {
 
         <label class="kd-tts-field">
           <span>默认语速（{{ draft.speed.toFixed(2) }}×）</span>
-          <input v-model.number="draft.speed" type="range" min="0.5" max="2.0" step="0.05" />
+          <input v-model.number="draft.speed" type="range" min="0.5" max="2.0" step="0.05" class="sv-range" />
         </label>
 
         <template v-if="draft.provider !== 'browser_tts'">
@@ -340,10 +338,10 @@ onBeforeUnmount(() => {
               <option value="">+ 从角色库选角色…</option>
               <option v-for="name in characterNames" :key="name" :value="name">{{ name }}</option>
             </select>
-            <button type="button" class="sv-btn sv-btn-sm" @click="addVoiceBinding()">+ 新增角色音色</button>
+            <button type="button" class="sv-btn ghost sv-btn-sm" @click="addVoiceBinding()">+ 新增角色音色</button>
           </div>
         </div>
-        <div v-if="draft.character_voices.length === 0" class="sv-help">
+        <div v-if="draft.character_voices.length === 0" class="sv-note">
           尚未绑定特定角色音色；所有对白将自动使用上方「角色对白默认音色」。
         </div>
         <div v-else class="kd-tts-binding-list">
@@ -373,7 +371,7 @@ onBeforeUnmount(() => {
       <!-- 试听与缓存维护 -->
       <div class="kd-tts-test">
         <input v-model="sampleText" type="text" class="kd-tts-sample" aria-label="试听文本" />
-        <button type="button" class="sv-btn sv-btn-sm" :disabled="testing" @click="testSpeak">
+        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="testing" @click="testSpeak">
           {{ testing ? '合成中…' : '试听朗读' }}
         </button>
         <button type="button" class="sv-btn ghost sv-btn-sm" @click="stopTtsPlayback">停止</button>
@@ -398,6 +396,12 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+.kd-tts-head .sv-field-label {
+  margin-bottom: 0;
+}
+.kd-tts-intro {
+  margin: 0;
 }
 .kd-tts-subhead-ops {
   display: inline-flex;
@@ -519,7 +523,7 @@ onBeforeUnmount(() => {
 .kd-tts-sample {
   flex: 1 1 220px;
 }
-@media (max-width: 680px) {
+@media (max-width: 767px) {
   .kd-tts-grid {
     grid-template-columns: 1fr;
   }

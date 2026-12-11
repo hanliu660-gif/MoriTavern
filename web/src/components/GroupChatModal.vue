@@ -159,6 +159,8 @@ async function onCreateGroup(): Promise<void> {
     await store.switchSession(res.session.id);
     window.dispatchEvent(new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: res.session.id } }));
     showToast(`已创建群聊「${res.group.name}」`, 'success');
+    store.cancelSettingsReturn();
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
     close();
   } catch (e: unknown) {
     showToast(`创建群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
@@ -246,6 +248,8 @@ async function onOpenGroup(g: GroupChatListItem): Promise<void> {
     }
     await store.switchSession(g.session_id);
     window.dispatchEvent(new CustomEvent('kedai:group-chat-updated', { detail: { sessionId: g.session_id } }));
+    store.cancelSettingsReturn();
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
     close();
   } catch (e: unknown) {
     showToast(`切换群聊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
@@ -640,6 +644,14 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+}
+.kd-gc-body .sv-input,
+.kd-gc-body .sv-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .kd-gc-pick-head {
   display: flex;
@@ -868,6 +880,19 @@ onMounted(() => {
   .kd-gc-body .sv-inp-row {
     flex-direction: column;
     align-items: stretch;
+    gap: var(--space-1);
+  }
+  .kd-gc-body .sv-inp-row > .sv-inp-tag {
+    flex: 0 0 auto;
+    width: auto;
+  }
+  .kd-gc-body .sv-inp-row > .sv-input,
+  .kd-gc-body .sv-inp-row > .sv-select {
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
   }
   .kd-gc-grid {
     grid-template-columns: 1fr;
@@ -881,6 +906,9 @@ onMounted(() => {
   .kd-gc-convert-row {
     flex-direction: column;
     align-items: stretch;
+  }
+  .kd-gc-convert-row .sv-select {
+    flex: 0 0 auto;
   }
 }
 </style>

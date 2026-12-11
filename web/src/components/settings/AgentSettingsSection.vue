@@ -152,7 +152,7 @@ watch(appMode, async () => {
       <template v-if="!isTaskMode">
       <div class="sv-inp-row">
         <label class="sv-inp-tag" title="变量状态注入位置">变量状态注入位置</label>
-        <select v-model="mvuVarsPosition" class="sv-input">
+        <select v-model="mvuVarsPosition" class="sv-select">
           <option value="user_tail">最新用户消息尾部(默认，缓存友好)</option>
           <option value="system">system 提示词(兼容旧卡)</option>
         </select>
@@ -268,7 +268,7 @@ watch(appMode, async () => {
             </button>
             <div
               v-if="mdMsg"
-              class="sv-feedback-flex"
+              class="sv-feedback sv-feedback-flex"
               :class="mdMsg.kind === 'ok' ? 'ok' : 'err'"
             >{{ mdMsg.text }}</div>
           </div>

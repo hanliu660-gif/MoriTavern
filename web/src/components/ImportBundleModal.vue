@@ -724,9 +724,8 @@ async function runExport(): Promise<void> {
 </template>
 
 <style scoped>
-.impb-tabs { display: flex; flex-wrap: nowrap; gap: 4px; padding: 3px; border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-surface); margin-bottom: var(--space-3); overflow-x: auto; scrollbar-width: none; }
-.impb-tabs::-webkit-scrollbar { display: none; }
-.impb-tab { flex: 1 1 0; min-width: 0; white-space: nowrap; border: 0; background: transparent; padding: 6px 10px; border-radius: calc(var(--radius) - 2px); font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink-soft); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.impb-tabs { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1); padding: var(--space-1); border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); background: var(--sv-surface); margin-bottom: var(--space-3); }
+.impb-tab { flex: 1 1 auto; min-width: max-content; white-space: nowrap; text-align: center; border: 0; background: transparent; padding: var(--space-1-5) var(--space-2-5); border-radius: calc(var(--radius) - 2px); font-size: var(--text-xs); font-weight: 700; color: var(--sv-ink-soft); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .impb-tab.active { background: var(--sv-pink-deep); color: var(--sv-accent-fg); }
 .impb-dropzone { border: var(--bw-thin) dashed var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-2); background: var(--sv-surface); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .impb-dropzone.dragging { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
@@ -740,7 +739,7 @@ async function runExport(): Promise<void> {
 .impb-exp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-2); }
 .impb-results { display: flex; flex-direction: column; gap: var(--space-1-5); }
 .impb-result { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-sm); }
-.impb-status { flex: none; font-size: var(--text-2xs); padding: var(--space-0-5) var(--space-1-5); border: var(--bw-thin) solid var(--sv-line); }
+.impb-status { flex: none; font-size: var(--text-2xs); padding: var(--space-1) var(--space-1-5); border: var(--bw-thin) solid var(--sv-line); }
 .impb-status.ok { background: var(--sv-ink); color: var(--sv-white); border-color: var(--sv-ink); }
 .impb-status.failed { color: var(--sv-red); border-color: var(--sv-red); }
 .impb-result-name { flex: none; color: var(--sv-ink-dim); }

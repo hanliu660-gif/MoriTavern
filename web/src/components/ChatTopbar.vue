@@ -2,7 +2,7 @@
 // 聊天顶栏(自 ChatWindow 拆出):会话切换/新建、开场切换入口、HTML 渲染开关、
 // JS 脚本授权按钮、Agent 面板开关、token 统计,以及顶栏下的渲染引导条。
 // 全部状态直读 store(与 ChatInput 等组件同一约定);多开场入口经事件上抛父组件。
-import { defineAsyncComponent } from 'vue';
+import { computed, defineAsyncComponent } from 'vue';
 import { isDark, toggleDarkMode } from '../theme';
 import { formatSessionUpdatedAt, useChatTopbarController } from './chat/useChatTopbarController';
 
@@ -24,11 +24,22 @@ const {
   authorNoteOpen, promptInspectorOpen, sessionSheetOpen,
   dispatchNav, openSessionSheet, renderHintVisible, dismissRenderHint,
   enableRenderFromHint, jsAuthHintVisible, dismissJsAuthHint,
-  onSessionChange, onRenameCurrentSession, confirmScriptAuthorization,
+  onRenameCurrentSession, confirmScriptAuthorization,
   topbarStats, statsTitle, openCacheHealth, moreOpen, topbarEl,
   onClearCurrentSession, openAuthorNoteFromMenu, openBranchTreeFromMenu,
   exportCleanFromMenu, exportJsonlFromMenu, openAudioPlayerFromMenu,
 } = useChatTopbarController();
+
+const currentSession = computed(() =>
+  sessions.value.find((s) => s.id === currentSessionId.value) ?? sessions.value[0] ?? null,
+);
+const sessionPillTime = computed(() =>
+  currentSession.value ? formatSessionUpdatedAt(currentSession.value.updated_at) : '',
+);
+function openSessionPicker(): void {
+  moreOpen.value = false;
+  sessionSheetOpen.value = true;
+}
 </script>
 
 <template>
@@ -88,20 +99,24 @@ const {
     </span>
 
     <span class="sv-topbar-right">
-      <!-- 会话操作(桌面端常驻；手机端由点击顶栏居中角色名呼出自定义 SessionListSheet 接管) -->
+      <!-- 会话操作(桌面端常驻；点击胶囊呼出支持实时搜索的 SessionListSheet) -->
       <div class="sv-topbar-group sv-topbar-session-desktop">
         <template v-if="sessions.length > 1">
-          <label class="sv-topbar-sub" for="session-select">会话</label>
-          <select
+          <span class="sv-topbar-sub">会话</span>
+          <button
             id="session-select"
-            class="sv-session-select"
-            :value="currentSessionId ?? ''"
-            @change="onSessionChange"
+            type="button"
+            class="sv-session-select sv-session-pill-btn"
+            aria-haspopup="dialog"
+            :aria-expanded="sessionSheetOpen"
+            :title="`${currentSession?.title || '当前会话'}${sessionPillTime ? ` · ${sessionPillTime}` : ''}（共 ${sessions.length} 条会话，点击搜索与管理）`"
+            @click="openSessionPicker"
           >
-            <option v-for="s in sessions" :key="s.id" :value="s.id">
-              {{ s.title }} · {{ formatSessionUpdatedAt(s.updated_at) }}
-            </option>
-          </select>
+            <span class="sv-session-pill-title truncate">{{ currentSession?.title || '当前会话' }}</span>
+            <span v-if="sessionPillTime" class="sv-session-pill-time sv-tnum">· {{ sessionPillTime }}</span>
+            <span class="sv-session-pill-count sv-tnum">共 {{ sessions.length }} 条</span>
+            <span class="sv-session-pill-caret" aria-hidden="true">▾</span>
+          </button>
         </template>
         <button
           v-if="currentCharacterId"
@@ -171,6 +186,22 @@ const {
         作者注
       </button>
       </div>
+      <!-- 桌面端酒馆工具箱快捷入口（手机端已由左上角四宫格承担） -->
+      <button
+        type="button"
+        class="sv-btn ghost sv-btn-sm sv-topbar-toolbox-desktop"
+        title="酒馆快捷工具箱（世界书 / 作者注 / 提示词预设 / 脚本正则 / 小手机 / 群聊等一站式入口）"
+        aria-label="打开桌面端酒馆工具箱"
+        @click="dispatchNav('kedai:nav-toolbox')"
+      >
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+        <span>工具箱</span>
+      </button>
       <!-- 追踪面板开关（原 AGENT 拨杆改名「追踪」避免与底部 AGENT 模式撞名；FAST 模式下收进 ⋯ 菜单保持顶栏清爽） -->
       <div v-if="store.agentMode !== 'fast' || store.agentPanelOpen" class="sv-topbar-group sv-topbar-agent">
         <button
@@ -547,7 +578,44 @@ const {
   font-weight: 700;
 }
 .sv-topbar-sub { max-width: 160px; white-space: nowrap; flex-shrink: 0; }
-.sv-session-select { max-width: 240px; height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; }
+.sv-session-select { max-width: 280px; height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; }
+.sv-session-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-white);
+  color: var(--sv-ink);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.sv-session-pill-btn:hover { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
+.sv-session-pill-title { min-width: 0; font-weight: 600; color: var(--sv-ink); }
+.sv-session-pill-time { flex: none; font-size: var(--text-2xs); color: var(--sv-ink-faint); white-space: nowrap; }
+.sv-session-pill-count {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: 999px;
+  background: var(--sv-pink-light);
+  color: var(--sv-pink-deep);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sv-session-pill-caret { flex: none; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
+.sv-topbar-toolbox-desktop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 30px;
+  min-height: 30px;
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .sv-topbar-group > .sv-icon-btn,
 .sv-topbar-group > .sv-btn:not(.sv-topbar-js),
 .sv-topbar-more-btn {
@@ -858,6 +926,7 @@ const {
   .sv-topbar-identity .sv-supreme.blue,
   .sv-topbar-mask-pill,
   .sv-topbar-session-desktop { display: none; }
+  .sv-topbar-toolbox-desktop { display: none; }
   .sv-topbar-right {
     gap: 2px;
     justify-content: flex-end;

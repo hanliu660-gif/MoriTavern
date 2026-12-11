@@ -150,10 +150,12 @@ function mergeMissing(target: Record<string, string>, source: Record<string, str
 function writeStoragePart(): void {
   if (!hasLocalStorage()) return;
   try {
-    const out: Record<string, { local: Record<string, string>; session: Record<string, string> }> = {};
+    const out = readStoragePart();
     for (const [url, snap] of memory) {
       if (Object.keys(snap.local).length || Object.keys(snap.session).length) {
         out[url] = { local: snap.local, session: snap.session };
+      } else {
+        delete out[url];
       }
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
@@ -281,6 +283,38 @@ export function applyResourceSync(url: string, m: ResourceSyncMessage): void {
       if (s) void idbPut(url, s.caches);
     }, 800),
   );
+}
+
+/**
+ * 立即取消防抖定时器并同步落盘 localStorage（同时触发 IndexedDB 缓存持久化）。
+ * 传入 url 时仅刷新该 url 的挂起项；省略时刷新全部挂起项。
+ */
+export function flushResourceStore(url?: string): void {
+  if (url !== undefined) {
+    const t = persistTimers.get(url);
+    if (!t) return;
+    clearTimeout(t);
+    persistTimers.delete(url);
+    writeStoragePart();
+    const s = memory.get(url);
+    if (s) void idbPut(url, s.caches);
+    return;
+  }
+  if (persistTimers.size === 0) return;
+  const pendingUrls = [...persistTimers.keys()];
+  for (const t of persistTimers.values()) clearTimeout(t);
+  persistTimers.clear();
+  writeStoragePart();
+  for (const u of pendingUrls) {
+    const s = memory.get(u);
+    if (s) void idbPut(u, s.caches);
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const flushOnUnload = (): void => flushResourceStore();
+  window.addEventListener('pagehide', flushOnUnload);
+  window.addEventListener('beforeunload', flushOnUnload);
 }
 
 /** 供测试:清空内存状态(不影响持久化层) */

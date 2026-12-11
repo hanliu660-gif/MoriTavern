@@ -16,7 +16,7 @@ import {
 } from '../composables/resourceFrameUtils';
 import type { TavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 import { unwrapStatTree } from '../mvu/unwrap';
-import { applyResourceSync, loadResourceSnapshot, type ResourceSyncMessage } from '../resourceStore';
+import { applyResourceSync, flushResourceStore, loadResourceSnapshot, type ResourceSyncMessage } from '../resourceStore';
 import {
   analyzeTavernScriptCapabilities,
   buildScriptPanelDocument,
@@ -53,7 +53,12 @@ const reloadSeq = ref(0);
 const frameError = ref('');
 const booted = ref(false);
 
-const close = (): void => emit('close');
+const storeKey = computed(() => (props.target ? `script-panel:${props.target.id}` : 'script-panel:none'));
+
+const close = (): void => {
+  flushResourceStore(storeKey.value);
+  emit('close');
+};
 useDialogFocus(modalMask, close);
 
 const capabilities = computed(() =>
@@ -76,8 +81,6 @@ const nonce = computed(() =>
 const frameSrc = computed(() =>
   nonce.value ? `/resource-frame.html#${encodeURIComponent(nonce.value)}` : 'about:blank',
 );
-
-const storeKey = computed(() => (props.target ? `script-panel:${props.target.id}` : 'script-panel:none'));
 
 const dummyScrollArea: Ref<HTMLElement | null> = ref(null);
 const charRef = computed(() => props.currentCharacter);
@@ -239,6 +242,7 @@ function triggerButton(btnName: string): void {
 }
 
 function reloadPanel(): void {
+  flushResourceStore(storeKey.value);
   unregisterCurrent();
   reloadSeq.value += 1;
 }
@@ -301,7 +305,8 @@ function onWindowMessage(ev: MessageEvent): void {
 
 watch(
   () => props.target?.id ?? null,
-  () => {
+  (_next, prevId) => {
+    if (prevId) flushResourceStore(`script-panel:${prevId}`);
     unregisterCurrent();
     frameError.value = '';
     reloadSeq.value += 1;
@@ -310,6 +315,7 @@ watch(
 
 onMounted(() => window.addEventListener('message', onWindowMessage));
 onBeforeUnmount(() => {
+  flushResourceStore(storeKey.value);
   window.removeEventListener('message', onWindowMessage);
   unregisterCurrent();
 });

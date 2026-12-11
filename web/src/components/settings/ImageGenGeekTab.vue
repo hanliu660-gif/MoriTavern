@@ -177,7 +177,7 @@ function saveComfyProposal(): void {
       <div class="kd-ig-grid-2">
         <label class="kd-ig-field">
           <span>默认画幅比例</span>
-          <select v-model="draft.display.default_aspect" @change="emit('dirty')">
+          <select v-model="draft.display.default_aspect" class="sv-select" @change="emit('dirty')">
             <option value="2:3">竖图 2:3（人像推荐）</option>
             <option value="3:4">竖图 3:4</option>
             <option value="1:1">方图 1:1</option>
@@ -188,7 +188,7 @@ function saveComfyProposal(): void {
         </label>
         <label class="kd-ig-field">
           <span>落盘图像格式</span>
-          <select v-model="draft.display.output_format" @change="emit('dirty')">
+          <select v-model="draft.display.output_format" class="sv-select" @change="emit('dirty')">
             <option value="original">保留原图（无损最省 CPU）</option>
             <option value="webp">WebP 无损压缩</option>
             <option value="jpeg">JPEG 高画质压缩（省空间）</option>
@@ -197,11 +197,11 @@ function saveComfyProposal(): void {
         </label>
         <label class="kd-ig-field">
           <span>最大并发数（1~6）</span>
-          <input v-model.number="draft.display.max_concurrency" type="number" min="1" max="6" @change="emit('dirty')" />
+          <input v-model.number="draft.display.max_concurrency" type="number" class="sv-input" min="1" max="6" @change="emit('dirty')" />
         </label>
         <label class="kd-ig-field">
           <span>JPEG 压缩画质（50~100）</span>
-          <input v-model.number="draft.display.jpeg_quality" type="number" min="50" max="100" @change="emit('dirty')" />
+          <input v-model.number="draft.display.jpeg_quality" type="number" class="sv-input" min="50" max="100" @change="emit('dirty')" />
         </label>
       </div>
       <div class="kd-ig-checks">
@@ -216,17 +216,17 @@ function saveComfyProposal(): void {
       <div class="kd-ig-card-head">
         <h4 class="kd-ig-card-title">参考图锁脸与 Vibe（NovelAI V4.5/V5 &amp; OpenAI /images/edits 共用）</h4>
         <div class="kd-ig-inline">
-          <label class="kd-ig-file-btn">
+          <label class="sv-btn ghost sv-btn-sm kd-ig-file-btn">
             导入 .naiv4vibe
             <input type="file" accept=".naiv4vibe,.json" hidden @change="onVibeFileChange" />
           </label>
           <button
             type="button"
-            class="kd-ig-btn-sm"
+            class="sv-btn ghost sv-btn-sm"
             :disabled="importingAvatar || !appStore.currentCharacter?.avatar_path"
             @click="importCurrentCharacterAvatar"
           >{{ importingAvatar ? '导入中…' : '✦ 导入当前角色卡立绘' }}</button>
-          <label class="kd-ig-file-btn">
+          <label class="sv-btn ghost sv-btn-sm kd-ig-file-btn">
             上传 V5 参考图
             <input type="file" accept="image/png,image/jpeg,image/webp" hidden @change="onRefImageChange" />
           </label>
@@ -236,7 +236,7 @@ function saveComfyProposal(): void {
       <div v-if="draft.nai_vibes.length > 0" class="kd-ig-sublist">
         <label class="kd-ig-field">
           <span>当前激活 Vibe 组</span>
-          <select v-model="draft.active_vibe_group_id" @change="emit('dirty')">
+          <select v-model="draft.active_vibe_group_id" class="sv-select" @change="emit('dirty')">
             <option :value="null">不启用 Vibe Transfer</option>
             <option v-for="g in draft.nai_vibes" :key="g.id" :value="g.id">{{ g.name }}（{{ g.items.length }} 条）</option>
           </select>
@@ -247,14 +247,14 @@ function saveComfyProposal(): void {
         <div v-for="(r, idx) in draft.nai_references" :key="r.id" class="kd-ig-ref-row">
           <img :src="`/api/images/${encodeURIComponent(r.image_id)}`" class="kd-ig-ref-thumb" :alt="r.name" />
           <input v-model="r.enabled" type="checkbox" @change="emit('dirty')" />
-          <input v-model="r.name" type="text" class="kd-ig-mini-in" @change="emit('dirty')" />
-          <select v-model="r.ref_type" class="kd-ig-mini-sel" @change="emit('dirty')">
+          <input v-model="r.name" type="text" class="sv-input kd-ig-mini-in" @change="emit('dirty')" />
+          <select v-model="r.ref_type" class="sv-select kd-ig-mini-sel" @change="emit('dirty')">
             <option value="character">Character 角色</option>
             <option value="style">Style 画风</option>
             <option value="character_and_style">角色 + 画风</option>
             <option value="outfit">Outfit 服装(V5)</option>
           </select>
-          <input v-model.number="r.strength" type="number" step="0.1" min="-5" max="5" class="kd-ig-mini-num" @change="emit('dirty')" />
+          <input v-model.number="r.strength" type="number" step="0.1" min="-5" max="5" class="sv-input kd-ig-mini-num" @change="emit('dirty')" />
           <button type="button" class="kd-ig-del" @click="draft.nai_references.splice(idx, 1); emit('dirty')">删</button>
         </div>
       </div>
@@ -265,19 +265,19 @@ function saveComfyProposal(): void {
     <section class="kd-ig-card">
       <div class="kd-ig-card-head">
         <h4 class="kd-ig-card-title">ComfyUI 工作流模板（拖拽 PNG / API JSON 智能节点绑定）</h4>
-        <label class="kd-ig-file-btn">
+        <label class="sv-btn ghost sv-btn-sm kd-ig-file-btn">
           导入 PNG / JSON
           <input type="file" accept=".json,image/png" hidden @change="onComfyDropFile" />
         </label>
       </div>
       <div class="kd-ig-inline">
-        <input v-model="comfyName" type="text" class="kd-ig-mini-in" placeholder="模板名称" />
+        <input v-model="comfyName" type="text" class="sv-input kd-ig-mini-in" placeholder="模板名称" />
         <label class="kd-ig-check-inline">
           <input v-model="comfyUseLlm" type="checkbox" /> 启用副 API 辅助辨认复杂节点
         </label>
         <button
           type="button"
-          class="kd-ig-btn-sm"
+          class="sv-btn ghost sv-btn-sm"
           :disabled="comfyAnalyzing || !comfyJsonText.trim()"
           @click="runComfyAnalyze(comfyJsonText, undefined)"
         >{{ comfyAnalyzing ? '识别中…' : '分析粘贴的 JSON' }}</button>
@@ -285,14 +285,14 @@ function saveComfyProposal(): void {
       <textarea
         v-model="comfyJsonText"
         rows="3"
-        class="kd-ig-textarea"
+        class="sv-input kd-ig-textarea"
         placeholder="可直接导入 ComfyUI 生成的 PNG 原图，或在此粘贴 Save (API Format) JSON…"
       ></textarea>
 
       <div v-if="comfyProposal" class="kd-ig-diff-box">
         <div class="kd-ig-diff-head">
           <span>识别到 {{ comfyProposal.diff.length }} 处节点绑定（确认无误后点保存）</span>
-          <button type="button" class="kd-ig-primary-sm" @click="saveComfyProposal">确认并保存模板</button>
+          <button type="button" class="sv-btn primary sv-btn-sm" @click="saveComfyProposal">确认并保存模板</button>
         </div>
         <div v-for="item in comfyProposal.diff" :key="`${item.role}-${item.node_id}`" class="kd-ig-diff-row">
           <strong>{{ item.role }}</strong>
@@ -326,41 +326,16 @@ function saveComfyProposal(): void {
 .kd-ig-card-title { margin: 0; font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); }
 .kd-ig-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-2-5); }
 .kd-ig-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
-.kd-ig-field input, .kd-ig-field select, .kd-ig-mini-in, .kd-ig-mini-sel, .kd-ig-mini-num, .kd-ig-textarea {
-  padding: var(--space-1-5) var(--space-2);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-bg);
-  color: var(--sv-ink);
-  font-size: var(--text-xs);
-  font-family: inherit;
-}
+.kd-ig-mini-in, .kd-ig-mini-sel { width: auto; }
+.kd-ig-textarea { resize: vertical; width: 100%; box-sizing: border-box; }
 .kd-ig-checks { display: flex; flex-direction: column; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); }
 .kd-ig-inline { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-check-inline { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
-.kd-ig-file-btn, .kd-ig-btn-sm {
-  padding: var(--space-1) var(--space-2-5);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-bg);
-  color: var(--sv-ink);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.kd-ig-primary-sm {
-  padding: var(--space-1) var(--space-2-5);
-  border-radius: var(--radius);
-  border: 0;
-  background: var(--sv-pink-dark);
-  color: var(--sv-white);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  cursor: pointer;
-}
+.kd-ig-file-btn { display: inline-flex; align-items: center; cursor: pointer; }
 .kd-ig-ref-list { display: flex; flex-direction: column; gap: var(--space-1-5); }
 .kd-ig-ref-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1-5); }
 .kd-ig-ref-thumb { width: 34px; height: 34px; object-fit: cover; border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); }
-.kd-ig-mini-num { width: 68px; }
+.kd-ig-mini-num { width: 68px; flex: none; }
 .kd-ig-del { border: 0; background: transparent; color: var(--sv-red); font-size: var(--text-xs); cursor: pointer; }
 .kd-ig-hint { margin: 0; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-diff-box {
@@ -369,7 +344,7 @@ function saveComfyProposal(): void {
   gap: var(--space-1-5);
   padding: var(--space-2-5);
   border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-pink-dark);
+  border: var(--bw-thin) solid var(--sv-pink-deep);
   background: var(--sv-bg);
 }
 .kd-ig-diff-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-xs); font-weight: 600; }

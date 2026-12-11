@@ -654,7 +654,7 @@ watch(
                 <textarea
                   :value="getFallbackText(d.id)"
                   rows="2"
-                  class="sv-textarea sv-conn-fb-input"
+                  class="sv-input sv-conn-fb-input"
                   placeholder="可选，每行一个备用域名（如 https://gcli2.ggchan.dev/v1）"
                   spellcheck="false"
                   @input="setFallbackText(d.id, ($event.target as HTMLTextAreaElement).value)"

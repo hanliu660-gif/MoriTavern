@@ -2,6 +2,7 @@
 // 移动端酒馆快捷工具箱底抽屉（2026-12-05）：
 // 将手机端高频使用的「世界书 / 作者注 / 提示词与 ST 预设 / 脚本管理 / 快速回复 / 记忆库」
 // 一步直达，替代原先在底部导航重复占位的「角色中 ⇄」按钮。
+import { onBeforeUnmount, onMounted } from 'vue';
 import { useAppStore } from '../store';
 import type { ModalFlag } from '../modals';
 
@@ -39,12 +40,22 @@ function openAgentPanel(): void {
   emit('close');
   window.dispatchEvent(new Event('kedai:nav-agent'));
 }
+
+function onKeydown(e: KeyboardEvent): void {
+  if (props.open && e.key === 'Escape') {
+    e.preventDefault();
+    emit('close');
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
   <Transition name="sv-fade">
     <div v-if="props.open" class="sv-tb-mask" @click.self="emit('close')">
-      <div class="sv-tb-sheet" role="dialog" aria-label="快捷工具箱">
+      <div class="sv-tb-sheet" role="dialog" aria-modal="true" aria-label="快捷工具箱">
         <div class="sv-tb-head">
           <span class="sv-tb-title">酒馆快捷工具箱</span>
           <button type="button" class="sv-icon-btn" aria-label="关闭工具箱" @click="emit('close')">✕</button>
@@ -205,5 +216,22 @@ function openAgentPanel(): void {
 .sv-tb-item span {
   font-size: var(--text-2xs);
   color: var(--sv-ink-faint);
+}
+@media (min-width: 768px) {
+  .sv-tb-mask {
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-4);
+  }
+  .sv-tb-sheet {
+    width: min(620px, 92vw);
+    max-height: 82dvh;
+    border: 1px solid var(--sv-line-strong);
+    border-radius: var(--radius);
+    padding: var(--space-4);
+  }
+  .sv-tb-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 </style>

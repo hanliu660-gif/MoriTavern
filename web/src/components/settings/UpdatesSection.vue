@@ -167,6 +167,16 @@ async function loadLiveNotes(fallbackOta?: LiveChangelogEntry[]): Promise<void> 
   }
 }
 
+function hardReloadAfterPatch(): void {
+  try {
+    const u = new URL(window.location.href);
+    u.searchParams.set('_wp', String(Date.now()));
+    window.location.replace(u.toString());
+  } catch {
+    window.location.reload();
+  }
+}
+
 async function onApplyWebPatch(): Promise<void> {
   if (
     applyingWebPatch.value ||
@@ -186,7 +196,7 @@ async function onApplyWebPatch(): Promise<void> {
     });
     showToast(`轻量化热补丁 ${remoteVersion} 校验通过，正在刷新界面…`, 'success');
     setTimeout(() => {
-      window.location.reload();
+      hardReloadAfterPatch();
     }, 550);
   } catch (e) {
     showToast(e instanceof Error ? e.message : '安装轻量化热补丁失败', 'error');
@@ -202,7 +212,7 @@ async function onRollbackWebPatch(): Promise<void> {
     webPatch.value = await rollbackWebPatch();
     showToast('已回滚至应用内置界面，正在刷新…', 'success');
     setTimeout(() => {
-      window.location.reload();
+      hardReloadAfterPatch();
     }, 450);
   } catch (e) {
     showToast(e instanceof Error ? e.message : '回滚失败', 'error');

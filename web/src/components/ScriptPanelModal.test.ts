@@ -2,11 +2,13 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { useTavernRuntimeHub } from '../composables/useTavernRuntimeHub';
+import { flushResourceStore } from '../resourceStore';
 import ScriptPanelModal from './ScriptPanelModal.vue';
 
 vi.mock('../resourceStore', () => ({
   loadResourceSnapshot: vi.fn().mockResolvedValue({ local: {}, session: {}, caches: {} }),
   applyResourceSync: vi.fn(),
+  flushResourceStore: vi.fn(),
 }));
 
 describe('ScriptPanelModal', () => {
@@ -49,7 +51,17 @@ describe('ScriptPanelModal', () => {
     await routeBtn?.trigger('click');
     expect(broadcastSpy).toHaveBeenCalledWith('script_button_🛡 防路由');
 
+    // 重载与关闭前均应同步 flush 持久化快照
+    const reloadBtn = wrapper.findAll('button').find((b) => b.text().trim() === '重载');
+    await reloadBtn?.trigger('click');
+    expect(flushResourceStore).toHaveBeenCalledWith('script-panel:luke-v11');
+
+    await wrapper.get('[aria-label="关闭脚本控制面板"]').trigger('click');
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    expect(flushResourceStore).toHaveBeenCalledTimes(2);
+
     wrapper.unmount();
+    expect(flushResourceStore).toHaveBeenCalledTimes(3);
     hub.dispose();
   });
 });

@@ -204,6 +204,18 @@ function openSettings(): void {
   store.settingsOpen = true;
 }
 
+/** 跳转世界书：综合设置打开时原地切内嵌面板，避免叠弹第二层模态 */
+function openWorldBooks(): void {
+  if (store.settingsOpen) {
+    window.dispatchEvent(
+      new CustomEvent('kedai:settings-navigate', { detail: { action: 'worldbooks' } }),
+    );
+    return;
+  }
+  store.worldBooksOpen = true;
+  close();
+}
+
 // ===== 保存 =====
 async function saveAll(): Promise<void> {
   if (saving.value) return;
@@ -357,7 +369,7 @@ async function saveAll(): Promise<void> {
             </div>
             <div v-if="!worldBooks.length" class="sv-note inject-empty">
               暂无世界书，常驻条目为空 —
-              <button class="sv-btn ghost" @click="store.worldBooksOpen = true; close()">去创建世界书</button>
+              <button class="sv-btn ghost" @click="openWorldBooks">去创建世界书</button>
             </div>
             <div v-for="book in worldBooks" :key="`c-${book.id}`" class="pm-book">
               <div class="pm-book-head" @click="toggleBook(book.id)">
@@ -426,14 +438,14 @@ async function saveAll(): Promise<void> {
                     <button class="sv-btn ghost sv-btn-square" title="下移" :disabled="i === charTriggeredEntries().length - 1" @click="moveCharEntry(e.id, 1, false)">↓</button>
                   </div>
                   <div class="sv-btn-row">
-                    <button class="sv-btn ghost" @click="store.worldBooksOpen = true; close()">在世界书中编辑条目</button>
+                    <button class="sv-btn ghost" @click="openWorldBooks">在世界书中编辑条目</button>
                   </div>
                 </template>
               </div>
             </div>
             <div v-if="!worldBooks.length" class="sv-note inject-empty">
               暂无世界书，激发条目为空 —
-              <button class="sv-btn ghost" @click="store.worldBooksOpen = true; close()">去创建世界书</button>
+              <button class="sv-btn ghost" @click="openWorldBooks">去创建世界书</button>
             </div>
             <div v-for="book in worldBooks" :key="`t-${book.id}`" class="pm-book">
               <div class="pm-book-head" @click="toggleBook(book.id)">
@@ -460,7 +472,7 @@ async function saveAll(): Promise<void> {
                     <button class="sv-btn ghost sv-btn-square" title="下移" :disabled="i === triggeredEntries(book.id).length - 1" @click="moveWorldEntry(book.id, e.id, 1, false)">↓</button>
                   </div>
                   <div class="sv-btn-row">
-                    <button class="sv-btn ghost" @click="store.worldBooksOpen = true; close()">在世界书中编辑条目</button>
+                    <button class="sv-btn ghost" @click="openWorldBooks">在世界书中编辑条目</button>
                   </div>
                 </template>
               </div>
@@ -528,7 +540,7 @@ async function saveAll(): Promise<void> {
         <button class="sv-btn primary sv-btn-fill" :disabled="saving" @click="saveAll">
           {{ saving ? '保存中…' : '保存提示词顺序' }}
         </button>
-        <div v-if="msg" class="sv-feedback-flex" :class="msg.includes('失败') ? 'err' : 'ok'">{{ msg }}</div>
+        <div v-if="msg" class="sv-feedback sv-feedback-flex" :class="msg.includes('失败') ? 'err' : 'ok'">{{ msg }}</div>
       </div>
     </div>
   </div>

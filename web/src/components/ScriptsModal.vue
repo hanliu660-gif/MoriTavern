@@ -71,23 +71,60 @@ const imported = ref(false);
 const importFile = ref<HTMLInputElement | null>(null);
 
 const modalMask = ref<HTMLElement | null>(null);
+const isEmbedded = ref(false);
+const globalCount = ref<number | null>(null);
+const charCount = ref<number | null>(null);
+let autoSwitchedOnce = false;
+
+function countScripts(tree: api.ScriptTree): number {
+  let total = 0;
+  for (const node of tree) {
+    if (node.type === 'folder') total += node.scripts.length;
+    else total += 1;
+  }
+  return total;
+}
+
 function close(): void {
   store.scriptsOpen = false;
 }
 useDialogFocus(modalMask, close);
 
-async function load(): Promise<void> {
+async function load(allowAutoSwitch = false): Promise<void> {
   loaded.value = false;
   msg.value = null;
   try {
-    if (scope.value === 'character' && !characterId.value) {
-      trees.value = [];
+    if (scope.value === 'character') {
+      const [charTree, globalTree] = await Promise.all([
+        characterId.value ? api.getScriptTree('character', characterId.value) : Promise.resolve<api.ScriptTree>([]),
+        api.getScriptTree('global').catch(() => null),
+      ]);
+      const safeChar = Array.isArray(charTree) ? charTree : [];
+      charCount.value = countScripts(safeChar);
+      if (Array.isArray(globalTree)) {
+        globalCount.value = countScripts(globalTree);
+        if (allowAutoSwitch && !autoSwitchedOnce && charCount.value === 0 && globalCount.value >= 1) {
+          autoSwitchedOnce = true;
+          scope.value = 'global';
+          trees.value = globalTree;
+          return;
+        }
+      }
+      trees.value = safeChar;
       return;
     }
-    trees.value = await api.getScriptTree(
-      scope.value,
-      scope.value === 'character' ? characterId.value : undefined,
-    );
+    const [globalTree, charTree] = await Promise.all([
+      api.getScriptTree('global'),
+      characterId.value ? api.getScriptTree('character', characterId.value).catch(() => null) : Promise.resolve(null),
+    ]);
+    const safeGlobal = Array.isArray(globalTree) ? globalTree : [];
+    trees.value = safeGlobal;
+    globalCount.value = countScripts(safeGlobal);
+    if (Array.isArray(charTree)) {
+      charCount.value = countScripts(charTree);
+    } else if (!characterId.value) {
+      charCount.value = 0;
+    }
   } catch (err) {
     msg.value = { kind: 'err', text: `加载脚本失败:${(err as Error).message}` };
   } finally {
@@ -184,7 +221,10 @@ async function save(): Promise<void> {
       scope.value === 'character' ? characterId.value : undefined,
     );
     if (scope.value === 'global') {
+      globalCount.value = countScripts(trees.value);
       await reloadGlobalScripts();
+    } else {
+      charCount.value = countScripts(trees.value);
     }
     imported.value = false;
     msg.value = {
@@ -335,7 +375,8 @@ function launchPanelForNode(node: api.ScriptNode): void {
 }
 
 onMounted(() => {
-  void load();
+  isEmbedded.value = Boolean(modalMask.value?.closest('.sv-hub-inline-panel'));
+  void load(true);
   void store.ensureRegexScriptsLoaded();
   void store.loadPresetRegexScripts(currentCharacterId.value);
 });
@@ -426,12 +467,12 @@ onMounted(() => {
                 class="sv-btn"
                 :class="scope === 'global' ? 'primary' : 'ghost'"
                 @click="switchScope('global')"
-              >全局</button>
+              >全局{{ globalCount !== null ? `（${globalCount}）` : '' }}</button>
               <button
                 class="sv-btn"
                 :class="scope === 'character' ? 'primary' : 'ghost'"
                 @click="switchScope('character')"
-              >角色卡</button>
+              >角色卡{{ charCount !== null ? `（${charCount}）` : '' }}</button>
             </div>
             <div v-if="scope === 'character'" class="sv-stack" style="flex-direction: row; gap: var(--space-2); align-items: center">
               <select class="sv-wb-select" :value="characterId" @change="characterId = ($event.target as HTMLSelectElement).value; onCharacterChange()">
@@ -586,11 +627,11 @@ onMounted(() => {
         </template>
       </div>
 
-      <div class="sv-modal-foot">
+      <div v-if="activeTab === 'scripts' || !isEmbedded" class="sv-modal-foot">
         <button v-if="activeTab === 'scripts'" class="sv-btn primary" :disabled="saving" @click="save">
           {{ saving ? '保存中…' : imported ? '保存导入的脚本' : '保存脚本' }}
         </button>
-        <button class="sv-btn ghost" @click="close">完成</button>
+        <button v-if="!isEmbedded" class="sv-btn ghost" @click="close">完成</button>
       </div>
     </div>
   </div>
@@ -681,7 +722,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 .sv-script-row.active .sv-script-meta {
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--sv-ink-soft);
 }
 .sv-script-subs {
   display: flex;

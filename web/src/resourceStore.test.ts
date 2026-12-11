@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   applySyncToSnapshot,
   applyResourceSync,
+  flushResourceStore,
   loadResourceSnapshot,
   emptyResourceSnapshot,
   resetResourceStoreForTest,
@@ -139,6 +140,31 @@ describe('resourceStore 持久化桥', () => {
     const b = await loadResourceSnapshot(url);
     expect(b).toBe(a);
     expect(b.local.k).toBe('v');
+  });
+
+  it('flushResourceStore 同步立即落盘且重载后写入 B 不覆盖已持久化的 A', async () => {
+    const urlA = 'script-panel:luke-v11';
+    const urlB = 'https://files.example.com/other-card.html';
+
+    // (b) 同步立即落盘，无需等待 800ms 防抖
+    applyResourceSync(urlA, { subtype: 'storage', which: 'local', op: 'set', key: 'luke_disclaimer', value: 'accepted' });
+    flushResourceStore(urlA);
+    const rawAfterA = (globalThis.localStorage as Storage).getItem('kedai.resource-storage.v1');
+    expect(rawAfterA).toBeTruthy();
+    expect(JSON.parse(rawAfterA!)[urlA].local).toEqual({ luke_disclaimer: 'accepted' });
+
+    // (a) 模拟刷新/重启后仅加载并写入 urlB，必须保留 localStorage 中原有的 urlA
+    resetResourceStoreForTest();
+    applyResourceSync(urlB, { subtype: 'storage', which: 'local', op: 'set', key: 'theme', value: 'dark' });
+    flushResourceStore();
+
+    const rawAfterB = JSON.parse((globalThis.localStorage as Storage).getItem('kedai.resource-storage.v1')!);
+    expect(rawAfterB[urlA].local).toEqual({ luke_disclaimer: 'accepted' });
+    expect(rawAfterB[urlB].local).toEqual({ theme: 'dark' });
+
+    resetResourceStoreForTest();
+    const restoredA = await loadResourceSnapshot(urlA);
+    expect(restoredA.local).toEqual({ luke_disclaimer: 'accepted' });
   });
 });
 

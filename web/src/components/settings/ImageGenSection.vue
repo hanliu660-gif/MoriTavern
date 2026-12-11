@@ -325,7 +325,12 @@ async function runTestDraw(): Promise<void> {
 }
 
 function openGalleryNow(): void {
-  window.dispatchEvent(new CustomEvent('kedai:settings-inline', { detail: 'imageGallery' }));
+  if (appStore.settingsOpen) {
+    window.dispatchEvent(new CustomEvent('kedai:settings-inline', { detail: 'imageGallery' }));
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { action: 'imageGallery' } }));
+  } else {
+    appStore.imageGalleryOpen = true;
+  }
 }
 
 const providerLabels: Record<ImageProviderKind, string> = {
@@ -338,7 +343,8 @@ const providerLabels: Record<ImageProviderKind, string> = {
 </script>
 
 <template>
-  <div v-show="props.show" class="kd-ig-studio">
+  <div v-show="props.show" class="sv-field kd-ig-studio">
+    <div class="sv-field-label"><span class="sv-supreme orange" /> 生图工作台</div>
     <div v-if="!draft" class="kd-ig-loading">正在加载生图工作台…</div>
 
     <template v-else>
@@ -352,10 +358,10 @@ const providerLabels: Record<ImageProviderKind, string> = {
           <span class="kd-ig-hero-sub">支持 5 大后端 · 零 CORS · 密钥本机加密落盘</span>
         </div>
         <div class="kd-ig-hero-actions">
-          <button type="button" class="kd-ig-ghost" @click="openGalleryNow">打开艺术画廊</button>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="openGalleryNow">打开艺术画廊</button>
           <button
             type="button"
-            class="kd-ig-save"
+            class="sv-btn primary sv-btn-sm"
             :disabled="imgStore.savingConfig"
             @click="saveAll"
           >{{ imgStore.savingConfig ? '保存中…' : (dirty ? '保存更改 ●' : '已保存') }}</button>
@@ -379,7 +385,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
             <div class="kd-ig-card-head">
               <h4 class="kd-ig-card-title">生图引擎 Profile</h4>
               <div class="kd-ig-inline">
-                <select class="kd-ig-mini-sel" aria-label="新增引擎" @change="(e) => { const v = (e.target as HTMLSelectElement).value as ImageProviderKind; if (v) addProfile(v); (e.target as HTMLSelectElement).value = ''; }">
+                <select class="sv-select kd-ig-mini-sel" aria-label="新增引擎" @change="(e) => { const v = (e.target as HTMLSelectElement).value as ImageProviderKind; if (v) addProfile(v); (e.target as HTMLSelectElement).value = ''; }">
                   <option value="">+ 新增引擎…</option>
                   <option value="openai_compat">OpenAI / 公益站</option>
                   <option value="gemini_native">Gemini 原生生图</option>
@@ -415,11 +421,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 <button
                   v-if="draft.active_profile_id !== selectedProfile.id"
                   type="button"
-                  class="kd-ig-primary-sm"
+                  class="sv-btn primary sv-btn-sm"
                   @click="draft.active_profile_id = selectedProfile.id; markDirty()"
                 >设为默认引擎</button>
                 <span v-else class="kd-ig-active-badge">当前默认</span>
-                <button type="button" class="kd-ig-ghost-sm" :disabled="probing" @click="runProbe">
+                <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="probing" @click="runProbe">
                   {{ probing ? '探测中…' : '测试连通' }}
                 </button>
                 <button
@@ -434,11 +440,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
             <div class="kd-ig-grid-2">
               <label class="kd-ig-field">
                 <span>配置名称</span>
-                <input v-model="selectedProfile.name" type="text" @input="markDirty" />
+                <input v-model="selectedProfile.name" type="text" class="sv-input" @input="markDirty" />
               </label>
               <label class="kd-ig-field">
                 <span>引擎类型</span>
-                <select v-model="selectedProfile.provider" @change="markDirty">
+                <select v-model="selectedProfile.provider" class="sv-select" @change="markDirty">
                   <option value="openai_compat">OpenAI 兼容 / 公益站</option>
                   <option value="gemini_native">Gemini 原生生图</option>
                   <option value="novelai">NovelAI (V3 / V4 / V4.5 / V5)</option>
@@ -448,11 +454,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
               </label>
               <label class="kd-ig-field kd-span-2">
                 <span>接口地址 Base URL</span>
-                <input v-model="selectedProfile.base_url" type="text" placeholder="https://..." @input="markDirty" />
+                <input v-model="selectedProfile.base_url" type="text" class="sv-input" placeholder="https://..." @input="markDirty" />
               </label>
               <label class="kd-ig-field kd-span-2">
                 <span>API Key / Token（本机静态加密）</span>
-                <input v-model="selectedProfile.api_key" type="password" autocomplete="off" placeholder="留空则沿用已保存密钥或免鉴权本地服务" @input="markDirty" />
+                <input v-model="selectedProfile.api_key" type="password" class="sv-input" autocomplete="off" placeholder="留空则沿用已保存密钥或免鉴权本地服务" @input="markDirty" />
               </label>
               <div class="kd-ig-field">
                 <span>模型名</span>
@@ -470,13 +476,14 @@ const providerLabels: Record<ImageProviderKind, string> = {
                     v-else
                     v-model="selectedProfile.model"
                     type="text"
+                    class="sv-input"
                     placeholder="留空用默认，或点「测试连通」拉取模型"
                     @input="markDirty"
                   />
                   <button
                     v-if="probeModels.length > 0"
                     type="button"
-                    class="kd-ig-ghost-sm"
+                    class="sv-btn ghost sv-btn-sm"
                     @click="manualModelInput = !manualModelInput"
                   >{{ manualModelInput ? '选单' : '手填' }}</button>
                 </div>
@@ -484,13 +491,13 @@ const providerLabels: Record<ImageProviderKind, string> = {
 
               <label class="kd-ig-field">
                 <span>单次超时上限（秒，排队型公益站建议 660）</span>
-                <input v-model.number="selectedProfile.timeout_secs" type="number" min="30" max="900" @input="markDirty" />
+                <input v-model.number="selectedProfile.timeout_secs" type="number" class="sv-input" min="30" max="900" @input="markDirty" />
               </label>
 
               <!-- 按引擎动态字段 -->
               <label v-if="selectedProfile.provider === 'gemini_native'" class="kd-ig-field">
                 <span>输出清晰度档位</span>
-                <select v-model="selectedProfile.gemini_image_size" @change="markDirty">
+                <select v-model="selectedProfile.gemini_image_size" class="sv-select" @change="markDirty">
                   <option value="1K">1K（快速）</option>
                   <option value="2K">2K（高清）</option>
                   <option value="4K">4K（超清）</option>
@@ -500,7 +507,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <template v-else>
                 <label class="kd-ig-field">
                   <span>分辨率档位（按比例缩放）</span>
-                  <select v-model="selectedProfile.resolution_preset" @change="markDirty">
+                  <select v-model="selectedProfile.resolution_preset" class="sv-select" @change="markDirty">
                     <option value="fast">快速低清（约 0.7x · 如 576×832）</option>
                     <option value="standard">标准（1.0x 推荐 · 如 832×1216）</option>
                     <option value="hd">高清（约 1.25x · 如 1024×1536）</option>
@@ -510,18 +517,18 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 <template v-if="selectedProfile.resolution_preset === 'custom'">
                   <label class="kd-ig-field">
                     <span>宽度 Width（px，64 对齐）</span>
-                    <input v-model.number="selectedProfile.width" type="number" min="256" max="4096" step="64" @input="markDirty" />
+                    <input v-model.number="selectedProfile.width" type="number" class="sv-input" min="256" max="4096" step="64" @input="markDirty" />
                   </label>
                   <label class="kd-ig-field">
                     <span>高度 Height（px，64 对齐）</span>
-                    <input v-model.number="selectedProfile.height" type="number" min="256" max="4096" step="64" @input="markDirty" />
+                    <input v-model.number="selectedProfile.height" type="number" class="sv-input" min="256" max="4096" step="64" @input="markDirty" />
                   </label>
                 </template>
               </template>
 
               <label v-if="selectedProfile.provider === 'novelai'" class="kd-ig-field">
                 <span>NovelAI 代际</span>
-                <select v-model="selectedProfile.nai_version" @change="markDirty">
+                <select v-model="selectedProfile.nai_version" class="sv-select" @change="markDirty">
                   <option value="v5">V5（支持 Outfit 参考图）</option>
                   <option value="v4.5">V4.5（主力推荐）</option>
                   <option value="v4">V4</option>
@@ -531,7 +538,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
 
               <label v-if="selectedProfile.provider === 'comfyui'" class="kd-ig-field">
                 <span>绑定工作流模板</span>
-                <select v-model="selectedProfile.comfy_workflow_id" @change="markDirty">
+                <select v-model="selectedProfile.comfy_workflow_id" class="sv-select" @change="markDirty">
                   <option value="">（请在「4. 展示与极客」导入模板）</option>
                   <option v-for="wf in draft.comfy_workflows" :key="wf.id" :value="wf.id">{{ wf.name }}</option>
                 </select>
@@ -540,17 +547,18 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <template v-if="['novelai', 'sd_webui', 'comfyui'].includes(selectedProfile.provider)">
                 <label class="kd-ig-field">
                   <span>步数 Steps</span>
-                  <input v-model.number="selectedProfile.steps" type="number" min="1" max="150" @input="markDirty" />
+                  <input v-model.number="selectedProfile.steps" type="number" class="sv-input" min="1" max="150" @input="markDirty" />
                 </label>
                 <label class="kd-ig-field">
                   <span>引导系数 CFG</span>
-                  <input v-model.number="selectedProfile.cfg_scale" type="number" step="0.5" min="0" max="30" @input="markDirty" />
+                  <input v-model.number="selectedProfile.cfg_scale" type="number" class="sv-input" step="0.5" min="0" max="30" @input="markDirty" />
                 </label>
                 <label v-if="selectedProfile.provider === 'novelai'" class="kd-ig-field">
                   <span>CFG Rescale（引导重缩放）</span>
                   <input
                     v-model.number="selectedProfile.nai_cfg_rescale"
                     type="number"
+                    class="sv-input"
                     step="0.05"
                     min="0"
                     max="1"
@@ -560,7 +568,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 </label>
                 <label v-if="selectedProfile.provider === 'novelai'" class="kd-ig-field">
                   <span>负面词预设 (ucPreset)</span>
-                  <select v-model.number="selectedProfile.nai_uc_preset" @change="markDirty">
+                  <select v-model.number="selectedProfile.nai_uc_preset" class="sv-select" @change="markDirty">
                     <option :value="0">0 · 重度（Heavy，官方默认）</option>
                     <option :value="1">1 · 轻度（Light）</option>
                     <option :value="2">2 · 人物专注（Human Focus）</option>
@@ -573,6 +581,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
                     <select
                       v-if="probeSamplers.length > 0 && !manualSamplerInput"
                       v-model="selectedProfile.sampler"
+                      class="sv-select"
                       @change="markDirty"
                     >
                       <option v-for="s in [...new Set([selectedProfile.sampler, ...probeSamplers].filter(Boolean))]" :key="s" :value="s">
@@ -583,19 +592,20 @@ const providerLabels: Record<ImageProviderKind, string> = {
                       v-else
                       v-model="selectedProfile.sampler"
                       type="text"
+                      class="sv-input"
                       @input="markDirty"
                     />
                     <button
                       v-if="probeSamplers.length > 0"
                       type="button"
-                      class="kd-ig-ghost-sm"
+                      class="sv-btn ghost sv-btn-sm"
                       @click="manualSamplerInput = !manualSamplerInput"
                     >{{ manualSamplerInput ? '选单' : '手填' }}</button>
                   </div>
                 </div>
                 <label class="kd-ig-field">
                   <span>调度器 Scheduler</span>
-                  <input v-model="selectedProfile.scheduler" type="text" @input="markDirty" />
+                  <input v-model="selectedProfile.scheduler" type="text" class="sv-input" @input="markDirty" />
                 </label>
               </template>
             </div>
@@ -642,21 +652,21 @@ const providerLabels: Record<ImageProviderKind, string> = {
             <div v-if="draft.routing.enabled" class="kd-ig-grid-2">
               <label class="kd-ig-field">
                 <span>SFW 日常/风景走哪套引擎</span>
-                <select v-model="draft.routing.sfw_profile_id" @change="markDirty">
+                <select v-model="draft.routing.sfw_profile_id" class="sv-select" @change="markDirty">
                   <option value="">（沿用默认引擎）</option>
                   <option v-for="p in draft.profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
                 </select>
               </label>
               <label class="kd-ig-field">
                 <span>NSFW 敏感场景走哪套引擎</span>
-                <select v-model="draft.routing.nsfw_profile_id" @change="markDirty">
+                <select v-model="draft.routing.nsfw_profile_id" class="sv-select" @change="markDirty">
                   <option value="">（沿用默认引擎）</option>
                   <option v-for="p in draft.profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
                 </select>
               </label>
               <label class="kd-ig-field kd-span-2">
                 <span>敏感词兜底检测（逗号分隔）</span>
-                <input v-model="draft.routing.nsfw_keywords" type="text" @input="markDirty" />
+                <input v-model="draft.routing.nsfw_keywords" type="text" class="sv-input" @input="markDirty" />
               </label>
             </div>
           </section>
@@ -665,10 +675,10 @@ const providerLabels: Record<ImageProviderKind, string> = {
         <!-- 右侧常驻：一键试画实时预览 -->
         <aside class="kd-ig-test-panel">
           <h4 class="kd-ig-card-title">一键试画验证</h4>
-          <textarea v-model="testPrompt" rows="3" class="kd-ig-textarea" placeholder="输入简短英文提示词立即测试出图…"></textarea>
+          <textarea v-model="testPrompt" rows="3" class="sv-input kd-ig-textarea" placeholder="输入简短英文提示词立即测试出图…"></textarea>
           <button
             type="button"
-            class="kd-ig-primary-full"
+            class="sv-btn primary sv-btn-fill"
             :disabled="testingDraw"
             @click="runTestDraw"
           >{{ testingDraw ? '正在试画…' : '✦ 用当前引擎试画一张' }}</button>
@@ -693,10 +703,10 @@ const providerLabels: Record<ImageProviderKind, string> = {
           <div class="kd-ig-card-head">
             <h4 class="kd-ig-card-title">轨道 B · 独立副 API 析图导演（复用连接池）</h4>
             <div class="kd-ig-inline">
-              <button type="button" class="kd-ig-ghost-sm" :disabled="testingDirector" @click="testDirectorConn">
+              <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="testingDirector" @click="testDirectorConn">
                 {{ testingDirector ? '测试中…' : '测试副 API' }}
               </button>
-              <button type="button" class="kd-ig-ghost-sm" @click="openConnectionsSettings">去管理/新增连接 →</button>
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="openConnectionsSettings">去管理/新增连接 →</button>
             </div>
           </div>
           <div class="kd-ig-checks">
@@ -707,7 +717,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
           <div class="kd-ig-grid-2">
             <label class="kd-ig-field">
               <span>副 API 连接</span>
-              <select v-model="draft.director.connection_id" @change="markDirty">
+              <select v-model="draft.director.connection_id" class="sv-select" @change="markDirty">
                 <option value="">沿用当前默认聊天连接</option>
                 <option v-for="c in connectionOptions" :key="c.id" :value="c.id">{{ c.name }}（{{ c.model || '未设默认模型' }}）</option>
               </select>
@@ -729,18 +739,19 @@ const providerLabels: Record<ImageProviderKind, string> = {
                   v-else
                   v-model="draft.director.model_override"
                   type="text"
+                  class="sv-input"
                   placeholder="留空用连接默认，或点右侧拉取"
                   @input="markDirty"
                 />
                 <button
                   v-if="directorModels.length > 0"
                   type="button"
-                  class="kd-ig-ghost-sm"
+                  class="sv-btn ghost sv-btn-sm"
                   @click="directorManualModel = !directorManualModel"
                 >{{ directorManualModel ? '选单' : '手填' }}</button>
                 <button
                   type="button"
-                  class="kd-ig-ghost-sm"
+                  class="sv-btn ghost sv-btn-sm"
                   :disabled="loadingDirectorModels"
                   @click="loadDirectorModels"
                 >{{ loadingDirectorModels ? '拉取中…' : '拉取模型' }}</button>
@@ -748,7 +759,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
             </div>
             <label class="kd-ig-field">
               <span>提示词方言</span>
-              <select v-model="draft.director.target_dialect" @change="markDirty">
+              <select v-model="draft.director.target_dialect" class="sv-select" @change="markDirty">
                 <option value="auto">智能跟随后端（NAI/SD 用 Tag，GPT/Gemini 用自然语言）</option>
                 <option value="danbooru">强制 Danbooru Tags</option>
                 <option value="natural">强制英文自然语言</option>
@@ -756,13 +767,13 @@ const providerLabels: Record<ImageProviderKind, string> = {
             </label>
             <label class="kd-ig-field">
               <span>每轮自动配图上限</span>
-              <input v-model.number="draft.director.max_images_per_turn" type="number" min="1" max="4" @input="markDirty" />
+              <input v-model.number="draft.director.max_images_per_turn" type="number" class="sv-input" min="1" max="4" @input="markDirty" />
             </label>
           </div>
           <p v-if="directorFeedback" class="kd-ig-probe-note">{{ directorFeedback }}</p>
           <label class="kd-ig-field">
             <span>自定义导演系统提示词（留空使用内置精调模板）</span>
-            <textarea v-model="draft.director.system_prompt_override" rows="3" class="kd-ig-textarea" @input="markDirty"></textarea>
+            <textarea v-model="draft.director.system_prompt_override" rows="3" class="sv-input kd-ig-textarea" @input="markDirty"></textarea>
           </label>
         </section>
 
@@ -777,7 +788,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
           </div>
           <label class="kd-ig-field">
             <span>附加自定义正则（选填，捕获组 1 为提示词）</span>
-            <input v-model="draft.tag_rules.custom_regex" type="text" placeholder="例如：<pic>([\s\S]*?)</pic>" @input="markDirty" />
+            <input v-model="draft.tag_rules.custom_regex" type="text" class="sv-input" placeholder="例如：<pic>([\s\S]*?)</pic>" @input="markDirty" />
           </label>
         </section>
       </div>
@@ -801,9 +812,9 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-hero-sub { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-hero-actions, .kd-ig-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-tabs { position: relative; display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.kd-ig-tab-thumb { border-radius: 999px; background: var(--sv-pink-dark); }
+.kd-ig-tab-thumb { border-radius: 999px; background: var(--sv-pink-deep); }
 .kd-ig-tab { position: relative; z-index: 1; padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard); }
-.kd-ig-tab.active { background: var(--sv-pink-dark); border-color: var(--sv-pink-dark); color: var(--sv-white); }
+.kd-ig-tab.active { background: var(--sv-pink-deep); border-color: var(--sv-pink-deep); color: var(--sv-accent-fg); }
 .kd-ig-tabs.has-thumb .kd-ig-tab.active { background: transparent; border-color: transparent; }
 .kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-3); align-items: start; animation: sv-list-in var(--dur-fast) var(--ease-out); }
 .kd-ig-col-main, .kd-ig-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
@@ -824,13 +835,13 @@ const providerLabels: Record<ImageProviderKind, string> = {
   font-size: var(--text-xs);
   cursor: pointer;
 }
-.kd-ig-prof-chip.selected { border-color: var(--sv-pink-dark); background: var(--sv-pink-light); }
+.kd-ig-prof-chip.selected { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .kd-ig-prof-chip.active::before {
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: var(--sv-pink-dark);
+  background: var(--sv-pink-deep);
 }
 .kd-ig-prof-kind { font-style: normal; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
@@ -838,42 +849,15 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
 .kd-ig-combo { display: flex; align-items: center; gap: var(--space-1-5); }
 .kd-ig-combo > input, .kd-ig-combo > select { flex: 1; min-width: 0; }
-.kd-ig-field input, .kd-ig-field select, .kd-ig-mini-in, .kd-ig-mini-sel, .kd-ig-textarea, .kd-ig-outfit-name, .kd-ig-outfit-tags {
-  padding: var(--space-1-5) var(--space-2);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-bg);
-  color: var(--sv-ink);
-  font-size: var(--text-xs);
-  font-family: inherit;
-}
+.kd-ig-mini-sel { width: auto; }
+.kd-ig-textarea { resize: vertical; width: 100%; box-sizing: border-box; }
 .kd-ig-checks { display: flex; flex-direction: column; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); }
 .kd-ig-check-inline { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); }
-.kd-ig-save, .kd-ig-primary-sm, .kd-ig-primary-full {
-  padding: var(--space-1-5) var(--space-3);
-  border-radius: var(--radius);
-  border: 0;
-  background: var(--sv-pink-dark);
-  color: var(--sv-white);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  cursor: pointer;
-}
-.kd-ig-primary-full { width: 100%; }
-.kd-ig-ghost, .kd-ig-ghost-sm {
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-bg);
-  color: var(--sv-ink);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
 .kd-ig-active-badge {
   padding: var(--space-1) var(--space-2);
   border-radius: 999px;
   background: var(--sv-pink-light);
-  color: var(--sv-pink-dark);
+  color: var(--sv-pink-deep);
   font-size: var(--text-2xs);
   font-weight: 600;
 }
@@ -913,14 +897,14 @@ const providerLabels: Record<ImageProviderKind, string> = {
   border: var(--bw-thin) solid var(--sv-line);
   background: var(--sv-bg);
 }
-.kd-ig-style-item.active { border-color: var(--sv-pink-dark); }
-.kd-ig-at { font-family: var(--font-mono); font-weight: 700; color: var(--sv-pink-dark); }
+.kd-ig-style-item.active { border-color: var(--sv-pink-deep); }
+.kd-ig-at { font-family: var(--font-mono); font-weight: 700; color: var(--sv-pink-deep); }
 .kd-ig-outfits { display: flex; flex-direction: column; gap: var(--space-1-5); }
 .kd-ig-outfit-row { display: flex; align-items: center; gap: var(--space-1-5); }
 .kd-ig-outfit-name { width: 100px; }
 .kd-ig-outfit-tags { flex: 1; }
 
-@media (max-width: 900px) {
+@media (max-width: 767px) {
   .kd-ig-engine-layout { grid-template-columns: 1fr; }
   .kd-ig-grid-2 { grid-template-columns: 1fr; }
   .kd-span-2 { grid-column: span 1; }

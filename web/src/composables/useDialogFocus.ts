@@ -4,11 +4,18 @@ import { nextTick, onBeforeUnmount, onMounted, type Ref } from 'vue';
 export function useDialogFocus(root: Ref<HTMLElement | null>, close: () => void): void {
   let previous: HTMLElement | null = null;
   let mounted = false;
+  let active = false;
+
+  function isInlineEmbedded(el: HTMLElement | null): boolean {
+    return Boolean(el?.closest('.sv-hub-inline-panel'));
+  }
 
   function isTopmost(): boolean {
     const dialog = root.value;
-    if (!dialog) return false;
-    const masks = document.querySelectorAll('.sv-modal-mask');
+    if (!dialog || isInlineEmbedded(dialog)) return false;
+    const masks = [...document.querySelectorAll('.sv-modal-mask')].filter(
+      (mask) => !mask.closest('.sv-hub-inline-panel'),
+    );
     if (!dialog.isConnected) {
       // 独立离屏单测(mount 未传 attachTo: document.body)且文档中无其它模态遮罩时仍允许 Esc 响应
       return mounted && masks.length === 0;
@@ -65,14 +72,18 @@ export function useDialogFocus(root: Ref<HTMLElement | null>, close: () => void)
 
   onMounted(async () => {
     mounted = true;
+    if (isInlineEmbedded(root.value)) return;
+    active = true;
     previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('focusin', onFocus);
     await nextTick();
-    if (mounted && isTopmost()) focusFirst();
+    if (mounted && active && isTopmost()) focusFirst();
   });
   onBeforeUnmount(() => {
     mounted = false;
+    if (!active) return;
+    active = false;
     document.removeEventListener('keydown', onKeydown);
     document.removeEventListener('focusin', onFocus);
     // 切到另一个面板且焦点已交接时不抢回；原入口被移除时也不强制聚焦。

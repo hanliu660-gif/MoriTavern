@@ -212,8 +212,10 @@ onMounted(() => {
       <!-- 顶部栏 -->
       <header class="kd-ph-head">
         <div class="kd-ph-title-row">
-          <span class="sv-supreme pink" />
-          <strong>剧情小手机</strong>
+          <span class="kd-ph-title">
+            <span class="sv-supreme pink" />
+            <strong>剧情小手机</strong>
+          </span>
           <span class="kd-ph-badge">{{ cfg.inject_moments_into_chat ? '已联动主线' : '独立沙盒' }}</span>
           <button
             type="button"
@@ -476,16 +478,16 @@ onMounted(() => {
   border-bottom: var(--bw-thin) solid var(--sv-line);
   background: var(--sv-surface-elevated);
 }
-@media (max-width: 767px) {
-  .kd-ph-head {
-    padding-top: calc(var(--space-3) + var(--safe-top));
-  }
-}
 .kd-ph-title-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-sm);
+}
+.kd-ph-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .kd-ph-badge {
   padding: calc(var(--space-1) / 2) var(--space-2);

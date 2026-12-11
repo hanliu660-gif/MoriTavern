@@ -320,6 +320,12 @@ function reloadPlugins(): void {
 }
 
 function openRegexHub(): void {
+  if (store.settingsOpen) {
+    window.dispatchEvent(
+      new CustomEvent('kedai:settings-navigate', { detail: { action: 'scripts' } }),
+    );
+    return;
+  }
   store.assetsOpen = false;
   store.scriptsOpen = true;
 }

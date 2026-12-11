@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 自定义主题会话列表抽屉：替代手机原生 <select> 单选圆圈弹窗，
 // 点击顶栏角色名呼出，支持一键切换、新建会话、✏️ 重命名、✕ 删除。
-import { onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import type { SessionInfo } from '../api';
@@ -20,6 +20,15 @@ const store = useAppStore();
 const { currentSessionId, currentCharacterId, currentCharacterName, sessions, currentGreetings, generating } =
   storeToRefs(store);
 
+const searchQuery = ref('');
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) searchQuery.value = '';
+  },
+);
+
 function formatTime(raw: string): string {
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return '';
@@ -31,6 +40,24 @@ function formatTime(raw: string): string {
     hour12: false,
   });
 }
+
+function sessionMessageCount(s: SessionInfo): number | null {
+  if ('message_count' in s && typeof s.message_count === 'number' && Number.isFinite(s.message_count)) {
+    return s.message_count;
+  }
+  return null;
+}
+
+const filteredSessions = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return sessions.value;
+  return sessions.value.filter((s) => {
+    const title = (s.title || '新会话').toLowerCase();
+    const updated = formatTime(s.updated_at).toLowerCase();
+    const rawDate = (s.updated_at || '').toLowerCase();
+    return title.includes(q) || updated.includes(q) || rawDate.includes(q);
+  });
+});
 
 async function onSelectSession(s: SessionInfo): Promise<void> {
   if (s.id !== currentSessionId.value) {
@@ -106,7 +133,13 @@ onBeforeUnmount(() => {
         <div class="sv-sess-head">
           <div class="sv-sess-head-text">
             <span class="sv-sess-title truncate">{{ currentCharacterName || '会话列表' }}</span>
-            <span class="sv-sess-count">{{ sessions.length }} 条会话</span>
+            <span class="sv-sess-count sv-tnum">
+              {{
+                searchQuery.trim()
+                  ? `匹配 ${filteredSessions.length} / ${sessions.length} 条`
+                  : `${sessions.length} 条会话`
+              }}
+            </span>
           </div>
           <div class="sv-sess-head-actions">
             <button
@@ -121,12 +154,32 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-if="sessions.length >= 6" class="sv-sess-search-wrap">
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="sv-sess-search"
+            :placeholder="`按标题或日期搜索（共 ${sessions.length} 条）…`"
+            aria-label="搜索会话"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="sv-sess-search-clear"
+            aria-label="清空搜索"
+            @click="searchQuery = ''"
+          >✕</button>
+        </div>
+
         <div class="sv-sess-list">
           <div v-if="sessions.length === 0" class="sv-sess-empty">
             暂无会话，点击上方「＋ 新建」开始聊天。
           </div>
+          <div v-else-if="filteredSessions.length === 0" class="sv-sess-empty">
+            没有匹配的会话，试试换个关键词。
+          </div>
           <div
-            v-for="s in sessions"
+            v-for="s in filteredSessions"
             :key="s.id"
             class="sv-sess-row"
             :class="{ active: s.id === currentSessionId }"
@@ -138,9 +191,12 @@ onBeforeUnmount(() => {
             >
               <span class="sv-sess-name-row">
                 <span class="sv-sess-name">{{ s.title || '新会话' }}</span>
-                <span v-if="s.id === currentSessionId" class="sv-sess-badge">当前</span>
+                <span v-if="s.id === currentSessionId" class="sv-sess-badge">✓ 当前</span>
               </span>
-              <span class="sv-sess-time sv-tnum">{{ formatTime(s.updated_at) }}</span>
+              <span class="sv-sess-meta sv-tnum">
+                <span>{{ formatTime(s.updated_at) }}</span>
+                <span v-if="sessionMessageCount(s) !== null">· {{ sessionMessageCount(s) }} 条消息</span>
+              </span>
             </button>
             <div class="sv-sess-ops">
               <button
@@ -207,9 +263,12 @@ onBeforeUnmount(() => {
     padding: var(--space-4);
   }
   .sv-sess-sheet {
+    width: min(560px, 92vw);
+    max-width: 560px;
+    max-height: 78vh;
     border: 1px solid var(--sv-line-strong);
     border-radius: var(--radius);
-    padding-bottom: var(--space-3-5);
+    padding: var(--space-4);
   }
 }
 .sv-sess-head {
@@ -254,6 +313,37 @@ onBeforeUnmount(() => {
   min-width: 36px;
   min-height: 36px;
   padding: 0;
+}
+.sv-sess-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.sv-sess-search {
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--space-6) 0 var(--space-2-5);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
+  background: var(--sv-white);
+  color: var(--sv-ink);
+  font-size: var(--text-xs);
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease-standard);
+}
+.sv-sess-search:focus {
+  border-color: var(--sv-pink-deep);
+}
+.sv-sess-search-clear {
+  position: absolute;
+  right: var(--space-1-5);
+  border: 0;
+  background: transparent;
+  color: var(--sv-ink-faint);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  padding: var(--space-1);
 }
 .sv-sess-list {
   flex: 1;
@@ -320,7 +410,10 @@ onBeforeUnmount(() => {
   background: var(--sv-pink-deep);
   color: var(--sv-accent-fg);
 }
-.sv-sess-time {
+.sv-sess-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   font-size: var(--text-2xs);
   color: var(--sv-ink-faint);
 }

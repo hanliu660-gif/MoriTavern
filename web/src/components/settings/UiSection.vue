@@ -195,7 +195,7 @@ function stepFontSize(delta: number): void {
           <b>对话阅读排版</b>
           <span>剧场书卷模式隐去 AI 聊天气泡框、呈现实体轻小说般的清爽通栏阅读感；偏爱传统对话气泡可随时切回经典气泡。</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
           <button
             v-for="opt in CHAT_LAYOUT_OPTIONS"
             :key="opt.value"
@@ -278,7 +278,7 @@ function stepFontSize(delta: number): void {
           <b>界面动效</b>
           <span>为不同世界观启用专属 60fps 物理入场与按压反馈；老旧设备或偏爱静止阅读时可切为减弱动效。</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
           <button
             v-for="opt in MOTION_OPTIONS"
             :key="opt.value"
@@ -297,7 +297,7 @@ function stepFontSize(delta: number): void {
           <b>自定义快捷栏（Quick Bar）</b>
           <span>在聊天输入框上方自由钉入常用功能（小手机、世界书、记忆表等）、扩展挂件或自定义快捷指令；支持常驻横滑或折叠按需弹出，默认关闭不占阅读空间。</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
           <button
             type="button"
             class="sv-btn ghost"
@@ -330,7 +330,7 @@ function stepFontSize(delta: number): void {
           <b>任务执行过程显示 <span class="sv-tag sv-mode-badge">任务模式</span></b>
           <span>没单独设过档位的任务按这里的默认值显示；任务详情顶栏可以只改当前任务，互不影响。</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <div class="flex items-center gap-2 flex-wrap justify-end min-w-0">
           <button
             v-for="m in TRANSCRIPT_MODES"
             :key="m"
@@ -350,7 +350,13 @@ function stepFontSize(delta: number): void {
           <b>安全 HTML 渲染 <span class="sv-tag sv-mode-badge">角色扮演</span></b>
           <span>应用角色卡正则替换并清理 script/style 属性、事件处理器、javascript URL 与外部资源；不代表允许 JavaScript。开关按角色卡记忆，未设置的角色卡回退全局默认</span>
         </div>
-        <button type="button" class="sv-btn ghost" :aria-pressed="store.renderHtml" @click="store.toggleRenderHtml()">
+        <button
+          type="button"
+          class="sv-btn ghost"
+          :class="{ 'sv-btn-on': store.renderHtml }"
+          :aria-pressed="store.renderHtml"
+          @click="store.toggleRenderHtml()"
+        >
           {{ store.renderHtml ? '已开启' : '已关闭' }}
         </button>
       </div>

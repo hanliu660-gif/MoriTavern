@@ -272,13 +272,9 @@ async function load(): Promise<void> {
             <span class="sv-wb-count">{{ drafts.length }} 条(启用 {{ enabledCount }} 条)</span>
           </div>
           <div v-if="loadError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ loadError }}</div>
-          <div v-else-if="drafts.length === 0" class="sv-empty" style="padding: 24px var(--space-3)">
+          <div v-else-if="drafts.length === 0" class="sv-empty" style="padding: var(--space-6) var(--space-3)">
             <p style="font-size: 13px; margin: 0 0 var(--space-1)">还没有保存的快速回复</p>
-            <p class="sv-note" style="margin: 0 0 var(--space-2-5)">可以点下方「一键添加常用快捷词」快速体验，或导入 SillyTavern QR JSON 文件</p>
-            <div class="flex flex-wrap justify-center gap-2">
-              <button class="sv-btn primary sv-btn-sm" type="button" @click="addCommonTemplates">一键添加常用快捷词</button>
-              <button class="sv-btn ghost sv-btn-sm" type="button" @click="addRow">＋ 手动新增</button>
-            </div>
+            <p class="sv-note" style="margin: 0">可以点上方「一键添加常用快捷词」或导入 ST QR JSON 快速体验，也可点下方「＋ 新增」手动创建。</p>
           </div>
           <div v-else class="kd-qr-list">
             <div
@@ -447,6 +443,13 @@ async function load(): Promise<void> {
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+}
+@media (max-width: 767px) {
+  .kd-qr-sticky-bar {
+    position: static;
+    bottom: auto;
+    box-shadow: none;
+  }
 }
 @media (max-width: 640px) {
   .kd-qr-name-pair {

@@ -189,16 +189,16 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
       <div class="kd-ig-card-head">
         <h4 class="kd-ig-card-title">画师串与画风预设</h4>
         <div class="kd-ig-inline">
-          <button type="button" class="kd-ig-primary-sm" @click="showAbsorbBox = !showAbsorbBox">
+          <button type="button" class="sv-btn primary sv-btn-sm" @click="showAbsorbBox = !showAbsorbBox">
             {{ showAbsorbBox ? '收起吸收面板' : '✦ 吸收他人画风' }}
           </button>
           <button
             type="button"
-            class="kd-ig-ghost-sm"
+            class="sv-btn ghost sv-btn-sm"
             :disabled="restoringDefaults"
             @click="restoreDefaultStyles"
           >{{ restoringDefaults ? '加载中…' : '补全推荐画风' }}</button>
-          <button type="button" class="kd-ig-ghost-sm" @click="addStylePreset">+ 新建画风</button>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="addStylePreset">+ 新建画风</button>
         </div>
       </div>
 
@@ -210,23 +210,23 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
         <textarea
           v-model="absorbPromptText"
           rows="3"
-          class="kd-ig-textarea"
+          class="sv-input kd-ig-textarea"
           placeholder="在此粘贴别人分享的 Prompt / 画师串（例如 @画师名、by artist、rendering tags…），也可留空仅传参考图"
         ></textarea>
         <div class="kd-ig-inline">
-          <label class="kd-ig-file-btn">
+          <label class="sv-btn ghost sv-btn-sm kd-ig-file-btn">
             上传作品图 / PNG 原图
             <input type="file" accept="image/png,image/jpeg,image/webp" hidden @change="onAbsorbFileChange" />
           </label>
           <button
             type="button"
-            class="kd-ig-ghost-sm"
+            class="sv-btn ghost sv-btn-sm"
             :disabled="absorbing || !appStore.currentCharacter?.avatar_path"
             @click="absorbCurrentCharacterAvatarStyle"
           >{{ absorbing ? '提纯中…' : '✦ 直接吸收当前角色卡立绘画风' }}</button>
           <button
             type="button"
-            class="kd-ig-primary-sm"
+            class="sv-btn primary sv-btn-sm"
             :disabled="absorbing || (!absorbPromptText.trim() && !absorbImageDataUrl)"
             @click="runAbsorbStyle()"
           >{{ absorbing ? '正在提纯画风…' : '开始提纯画风' }}</button>
@@ -253,7 +253,7 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
                 :checked="draft.active_style_id === st.id"
                 @change="draft.active_style_id = st.id; emit('dirty')"
               />
-              <input v-model="st.name" type="text" class="kd-ig-mini-in" @input="emit('dirty')" />
+              <input v-model="st.name" type="text" class="sv-input kd-ig-mini-in" @input="emit('dirty')" />
             </label>
             <button
               v-if="draft.style_presets.length > 1"
@@ -265,15 +265,15 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
           <div class="kd-ig-grid-2">
             <label class="kd-ig-field">
               <span>前置画风 / 画师串</span>
-              <input v-model="st.prefix" type="text" @input="emit('dirty')" />
+              <input v-model="st.prefix" type="text" class="sv-input" @input="emit('dirty')" />
             </label>
             <label class="kd-ig-field">
               <span>后置质量词</span>
-              <input v-model="st.suffix" type="text" @input="emit('dirty')" />
+              <input v-model="st.suffix" type="text" class="sv-input" @input="emit('dirty')" />
             </label>
             <label class="kd-ig-field kd-span-2">
               <span>通用负向词</span>
-              <input v-model="st.negative" type="text" @input="emit('dirty')" />
+              <input v-model="st.negative" type="text" class="sv-input" @input="emit('dirty')" />
             </label>
           </div>
         </div>
@@ -286,11 +286,11 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
         <div class="kd-ig-inline">
           <button
             type="button"
-            class="kd-ig-primary-sm"
+            class="sv-btn primary sv-btn-sm"
             :disabled="extractingDna || !appStore.currentCharacterId"
             @click="runExtractCurrentCharacterDna"
           >{{ extractingDna ? '正在提炼…' : '✦ 从当前角色卡一键提炼 DNA' }}</button>
-          <button type="button" class="kd-ig-ghost-sm" @click="addCharacterDna">+ 手动新增</button>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="addCharacterDna">+ 手动新增</button>
         </div>
       </div>
 
@@ -301,8 +301,8 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
         <div class="kd-ig-card-head">
           <div class="kd-ig-inline">
             <span class="kd-ig-at">@</span>
-            <input v-model="d.name" type="text" class="kd-ig-mini-in" placeholder="角色名" @input="emit('dirty')" />
-            <select v-model="d.active_outfit" class="kd-ig-mini-sel" @change="emit('dirty')">
+            <input v-model="d.name" type="text" class="sv-input kd-ig-mini-in" placeholder="角色名" @input="emit('dirty')" />
+            <select v-model="d.active_outfit" class="sv-select kd-ig-mini-sel" @change="emit('dirty')">
               <option value="">无默认服装</option>
               <option v-for="o in d.outfits" :key="o.name" :value="o.name">默认服装：{{ o.name }}</option>
             </select>
@@ -311,15 +311,15 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
         </div>
         <label class="kd-ig-field">
           <span>永久体征（发色 / 瞳色 / 脸型 / 标志配饰）</span>
-          <input v-model="d.permanent_tags" type="text" placeholder="silver long hair, amber eyes, slender..." @input="emit('dirty')" />
+          <input v-model="d.permanent_tags" type="text" class="sv-input" placeholder="silver long hair, amber eyes, slender..." @input="emit('dirty')" />
         </label>
         <div class="kd-ig-outfits">
           <div v-for="(o, oIdx) in d.outfits" :key="oIdx" class="kd-ig-outfit-row">
-            <input v-model="o.name" type="text" class="kd-ig-outfit-name" placeholder="#服装名" @input="emit('dirty')" />
-            <input v-model="o.tags" type="text" class="kd-ig-outfit-tags" placeholder="服装标签…" @input="emit('dirty')" />
+            <input v-model="o.name" type="text" class="sv-input kd-ig-outfit-name" placeholder="#服装名" @input="emit('dirty')" />
+            <input v-model="o.tags" type="text" class="sv-input kd-ig-outfit-tags" placeholder="服装标签…" @input="emit('dirty')" />
             <button type="button" class="kd-ig-del" @click="d.outfits.splice(oIdx, 1); emit('dirty')">×</button>
           </div>
-          <button type="button" class="kd-ig-ghost-sm" @click="d.outfits.push({ name: `服装${d.outfits.length + 1}`, tags: '' }); emit('dirty')">+ 加一套服装</button>
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="d.outfits.push({ name: `服装${d.outfits.length + 1}`, tags: '' }); emit('dirty')">+ 加一套服装</button>
         </div>
       </div>
     </section>
@@ -334,27 +334,24 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
 .kd-ig-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .kd-ig-empty { padding: var(--space-4); text-align: center; color: var(--sv-ink-faint); font-size: var(--text-xs); }
 .kd-ig-hint { margin: 0; font-size: var(--text-2xs); color: var(--sv-ink-faint); line-height: 1.6; }
-.kd-ig-absorb-box { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) dashed var(--sv-pink-dark); background: var(--sv-bg); }
+.kd-ig-absorb-box { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) dashed var(--sv-pink-deep); background: var(--sv-bg); }
 .kd-ig-absorb-prev { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--sv-ink-soft); }
 .kd-ig-absorb-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); }
 .kd-ig-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
 .kd-span-2 { grid-column: span 2; }
 .kd-ig-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
-.kd-ig-field input, .kd-ig-field select, .kd-ig-mini-in, .kd-ig-mini-sel, .kd-ig-textarea, .kd-ig-outfit-name, .kd-ig-outfit-tags { padding: var(--space-1-5) var(--space-2-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-bg); color: var(--sv-ink); font-size: var(--text-xs); font-family: inherit; }
+.kd-ig-mini-in, .kd-ig-mini-sel { width: auto; }
 .kd-ig-textarea { resize: vertical; width: 100%; box-sizing: border-box; }
 .kd-ig-check-inline { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); cursor: pointer; }
-.kd-ig-primary-sm, .kd-ig-ghost-sm, .kd-ig-file-btn, .kd-ig-del { padding: var(--space-1-5) var(--space-2-5); border-radius: var(--radius); font-size: var(--text-xs); cursor: pointer; }
-.kd-ig-primary-sm { border: none; background: var(--sv-pink-dark); color: var(--sv-white); font-weight: 600; }
-.kd-ig-primary-sm:disabled, .kd-ig-ghost-sm:disabled { opacity: 0.5; cursor: not-allowed; }
-.kd-ig-ghost-sm, .kd-ig-file-btn { border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink); display: inline-flex; align-items: center; }
-.kd-ig-del { border: none; background: transparent; color: var(--sv-danger); padding: var(--space-1) var(--space-1-5); }
+.kd-ig-file-btn { display: inline-flex; align-items: center; cursor: pointer; }
+.kd-ig-del { border: none; background: transparent; color: var(--sv-red); padding: var(--space-1) var(--space-1-5); font-size: var(--text-xs); cursor: pointer; }
 .kd-ig-style-list { display: flex; flex-direction: column; gap: var(--space-2-5); }
 .kd-ig-style-item { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-bg); }
-.kd-ig-style-item.active { border-color: var(--sv-pink-dark); }
-.kd-ig-at { font-weight: 700; color: var(--sv-pink-dark); }
+.kd-ig-style-item.active { border-color: var(--sv-pink-deep); }
+.kd-ig-at { font-weight: 700; color: var(--sv-pink-deep); }
 .kd-ig-outfits { display: flex; flex-direction: column; gap: var(--space-1-5); }
 .kd-ig-outfit-row { display: grid; grid-template-columns: 120px 1fr auto; gap: var(--space-1-5); }
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .kd-ig-grid-2 { grid-template-columns: 1fr; }
   .kd-span-2 { grid-column: auto; }
 }

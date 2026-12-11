@@ -79,7 +79,7 @@ onServerPrefetch(load);
     <div class="sv-field-label"><span class="sv-supreme pink-deep" /> 记忆库</div>
     <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
       当前角色的跨会话记忆：由会话蒸馏、工具写入或手动补录；勾选「注入」的条目按
-      使用热度注入提示词(条数上限见 设置 → 生成参数)。置顶条目优先注入。
+      使用热度注入提示词(条数上限见 设置 → 生成与预算)。置顶条目优先注入。
     </p>
 
     <template v-if="characterId">

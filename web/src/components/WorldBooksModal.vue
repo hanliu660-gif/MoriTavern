@@ -905,7 +905,7 @@ async function loadWorldBooksChecked(): Promise<void> {
   align-items: center;
   width: 36px;
   height: 20px;
-  padding: var(--space-0-5);
+  padding: calc(var(--space-1) / 2);
   border-radius: 999px;
   border: var(--bw-thin) solid var(--sv-line-strong);
   background: var(--sv-surface);

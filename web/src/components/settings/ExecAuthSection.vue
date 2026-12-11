@@ -18,7 +18,7 @@ withDefaults(defineProps<{ show?: boolean }>(), { show: true });
   <div v-show="show" class="sv-field">
     <div class="sv-field-label"><span class="sv-supreme red" /> 授权与命令执行</div>
     <div class="sv-stack">
-      <div class="sv-separator">
+      <div>
         <div class="sv-field-label sub">授权管理</div>
         <AuthorizationSection :show="show" />
       </div>

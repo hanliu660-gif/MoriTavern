@@ -755,7 +755,7 @@ const {
   transition: width var(--dur-normal) var(--ease-standard);
 }
 .kd-quota-fill.warn {
-  background: #d9822b;
+  background: var(--sv-orange);
 }
 .kd-quota-fill.danger {
   background: var(--sv-red);
@@ -766,8 +766,8 @@ const {
   gap: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius);
-  border: 1.5px solid color-mix(in srgb, #d9822b 65%, var(--sv-line-strong));
-  background: color-mix(in srgb, #d9822b 9%, var(--sv-surface));
+  border: 1.5px solid color-mix(in srgb, var(--sv-orange) 65%, var(--sv-line-strong));
+  background: color-mix(in srgb, var(--sv-orange) 9%, var(--sv-surface));
 }
 .kd-recovery-title {
   font-size: var(--text-xs);

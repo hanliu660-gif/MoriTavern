@@ -240,7 +240,7 @@ onMounted(() => {
       </label>
     </template>
 
-    <button class="sv-btn ghost sv-btn-fill" :disabled="saving" @click="saveFlags">
+    <button class="sv-btn primary sv-btn-fill" :disabled="saving" @click="saveFlags">
       {{ saving ? '保存中...' : '保存命令执行设置' }}
     </button>
 
@@ -292,6 +292,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.sv-auth-tool-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
 .sv-audit-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: var(--space-2); }
 .sv-audit-row {
   border: 1px solid var(--sv-line, #d8d8d8);
@@ -307,8 +315,8 @@ onMounted(() => {
   display: block;
   white-space: pre-wrap;
   word-break: break-all;
-  background: rgba(0, 0, 0, 0.04);
-  padding: 2px var(--space-1);
+  background: var(--sv-paper);
+  padding: var(--space-1);
 }
 .sv-audit-out { white-space: pre-wrap; word-break: break-all; opacity: 0.8; }
 .sv-audit-err { white-space: pre-wrap; word-break: break-all; color: var(--sv-red, #c0392b); }

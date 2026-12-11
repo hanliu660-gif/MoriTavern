@@ -709,7 +709,7 @@ onMounted(() => {
 }
 .st-count-note {
   font-size: var(--text-xs);
-  color: var(--ink-muted);
+  color: var(--sv-ink-soft);
   white-space: nowrap;
 }
 .st-prompt-row {
@@ -749,19 +749,19 @@ onMounted(() => {
   flex: 0 0 auto;
   font-size: var(--text-xs);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
   white-space: nowrap;
 }
 .st-badge.muted {
-  color: var(--ink-muted);
+  color: var(--sv-ink-soft);
 }
 .st-badge.depth {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--sv-pink-deep);
+  color: var(--sv-pink-deep);
 }
 .st-history-divider {
-  border-color: var(--accent);
+  border-color: var(--sv-pink-deep);
 }
 .st-item-editor {
   flex: 1 1 100%;
@@ -786,37 +786,37 @@ onMounted(() => {
   gap: var(--space-2);
 }
 @media (max-width: 767px) {
-  .st-prompt-row {
+  .floor-row.st-prompt-row {
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-2);
   }
-  .st-prompt-main {
+  .floor-row.st-prompt-row .st-prompt-main {
     flex: 0 0 auto;
     width: 100%;
     align-items: center;
     gap: var(--space-2);
   }
-  .st-item-name {
+  .floor-row.st-prompt-row .st-item-name {
     white-space: normal;
     word-break: break-word;
     overflow: visible;
     text-overflow: clip;
     font-weight: 600;
   }
-  .st-prompt-ctrl {
+  .floor-row.st-prompt-row .st-prompt-ctrl {
     width: 100%;
     margin-left: 0;
     justify-content: space-between;
   }
-  .st-prompt-ctrl > .floor-select {
+  .floor-row.st-prompt-row .st-prompt-ctrl > .floor-select {
     flex: 1 1 0;
     min-width: 0;
   }
 }
 .st-preview-box {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius);
   padding: var(--space-3);
   display: flex;
   flex-direction: column;
@@ -835,7 +835,7 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--sv-line-strong);
   padding-top: var(--space-2);
 }
 .st-preview-content {

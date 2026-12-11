@@ -297,7 +297,7 @@ onMounted(() => {
   display: block;
   white-space: pre-wrap;
   word-break: break-all;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--sv-paper);
   padding: var(--space-1);
 }
 </style>

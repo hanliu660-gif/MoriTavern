@@ -101,6 +101,8 @@ function onCardClick(entry: GalleryEntry): void {
 }
 
 async function jumpToFloor(entry: GalleryEntry): Promise<void> {
+  appStore.cancelSettingsReturn();
+  window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
   close();
   if (entry.character_id && entry.character_id !== appStore.currentCharacterId) {
     await appStore.selectCharacter(entry.character_id);
@@ -193,7 +195,7 @@ async function exportBook(): Promise<void> {
             :disabled="!activeSessionId || exporting"
             @click="exportBook"
           >{{ exporting ? '导出中…' : '导出图文集' }}</button>
-          <button type="button" class="kd-gal-close" aria-label="关闭" @click="close">×</button>
+          <button type="button" class="sv-btn ghost sv-btn-square kd-gal-close" aria-label="关闭" @click="close">✕</button>
         </div>
       </header>
 
@@ -319,8 +321,8 @@ async function exportBook(): Promise<void> {
 }
 
 .kd-gal-pill.active {
-  background: var(--sv-pink-dark);
-  color: var(--sv-white);
+  background: var(--sv-pink-deep);
+  color: var(--sv-accent-fg);
 }
 
 .kd-gal-select,
@@ -335,19 +337,8 @@ async function exportBook(): Promise<void> {
 }
 
 .kd-gal-btn.active {
-  border-color: var(--sv-pink-dark);
+  border-color: var(--sv-pink-deep);
   background: var(--sv-pink-light);
-}
-
-.kd-gal-close {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: transparent;
-  color: var(--sv-ink);
-  font-size: 1.15rem;
-  cursor: pointer;
 }
 
 .kd-gal-body {
@@ -501,7 +492,7 @@ async function exportBook(): Promise<void> {
     border-radius: 0;
   }
   .kd-gal-head {
-    padding: calc(var(--space-3) + var(--safe-top)) var(--space-3) var(--space-2-5);
+    padding: var(--space-3) var(--space-3) var(--space-2-5);
   }
   .kd-gal-body {
     padding: var(--space-3) var(--space-3) calc(var(--space-4) + var(--safe-bottom));

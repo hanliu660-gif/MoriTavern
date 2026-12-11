@@ -45,6 +45,11 @@ function shortBtnLabel(navLabel?: string): string {
   const parts = navLabel.split('·');
   return parts[parts.length - 1].trim() || navLabel;
 }
+
+function openOnboarding(): void {
+  window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
+  store.onboardingOpen = true;
+}
 </script>
 
 <template>
@@ -60,7 +65,7 @@ function shortBtnLabel(navLabel?: string): string {
         <button
           type="button"
           class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="store.onboardingOpen = true"
+          @click="openOnboarding"
         >
           打开新手引导
         </button>
@@ -187,11 +192,22 @@ function shortBtnLabel(navLabel?: string): string {
   color: var(--sv-ink);
 }
 @media (max-width: 767px) {
+  .about-block {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .about-head-btns {
+    width: 100%;
+  }
   .about-step-row {
     flex-wrap: wrap;
   }
+  .about-step-body {
+    flex: 1 1 calc(100% - 36px);
+  }
   .about-step-row > .sv-btn {
-    margin-left: 28px;
+    margin-left: calc(var(--space-5) + var(--space-2-5));
+    align-self: flex-start;
   }
 }
 </style>

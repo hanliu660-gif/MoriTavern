@@ -3,7 +3,7 @@
 // 2026-09 入口整合:侧边栏底部原 4 个工具按钮(脚本管理/宏调试/记忆库/仓库索引)全部收进
 // 「界面与工具」功能域,与既有 quickActions 去重;左栏由「9 分区 + 14 快速操作」共 23 项
 // 压平列表改为「5 功能域 → 二级项」两层结构,降低视觉密度。
-import { ref, computed, onMounted, type Component } from 'vue';
+import { ref, computed, onBeforeUnmount, onMounted, type Component } from 'vue';
 import { useAppStore } from '../store';
 import { health, type HealthInfo } from '../api/health';
 // 内嵌子面板映射独立自 settings/inlinePanels.ts，消除 modals.ts <-> SettingsHub.vue 运行时环
@@ -11,7 +11,9 @@ import { INLINE_MODAL_COMPONENTS, INLINE_PANEL_FLAG, type UiModalFlag } from './
 import {
   ACTION_DESCRIPTIONS,
   DEV_TOOL_HINTS,
+  DEV_TOOL_KEYS,
   formatBuildInfoText,
+  resolveSectionKey,
   type Domain,
 } from './settings/settingsHubMeta';
 import { useSettingsHubNav } from './settings/useSettingsHubNav';
@@ -169,6 +171,46 @@ const { thumbStyle: modeThumbStyle, hasThumb: modeHasThumb } = useSlidingIndicat
   () => store.appMode,
   { selector: '.sv-btn-on' },
 );
+
+function onSettingsNavigate(ev: Event): void {
+  const detail = (ev as CustomEvent<{ section?: string; action?: string; close?: boolean }>).detail;
+  if (!detail) return;
+  if (detail.close) {
+    close();
+    return;
+  }
+  if (detail.action) {
+    const actionKey = detail.action;
+    if (!INLINE_PANEL_FLAG[actionKey]) return;
+    const domain = visibleDomains.value.find((d) =>
+      d.items.some((it) => it.type === 'action' && it.key === actionKey),
+    );
+    if (!domain) return;
+    activeDomain.value = domain.key;
+    if (DEV_TOOL_KEYS.has(actionKey)) showDevTools.value = true;
+    activeInlineKey.value = actionKey;
+    return;
+  }
+  if (detail.section) {
+    const resolved = resolveSectionKey(detail.section);
+    for (const domain of visibleDomains.value) {
+      const matched = domain.items.find((it) => it.type === 'section' && it.key === resolved);
+      if (matched && matched.type === 'section') {
+        activeDomain.value = domain.key;
+        activeSection.value = matched.key;
+        activeInlineKey.value = null;
+        return;
+      }
+    }
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('kedai:settings-navigate', onSettingsNavigate);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('kedai:settings-navigate', onSettingsNavigate);
+});
 </script>
 
 <template>
@@ -568,8 +610,11 @@ const { thumbStyle: modeThumbStyle, hasThumb: modeHasThumb } = useSlidingIndicat
 .sv-hub-inline-panel :deep(.sv-modal.lg),
 .sv-hub-inline-panel :deep(.sv-modal.pm-edit),
 .sv-hub-inline-panel :deep(.sv-modal.macros-modal),
+.sv-hub-inline-panel :deep(.sv-modal-wide),
+.sv-hub-inline-panel :deep(.sv-scripts-modal),
 .sv-hub-inline-panel :deep(.wb-modal),
-.sv-hub-inline-panel :deep(.kd-gal-shell) {
+.sv-hub-inline-panel :deep(.kd-gal-modal),
+.sv-hub-inline-panel :deep(.kd-ph-modal) {
   position: static;
   width: 100%;
   max-width: none;
@@ -588,31 +633,49 @@ const { thumbStyle: modeThumbStyle, hasThumb: modeHasThumb } = useSlidingIndicat
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--space-2);
   padding: 0 0 var(--space-3);
   border-bottom: var(--bw-thin) solid var(--sv-line);
   margin-bottom: var(--space-3);
   background: transparent;
 }
+.sv-hub-inline-panel :deep(.sv-modal-head .kd-mem-tabs),
+.sv-hub-inline-panel :deep(.sv-modal-head .kd-gc-tabs) {
+  margin-left: 0;
+  margin-right: 0;
+}
 .sv-hub-inline-panel :deep(.sv-modal-head > h2),
-.sv-hub-inline-panel :deep(.sv-modal-head > .sv-btn-square),
+.sv-hub-inline-panel :deep(.sv-modal-head .sv-btn-square),
 .sv-hub-inline-panel :deep(.kd-gal-head .kd-gal-title),
-.sv-hub-inline-panel :deep(.kd-gal-head .kd-gal-close) {
+.sv-hub-inline-panel :deep(.kd-gal-head .kd-gal-close),
+.sv-hub-inline-panel :deep(.kd-gal-head .sv-btn-square),
+.sv-hub-inline-panel :deep(.kd-ph-head .kd-ph-title),
+.sv-hub-inline-panel :deep(.kd-ph-head .kd-ph-badge),
+.sv-hub-inline-panel :deep(.kd-ph-head .sv-btn-square) {
   display: none;
 }
 .sv-hub-inline-panel :deep(.sv-modal-head:not(:has(> :not(h2):not(.sv-btn-square)))) {
   display: none;
 }
-.sv-hub-inline-panel :deep(.kd-gal-head) {
+.sv-hub-inline-panel :deep(.kd-gal-head),
+.sv-hub-inline-panel :deep(.kd-ph-head) {
   padding: 0 0 var(--space-3);
+  margin-bottom: var(--space-3);
   background: transparent;
 }
-.sv-hub-inline-panel :deep(.sv-modal-body) {
+.sv-hub-inline-panel :deep(.sv-modal-body),
+.sv-hub-inline-panel :deep(.kd-gal-body),
+.sv-hub-inline-panel :deep(.kd-ph-body) {
   padding: 0;
   overflow: visible;
   max-height: none;
+  flex: none;
+  background: transparent;
 }
-.sv-hub-inline-panel:not(.keep-foot) :deep(.sv-modal-foot) {
+.sv-hub-inline-panel:not(.keep-foot) :deep(.sv-modal-foot),
+.sv-hub-inline-panel :deep(.sv-modal-foot:empty),
+.sv-hub-inline-panel.keep-foot :deep(.sv-modal-foot:not(:has(> :not(.sv-btn.ghost)))) {
   display: none;
 }
 .sv-hub-inline-panel.keep-foot :deep(.sv-modal-foot) {

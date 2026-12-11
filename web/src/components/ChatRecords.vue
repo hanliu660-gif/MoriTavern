@@ -69,6 +69,7 @@ async function openSession(s: api.SessionWithCharacter): Promise<void> {
     }
     // 已切入具体会话:直接回到聊天区,不再弹回综合设置
     store.cancelSettingsReturn();
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
     close();
   } catch (e) {
     feedback.value = { kind: 'err', text: `切换失败:${(e as Error).message}` };
@@ -90,6 +91,7 @@ async function newSession(): Promise<void> {
     await load();
     // 已新建并切入会话:直接回到聊天区,不再弹回综合设置
     store.cancelSettingsReturn();
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
     close();
   } catch (e) {
     feedback.value = { kind: 'err', text: `新建失败:${(e as Error).message}` };

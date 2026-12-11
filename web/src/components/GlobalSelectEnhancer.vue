@@ -153,22 +153,24 @@ function computePopoverPosition(sel: HTMLSelectElement, rowCount: number, hasSea
   const vh = window.innerHeight;
   const margin = 12;
   const gap = 6;
-  const width = Math.min(Math.max(rect.width, 200), Math.min(480, vw - margin * 2));
+  const maxViewportWidth = Math.max(160, vw - margin * 2);
+  const width = Math.min(Math.max(rect.width, 240), Math.min(520, maxViewportWidth));
   let left = rect.left;
   if (left + width > vw - margin) left = vw - margin - width;
   if (left < margin) left = margin;
 
-  const estHeight = Math.min(340, rowCount * 36 + (hasSearch ? 48 : 0) + 16);
+  const maxPopHeight = Math.min(400, Math.floor(vh * 0.56));
+  const estHeight = Math.min(maxPopHeight, rowCount * 38 + (hasSearch ? 52 : 0) + 16);
   const spaceBelow = vh - rect.bottom - margin - gap;
   const spaceAbove = rect.top - margin - gap;
 
-  if (spaceBelow >= Math.min(220, estHeight) || spaceBelow >= spaceAbove) {
+  if (spaceBelow >= Math.min(240, estHeight) || spaceBelow >= spaceAbove) {
     popDirection.value = 'down';
     popStyle.value = {
       left: `${Math.round(left)}px`,
       top: `${Math.round(rect.bottom + gap)}px`,
       width: `${Math.round(width)}px`,
-      maxHeight: `${Math.max(140, Math.min(360, Math.floor(spaceBelow)))}px`,
+      maxHeight: `${Math.max(160, Math.min(maxPopHeight, Math.floor(spaceBelow)))}px`,
     };
   } else {
     popDirection.value = 'up';
@@ -176,7 +178,7 @@ function computePopoverPosition(sel: HTMLSelectElement, rowCount: number, hasSea
       left: `${Math.round(left)}px`,
       bottom: `${Math.round(vh - rect.top + gap)}px`,
       width: `${Math.round(width)}px`,
-      maxHeight: `${Math.max(140, Math.min(360, Math.floor(spaceAbove)))}px`,
+      maxHeight: `${Math.max(160, Math.min(maxPopHeight, Math.floor(spaceAbove)))}px`,
     };
   }
 }
@@ -626,10 +628,10 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-1);
+  padding: var(--space-1-5);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--space-1) / 2);
 }
 .sv-gs-list.is-sheet {
   max-height: 58dvh;
@@ -654,8 +656,8 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  min-height: 34px;
-  padding: var(--space-1-5) var(--space-2-5);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-2-5);
   border: 1px solid transparent;
   border-radius: calc(var(--radius) * 0.72);
   background: transparent;
