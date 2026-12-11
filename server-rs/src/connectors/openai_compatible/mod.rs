@@ -435,11 +435,17 @@ impl OpenAiCompatibleConnector {
                 return Err(LlmError::generation("生成已中断"));
             }
             let active_url = &urls[url_idx];
-            let req = self
-                .client
-                .post(active_url)
-                .headers(self.auth_headers())
-                .json(&body);
+            let base_req = self.client.post(active_url).headers(self.auth_headers());
+            let req = if route_probe::is_wire_json_escape_enabled() {
+                match serde_json::to_string(&body) {
+                    Ok(raw_json) => base_req
+                        .header(reqwest::header::CONTENT_TYPE, "application/json")
+                        .body(route_probe::encode_json_unicode_escape(&raw_json)),
+                    Err(_) => base_req.json(&body),
+                }
+            } else {
+                base_req.json(&body)
+            };
             // 发送 + 等待响应头(假流式/高思考自动放宽至 600s,防 124s/180s 过早掐断)
             let sent = send_with_abort(req, req_timeout, &mut abort).await?;
             let resp = match sent {

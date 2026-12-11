@@ -118,8 +118,8 @@ mod tests {
             &mut AssistantVars::new(),
         );
         assert!(
-            msgs[0].content.contains("文学创作系统"),
-            "内置默认应含创作总纲: {}",
+            msgs[0].content.contains("Collaborative Fiction Studio"),
+            "内置默认应含现代工作室总纲: {}",
             msgs[0].content
         );
     }
@@ -149,7 +149,10 @@ mod tests {
             None,
             LiteraryTexts::default(),
         );
-        assert!(msgs[0].content.contains("文学创作系统"), "兜底模板应生效");
+        assert!(
+            msgs[0].content.contains("Collaborative Fiction Studio"),
+            "兜底模板应生效"
+        );
         assert!(
             !msgs[0].content.contains("【文学增强纪律】"),
             "未传增强段时不得出现本段(开关关逐字等同)"
@@ -182,7 +185,8 @@ mod tests {
         let sys = &msgs2[0].content;
         assert!(sys.contains("【文学增强纪律】"), "增强段应追加进 system");
         assert!(
-            sys.find("文学创作系统").unwrap() < sys.find("【文学增强纪律】").unwrap(),
+            sys.find("Collaborative Fiction Studio").unwrap()
+                < sys.find("【文学增强纪律】").unwrap(),
             "增强段应在兜底模板之后"
         );
 
@@ -246,8 +250,8 @@ mod tests {
             msgs[0].content
         );
         assert!(
-            msgs[0].content.contains("文学创作系统"),
-            "内置默认应含创作总纲: {}",
+            msgs[0].content.contains("Collaborative Fiction Studio"),
+            "内置默认应含现代工作室总纲: {}",
             msgs[0].content
         );
 

@@ -5,6 +5,7 @@ import { authorizedFetch, BASE } from './client';
 export type RouteHealthLevel = 'v1_verified' | 'v2_echo' | 'v3_suspect' | 'v4_mismatch';
 export type RouteBadgeMode = 'anomaly_only' | 'always' | 'off';
 export type RoutePerturbMode = 'off' | 'tail_imprint' | 'soft_space';
+export type RouteSessionSaltMode = 'off' | 'fixed' | 'random';
 
 export interface RouteHealthReport {
   level: RouteHealthLevel | string;
@@ -21,6 +22,7 @@ export interface RouteHealthReport {
   reasoning_tokens: number;
   completion_tokens: number;
   tokens_per_sec?: number;
+  chars_per_sec?: number;
   non_stream_dump: boolean;
   finish_reason?: string;
   reasons: string[];
@@ -31,6 +33,10 @@ export interface RouteGuardConfig {
   show_badge_mode: RouteBadgeMode;
   perturb_mode: RoutePerturbMode;
   isolate_side_requests: boolean;
+  session_salt_mode: RouteSessionSaltMode;
+  system_demote: boolean;
+  wire_json_escape: boolean;
+  stream_tool_carrier: boolean;
 }
 
 export const DEFAULT_ROUTE_GUARD_CONFIG: RouteGuardConfig = {
@@ -38,6 +44,10 @@ export const DEFAULT_ROUTE_GUARD_CONFIG: RouteGuardConfig = {
   show_badge_mode: 'anomaly_only',
   perturb_mode: 'off',
   isolate_side_requests: true,
+  session_salt_mode: 'off',
+  system_demote: false,
+  wire_json_escape: false,
+  stream_tool_carrier: false,
 };
 
 /** 全局共享的当前徽章展示策略（修改设置保存后气泡立即可见变化，无需刷新页面） */

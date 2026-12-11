@@ -250,6 +250,21 @@ impl AgentEngine {
         let generate_handler = self.make_generate_handler();
         let import_handler = self.make_import_handler();
         for script in all {
+            // 纯前端浏览器 DOM / fetch 劫持脚本（如卢克之光、双马尾等大型控制面板）依赖浏览器 window/document，
+            // 仅在前端隔离沙箱执行；跳过无头后端 QuickJS 避免每轮白跑并刷 `window is not defined` 告警。
+            if script.content.len() > 256 * 1024
+                || script.content.contains("document.createElement")
+                || script.content.contains("window.fetch")
+                || script.content.contains("window.parent")
+            {
+                tracing::debug!(
+                    character_id = character_id.to_string(),
+                    script = script.name,
+                    bytes = script.content.len(),
+                    "跳过纯前端浏览器脚本的后端 QuickJS 执行"
+                );
+                continue;
+            }
             // 每次执行新建 EvalBridge(共享 scopes + 角色 id);运行时为同步阻塞,
             // 经 spawn_blocking 隔离,避免阻塞 tokio 运行时(quickjs 非线程安全,
             // 每次执行独立 Runtime,天然无跨线程共享)。

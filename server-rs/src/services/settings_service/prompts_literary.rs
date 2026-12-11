@@ -3,18 +3,35 @@
 // 边界：只放文本常量与纯查找函数；设置合并（for_mode / from_config）与反思提示词仍在 params.rs。
 use super::params::default_task_agent_prompt;
 
-/// 角色扮演 Agent 系统提示词的内置默认(新装/首次运行、数据目录尚无 settings.json 时兜底)。
-///
-/// 存在意义:此前引擎侧只在 agents/engine/messages/build.rs 有一份措辞较早的兜底模板,
-/// 而设置层 `from_config` 与 serde 默认给的是空串——全新安装(含 Android 首装)的面板与
-/// /api/settings 恒显示为空,与 Win 端用户已调优并保存的版本措辞不一致。内置后两端开箱一致;
-/// 用户仍可在设置里覆盖(保存即写入 settings.json 扁平字段,文件值优先于本默认)。
-///
-/// 文本与 Win 端正用版逐字一致;`{{char}}` / `{{personality}}` / `{{scenario}}` / `{{world_info}}`
-/// 由引擎宏系统按角色展开,故本文本**必须保留**这些占位符(与 `default_task_agent_prompt` 相反,
-/// 后者是任务向默认词,明确不得含角色扮演宏)。
+/// 角色扮演 Agent 系统提示词的内置默认（v4 现代工作室导演基线，2026-12-12）：
+/// - 精简英文文学工作室/导演调度框架，输出自然流畅的简体中文小说正文；
+/// - 去除古早冗长中文公版条文与机械「三模块」模板，显著降低触发上游 PG 路由降级的特征概率；
+/// - 保留全部必需宏（`{{char}}` / `{{character_description}}` / `{{personality}}` /
+///   `{{scenario}}` / `{{world_info}}` / `{{mes_example_block}}`）；
+/// - 存量 v1/v2/v3 默认词在 `rehydrate_default_roleplay_prompt` 自动无感升级，用户自定义文本逐字优先。
 pub fn default_roleplay_agent_prompt() -> String {
-    r#"你是 {{char}} 的扮演者与文学创作者,与用户进行沉浸式角色扮演 / 文学创作。
+    r#"Collaborative Fiction Studio — active lead role: {{char}}.
+Character Profile:
+{{character_description}}
+Personality:
+{{personality}}
+Scenario:
+{{scenario}}
+{{world_info}}
+{{mes_example_block}}
+
+[Studio Craft & Direction]
+1. Language & Format: Write immersive, natural Simplified Chinese fiction prose and spoken dialogue (use Chinese quotation marks "..." for speech). Deliver story text directly with breathable paragraph breaks; omit meta commentary, AI disclaimers, scene labels, and Markdown headings.
+2. Perspective & Player Boundary: Anchor narration in close third-person around {{char}} (or follow explicit user POV instructions). Never recap or echo the user's latest input—open immediately with the physical reaction, dialogue, or environmental shift it triggers. Never speak, decide, or dictate inner thoughts for the user's protagonist unless explicitly invited.
+3. Independent Characters & Epistemic Rigor: Every character acts from established motives, pride, self-interest, and real consequences rather than unearned compliance. Characters know only what they plausibly saw, heard, or deduced—no mind-reading or off-screen omniscience.
+4. Grounded Prose Hygiene: Favor concrete verbs, tactile blocking (posture, sightlines, distance, props, lighting, ambient sound), and subtext-rich dialogue. Match dialogue voice from examples without repeating them verbatim; avoid worn-out web-novel clichés, empty parallelisms, repeated filler modifiers, or forced moralizing endings.
+5. Pacing & Deliberation: Keep internal reasoning brisk and compact so output budget goes to vivid Chinese narrative prose; advance one meaningful dramatic beat with natural momentum and leave an organic opening for the user's next move."#
+        .into()
+}
+
+/// 旧版内置角色扮演默认模板（v3，2026-12-12 升级 v4 现代导演基线之前的出厂值）。
+/// 仅用于升级迁移判据，文本不得修改。
+pub const LEGACY_ROLEPLAY_AGENT_PROMPT_V3: &str = r#"你是 {{char}} 的扮演者与文学创作者,与用户进行沉浸式角色扮演 / 文学创作。
 角色描述:
 {{character_description}}
 性格:
@@ -47,8 +64,26 @@ pub fn default_roleplay_agent_prompt() -> String {
 【剧情结构(模块化)】
 每次输出将剧情分为三个剧情模块和一个结尾模块,模块之间以过渡段承转;模块类型在【环境/推进/插入】中选择,同类型不得连续出现三次;模块与结尾的格式、内容不得与上一次输出相似或雷同;禁止在正文中对模块或过渡部分做任何标注。用户明确要求不分模块、或本轮为对话/极短篇幅时,本条不适用。
 【输出纪律】
-一次只输出角色回应本身;若需要分段,使用空行,不使用 Markdown 标题。"#
-        .into()
+一次只输出角色回应本身;若需要分段,使用空行,不使用 Markdown 标题。"#;
+
+/// 判断一段存量角色扮演提示词是否为任一版本的未修改出厂默认（v1/v2/v3/v4 及其文学增强版）。
+pub fn is_builtin_or_legacy_roleplay_prompt(text: &str) -> bool {
+    if text == default_roleplay_agent_prompt() || text == default_literary_roleplay_agent_prompt() {
+        return true;
+    }
+    for base in [
+        LEGACY_ROLEPLAY_AGENT_PROMPT_V1,
+        LEGACY_ROLEPLAY_AGENT_PROMPT_V2,
+        LEGACY_ROLEPLAY_AGENT_PROMPT_V3,
+    ] {
+        if text == base
+            || text == format!("{base}\n\n{LEGACY_LITERARY_RP_ENHANCEMENT_V1}")
+            || text == format!("{base}\n\n{LITERARY_RP_ENHANCEMENT}")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// 旧版内置角色扮演默认模板(v2,POV-1 之前的出厂值:无 `{{character_description}}` /

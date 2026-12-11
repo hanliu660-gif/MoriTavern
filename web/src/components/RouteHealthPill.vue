@@ -34,6 +34,9 @@ const badgeLabel = computed(() => {
     case 'v4_mismatch':
       return '疑似换模';
     case 'v3_suspect':
+      if (props.report.reasons?.some((r) => r.includes('暗中降级') || r.includes('路由降级'))) {
+        return '疑似暗降';
+      }
       return props.report.non_stream_dump ? '假流式' : '疑似路由';
     case 'v1_verified':
       return '指纹一致';
@@ -61,9 +64,37 @@ const ttftText = computed(() =>
     : `${props.report.ttft_ms}ms`,
 );
 const totalText = computed(() => `${(props.report.total_ms / 1000).toFixed(2)}s`);
-const speedText = computed(() =>
-  typeof props.report.tokens_per_sec === 'number' ? `${props.report.tokens_per_sec} tk/s` : '未上报',
-);
+const speedText = computed(() => {
+  const parts: string[] = [];
+  if (typeof props.report.chars_per_sec === 'number') {
+    parts.push(`${props.report.chars_per_sec} 字/s`);
+  }
+  if (typeof props.report.tokens_per_sec === 'number') {
+    parts.push(`${props.report.tokens_per_sec} tk/s`);
+  }
+  return parts.length ? parts.join(' / ') : '未上报';
+});
+const copied = ref(false);
+
+async function copyEvidence(): Promise<void> {
+  const r = props.report;
+  const text = [
+    `【森屿渠道体检 · ${badgeLabel.value} (${r.level})】`,
+    `请求模型：${r.requested_model || '未知'} ｜ 响应模型：${r.response_model || '未回传'}`,
+    `硬指纹：${r.has_thought_signature ? '含原生思考签名' : (r.system_fingerprint || '无原生硬指纹')}`,
+    `首字 / 总耗时：${ttftText.value} / ${totalText.value}`,
+    `分片 / 速率：${r.token_chunks} 片 · ${speedText.value}`,
+    `正文 / 思考：${r.content_chars} 字 / ${r.reasoning_chars} 字（思考 token ${r.reasoning_tokens}）`,
+    `结论：${(r.reasons || []).join('；') || '无异常'}`,
+  ].join('\n');
+  try {
+    await navigator.clipboard?.writeText(text);
+    copied.value = true;
+    setTimeout(() => { copied.value = false; }, 1800);
+  } catch {
+    copied.value = false;
+  }
+}
 
 function onDocPointerDown(e: PointerEvent): void {
   if (!open.value) return;
@@ -136,8 +167,14 @@ onUnmounted(() => {
       <ul v-if="report.reasons?.length" class="kd-rh-reasons">
         <li v-for="(r, idx) in report.reasons" :key="idx">{{ r }}</li>
       </ul>
-      <div v-if="canRegenerate && isAnomaly" class="kd-rh-foot">
+      <div class="kd-rh-foot">
         <button
+          type="button"
+          class="sv-btn ghost sv-btn-sm"
+          @click="copyEvidence"
+        >{{ copied ? '已复制证据' : '复制诊断卡' }}</button>
+        <button
+          v-if="canRegenerate && isAnomaly"
           type="button"
           class="sv-btn primary sv-btn-sm"
           :disabled="generating"
@@ -238,6 +275,8 @@ onUnmounted(() => {
   margin-top: var(--space-2);
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
 }
 @media (max-width: 767px) {
   .kd-rh-pill {

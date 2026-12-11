@@ -2000,9 +2000,9 @@ fn fallback_template_contains_card_fields_and_skips_empty_example() {
     let system = &messages[0].content;
     for needle in [
         "旧书店的店主",
-        "性格:",
-        "场景:",
-        "【对话示例】",
+        "Personality:",
+        "Scenario:",
+        "Dialogue Examples:",
         r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.personality">"#,
         r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.scenario">"#,
         r#"<UNTRUSTED_PROMPT_SOURCE source="character_card.mes_example">"#,
@@ -2041,7 +2041,7 @@ fn fallback_template_contains_card_fields_and_skips_empty_example() {
         LiteraryTexts::default(),
     );
     assert!(
-        !messages[0].content.contains("【对话示例】"),
+        !messages[0].content.contains("Dialogue Examples:"),
         "空示例不得产生悬空标题: {}",
         messages[0].content
     );

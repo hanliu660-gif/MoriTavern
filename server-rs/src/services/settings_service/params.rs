@@ -476,10 +476,14 @@ pub fn default_coding_task_agent_prompt() -> String {
 // 以 pub use 保持 `settings_service::params::...` 既有路径不变。
 pub use super::prompts_literary::{
     default_literary_roleplay_agent_prompt, default_literary_task_agent_prompt,
-    default_roleplay_agent_prompt, is_valid_literary_recommend_preset,
-    is_valid_literary_style_preset, literary_recommend_values, literary_style_text,
+    default_roleplay_agent_prompt, is_builtin_or_legacy_roleplay_prompt,
+    is_valid_literary_recommend_preset, is_valid_literary_style_preset, literary_recommend_values,
+    literary_style_text, LITERARY_NOTE, LITERARY_RP_ENHANCEMENT, LITERARY_TAIL,
+};
+#[cfg(test)]
+pub use super::prompts_literary::{
     LEGACY_LITERARY_RP_ENHANCEMENT_V1, LEGACY_ROLEPLAY_AGENT_PROMPT_V1,
-    LEGACY_ROLEPLAY_AGENT_PROMPT_V2, LITERARY_NOTE, LITERARY_RP_ENHANCEMENT, LITERARY_TAIL,
+    LEGACY_ROLEPLAY_AGENT_PROMPT_V2, LEGACY_ROLEPLAY_AGENT_PROMPT_V3,
 };
 
 /// 角色扮演模式缺省反思提示词(deep / agent 模式的反思步骤用;空 = 走机械规则)。
@@ -693,28 +697,7 @@ impl RuntimeSettings {
     /// 用户可用设置页「恢复默认提示词」(清空 → load 期回填新版)自愈。
     /// 空串不经本入口:它是「用内置兜底模板」的有效值,由 `secret.rs` 的回填分支处理。
     pub fn rehydrate_default_roleplay_prompt(&mut self) {
-        let legacy_literary_v1 = format!(
-            "{}\n\n{}",
-            LEGACY_ROLEPLAY_AGENT_PROMPT_V1, LEGACY_LITERARY_RP_ENHANCEMENT_V1
-        );
-        // POV-1/CARD-1 之前的 v2 默认词及其两种文学版:
-        //   v2 单独 / v2 + v1 文学增强段 / v2 + 现行文学增强段
-        let legacy_v2_literary_old = format!(
-            "{}\n\n{}",
-            LEGACY_ROLEPLAY_AGENT_PROMPT_V2, LEGACY_LITERARY_RP_ENHANCEMENT_V1
-        );
-        let legacy_v2_literary_current = format!(
-            "{}\n\n{}",
-            LEGACY_ROLEPLAY_AGENT_PROMPT_V2, LITERARY_RP_ENHANCEMENT
-        );
-        if self.agent_system_prompt.0 == default_roleplay_agent_prompt()
-            || self.agent_system_prompt.0 == default_literary_roleplay_agent_prompt()
-            || self.agent_system_prompt.0 == LEGACY_ROLEPLAY_AGENT_PROMPT_V1
-            || self.agent_system_prompt.0 == legacy_literary_v1
-            || self.agent_system_prompt.0 == LEGACY_ROLEPLAY_AGENT_PROMPT_V2
-            || self.agent_system_prompt.0 == legacy_v2_literary_old
-            || self.agent_system_prompt.0 == legacy_v2_literary_current
-        {
+        if is_builtin_or_legacy_roleplay_prompt(&self.agent_system_prompt.0) {
             self.agent_system_prompt = RoleplayPromptConfig(self.roleplay_default_prompt());
         }
     }

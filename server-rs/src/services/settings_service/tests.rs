@@ -6,8 +6,9 @@ use super::params::{
     default_literary_reflect_prompt, default_literary_roleplay_agent_prompt,
     default_reflect_prompt, LEGACY_LITERARY_REFLECT_ENHANCEMENT_V1,
     LEGACY_LITERARY_RP_ENHANCEMENT_V1, LEGACY_REFLECT_PROMPT_V1, LEGACY_REFLECT_PROMPT_V2,
-    LEGACY_ROLEPLAY_AGENT_PROMPT_V1, LEGACY_ROLEPLAY_AGENT_PROMPT_V2, LITERARY_NOTE,
-    LITERARY_REFLECT_ENHANCEMENT, LITERARY_RP_ENHANCEMENT, LITERARY_TAIL,
+    LEGACY_ROLEPLAY_AGENT_PROMPT_V1, LEGACY_ROLEPLAY_AGENT_PROMPT_V2,
+    LEGACY_ROLEPLAY_AGENT_PROMPT_V3, LITERARY_NOTE, LITERARY_REFLECT_ENHANCEMENT,
+    LITERARY_RP_ENHANCEMENT, LITERARY_TAIL,
 };
 use super::prompts_literary::{
     LITERARY_STYLE_CLASSICAL, LITERARY_STYLE_HARDBOILED, LITERARY_STYLE_LIGHTNOVEL,
@@ -1222,12 +1223,12 @@ fn roleplay_default_prompt_includes_card_fields() {
         assert!(prompt.contains(ph), "默认词缺占位符 {ph}: {prompt}");
     }
     assert!(
-        prompt.contains("有对话示例时,口吻与句式贴近示例"),
-        "规则 7 应改为「有示例时贴近、不得复述」: {prompt}"
+        prompt.contains("Match dialogue voice from examples without repeating them verbatim"),
+        "规则 4 应保留「贴近对话示例、不得复述」约束: {prompt}"
     );
     assert!(
-        prompt.contains("不替用户角色写内心") || prompt.contains("不得代写或替其做决定"),
-        "默认词应补代答禁令: {prompt}"
+        prompt.contains("Never speak, decide, or dictate inner thoughts"),
+        "默认词应保留代答禁令: {prompt}"
     );
     assert!(
         default_literary_roleplay_agent_prompt().starts_with(&prompt),
@@ -1377,14 +1378,24 @@ fn roleplay_default_prompt_is_materialized_on_new_install() {
     }
     // 与引擎内置兜底模板同源的标志性段落,便于维护者识别两份文本的对应关系
     for seg in [
-        "【创作总纲】",
-        "【角色扮演规则】",
-        "【写作要求】",
-        "【剧情结构(模块化)】",
-        "【输出纪律】",
+        "Collaborative Fiction Studio",
+        "[Studio Craft & Direction]",
+        "Simplified Chinese",
+        "Player Boundary",
+        "Grounded Prose Hygiene",
     ] {
         assert!(p.contains(seg), "默认词应含段落 {seg}");
     }
+    // v3 旧默认也必须能无感升级到 v4 新默认
+    let mut legacy_v3 = s.clone();
+    legacy_v3.agent_system_prompt =
+        RoleplayPromptConfig(LEGACY_ROLEPLAY_AGENT_PROMPT_V3.to_string());
+    legacy_v3.rehydrate_default_roleplay_prompt();
+    assert_eq!(
+        legacy_v3.agent_system_prompt.0,
+        default_roleplay_agent_prompt(),
+        "v3 存量默认词应自动升级到 v4 现代导演基线"
+    );
 }
 
 /// 已存在 settings.json 且该字段为空(此前安装/用户显式清空后未改)→ load 物化内置默认;

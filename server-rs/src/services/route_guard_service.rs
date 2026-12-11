@@ -21,6 +21,10 @@ fn default_perturb_mode() -> String {
     "off".to_string()
 }
 
+fn default_session_salt_mode() -> String {
+    "off".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RouteGuardConfig {
     /// 是否启用只读路由/掉包体检（记录真实响应模型、思考签名、流式分片与耗时）
@@ -35,6 +39,18 @@ pub struct RouteGuardConfig {
     /// 副请求隔离：跳过生图副 API、记忆蒸馏、反思、任务模式等非主聊天调用
     #[serde(default = "default_true")]
     pub isolate_side_requests: bool,
+    /// 原生防 PG 路由 · 前缀加盐："off" | "fixed"（同会话固定保缓存）| "random"（每轮随机）
+    #[serde(default = "default_session_salt_mode")]
+    pub session_salt_mode: String,
+    /// 原生防 PG 路由 · 系统词下沉：将顶部大段角色/世界书 system 块沉至对话历史后（仅作用于出站副本）
+    #[serde(default)]
+    pub system_demote: bool,
+    /// 原生防 PG 路由 · JSON 传输转义护甲：出站序列化时将非 ASCII 字符转为标准 RFC 8259 `\uXXXX`
+    #[serde(default)]
+    pub wire_json_escape: bool,
+    /// 原生防 PG 路由 · 流式无害工具位：无业务工具时附带 `tool_choice: "none"` 占位声明，保真流式防路由
+    #[serde(default)]
+    pub stream_tool_carrier: bool,
 }
 
 impl Default for RouteGuardConfig {
@@ -44,6 +60,10 @@ impl Default for RouteGuardConfig {
             show_badge_mode: default_badge_mode(),
             perturb_mode: default_perturb_mode(),
             isolate_side_requests: true,
+            session_salt_mode: default_session_salt_mode(),
+            system_demote: false,
+            wire_json_escape: false,
+            stream_tool_carrier: false,
         }
     }
 }
@@ -58,6 +78,11 @@ impl RouteGuardConfig {
         self.perturb_mode = match self.perturb_mode.trim().to_ascii_lowercase().as_str() {
             "tail_imprint" => "tail_imprint".to_string(),
             "soft_space" => "soft_space".to_string(),
+            _ => "off".to_string(),
+        };
+        self.session_salt_mode = match self.session_salt_mode.trim().to_ascii_lowercase().as_str() {
+            "fixed" => "fixed".to_string(),
+            "random" => "random".to_string(),
             _ => "off".to_string(),
         };
     }
@@ -131,9 +156,17 @@ mod tests {
                 show_badge_mode: "always".into(),
                 perturb_mode: "tail_imprint".into(),
                 isolate_side_requests: true,
+                session_salt_mode: "random".into(),
+                system_demote: true,
+                wire_json_escape: true,
+                stream_tool_carrier: true,
             })
             .unwrap();
         assert_eq!(updated.perturb_mode, "tail_imprint");
+        assert_eq!(updated.session_salt_mode, "random");
+        assert!(updated.system_demote);
+        assert!(updated.wire_json_escape);
+        assert!(updated.stream_tool_carrier);
 
         let reloaded = RouteGuardService::new(dir.clone());
         assert_eq!(reloaded.get(), updated);

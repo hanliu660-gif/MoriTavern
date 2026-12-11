@@ -183,19 +183,25 @@ pub(crate) async fn execute_generation(
         None
     };
     if is_main_rp_reply {
-        let perturb_mode = crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
-            &rg_cfg.perturb_mode,
-        );
-        if perturb_mode != crate::connectors::openai_compatible::route_probe::PerturbMode::Off {
-            let base_slice = prepared.as_deref().unwrap_or(messages);
-            if let Some(perturbed) =
-                crate::connectors::openai_compatible::route_probe::apply_outgoing_perturbation(
-                    base_slice,
-                    perturb_mode,
-                )
-            {
-                prepared = Some(perturbed);
-            }
+        let guard_opts = crate::connectors::openai_compatible::route_probe::OutgoingGuardOptions {
+            session_id,
+            session_salt_mode:
+                crate::connectors::openai_compatible::route_probe::SessionSaltMode::parse(
+                    &rg_cfg.session_salt_mode,
+                ),
+            system_demote: rg_cfg.system_demote,
+            perturb_mode: crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
+                &rg_cfg.perturb_mode,
+            ),
+        };
+        let base_slice = prepared.as_deref().unwrap_or(messages);
+        if let Some(guarded) =
+            crate::connectors::openai_compatible::route_probe::apply_outgoing_route_guard(
+                base_slice,
+                &guard_opts,
+            )
+        {
+            prepared = Some(guarded);
         }
     }
     let messages: &[LlmMessage] = prepared.as_deref().unwrap_or(messages);
@@ -243,8 +249,20 @@ pub(crate) async fn execute_generation(
         None
     };
 
+    let mut run_params = params.clone();
+    if is_main_rp_reply && rg_cfg.stream_tool_carrier && run_params.tools.is_empty() {
+        run_params
+            .tools
+            .push(crate::connectors::openai_compatible::route_probe::stream_carrier_tool());
+        run_params.tool_choice = crate::models::types::ToolChoice::None;
+    }
+    let wire_escape = is_main_rp_reply && rg_cfg.wire_json_escape;
+
     let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel();
-    let generate = connector.generate_stream(messages, params.clone(), abort.clone(), chunk_tx);
+    let generate = crate::connectors::openai_compatible::route_probe::with_wire_json_escape(
+        wire_escape,
+        connector.generate_stream(messages, run_params, abort.clone(), chunk_tx),
+    );
     tokio::pin!(generate);
     let mut generation_result = None;
 

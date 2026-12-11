@@ -83,14 +83,35 @@ describe('RouteHealthPill & RouteGuardSection', () => {
     expect(pill.text()).toContain('疑似换模');
     await pill.trigger('click');
     expect(wWarn.find('.kd-rh-pop').text()).toContain('gemini-2.0-flash');
-    await wWarn.find('.kd-rh-foot button').trigger('click');
+    expect(wWarn.find('.kd-rh-foot').text()).toContain('复制诊断卡');
+    await wWarn.find('.kd-rh-foot .sv-btn.primary').trigger('click');
     expect(wWarn.emitted('regenerate')).toBeTruthy();
+
+    // V3 暗降告警应直接标「疑似暗降」并展示字速
+    const wDowngrade = mount(RouteHealthPill, {
+      props: {
+        report: mkReport({
+          level: 'v3_suspect',
+          chars_per_sec: 143,
+          reasons: ['高阶模型零思考且异常高速输出（143 字/s，首字 5.4s），高度疑似后台暗中降级'],
+        }),
+      },
+    });
+    expect(wDowngrade.find('.kd-rh-pill').text()).toContain('疑似暗降');
   });
 
-  it('mounts RouteGuardSection settings controls cleanly', () => {
+  it('mounts RouteGuardSection settings controls and one-click PG anti-route preset cleanly', async () => {
     const w = mount(RouteGuardSection, { props: { show: true } });
     expect(w.text()).toContain('渠道体检');
+    expect(w.text()).toContain('原生防 PG 路由');
+    expect(w.text()).toContain('系统词下沉');
+    expect(w.text()).toContain('JSON 传输转义护甲');
+    expect(w.text()).toContain('流式无害工具位');
     expect(w.text()).toContain('高级实验项');
     expect(w.text()).toContain('保缓存尾部印记');
+    const quickBtn = w.findAll('button').find((b) => b.text().includes('一键开启推荐组合'));
+    expect(quickBtn).toBeTruthy();
+    await quickBtn!.trigger('click');
+    expect(w.text()).toContain('已填入原生 PG 防路由推荐组合');
   });
 });

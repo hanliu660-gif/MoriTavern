@@ -512,7 +512,10 @@ async fn roleplay_default_prompt_visible_on_fresh_install() {
     ] {
         assert!(p.contains(ph), "默认词应含占位符 {ph} 供宏展开");
     }
-    assert!(p.contains("【创作总纲】"), "默认词应含创作总纲段: {p:.80}");
+    assert!(
+        p.contains("Collaborative Fiction Studio") && p.contains("[Studio Craft & Direction]"),
+        "默认词应含现代工作室导演总纲段: {p:.80}"
+    );
 
     // 模式隔离不因新默认退化:task 视角仍是任务向默认词,不含角色扮演宏
     let (_, t) = send_json(app, "GET", "/api/settings?mode=task", json!({})).await;

@@ -20,6 +20,29 @@ function markDirty(): void {
   dirty.value = true;
 }
 
+async function applyPgRecommended(): Promise<void> {
+  draft.value = {
+    ...draft.value,
+    session_salt_mode: 'random',
+    system_demote: true,
+    wire_json_escape: true,
+    stream_tool_carrier: true,
+  };
+  await save('已一键开启并保存原生 PG 防路由推荐组合（随机加盐 + 系统词下沉 + JSON 转义 + 流式工具位），下一轮主聊天立即生效');
+}
+
+async function resetPgPassthrough(): Promise<void> {
+  draft.value = {
+    ...draft.value,
+    session_salt_mode: 'off',
+    system_demote: false,
+    wire_json_escape: false,
+    stream_tool_carrier: false,
+    perturb_mode: 'off',
+  };
+  await save('已切回全部原样透传并保存');
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   feedback.value = null;
@@ -33,13 +56,13 @@ async function load(): Promise<void> {
   }
 }
 
-async function save(): Promise<void> {
+async function save(okText = '已保存，下一轮主聊天立即生效'): Promise<void> {
   saving.value = true;
   feedback.value = null;
   try {
     draft.value = await updateRouteGuardConfig(draft.value);
     dirty.value = false;
-    feedback.value = { kind: 'ok', text: '已保存，下一轮主聊天立即生效' };
+    feedback.value = { kind: 'ok', text: okText };
   } catch (e) {
     feedback.value = { kind: 'err', text: `保存失败：${(e as Error).message}` };
   } finally {
@@ -85,13 +108,54 @@ watch(
 
       <label class="kd-rg-check">
         <input v-model="draft.isolate_side_requests" type="checkbox" @change="markDirty" />
-        <span>副请求隔离（仅检测角色扮演主聊天，自动跳过生图副 API、反思与任务模式）</span>
+        <span>副请求隔离（仅作用于角色扮演主聊天，自动跳过生图副 API、反思与任务模式）</span>
       </label>
 
+      <div class="kd-rg-group">
+        <div class="kd-rg-group-head">
+          <strong>原生防 PG 路由（无需装任何插件）</strong>
+          <div class="kd-rg-quick-btns">
+            <button type="button" class="sv-btn sv-btn-sm" @click="applyPgRecommended">
+              一键开启推荐组合
+            </button>
+            <button type="button" class="sv-btn ghost sv-btn-sm" @click="resetPgPassthrough">
+              全部原样透传
+            </button>
+          </div>
+        </div>
+        <p class="sv-note">
+          在 Rust 后端出站层执行，双端原生生效且绝不修改本地聊天记录；用于降低公益站与 Google PG 将高阶模型（4A / 4H）静默降级路由的概率（受上游负载与账号影响，不保证 100% 必中）。
+        </p>
+
+        <div class="sv-inp-row">
+          <label class="sv-inp-tag">前缀加盐</label>
+          <select v-model="draft.session_salt_mode" class="sv-select" @change="markDirty">
+            <option value="off">关闭（默认，原样发送顶部系统提示词）</option>
+            <option value="fixed">同会话固定标识（打散公共预设哈希，同时保住本会话前缀缓存）</option>
+            <option value="random">每轮随机标识（最强防静态前缀归桶，略降前缀缓存命中）</option>
+          </select>
+        </div>
+
+        <label class="kd-rg-check">
+          <input v-model="draft.system_demote" type="checkbox" @change="markDirty" />
+          <span>系统词下沉（将顶部大段角色卡与世界书沉至对话历史之后，打破公版顶部 RP 特征）</span>
+        </label>
+
+        <label class="kd-rg-check">
+          <input v-model="draft.wire_json_escape" type="checkbox" @change="markDirty" />
+          <span>JSON 传输转义护甲（出站将中文转为标准 \uXXXX 编码，上游解析 100% 原样不乱码）</span>
+        </label>
+
+        <label class="kd-rg-check">
+          <input v-model="draft.stream_tool_carrier" type="checkbox" @change="markDirty" />
+          <span>流式无害工具位（无业务工具时附带 tool_choice: none 占位声明，保真流式防路由）</span>
+        </label>
+      </div>
+
       <details class="kd-rg-exp">
-        <summary class="kd-rg-exp-sum">高级实验项：出站尾部微扰（默认关闭，多数场景无效）</summary>
+        <summary class="kd-rg-exp-sum">高级实验项：出站尾部微扰（默认关闭，旧版兼容）</summary>
         <p class="sv-note kd-rg-exp-note">
-          尾部微扰仅在末条用户消息末尾附极短字符以保住前缀缓存，对真实上游风控与路由分类器通常无效；建议保持关闭，优先依赖上方只读体检识别异常渠道。
+          尾部微扰仅在末条用户消息末尾附极短字符；如需对抗 PG 路由，优先使用上方「原生防 PG 路由」组合。
         </p>
         <div class="sv-inp-row">
           <label class="sv-inp-tag">微扰档位</label>
@@ -104,8 +168,8 @@ watch(
       </details>
 
       <div class="sv-btn-row">
-        <button type="button" class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="save">
-          {{ saving ? '保存中…' : '保存渠道体检设置' }}
+        <button type="button" class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="save()">
+          {{ saving ? '保存中…' : '保存渠道体检与防路由设置' }}
         </button>
       </div>
     </div>
@@ -126,6 +190,30 @@ watch(
 }
 .kd-rg-check input {
   margin-top: var(--space-1);
+}
+.kd-rg-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--sv-border);
+  border-radius: var(--radius);
+  background: var(--sv-surface-subtle, var(--sv-surface));
+}
+.kd-rg-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--sv-ink);
+}
+.kd-rg-quick-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
 }
 .kd-rg-exp {
   padding: var(--space-2) var(--space-3);

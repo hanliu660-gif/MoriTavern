@@ -27,6 +27,8 @@ pub struct RouteHealthReport {
     pub completion_tokens: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens_per_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chars_per_sec: Option<f64>,
     pub non_stream_dump: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finish_reason: Option<String>,
@@ -214,10 +216,15 @@ fn looks_like_reasoning_tier_model(requested: &str) -> bool {
         "thinking",
         "reasoner",
         "gemini-4-argon",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
         "gemini-4-neon",
         "gemini-2.5-pro",
         "gemini-3-pro",
+        "gemini-3.1-pro",
+        "claude-opus-4",
         "deepseek-r1",
+        "deepseek-v4",
         "o1-",
         "o3-",
         "o4-",
@@ -231,6 +238,12 @@ pub fn evaluate_route_health(obs: RouteHealthObservation) -> RouteHealthReport {
     let tokens_per_sec = if obs.completion_tokens > 0 && obs.total_ms >= 250 {
         let secs = (obs.total_ms as f64) / 1000.0;
         Some(((obs.completion_tokens as f64) / secs * 10.0).round() / 10.0)
+    } else {
+        None
+    };
+    let chars_per_sec = if obs.content_chars > 0 && obs.total_ms >= 250 {
+        let secs = (obs.total_ms as f64) / 1000.0;
+        Some(((obs.content_chars as f64) / secs * 10.0).round() / 10.0)
     } else {
         None
     };
@@ -270,10 +283,18 @@ pub fn evaluate_route_health(obs: RouteHealthObservation) -> RouteHealthReport {
         && !has_thinking
         && obs.content_chars >= 180
         && obs.total_ms > 0
-        && obs.total_ms < 2500
     {
-        suspect = true;
-        reasons.push("高阶思考模型出现零思考且 2.5 秒内闪吐长文，疑似被路由降级".to_string());
+        if obs.total_ms < 2500 {
+            suspect = true;
+            reasons.push("高阶思考模型出现零思考且 2.5 秒内闪吐长文，疑似被路由降级".to_string());
+        } else if chars_per_sec.is_some_and(|cps| cps >= 100.0) && obs.ttft_ms < 8000 {
+            let cps = chars_per_sec.unwrap_or(0.0);
+            let ttft_s = (obs.ttft_ms as f64) / 1000.0;
+            suspect = true;
+            reasons.push(format!(
+                "高阶模型零思考且异常高速输出（{cps:.0} 字/s，首字 {ttft_s:.1}s），高度疑似后台暗中降级"
+            ));
+        }
     }
 
     let level = if model_mismatch {
@@ -310,6 +331,7 @@ pub fn evaluate_route_health(obs: RouteHealthObservation) -> RouteHealthReport {
         reasoning_tokens: obs.reasoning_tokens,
         completion_tokens: obs.completion_tokens,
         tokens_per_sec,
+        chars_per_sec,
         non_stream_dump,
         finish_reason: obs.finish_reason,
         reasons,
@@ -372,6 +394,35 @@ mod tests {
         o3b.content_chars = 260;
         let v3b = evaluate_route_health(o3b);
         assert_eq!(v3b.level, "v3_suspect");
+
+        // V3c: 高阶模型零思考 + 异常高速吐字（如 5.45s 吐 778 字 ≈ 143 字/s）
+        let mut o3c = base_obs();
+        o3c.requested_model = "pg-gemini-4-argon".into();
+        o3c.response_model = Some("pg-gemini-4-argon".into());
+        o3c.has_thought_signature = false;
+        o3c.reasoning_chars = 0;
+        o3c.reasoning_tokens = 0;
+        o3c.ttft_ms = 5373;
+        o3c.total_ms = 5455;
+        o3c.token_chunks = 18;
+        o3c.content_chars = 778;
+        let v3c = evaluate_route_health(o3c);
+        assert_eq!(v3c.level, "v3_suspect");
+        assert!(v3c.reasons.iter().any(|r| r.contains("暗中降级")));
+
+        // V2b: 4H 正常首字 13.9s、63 字/s 无官方签名（PG 桥接站正常表现，不应误报 V3）
+        let mut o2b = base_obs();
+        o2b.requested_model = "pg-gemini-4-hydrogen".into();
+        o2b.response_model = Some("pg-gemini-4-hydrogen".into());
+        o2b.has_thought_signature = false;
+        o2b.reasoning_chars = 0;
+        o2b.reasoning_tokens = 0;
+        o2b.ttft_ms = 13900;
+        o2b.total_ms = 14100;
+        o2b.token_chunks = 60;
+        o2b.content_chars = 889;
+        let v2b = evaluate_route_health(o2b);
+        assert_eq!(v2b.level, "v2_echo");
 
         // V4: 明确跨档位/跨模型偷换
         let mut o4 = base_obs();
