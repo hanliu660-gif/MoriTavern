@@ -110,8 +110,11 @@ function eventEmitAndWait(ev){
   __kdThPost('cross-event',{name:k,args:__kdThSafeClone(args),wait:true});
   return __kdDispatchLocal(k,args,true);
 }
+function getButtonEvent(name){
+  return 'script_button_'+String(name==null?'':name);
+}
 function eventOnButton(name,fn){
-  var ev=typeof globalThis.getButtonEvent==='function'?globalThis.getButtonEvent(name):('script_button_'+String(name==null?'':name));
+  var ev=typeof globalThis.getButtonEvent==='function'?globalThis.getButtonEvent(name):getButtonEvent(name);
   return eventOn(ev,fn);
 }
 globalThis.__kdOnHostCrossEvent=function(name,args){

@@ -375,6 +375,9 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       | ({ channel?: string; nonce?: string; type?: string; callId?: string; method?: string } & Partial<ResourceSyncMessage>)
       | null;
     if (!m || m.channel !== 'kedai-resource-frame-v1') return;
+    // 独立脚本控制面板弹窗（ScriptPanelModal，nonce 以 sp_ 开头）由弹窗组件独立接管 RPC，
+    // 不能在这里当作未登记资源卡回报错，否则会抢先拦截面板内的 TavernHelper 预设/变量调用。
+    if (typeof m.nonce === 'string' && m.nonce.startsWith('sp_')) return;
     const entry = resourceFrames.get(ev.source as Window);
     if (!entry) {
       // FE-5 C:认不出的来源以前是**静默丢帧**——作者页 await TavernHelper.generate

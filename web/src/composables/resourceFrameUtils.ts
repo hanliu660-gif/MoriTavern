@@ -32,6 +32,8 @@ export interface UseResourceFramesOptions {
   onSaveGlobalRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   onSaveCharacterRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   onSavePresetRegex?: (scripts: RegexScript[]) => Promise<void> | void;
+  /** 脚本通过 TavernHelper.replacePreset / loadPreset 修改预设并落库后刷新宿主状态 */
+  onPresetChanged?: () => Promise<void> | void;
 }
 
 /** MVU 变量树快照(stat_data 为用户可见状态,display_data 为展示层,含 delta_data/schema/initialized_lorebooks) */

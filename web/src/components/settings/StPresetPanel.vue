@@ -3,9 +3,12 @@
 // 完整 messages[] 装配预览 / prompt_order 顺序与 RELATIVE/ABSOLUTE 深度编辑。
 import { ref, computed, watch, onMounted } from 'vue';
 import * as api from '../../api';
+import { askConfirm } from '../../composables/useFeedback';
+import { openScriptPanel, upsertGlobalScriptsFromImport } from '../../composables/useGlobalTavernScripts';
 import { isAndroid } from '../../platform';
 import { useAppStore } from '../../store';
 import { FLOOR_ROLE_LABELS } from '../../composables/usePromptInject';
+import { summarizeStandaloneTavernScript } from '../../utils/tavernScriptDetect';
 
 const PAGE_SIZE = 40;
 const BUILTIN_DEFAULT_PRESET_ID = '__builtin_default__';
@@ -161,6 +164,49 @@ async function onFilePicked(e: Event): Promise<void> {
   if (!file) return;
   busy.value = true;
   try {
+    // 智能识别：玩家常把独立的「酒馆助手脚本 JSON」（如卢克之光 V11.1，type:"script"、无 prompts/prompt_order）
+    // 拖入预设导入框；直接给出清晰说明并支持一键转入「全局酒馆脚本」及打开独立控制面板。
+    let parsedJson: unknown = null;
+    try {
+      parsedJson = JSON.parse(await file.text()) as unknown;
+    } catch {
+      parsedJson = null;
+    }
+    const detectedScript = parsedJson ? summarizeStandaloneTavernScript(parsedJson) : null;
+    if (detectedScript) {
+      const fetchNote = detectedScript.capabilities.hasFetchHook
+        ? '\n\n注意：该脚本包含 ST 浏览器 fetch 发包劫持（拦截 chat-completions），MoriTavern 由 Rust 后端直连上游，该部分劫持不会生效；其控制面板与预设改写能力可在独立控制面板中使用。'
+        : '\n\n导入后可在「脚本与正则 → 酒馆脚本」或聊天区脚本栏一键打开其独立控制面板。';
+      const confirmed = await askConfirm({
+        title: '检测到酒馆助手脚本（非标准预设）',
+        message: `文件「${detectedScript.name}」是酒馆助手脚本（共 ${detectedScript.scriptCount} 项），不含标准预设的 prompts / prompt_order。${fetchNote}\n\n是否直接导入到「全局酒馆脚本」？`,
+        confirmText: detectedScript.capabilities.hasPanelUi ? '导入并打开控制面板' : '导入全局脚本',
+        cancelText: '取消',
+      });
+      if (!confirmed) {
+        setMsg(`已取消：文件「${detectedScript.name}」是酒馆脚本，请前往「脚本与正则 → 酒馆脚本」导入`, true);
+        return;
+      }
+      const { imported } = await upsertGlobalScriptsFromImport(parsedJson);
+      const first = imported[0];
+      if (first && detectedScript.capabilities.hasPanelUi) {
+        openScriptPanel({
+          id: first.id,
+          name: first.name,
+          content: first.content,
+          info: first.info,
+          buttons: first.button?.buttons,
+          scope: 'global',
+        });
+      }
+      setMsg(
+        `已自动分流导入 ${imported.length} 个全局酒馆脚本「${detectedScript.name}」${
+          detectedScript.capabilities.hasFetchHook ? '（ST 发包劫持不生效，面板与预设改写可用）' : ''
+        }`,
+      );
+      return;
+    }
+
     const res = await api.importPresetFile(file, {
       activate: true,
       importRegex: importPresetRegex.value ? 'append' : undefined,

@@ -2648,7 +2648,8 @@ function mountHtmlDocument(rawHtml, m) {
   const deferredHeadScripts = [];
   try {
     doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-    const body = document.body;
+    const body = document.body || (document.documentElement && document.documentElement.appendChild(document.createElement('body')));
+    if (!body) throw new Error('resource-frame document.body unavailable');
     while (body.firstChild) body.removeChild(body.firstChild);
     for (let i = 0; i < doc.body.childNodes.length; i++) {
       const child = doc.body.childNodes[i];

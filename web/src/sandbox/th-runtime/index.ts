@@ -133,13 +133,22 @@ if(__kdState.mvu&&__kdIsPlain(__kdState.mvu.stat_data)&&Object.keys(__kdState.mv
     __kdState.variables.chat.initialized_lorebooks=__kdClone(__kdState.mvu.initialized_lorebooks);
   }
 }
-var __kdApi={iframe_events,tavern_events,eventOn,eventOnce,eventOff,eventRemoveListener,eventMakeFirst,eventMakeLast,eventEmit,eventEmitAndWait,eventClearEvent,eventClearListener,eventClearAll,eventOnButton,getVariables,getVariable,getAllVariables,replaceVariables,updateVariablesWith,insertOrAssignVariables,insertVariables,deleteVariable,registerVariableSchema,registerMvuSchema,getChatMessages,setChatMessages,setChatMessage,createChatMessages,deleteChatMessages,updateChatMessagesWith,getLastMessageId,getCurrentMessageId,initializeGlobal,waitGlobalInitialized,errorCatched,getTavernHelperVersion,getFrontendVersion,getTavernVersion,getIframeName,getMessageId,reloadIframe,isInstalledExtension,getTavernHelperExtensionId,getExtensionType,substitudeMacros,substituteMacros,triggerSlash,triggerSlashWithResult};
+var __kdApi={iframe_events,tavern_events,eventOn,eventOnce,eventOff,eventRemoveListener,eventMakeFirst,eventMakeLast,eventEmit,eventEmitAndWait,eventClearEvent,eventClearListener,eventClearAll,getButtonEvent,eventOnButton,getVariables,getVariable,getAllVariables,replaceVariables,updateVariablesWith,insertOrAssignVariables,insertVariables,deleteVariable,registerVariableSchema,registerMvuSchema,getChatMessages,setChatMessages,setChatMessage,createChatMessages,deleteChatMessages,updateChatMessagesWith,getLastMessageId,getCurrentMessageId,initializeGlobal,waitGlobalInitialized,errorCatched,getTavernHelperVersion,getFrontendVersion,getTavernVersion,getIframeName,getMessageId,reloadIframe,isInstalledExtension,getTavernHelperExtensionId,getExtensionType,substitudeMacros,substituteMacros,triggerSlash,triggerSlashWithResult};
 var __kdUnifiedTh=Object.assign({},__kdPrevTh,__kdEcoExports,__kdApi,{builtin:__kdBuiltin});
 var __kdExports=Object.assign({},__kdEcoExports,__kdApi,{Mvu:Mvu,TavernHelper:__kdUnifiedTh});
 var __kdExpKeys=Object.keys(__kdExports);
 for(var __ei=0;__ei<__kdExpKeys.length;__ei++){
   var __ek=__kdExpKeys[__ei];
   globalThis[__ek]=__kdExports[__ek];
+}
+if(typeof document!=='undefined'&&!document.body&&document.documentElement){
+  try{document.documentElement.appendChild(document.createElement('body'));}catch(_e){}
+}
+if(typeof __kdMemoryStorage==='object'&&__kdMemoryStorage){
+  try{Object.defineProperty(globalThis,'localStorage',{configurable:true,get:function(){return __kdMemoryStorage;}});}catch(_e){}
+}
+if(typeof __kdSessionStorage==='object'&&__kdSessionStorage){
+  try{Object.defineProperty(globalThis,'sessionStorage',{configurable:true,get:function(){return __kdSessionStorage;}});}catch(_e){}
 }
 Object.defineProperty(globalThis,'SillyTavern',{configurable:true,enumerable:true,get:function(){return __kdStProxy;}});
 if(__kdState.sharedGlobals&&__kdIsPlain(__kdState.sharedGlobals)){

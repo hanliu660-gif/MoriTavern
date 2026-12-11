@@ -47,7 +47,7 @@ const UI_NOUNS = [
   { term: '语音朗读 TTS', file: 'components/SettingsHub.vue' },
   { term: '多角色群聊', file: 'components/SettingsHub.vue' },
   { term: '剧情小手机', file: 'components/SettingsHub.vue' },
-  { term: '防止谷歌PG路由', file: 'components/SettingsHub.vue' },
+  { term: '渠道体检', file: 'components/SettingsHub.vue' },
   { term: '多端同步', file: 'components/SettingsHub.vue' },
   { term: 'Agent 设置', file: 'components/SettingsHub.vue' },
   { term: '连接配置', file: 'components/SettingsHub.vue' },

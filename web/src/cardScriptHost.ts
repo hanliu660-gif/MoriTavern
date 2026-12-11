@@ -101,6 +101,8 @@ export interface CardScriptHostOptions {
   onSaveGlobalRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   onSaveCharacterRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   onSavePresetRegex?: (scripts: RegexScript[]) => Promise<void> | void;
+  /** 脚本改写或切换预设并落库后刷新宿主状态 */
+  onPresetChanged?: () => Promise<void> | void;
   /** 统一宿主运行时中枢（跨帧事件/同步增量/host-style/slash 桥） */
   runtimeHub?: TavernRuntimeHub;
 }
@@ -266,6 +268,7 @@ export function makeCardScriptRpcExtensions(
     | 'onSaveGlobalRegex'
     | 'onSaveCharacterRegex'
     | 'onSavePresetRegex'
+    | 'onPresetChanged'
     | 'runtimeHub'
   >,
 ): NonNullable<SandboxExecutionContext['rpcExtensions']> {
@@ -425,10 +428,10 @@ export function makeCardScriptRpcExtensions(
       case 'preset-replace': {
         const name = typeof args[0] === 'string' ? args[0] : 'in_use';
         const preset = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as TavernPresetSnapshot;
-        return { handled: true, value: await replacePresetHost(name, preset, opts.runtimeHub) };
+        return { handled: true, value: await replacePresetHost(name, preset, opts.runtimeHub, opts.onPresetChanged) };
       }
       case 'preset-load': {
-        return { handled: true, value: await loadPresetHost(String(args[0] ?? ''), opts.runtimeHub) };
+        return { handled: true, value: await loadPresetHost(String(args[0] ?? ''), opts.runtimeHub, opts.onPresetChanged) };
       }
       case 'floors-get': {
         return { handled: true, value: await readFloorSummaries() };

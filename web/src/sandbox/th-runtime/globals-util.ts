@@ -210,6 +210,21 @@ var __kdStCtx={
   get name2(){return __kdState.characterName||'';},
   get chatMetadata(){return __kdState.chatMetadata||(__kdState.chatMetadata={});},
   get extensionSettings(){return __kdState.variables.global||(__kdState.variables.global={});},
+  get chatCompletionSettings(){return {preset_settings_openai:typeof getLoadedPresetName==='function'?getLoadedPresetName():(__kdState.presetName||'')};},
+  getPresetManager:function(_type){
+    return {
+      getSelectedPresetName:function(){return typeof getLoadedPresetName==='function'?getLoadedPresetName():(__kdState.presetName||'');},
+      getPresetList:function(){
+        var names=typeof getPresetNames==='function'?getPresetNames().filter(function(n){return n&&n!=='in_use';}):[];
+        var map={};
+        for(var i=0;i<names.length;i++)map[names[i]]=i;
+        return {presets:names.map(function(n){try{return typeof getPreset==='function'?getPreset(n):{name:n};}catch(_e){return {name:n};}}),preset_names:map};
+      },
+      getCompletionPresetByName:function(name){try{return typeof getPreset==='function'?getPreset(name||'in_use'):null;}catch(_e){return null;}},
+      savePreset:function(name,settings){return typeof replacePreset==='function'?replacePreset(name||'in_use',settings):Promise.resolve();},
+      selectPreset:function(name){return typeof loadPreset==='function'?loadPreset(name):false;},
+    };
+  },
   event_types:tavern_events,
   eventSource:__kdEventSource,
   getContext:function(){return __kdStCtx;},

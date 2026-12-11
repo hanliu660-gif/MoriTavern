@@ -10,6 +10,8 @@ import { useAppStore } from '../store';
 import { isAndroid } from '../platform';
 import * as api from '../api';
 import { extractRegexScriptsFromImport, parseScriptTreeImport, stripByExportWith } from '../scriptTreeIO';
+import { openScriptPanel, reloadGlobalScripts } from '../composables/useGlobalTavernScripts';
+import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import {
@@ -181,8 +183,17 @@ async function save(): Promise<void> {
       scope.value,
       scope.value === 'character' ? characterId.value : undefined,
     );
+    if (scope.value === 'global') {
+      await reloadGlobalScripts();
+    }
     imported.value = false;
-    msg.value = { kind: 'ok', text: '脚本已保存(角色脚本在下次消息生成后自动执行)' };
+    msg.value = {
+      kind: 'ok',
+      text:
+        scope.value === 'global'
+          ? '全局酒馆脚本已保存并同步生效（点击脚本行「面板」可打开控制界面）'
+          : '角色脚本已保存（在聊天中授权 JS 后自动执行，点击「面板」可打开控制界面）',
+    };
     setTimeout(() => (msg.value = null), 2500);
   } catch (err) {
     msg.value = { kind: 'err', text: `保存失败:${(err as Error).message}` };
@@ -284,15 +295,43 @@ async function importNow(file: File): Promise<void> {
     trees.value = [...trees.value, ...incoming];
     imported.value = true;
     editing.value = null;
+    const hasFetchHook = incoming.some((n) =>
+      n.type === 'script'
+        ? analyzeTavernScriptCapabilities(n.content, n.button?.buttons?.length ?? 0).hasFetchHook
+        : n.scripts.some((s) => s.type === 'script' && analyzeTavernScriptCapabilities(s.content).hasFetchHook),
+    );
     msg.value = {
       kind: 'ok',
-      text: `已导入 ${incoming.length} 个脚本节点（id 已自动重分配；点下方「保存导入的脚本」写入）`,
+      text: `已导入 ${incoming.length} 个脚本节点（id 已自动重分配；点下方「保存导入的脚本」写入${
+        hasFetchHook ? '；注意：含 ST 浏览器发包劫持部分在 Rust 后端下不生效，面板与预设改写可用' : ''
+      }）`,
     };
   } catch (err) {
     msg.value = { kind: 'err', text: `导入失败:${(err as Error).message}` };
   } finally {
     importing.value = false;
   }
+}
+
+const editingCaps = computed(() =>
+  editingNode.value && editingNode.value.type === 'script'
+    ? analyzeTavernScriptCapabilities(editingNode.value.content, editingNode.value.button?.buttons?.length ?? 0)
+    : null,
+);
+
+function launchPanelForNode(node: api.ScriptNode): void {
+  if (!node.content.trim()) {
+    msg.value = { kind: 'err', text: '脚本内容为空，无法打开控制面板' };
+    return;
+  }
+  openScriptPanel({
+    id: node.id,
+    name: node.name || '未命名脚本',
+    content: node.content,
+    info: node.info,
+    buttons: node.button?.buttons,
+    scope: scope.value,
+  });
 }
 
 onMounted(() => {
@@ -443,6 +482,13 @@ onMounted(() => {
                       <span class="sv-script-name" :class="{ 'sv-script-off': !sub.enabled }">· {{ sub.name || '(未命名)' }}</span>
                       <!-- 子级按数据约束恒为 script(parseScriptFolder 只产出 script 节点),此处仅类型收窄 -->
                       <span class="sv-script-meta">{{ (sub as api.ScriptNode).content.length }} 字</span>
+                      <button
+                        v-if="(sub as api.ScriptNode).content.trim()"
+                        type="button"
+                        class="sv-btn ghost sv-btn-sm"
+                        title="在独立隔离视口中打开该脚本控制面板"
+                        @click.stop="launchPanelForNode(sub as api.ScriptNode)"
+                      >面板</button>
                       <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(i, j)">删</button>
                     </div>
                     <button class="sv-btn ghost sv-btn-sm sv-script-addsub" @click="newSubScript(i)">＋ 新增子脚本</button>
@@ -456,6 +502,13 @@ onMounted(() => {
                     <input v-model="node.enabled" type="checkbox" title="启用" @click.stop />
                     <span class="sv-script-name" :class="{ 'sv-script-off': !node.enabled }">{{ node.name || '(未命名)' }}</span>
                     <span class="sv-script-meta">{{ node.content.length }} 字</span>
+                    <button
+                      v-if="node.content.trim()"
+                      type="button"
+                      class="sv-btn ghost sv-btn-sm"
+                      title="在独立隔离视口中打开该脚本控制面板"
+                      @click.stop="launchPanelForNode(node)"
+                    >面板</button>
                     <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(null, i)">删</button>
                   </div>
                 </template>
@@ -473,6 +526,22 @@ onMounted(() => {
                     <input v-model="editingNode.name" type="text" class="sv-input" placeholder="名称" spellcheck="false" />
                   </div>
                   <template v-if="editingNode.type === 'script'">
+                    <div class="sv-field">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span v-for="tag in editingCaps?.tags ?? []" :key="tag" class="sv-tag">{{ tag }}</span>
+                        </div>
+                        <button
+                          type="button"
+                          class="sv-btn primary sv-btn-sm"
+                          :disabled="!editingNode.content.trim()"
+                          @click="launchPanelForNode(editingNode)"
+                        >打开控制面板</button>
+                      </div>
+                      <p v-if="editingCaps?.hasFetchHook" class="sv-note" style="margin: var(--space-1-5) 0 0">
+                        提示：检测到本脚本劫持了 ST 浏览器 fetch 发包，MoriTavern 由 Rust 后端直连上游，该部分不会生效；控制面板与预设改写可正常使用。
+                      </p>
+                    </div>
                     <div class="sv-field">
                       <div class="sv-field-label">脚本内容（JavaScript，消息生成后执行）</div>
                       <textarea

@@ -687,4 +687,22 @@ describe('100vh 卡片视口高度推送（boot 后 + resize 防抖广播）', (
     expect(bootMsg?.isLast).toBe(true);
     expect(String(bootMsg?.messageContent)).toContain('轻声安抚她');
   });
+
+  it('放行 ScriptPanelModal 独立的 sp_* nonce 消息，不抢先回未授权错误', async () => {
+    installFetchMock();
+    harness = mountHarness('<div>empty</div>');
+    const fakePanelWin = { postMessage: vi.fn() };
+    harness.api.handleMessage(
+      messageFrom(fakePanelWin, {
+        channel: 'kedai-resource-frame-v1',
+        nonce: 'sp_luke_v11_0',
+        type: 'tavern-call',
+        callId: 'c_preset_1',
+        method: 'preset-replace',
+        args: ['in_use', {}],
+      }),
+    );
+    await flush();
+    expect(fakePanelWin.postMessage).not.toHaveBeenCalled();
+  });
 });

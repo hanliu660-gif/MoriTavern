@@ -89,7 +89,8 @@ describe('RouteHealthPill & RouteGuardSection', () => {
 
   it('mounts RouteGuardSection settings controls cleanly', () => {
     const w = mount(RouteGuardSection, { props: { show: true } });
-    expect(w.text()).toContain('防止谷歌PG路由');
+    expect(w.text()).toContain('渠道体检');
+    expect(w.text()).toContain('高级实验项');
     expect(w.text()).toContain('保缓存尾部印记');
   });
 });

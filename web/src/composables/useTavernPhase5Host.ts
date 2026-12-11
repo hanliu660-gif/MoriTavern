@@ -404,6 +404,7 @@ export async function replacePresetHost(
   name: string,
   preset: TavernPresetSnapshot,
   hub?: TavernRuntimeHub,
+  onPresetChanged?: () => Promise<void> | void,
 ): Promise<{ ok: boolean; error?: string }> {
   const key = name || 'in_use';
   hub?.upsertPreset(key, preset);
@@ -449,6 +450,7 @@ export async function replacePresetHost(
         ...(preset.extensions ? { raw_extra: { extensions: preset.extensions } } : {}),
       };
       await updatePreset(targetId, { document: doc });
+      await onPresetChanged?.();
     }
   } catch {
     /* 离线时保留内存态 */
@@ -459,6 +461,7 @@ export async function replacePresetHost(
 export async function loadPresetHost(
   name: string,
   hub?: TavernRuntimeHub,
+  onPresetChanged?: () => Promise<void> | void,
 ): Promise<{ ok: boolean; loaded: boolean }> {
   if (!name || name === 'in_use') return { ok: true, loaded: false };
   const switched = hub ? hub.selectPreset(name) : false;
@@ -468,6 +471,7 @@ export async function loadPresetHost(
     if (hit) {
       await activatePreset(hit.id);
       hub?.selectPreset(hit.name);
+      await onPresetChanged?.();
       return { ok: true, loaded: true };
     }
   } catch {

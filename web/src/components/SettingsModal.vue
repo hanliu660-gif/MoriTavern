@@ -15,7 +15,7 @@ import { useDataManager } from '../composables/useDataManager';
 
 const ConnectionProfilesSection = lazyModal(() => import('./settings/ConnectionProfilesSection.vue'), '设置区:连接配置', 'settingsOpen');
 const GenParamsSection = lazyModal(() => import('./settings/GenParamsSection.vue'), '设置区:生成与预算', 'settingsOpen');
-const RouteGuardSection = lazyModal(() => import('./settings/RouteGuardSection.vue'), '设置区:防止谷歌PG路由', 'settingsOpen');
+const RouteGuardSection = lazyModal(() => import('./settings/RouteGuardSection.vue'), '设置区:渠道体检', 'settingsOpen');
 const AgentSettingsSection = lazyModal(() => import('./settings/AgentSettingsSection.vue'), '设置区:Agent 设置', 'settingsOpen');
 const AgentFlowSection = lazyModal(() => import('./settings/AgentFlowSection.vue'), '设置区:执行流程', 'settingsOpen');
 // 授权与命令执行(2026-09-17 独立分区):工具三档授权 + 命令执行/设备档位

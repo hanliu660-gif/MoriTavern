@@ -19,6 +19,15 @@ import { useResourceFrames } from '../composables/useResourceFrames';
 import { useTavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 import { characterGreetingsOf } from '../composables/resourceFrameUtils';
 import { useUserPersona } from '../composables/useUserPersona';
+import {
+  activeScriptPanel,
+  closeScriptPanel,
+  enabledGlobalScripts,
+  ensureGlobalScriptsLoaded,
+  globalScriptsSig,
+  type ScriptPanelTarget,
+} from '../composables/useGlobalTavernScripts';
+import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
 import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { broadcastCardEvent } from '../utils/sandboxBroadcast';
 import { showToast } from '../composables/useFeedback';
@@ -41,6 +50,7 @@ import ChatTopbar from './ChatTopbar.vue';
 import ChatEmptyStage from './ChatEmptyStage.vue';
 import RenderPanelHost from './RenderPanelHost.vue';
 const CardScriptButtonsBar = defineAsyncComponent(() => import('./CardScriptButtonsBar.vue'));
+const ScriptPanelModal = defineAsyncComponent(() => import('./ScriptPanelModal.vue'));
 const GreetingPickerModal = defineAsyncComponent(() => import('./GreetingPickerModal.vue'));
 const ChatErrorBanner = defineAsyncComponent(() => import('./ChatErrorBanner.vue'));
 import TitleText from './TitleText.vue';
@@ -373,6 +383,38 @@ async function buildResourceCompatScript(
   });
 }
 
+async function handlePresetChanged(): Promise<void> {
+  if (typeof store.loadPromptInject === 'function') {
+    await store.loadPromptInject().catch(() => {});
+  }
+  if (typeof store.loadPresetRegexScripts === 'function') {
+    await store.loadPresetRegexScripts(currentCharacterId.value).catch(() => {});
+  }
+}
+
+/** 带控制面板的已启用全局/预设酒馆脚本（在输入区上方呈现轻量一键唤出按钮） */
+const panelCapableScripts = computed<ScriptPanelTarget[]>(() => {
+  const out: ScriptPanelTarget[] = [];
+  const seen = new Set<string>();
+  const pushFrom = (list: ReturnType<typeof presetScriptsOf>, scope: 'global' | 'preset') => {
+    for (const s of list) {
+      if (!s.enabled || !s.content.trim() || seen.has(s.id)) continue;
+      if (!analyzeTavernScriptCapabilities(s.content, s.buttons?.length ?? 0).hasPanelUi) continue;
+      seen.add(s.id);
+      out.push({
+        id: s.id,
+        name: s.name,
+        content: s.content,
+        buttons: s.buttons,
+        scope,
+      });
+    }
+  };
+  pushFrom(enabledGlobalScripts.value, 'global');
+  pushFrom(presetScriptsOf(activePresetDoc.value), 'preset');
+  return out;
+});
+
 // 远程资源与整页脚本卡宿主(扫描/投递/存储同步/MVU 同步/TavernHelper RPC 桥,实现见 composable)
 const frames = useResourceFrames({
   scrollArea,
@@ -393,6 +435,7 @@ const frames = useResourceFrames({
   onSaveGlobalRegex: async (scripts) => {
     await store.saveRegexScripts(scripts);
   },
+  onPresetChanged: handlePresetChanged,
 });
 
 async function hydrateRenderPanels(): Promise<void> { await panelHost.value?.hydrate(); }
@@ -410,6 +453,7 @@ onMounted(async () => {
   if (typeof store.loadPromptInject === 'function' && !promptInject.value) {
     void store.loadPromptInject().catch(() => {});
   }
+  void ensureGlobalScriptsLoaded();
   window.addEventListener('message', frames.handleMessage);
   await executeCurrentMessageScripts();
   await frames.hydrate();
@@ -548,6 +592,7 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     ...worldBooks.value.flatMap((wb) => (wb.enabled !== false && wb.data_raw ? worldbookBoundScriptsOf(wb.data_raw) : [])),
   ];
   const scripts = mergeEnabledCardScripts(
+    enabledGlobalScripts.value,
     globalScriptsOf(),
     presetScriptsOf(activePresetDoc.value),
     boundBookScripts,
@@ -578,13 +623,14 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     onSaveGlobalRegex: async (next) => {
       await store.saveRegexScripts(next);
     },
+    onPresetChanged: handlePresetChanged,
     runtimeHub,
     force,
   });
 }
-watch([currentCharacterId, currentScriptAuthorized, currentScriptHash, activePresetScriptSig], (_next, prev) => {
-  const presetChanged = prev !== undefined && _next[3] !== prev[3];
-  void syncCardScriptSandbox(presetChanged);
+watch([currentCharacterId, currentScriptAuthorized, currentScriptHash, activePresetScriptSig, globalScriptsSig], (_next, prev) => {
+  const scriptSourceChanged = prev !== undefined && (_next[3] !== prev[3] || _next[4] !== prev[4]);
+  void syncCardScriptSandbox(scriptSourceChanged);
 });
 
 // 历史加载就绪后确保卡级脚本沙箱干净启动一次（避免空消息预启动后强杀重建）
@@ -775,9 +821,36 @@ function bindRowRef(id: number, target: unknown): void {
       @dismiss="store.dismissLastError()"
     />
 
-    <!-- 卡级脚本按钮区(C9) & 底部输入区 -->
-    <CardScriptButtonsBar v-if="currentScriptAuthorized" />
+    <!-- 卡级/全局脚本按钮区(C9 + Route B) & 底部输入区 -->
+    <CardScriptButtonsBar
+      v-if="currentScriptAuthorized || panelCapableScripts.length > 0"
+      :show-card-buttons="currentScriptAuthorized"
+      :panel-scripts="panelCapableScripts"
+    />
     <ChatInput />
+
+    <!-- 独立可见酒馆脚本控制面板弹窗（Route B：隔离沙箱视口运行带面板脚本） -->
+    <ScriptPanelModal
+      v-if="activeScriptPanel"
+      :target="activeScriptPanel"
+      :runtime-hub="runtimeHub"
+      :build-compat-script="buildResourceCompatScript"
+      :current-character="currentCharacter"
+      :current-character-id="currentCharacterId"
+      :session-id="currentSessionId"
+      :messages="messages"
+      :mvu-variables="mvuVariables"
+      :user-name="userName"
+      :on-mvu-replace="(data) => void store.replaceMvuVariables(data)"
+      :on-card-send="handleCardSend"
+      :on-card-fill="handleCardFill"
+      :on-switch-greeting="handleCardSwitchGreeting"
+      :on-update-message="(messageId, content) => store.updateMessage(messageId, content)"
+      :on-continue="handleCardContinue"
+      :on-save-global-regex="async (next) => { await store.saveRegexScripts(next); }"
+      :on-preset-changed="handlePresetChanged"
+      @close="closeScriptPanel"
+    />
 
     <!-- 开场选择器(多开场角色:新建会话选择 / 会话内切换) -->
     <GreetingPickerModal v-if="greetingPickerOpen" :mode="greetingPickerMode" @close="greetingPickerOpen = false" />

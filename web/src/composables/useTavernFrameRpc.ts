@@ -342,10 +342,11 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
               typeof arr[0] === 'string' ? arr[0] : 'in_use',
               (arr[1] && typeof arr[1] === 'object' ? arr[1] : {}) as TavernPresetSnapshot,
               opts.runtimeHub,
+              opts.onPresetChanged,
             ),
           );
         } else if (m.method === 'preset-load' || m.method === 'loadPreset') {
-          reply(true, await loadPresetHost(String(arr[0] ?? ''), opts.runtimeHub));
+          reply(true, await loadPresetHost(String(arr[0] ?? ''), opts.runtimeHub, opts.onPresetChanged));
         } else if (m.method === 'chat-worldbook-get-or-create' || m.method === 'getOrCreateChatWorldbook') {
           reply(true, getOrCreateChatWorldbookHost(arr[0] as string | undefined, opts.sessionId?.value, opts.runtimeHub));
         } else {
