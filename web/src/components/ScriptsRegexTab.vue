@@ -270,6 +270,29 @@ async function deleteGlobal(script: api.RegexScript): Promise<void> {
   }
 }
 
+async function clearAllGlobal(): Promise<void> {
+  if (busy.value || regexScripts.value.length === 0) return;
+  const total = regexScripts.value.length;
+  const ok = await askConfirm({
+    title: '清空全局正则',
+    message: `确定清空全部 ${total} 条全局正则吗？（不影响角色卡自带正则与预设专属正则）`,
+    confirmText: '全部清空',
+    danger: true,
+  });
+  if (!ok) return;
+  busy.value = true;
+  try {
+    await store.saveRegexScripts([]);
+    editingGlobalId.value = null;
+    expandedKey.value = null;
+    flash('ok', `已清空 ${total} 条全局正则`);
+  } catch (err) {
+    flash('err', `清空失败：${(err as Error).message}`);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function onImportPicked(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -356,6 +379,15 @@ async function onImportPicked(e: Event): Promise<void> {
         </button>
         <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="importInput?.click()">
           导入 ST 正则
+        </button>
+        <button
+          v-if="scopeFilter === 'global' && counts.global > 0"
+          type="button"
+          class="sv-btn danger sv-btn-sm"
+          :disabled="busy"
+          @click="clearAllGlobal"
+        >
+          清空全局
         </button>
         <input
           ref="importInput"

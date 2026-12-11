@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import RouteHealthPill from './RouteHealthPill.vue';
 import RouteGuardSection from './settings/RouteGuardSection.vue';
 import {
@@ -112,6 +112,7 @@ describe('RouteHealthPill & RouteGuardSection', () => {
     const quickBtn = w.findAll('button').find((b) => b.text().includes('一键开启推荐组合'));
     expect(quickBtn).toBeTruthy();
     await quickBtn!.trigger('click');
-    expect(w.text()).toContain('已填入原生 PG 防路由推荐组合');
+    await flushPromises();
+    expect(w.text()).toContain('已一键开启并保存原生 PG 防路由推荐组合');
   });
 });

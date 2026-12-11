@@ -14,6 +14,7 @@ import { openScriptPanel, reloadGlobalScripts } from '../composables/useGlobalTa
 import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import { askConfirm } from '../composables/useFeedback';
 import {
   isHighPrivilegeScriptsEnabled,
   setHighPrivilegeScriptsEnabled,
@@ -178,7 +179,23 @@ function newSubScript(folderIdx: number): void {
   editing.value = { folder: folderIdx, script: f.scripts.length - 1 };
 }
 
-function deleteNode(folder: number | null, script: number | null): void {
+async function deleteNode(folder: number | null, script: number | null): Promise<void> {
+  let targetName = '该脚本';
+  if (folder === null && script !== null) {
+    targetName = trees.value[script]?.name || '未命名脚本';
+  } else if (folder !== null && script === null) {
+    targetName = `文件夹「${trees.value[folder]?.name || '未命名'}」及其内全部脚本`;
+  } else if (folder !== null && script !== null) {
+    const f = trees.value[folder];
+    if (f?.type === 'folder') targetName = f.scripts[script]?.name || '未命名子脚本';
+  }
+  const ok = await askConfirm({
+    title: '删除脚本',
+    message: `确定删除「${targetName}」并立即生效吗？`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
   if (folder === null && script !== null) {
     trees.value.splice(script, 1);
   } else if (folder !== null && script === null) {
@@ -188,6 +205,7 @@ function deleteNode(folder: number | null, script: number | null): void {
     if (f.type === 'folder') f.scripts.splice(script, 1);
   }
   editing.value = null;
+  await save();
 }
 
 /** 编辑中的节点引用(顶层 script / folder / 子 script) */

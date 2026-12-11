@@ -110,13 +110,13 @@ function onConfirm(): void {
 <style scoped>
 .kd-toast-stack {
   position: fixed;
-  top: var(--space-4);
+  top: calc(var(--safe-top, 0px) + var(--space-4));
   right: var(--space-4);
   z-index: 12000;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - var(--space-8)));
   pointer-events: none;
 }
 .kd-toast-item {
@@ -148,13 +148,21 @@ function onConfirm(): void {
   padding: 0;
   cursor: pointer;
 }
-.kd-dialog-mask {
+.sv-modal-mask.kd-dialog-mask {
   z-index: 11500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
 }
 .kd-dialog-card {
-  width: min(420px, calc(100vw - var(--space-8)));
+  width: min(380px, calc(100vw - var(--space-8)));
+  height: auto;
+  max-height: min(80dvh, 520px);
+  overflow-y: auto;
   background: var(--sv-white);
   border: 1px solid var(--sv-line-strong);
+  border-radius: var(--radius-lg, var(--radius));
   box-shadow: var(--shadow-modal, var(--shadow-card));
   display: flex;
   flex-direction: column;
@@ -197,5 +205,9 @@ function onConfirm(): void {
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--sv-line);
+}
+.kd-dialog-actions .sv-btn {
+  min-width: 72px;
+  min-height: 36px;
 }
 </style>

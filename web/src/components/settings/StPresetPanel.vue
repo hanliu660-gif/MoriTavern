@@ -51,7 +51,7 @@ const previewOpen = ref(false);
 const previewLoading = ref(false);
 const previewList = ref<api.AssembledMessagePreview[]>([]);
 const fileInput = ref<HTMLInputElement | null>(null);
-const importPresetRegex = ref(true);
+const importPresetRegex = ref(false);
 const filterQuery = ref('');
 const onlyEnabled = ref(false);
 const visibleLimit = ref(PAGE_SIZE);
@@ -449,7 +449,7 @@ onMounted(() => {
       </div>
       <label class="st-regex-toggle">
         <input v-model="importPresetRegex" type="checkbox" :disabled="busy" />
-        <span>导入预设时同步导入附带正则（思维链折叠、面板渲染、对 AI 隐藏等，按名称去重）</span>
+        <span>额外复制预设正则到全局库（默认关，预设专属正则已自动随切换启停）</span>
       </label>
     </div>
 

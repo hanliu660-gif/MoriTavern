@@ -186,6 +186,11 @@ describe('StPresetPanel', () => {
     const wrapper = mount(StPresetPanel, { props: { draft } });
     await flushPromises();
 
+    // 默认不额外复制到全局正则库（预设专属正则已自动随切换启停），手动勾选时才传 importRegex: 'append'
+    const regexToggle = wrapper.find('.st-regex-toggle input[type="checkbox"]');
+    expect((regexToggle.element as HTMLInputElement).checked).toBe(false);
+    await regexToggle.setValue(true);
+
     const fileInput = wrapper.find('input[type="file"]');
     const file = new File(['{}'], 'meowssiah.json', { type: 'application/json' });
     Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true });
