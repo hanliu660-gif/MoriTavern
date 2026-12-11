@@ -234,7 +234,12 @@ fn looks_like_reasoning_tier_model(requested: &str) -> bool {
 }
 
 pub fn evaluate_route_health(obs: RouteHealthObservation) -> RouteHealthReport {
-    let non_stream_dump = obs.token_chunks <= 2 && obs.content_chars >= 200;
+    // 公益站「抗截断-」「假流式-」通道会在服务端缓冲完整正文后单包下发，属预期行为，不误报单包假流式
+    let is_buffered_channel = {
+        let lower = obs.requested_model.to_ascii_lowercase();
+        lower.contains("抗截断") || lower.contains("假流式") || lower.contains("pseudo")
+    };
+    let non_stream_dump = !is_buffered_channel && obs.token_chunks <= 2 && obs.content_chars >= 200;
     let tokens_per_sec = if obs.completion_tokens > 0 && obs.total_ms >= 250 {
         let secs = (obs.total_ms as f64) / 1000.0;
         Some(((obs.completion_tokens as f64) / secs * 10.0).round() / 10.0)
@@ -377,13 +382,21 @@ mod tests {
         let v2 = evaluate_route_health(o2);
         assert_eq!(v2.level, "v2_echo");
 
-        // V3a: 单包假流式
+        // V3a: 单包假流式（非抗截断/假流式声明通道）
         let mut o3 = base_obs();
+        o3.requested_model = "pg-gemini-4-argon".into();
         o3.token_chunks = 1;
         o3.content_chars = 350;
         let v3 = evaluate_route_health(o3);
         assert_eq!(v3.level, "v3_suspect");
         assert!(v3.non_stream_dump);
+
+        // 抗截断通道显式服务端缓冲单包下发，不误报单包假流式
+        let mut o3_buf = base_obs();
+        o3_buf.token_chunks = 1;
+        o3_buf.content_chars = 1084;
+        let v3_buf = evaluate_route_health(o3_buf);
+        assert!(!v3_buf.non_stream_dump);
 
         // V3b: 高阶思考模型零思考闪吐
         let mut o3b = base_obs();

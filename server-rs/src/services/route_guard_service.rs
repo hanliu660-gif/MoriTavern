@@ -25,6 +25,10 @@ fn default_session_salt_mode() -> String {
     "off".to_string()
 }
 
+fn default_native_effort_guide() -> String {
+    "off".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RouteGuardConfig {
     /// 是否启用只读路由/掉包体检（记录真实响应模型、思考签名、流式分片与耗时）
@@ -51,6 +55,10 @@ pub struct RouteGuardConfig {
     /// 原生防 PG 路由 · 流式无害工具位：无业务工具时附带 `tool_choice: "none"` 占位声明，保真流式防路由
     #[serde(default)]
     pub stream_tool_carrier: bool,
+    /// 原生防 PG 路由 · Gemini 4 原生算力引导头："off" | "low" (0.20) | "medium" (0.50) | "high" (0.80)
+    /// 开启后在顶部 system 第 1 行注入标准 `SPECIAL INSTRUCTION` 算力与静默思考引导，并在底栏留「默认」时自动补发 `reasoning_effort`。
+    #[serde(default = "default_native_effort_guide")]
+    pub native_effort_guide: String,
 }
 
 impl Default for RouteGuardConfig {
@@ -64,6 +72,7 @@ impl Default for RouteGuardConfig {
             system_demote: false,
             wire_json_escape: false,
             stream_tool_carrier: false,
+            native_effort_guide: default_native_effort_guide(),
         }
     }
 }
@@ -83,6 +92,17 @@ impl RouteGuardConfig {
         self.session_salt_mode = match self.session_salt_mode.trim().to_ascii_lowercase().as_str() {
             "fixed" => "fixed".to_string(),
             "random" => "random".to_string(),
+            _ => "off".to_string(),
+        };
+        self.native_effort_guide = match self
+            .native_effort_guide
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "low" => "low".to_string(),
+            "medium" => "medium".to_string(),
+            "high" => "high".to_string(),
             _ => "off".to_string(),
         };
     }
@@ -160,6 +180,7 @@ mod tests {
                 system_demote: true,
                 wire_json_escape: true,
                 stream_tool_carrier: true,
+                native_effort_guide: "low".into(),
             })
             .unwrap();
         assert_eq!(updated.perturb_mode, "tail_imprint");
@@ -167,6 +188,7 @@ mod tests {
         assert!(updated.system_demote);
         assert!(updated.wire_json_escape);
         assert!(updated.stream_tool_carrier);
+        assert_eq!(updated.native_effort_guide, "low");
 
         let reloaded = RouteGuardService::new(dir.clone());
         assert_eq!(reloaded.get(), updated);

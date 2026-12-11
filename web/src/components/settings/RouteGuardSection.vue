@@ -23,18 +23,21 @@ function markDirty(): void {
 async function applyPgRecommended(): Promise<void> {
   draft.value = {
     ...draft.value,
-    session_salt_mode: 'random',
-    system_demote: true,
+    session_salt_mode: 'fixed',
+    native_effort_guide: 'low',
     wire_json_escape: true,
-    stream_tool_carrier: true,
+    system_demote: false,
+    stream_tool_carrier: false,
+    perturb_mode: 'off',
   };
-  await save('已一键开启并保存原生 PG 防路由推荐组合（随机加盐 + 系统词原位降权 + JSON 转义 + 流式工具位），下一轮主聊天立即生效');
+  await save('已一键开启并保存原生 PG 防路由推荐组合（固定加盐 + Gemini 4 算力引导头 + JSON 转义），下一轮主聊天立即生效');
 }
 
 async function resetPgPassthrough(): Promise<void> {
   draft.value = {
     ...draft.value,
     session_salt_mode: 'off',
+    native_effort_guide: 'off',
     system_demote: false,
     wire_json_escape: false,
     stream_tool_carrier: false,
@@ -131,8 +134,18 @@ watch(
           <label class="sv-inp-tag">前缀加盐</label>
           <select v-model="draft.session_salt_mode" class="sv-select" @change="markDirty">
             <option value="off">关闭（默认，原样发送顶部系统提示词）</option>
-            <option value="fixed">同会话固定标识（打散公共预设哈希，同时保住本会话前缀缓存）</option>
+            <option value="fixed">同会话固定标识（推荐，打散公共预设哈希且 100% 保前缀缓存）</option>
             <option value="random">每轮随机标识（最强防静态前缀归桶，略降前缀缓存命中）</option>
+          </select>
+        </div>
+
+        <div class="sv-inp-row">
+          <label class="sv-inp-tag">算力引导头</label>
+          <select v-model="draft.native_effort_guide" class="sv-select" @change="markDirty">
+            <option value="off">关闭（默认，不注入算力与静默思考引导头）</option>
+            <option value="low">低档 EFFORT 0.20（推荐，触发 Gemini 4 深度思考并自动补发 reasoning_effort）</option>
+            <option value="medium">中档 EFFORT 0.50（更深思考链，耗时略增）</option>
+            <option value="high">高档 EFFORT 0.80（最长思考链，适合复杂长剧情）</option>
           </select>
         </div>
 

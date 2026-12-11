@@ -104,6 +104,7 @@ describe('RouteHealthPill & RouteGuardSection', () => {
     const w = mount(RouteGuardSection, { props: { show: true } });
     expect(w.text()).toContain('渠道体检');
     expect(w.text()).toContain('原生防 PG 路由');
+    expect(w.text()).toContain('算力引导头');
     expect(w.text()).toContain('系统词原位降权');
     expect(w.text()).toContain('JSON 传输转义护甲');
     expect(w.text()).toContain('流式无害工具位');

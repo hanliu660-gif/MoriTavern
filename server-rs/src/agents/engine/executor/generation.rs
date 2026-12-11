@@ -182,6 +182,9 @@ pub(crate) async fn execute_generation(
     } else {
         None
     };
+    let native_effort = crate::connectors::openai_compatible::route_probe::NativeEffortGuide::parse(
+        &rg_cfg.native_effort_guide,
+    );
     if is_main_rp_reply {
         let guard_opts = crate::connectors::openai_compatible::route_probe::OutgoingGuardOptions {
             session_id,
@@ -189,6 +192,7 @@ pub(crate) async fn execute_generation(
                 crate::connectors::openai_compatible::route_probe::SessionSaltMode::parse(
                     &rg_cfg.session_salt_mode,
                 ),
+            native_effort_guide: native_effort,
             system_demote: rg_cfg.system_demote,
             perturb_mode: crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
                 &rg_cfg.perturb_mode,
@@ -250,6 +254,15 @@ pub(crate) async fn execute_generation(
     };
 
     let mut run_params = params.clone();
+    if is_main_rp_reply && run_params.reasoning_effort.is_none() {
+        // 外高内低：开启算力引导头时 HTTP 层默认下发 high 锁住高阶推理节点，
+        // 内部思考深度由顶部 SPECIAL INSTRUCTION EFFORT LEVEL (0.20/0.50/0.80) 精确控流防空回。
+        if native_effort
+            != crate::connectors::openai_compatible::route_probe::NativeEffortGuide::Off
+        {
+            run_params.reasoning_effort = Some("high".to_string());
+        }
+    }
     if is_main_rp_reply && rg_cfg.stream_tool_carrier && run_params.tools.is_empty() {
         run_params
             .tools

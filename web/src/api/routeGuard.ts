@@ -6,6 +6,7 @@ export type RouteHealthLevel = 'v1_verified' | 'v2_echo' | 'v3_suspect' | 'v4_mi
 export type RouteBadgeMode = 'anomaly_only' | 'always' | 'off';
 export type RoutePerturbMode = 'off' | 'tail_imprint' | 'soft_space';
 export type RouteSessionSaltMode = 'off' | 'fixed' | 'random';
+export type RouteEffortGuideMode = 'off' | 'low' | 'medium' | 'high';
 
 export interface RouteHealthReport {
   level: RouteHealthLevel | string;
@@ -37,6 +38,7 @@ export interface RouteGuardConfig {
   system_demote: boolean;
   wire_json_escape: boolean;
   stream_tool_carrier: boolean;
+  native_effort_guide: RouteEffortGuideMode;
 }
 
 export const DEFAULT_ROUTE_GUARD_CONFIG: RouteGuardConfig = {
@@ -48,6 +50,7 @@ export const DEFAULT_ROUTE_GUARD_CONFIG: RouteGuardConfig = {
   system_demote: false,
   wire_json_escape: false,
   stream_tool_carrier: false,
+  native_effort_guide: 'off',
 };
 
 /** 全局共享的当前徽章展示策略（修改设置保存后气泡立即可见变化，无需刷新页面） */

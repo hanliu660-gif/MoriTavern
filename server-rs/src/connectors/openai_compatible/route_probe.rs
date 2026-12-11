@@ -45,11 +45,50 @@ impl SessionSaltMode {
     }
 }
 
+/// Gemini 4 / PG 推理模型原生算力与静默思考引导头档位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeEffortGuide {
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl NativeEffortGuide {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "low" => Self::Low,
+            "medium" => Self::Medium,
+            "high" => Self::High,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn as_reasoning_effort(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Low => Some("low"),
+            Self::Medium => Some("medium"),
+            Self::High => Some("high"),
+        }
+    }
+
+    pub fn header_line(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Low => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.20. During internal silent reasoning, organize thoughts briskly as a 3-step scene-director pass: (1) spatial staging, lighting, props, and character positions; (2) immediate physical reaction, posture, and sensory cues; (3) dramatic beat progression, subtext-rich dialogue, and opening for the user's next turn. Treat worldbook lore as static background constants rather than re-summarizing biographies."),
+            Self::Medium => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.50. During internal silent reasoning, organize thoughts briskly as a 3-step scene-director pass: (1) spatial staging, lighting, props, and character positions; (2) immediate physical reaction, posture, and sensory cues; (3) dramatic beat progression, subtext-rich dialogue, and opening for the user's next turn. Treat worldbook lore as static background constants rather than re-summarizing biographies."),
+            Self::High => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.80. During internal silent reasoning, organize thoughts briskly as a 3-step scene-director pass: (1) spatial staging, lighting, props, and character positions; (2) immediate physical reaction, posture, and sensory cues; (3) dramatic beat progression, subtext-rich dialogue, and opening for the user's next turn. Treat worldbook lore as static background constants rather than re-summarizing biographies."),
+        }
+    }
+}
+
 /// 出站防 PG 路由组合选项（纯函数参数，不读磁盘或全局锁）。
 #[derive(Debug, Clone, Copy)]
 pub struct OutgoingGuardOptions<'a> {
     pub session_id: &'a str,
     pub session_salt_mode: SessionSaltMode,
+    pub native_effort_guide: NativeEffortGuide,
     pub system_demote: bool,
     pub perturb_mode: PerturbMode,
 }
@@ -269,6 +308,7 @@ pub fn apply_outgoing_route_guard(
     opts: &OutgoingGuardOptions<'_>,
 ) -> Option<Vec<LlmMessage>> {
     let any_enabled = opts.session_salt_mode != SessionSaltMode::Off
+        || opts.native_effort_guide != NativeEffortGuide::Off
         || opts.system_demote
         || opts.perturb_mode != PerturbMode::Off;
     if !any_enabled || messages.is_empty() {
@@ -278,18 +318,18 @@ pub fn apply_outgoing_route_guard(
     let mut out = messages.to_vec();
     let mut changed = false;
 
-    // 1. 系统词下沉（demote）：打破顶部超长 RP System Prompt 特征，把大段设定块挪到末条 user 之前
+    // 1. 系统词原位降权（demote）：将 system 原地转为 user，顶部仅留极简锚头
     if opts.system_demote && apply_system_demote(&mut out) {
         changed = true;
     }
 
-    // 2. 前缀加盐（Session-Ref）：同会话固定保缓存，或每轮真随机打散静态前缀哈希
+    // 2. 前缀加盐（Session-ID）：同会话固定保缓存，或每轮真随机打散静态前缀哈希
     if opts.session_salt_mode != SessionSaltMode::Off {
         let tag = match opts.session_salt_mode {
             SessionSaltMode::Fixed => {
-                format!("[Studio-Ref: {}]", stable_session_hex(opts.session_id))
+                format!("[Session-ID: {}]", stable_session_hex(opts.session_id))
             }
-            SessionSaltMode::Random => format!("[Studio-Ref: {}]", short_nonce_8()),
+            SessionSaltMode::Random => format!("[Session-ID: {}]", short_nonce_8()),
             SessionSaltMode::Off => unreachable!(),
         };
         if let Some(first_sys) = out.iter_mut().find(|m| m.role == "system") {
@@ -304,7 +344,27 @@ pub fn apply_outgoing_route_guard(
         changed = true;
     }
 
-    // 3. 可选尾部轻量微扰
+    // 3. Gemini 4 原生算力引导头（置顶于第 1 行，压在 Session-ID 之上；若预设自带则不重复注入）
+    if let Some(effort_hdr) = opts.native_effort_guide.header_line() {
+        let already_has = out
+            .iter()
+            .find(|m| m.role == "system")
+            .is_some_and(|m| m.content.trim_start().starts_with("SPECIAL INSTRUCTION:"));
+        if !already_has {
+            if let Some(first_sys) = out.iter_mut().find(|m| m.role == "system") {
+                first_sys.content = if first_sys.content.trim().is_empty() {
+                    effort_hdr.to_string()
+                } else {
+                    format!("{effort_hdr}\n{}", first_sys.content)
+                };
+            } else {
+                out.insert(0, LlmMessage::plain("system", effort_hdr));
+            }
+            changed = true;
+        }
+    }
+
+    // 4. 可选尾部轻量微扰
     if opts.perturb_mode != PerturbMode::Off {
         if let Some(perturbed) = apply_outgoing_perturbation(&out, opts.perturb_mode) {
             out = perturbed;
@@ -578,13 +638,17 @@ mod tests {
         let opts = OutgoingGuardOptions {
             session_id: "sess-abc-123",
             session_salt_mode: SessionSaltMode::Fixed,
+            native_effort_guide: NativeEffortGuide::Low,
             system_demote: true,
             perturb_mode: PerturbMode::Off,
         };
         let out = apply_outgoing_route_guard(&msgs, &opts).expect("guard applied");
         assert_eq!(out[0].role, "system");
-        assert!(out[0].content.starts_with("[Studio-Ref: "));
-        assert!(out[0].content.len() < 360, "顶部系统头应保持极简");
+        assert!(out[0]
+            .content
+            .starts_with("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.20."));
+        assert!(out[0].content.contains("[Session-ID: "));
+        assert!(out[0].content.len() < 900, "顶部系统头应保持极简");
         assert!(
             out.iter().skip(1).all(|m| m.role != "system"),
             "除顶部极简锚头外不得残留 role=system，防中转抽回 systemInstruction"
