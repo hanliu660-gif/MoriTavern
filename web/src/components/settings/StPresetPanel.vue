@@ -535,62 +535,66 @@ onMounted(() => {
       <div
         v-for="row in visibleRows"
         :key="row.entry.identifier"
-        class="floor-row"
+        class="floor-row st-prompt-row"
         :class="{ 'st-history-divider': row.entry.identifier === 'chatHistory' }"
       >
-        <button
-          type="button"
-          class="sv-btn ghost"
-          :class="{ 'sv-btn-on': row.entry.enabled }"
-          @click="row.entry.enabled = !row.entry.enabled"
-        >
-          {{ row.entry.enabled ? '开' : '关' }}
-        </button>
-        <span class="st-item-name" :class="{ 'st-item-off': !row.entry.enabled }" :title="row.entry.identifier">
-          {{ row.item.name || row.entry.identifier }}
-        </span>
-        <span v-if="PINNED_IDS.has(row.entry.identifier)" class="st-badge muted">锚点</span>
-        <span v-if="row.item.injection_position === 1" class="st-badge depth">
-          @D{{ row.item.injection_depth ?? 0 }}
-        </span>
-        <select v-model="row.item.role" class="sv-select floor-select" title="消息角色">
-          <option v-for="(label, val) in FLOOR_ROLE_LABELS" :key="val" :value="val">{{ label }}</option>
-        </select>
-        <div class="floor-actions">
-          <button type="button" class="sv-btn ghost sv-btn-square" title="上移" @click="moveEntry(row.index, -1)">↑</button>
-          <button type="button" class="sv-btn ghost sv-btn-square" title="下移" @click="moveEntry(row.index, 1)">↓</button>
+        <div class="st-prompt-main">
           <button
             type="button"
-            class="sv-btn ghost sv-btn-square"
-            :title="editingId === row.entry.identifier ? '收起' : '编辑'"
-            @click="editingId = editingId === row.entry.identifier ? null : row.entry.identifier"
+            class="sv-btn ghost st-prompt-toggle"
+            :class="{ 'sv-btn-on': row.entry.enabled }"
+            @click="row.entry.enabled = !row.entry.enabled"
           >
-            ✎
+            {{ row.entry.enabled ? '开' : '关' }}
           </button>
-          <button
-            type="button"
-            class="sv-btn danger sv-btn-square"
-            :disabled="PINNED_IDS.has(row.entry.identifier)"
-            :title="PINNED_IDS.has(row.entry.identifier) ? '内建锚点不可删除' : '删除条目'"
-            @click="removeCustomPrompt(row.entry.identifier)"
-          >
-            ✕
-          </button>
+          <span class="st-item-name" :class="{ 'st-item-off': !row.entry.enabled }" :title="row.entry.identifier">
+            {{ row.item.name || row.entry.identifier }}
+          </span>
+          <span v-if="PINNED_IDS.has(row.entry.identifier)" class="st-badge muted">锚点</span>
+          <span v-if="row.item.injection_position === 1" class="st-badge depth">
+            @D{{ row.item.injection_depth ?? 0 }}
+          </span>
+        </div>
+        <div class="st-prompt-ctrl">
+          <select v-model="row.item.role" class="sv-select floor-select" title="消息角色">
+            <option v-for="(label, val) in FLOOR_ROLE_LABELS" :key="val" :value="val">{{ label }}</option>
+          </select>
+          <div class="floor-actions">
+            <button type="button" class="sv-btn ghost sv-btn-square" title="上移" @click="moveEntry(row.index, -1)">↑</button>
+            <button type="button" class="sv-btn ghost sv-btn-square" title="下移" @click="moveEntry(row.index, 1)">↓</button>
+            <button
+              type="button"
+              class="sv-btn ghost sv-btn-square"
+              :title="editingId === row.entry.identifier ? '收起' : '编辑'"
+              @click="editingId = editingId === row.entry.identifier ? null : row.entry.identifier"
+            >
+              ✎
+            </button>
+            <button
+              type="button"
+              class="sv-btn danger sv-btn-square"
+              :disabled="PINNED_IDS.has(row.entry.identifier)"
+              :title="PINNED_IDS.has(row.entry.identifier) ? '内建锚点不可删除' : '删除条目'"
+              @click="removeCustomPrompt(row.entry.identifier)"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <div v-if="editingId === row.entry.identifier" class="st-item-editor">
-          <div class="sv-inp-row">
+          <div class="sv-inp-row st-editor-pos-row">
             <label class="sv-inp-tag">位置</label>
-            <select v-model.number="row.item.injection_position" class="sv-select">
+            <select v-model.number="row.item.injection_position" class="sv-select st-editor-pos-select">
               <option :value="0">相对顺序（RELATIVE）</option>
               <option :value="1">聊天流深度（ABSOLUTE）</option>
             </select>
-            <template v-if="row.item.injection_position === 1">
-              <label class="sv-inp-tag">深度</label>
-              <input v-model.number="row.item.injection_depth" type="number" min="0" max="999" class="sv-input inject-num" />
-              <label class="sv-inp-tag">顺序</label>
-              <input v-model.number="row.item.injection_order" type="number" class="sv-input inject-num" />
-            </template>
+          </div>
+          <div v-if="row.item.injection_position === 1" class="sv-inp-row st-editor-depth-row">
+            <label class="sv-inp-tag">深度</label>
+            <input v-model.number="row.item.injection_depth" type="number" min="0" max="999" class="sv-input inject-num" />
+            <label class="sv-inp-tag">顺序</label>
+            <input v-model.number="row.item.injection_order" type="number" class="sv-input inject-num" />
           </div>
           <textarea
             v-model="row.item.content"
@@ -708,14 +712,41 @@ onMounted(() => {
   color: var(--ink-muted);
   white-space: nowrap;
 }
+.st-prompt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.st-prompt-main {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.st-prompt-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.st-prompt-ctrl {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-left: auto;
+}
 .st-item-name {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-sm);
+  line-height: 1.4;
 }
 .st-badge {
+  flex: 0 0 auto;
   font-size: var(--text-xs);
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
@@ -733,10 +764,55 @@ onMounted(() => {
   border-color: var(--accent);
 }
 .st-item-editor {
+  flex: 1 1 100%;
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+.st-editor-pos-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.st-editor-pos-select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.st-editor-depth-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+@media (max-width: 767px) {
+  .st-prompt-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .st-prompt-main {
+    flex: 0 0 auto;
+    width: 100%;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .st-item-name {
+    white-space: normal;
+    word-break: break-word;
+    overflow: visible;
+    text-overflow: clip;
+    font-weight: 600;
+  }
+  .st-prompt-ctrl {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+  .st-prompt-ctrl > .floor-select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }
 .st-preview-box {
   border: 1px solid var(--border);

@@ -84,6 +84,9 @@ describe('StPresetPanel', () => {
     expect(wrapper.text()).toContain('测试预设');
     expect(wrapper.text()).toContain('锚点');
     expect(wrapper.text()).toContain('@D2');
+    // 移动端双层分组结构：条目名称与徽章独立成主行，角色选择与操作按钮独立成控制行，防止窄屏挤成单字
+    expect(wrapper.find('.st-prompt-row .st-prompt-main .st-item-name').text()).toBe('Main Prompt');
+    expect(wrapper.find('.st-prompt-row .st-prompt-ctrl .floor-select').exists()).toBe(true);
 
     const previewBtn = wrapper.findAll('button').find((b) => b.text().includes('预览完整消息'));
     expect(previewBtn).toBeTruthy();
