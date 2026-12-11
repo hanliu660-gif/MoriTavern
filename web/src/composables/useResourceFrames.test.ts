@@ -656,4 +656,35 @@ describe('100vh 卡片视口高度推送（boot 后 + resize 防抖广播）', (
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   });
+
+  it('虚拟列表覆写 data-kd-vm-id 为 "n:<id>" 令牌时仍准确解析真实楼层（不回落到 0 楼开场白）', async () => {
+    allowResourceDomain(URL_A);
+    installFetchMock();
+    const messages = ref([
+      { id: 101, role: 'assistant', content: '0 楼开场白' },
+      { id: 102, role: 'user', content: '1 楼用户消息' },
+      { id: 103, role: 'assistant', content: '2 楼正文 <fox_selc>1. 轻声安抚她</fox_selc>' },
+    ]);
+    // 模拟 useVirtualMessages.bindRow 将 data-kd-vm-id 覆写为 "n:103"
+    const wrappedHtml = `<div class="sv-msg assistant" data-kd-vm-id="n:103">${buildRemoteResourceHtml(URL_A, 'seedFloor2')}</div>`;
+    harness = mountHarness(wrappedHtml, { messages });
+    await harness.api.hydrate();
+    const cw = harness.frames()[0].contentWindow as Window;
+    const spy = vi.spyOn(cw, 'postMessage');
+    const nonce = nonceOf();
+
+    harness.api.handleMessage(
+      messageFrom(cw, { channel: 'kedai-resource-frame-v1', nonce, type: 'ready' }),
+    );
+    await flush();
+    await flush();
+
+    const bootMsg = spy.mock.calls
+      .map(([m]) => m as Record<string, unknown>)
+      .find((m) => m.type === 'boot');
+    expect(bootMsg?.messageId).toBe(2);
+    expect(bootMsg?.lastMessageId).toBe(2);
+    expect(bootMsg?.isLast).toBe(true);
+    expect(String(bootMsg?.messageContent)).toContain('轻声安抚她');
+  });
 });

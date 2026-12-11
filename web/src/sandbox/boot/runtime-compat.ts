@@ -233,6 +233,10 @@ const __kdMakeStorage=function(saved,persist){
 };
 const __kdMemoryStorage=__kdMakeStorage(__kdSavedLocal,true);
 const __kdSessionStorage=__kdMakeStorage(null,false);
+// 不透明沙箱下直接访问 window.localStorage / globalThis.localStorage 会抛 SecurityError；
+// 将其重定向到受控内存持久桥（不触碰真实同源存储），消除第三方预设脚本启动期未捕获异常。
+try{Object.defineProperty(globalThis,'localStorage',{configurable:true,get:function(){return __kdMemoryStorage;}});}catch(_e){}
+try{Object.defineProperty(globalThis,'sessionStorage',{configurable:true,get:function(){return __kdSessionStorage;}});}catch(_e){}
 // ---- toastr stub:作者脚本经 window.parent.toastr 桥接失败(宿主无 toastr)时仍可调用 ----
 const toastr=Object.freeze({info:function(m){console.info('[kedai-toastr]',m);},success:function(m){console.info('[kedai-toastr]',m);},warning:function(m){console.warn('[kedai-toastr]',m);},error:function(m){console.warn('[kedai-toastr]',m);},remove:function(){},clear:function(){},options:{}});
 // ---- 离线 ESM 模块垫片注册表（支撑 tavern_helper_template 的 async-wait-until / pinia / vue / lodash / zod 零外网运行） ----

@@ -35,7 +35,9 @@ export function useChatImageGen(
     if (!targetId) return;
     void nextTick(() => {
       setTimeout(() => {
-        const el = document.querySelector<HTMLElement>(`.sv-msg[data-kd-vm-id="${targetId}"]`);
+        const el = document.querySelector<HTMLElement>(
+          `.sv-msg[data-kd-msg-id="${targetId}"], .sv-msg[data-kd-vm-id="n:${targetId}"], .sv-msg[data-kd-vm-id="${targetId}"]`,
+        );
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 180);
     });

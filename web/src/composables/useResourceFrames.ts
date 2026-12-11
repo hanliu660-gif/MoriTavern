@@ -220,14 +220,15 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         }
       }
       const list = opts.messages?.value ?? [];
-      const msgEl = frame.closest<HTMLElement>('[data-kd-vm-id]');
-      const domMsgId = msgEl?.dataset.kdVmId;
-      let floorIndex = 0;
+      const msgEl = frame.closest<HTMLElement>('[data-kd-msg-id], [data-kd-vm-id]');
+      // useVirtualMessages.bindRow 会向 data-kd-vm-id 写入 "n:<id>" / "s:<id>" 前缀令牌；
+      // 优先读语义独立的 data-kd-msg-id，并兼容剥离 data-kd-vm-id 的前缀令牌，防止回退到 0 楼（开场白）。
+      const rawDomId = msgEl?.dataset.kdMsgId ?? msgEl?.dataset.kdVmId;
+      const domMsgId = rawDomId?.replace(/^[ns]:/, '');
+      let floorIndex = list.length > 0 ? list.length - 1 : 0;
       if (domMsgId !== undefined) {
         const foundIdx = list.findIndex((item) => String(item.id) === domMsgId);
         if (foundIdx >= 0) floorIndex = foundIdx;
-      } else if (list.length > 0) {
-        floorIndex = list.length - 1;
       }
       const lastMessageId = Math.max(0, list.length - 1);
       const chatMessagesForEjs = inlineMeta?.isEjsTemplate

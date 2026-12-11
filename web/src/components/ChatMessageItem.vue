@@ -557,7 +557,7 @@ defineExpose({ rootEl });
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="m.role === 'user'" ref="rootEl" class="sv-msg user mes" is_user="true" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
+  <div v-if="m.role === 'user'" ref="rootEl" class="sv-msg user mes" is_user="true" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-msg-id="m.id" :data-kd-vm-id="m.id">
     <!-- 编辑态 -->
     <div v-if="editing" class="sv-edit-box">
       <div class="sv-edit-label">编辑用户消息</div>
@@ -635,7 +635,7 @@ defineExpose({ rootEl });
   </div>
 
   <!-- assistant 消息 -->
-  <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant mes" is_user="false" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-vm-id="m.id">
+  <div v-else-if="m.role === 'assistant'" ref="rootEl" class="sv-msg assistant mes" is_user="false" :class="{ 'sv-msg-enter': (depth ?? 0) === 0 }" :data-kd-msg-id="m.id" :data-kd-vm-id="m.id">
     <span class="sv-avatar char">
       <img v-if="speaker.avatarUrl" :src="speaker.avatarUrl" alt="" />
       <template v-else>{{ speaker.name.charAt(0) }}</template>
@@ -787,7 +787,7 @@ defineExpose({ rootEl });
   </div>
 
   <!-- system 消息 -->
-  <div v-else ref="rootEl" class="sv-msg system" :data-kd-vm-id="m.id">
+  <div v-else ref="rootEl" class="sv-msg system" :data-kd-msg-id="m.id" :data-kd-vm-id="m.id">
     <div class="sv-msg-bubble">{{ messagePlain(displayText(m)) }}</div>
   </div>
 </template>

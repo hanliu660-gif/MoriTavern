@@ -113,8 +113,8 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       display_data: {},
     });
     const hashX = crypto.createHash('sha256').update(codeX, 'utf8').digest('hex').slice(0, 16);
-    expect(codeX.length).toBe(205972);
-    expect(hashX).toBe('b43ef7eaeaa2503c');
+    expect(codeX.length).toBe(206356);
+    expect(hashX).toBe('9cde89b3996d88d7');
 
     // 3. 多段基准长度与 SHA-256 前 16 位锚点
     const multiCode = sandboxScript(
@@ -126,7 +126,7 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       { stat_data: {} } as MvuVariables,
     );
     const multiHash = crypto.createHash('sha256').update(multiCode, 'utf8').digest('hex').slice(0, 16);
-    expect(multiCode.length).toBe(208505);
-    expect(multiHash).toBe('cc1f35a1366b144d');
+    expect(multiCode.length).toBe(208889);
+    expect(multiHash).toBe('473bf7fb4ae09305');
   });
 });

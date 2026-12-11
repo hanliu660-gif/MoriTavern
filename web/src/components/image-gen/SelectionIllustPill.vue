@@ -32,12 +32,13 @@ function inspectSelection(): void {
   const anchorNode = sel.anchorNode;
   const hostEl =
     anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement;
-  const msgEl = hostEl?.closest<HTMLElement>('.sv-msg.assistant[data-kd-vm-id]');
+  const msgEl = hostEl?.closest<HTMLElement>('.sv-msg.assistant[data-kd-msg-id], .sv-msg.assistant[data-kd-vm-id]');
   if (!msgEl) {
     visible.value = false;
     return;
   }
-  const msgId = Number(msgEl.dataset.kdVmId);
+  const rawId = msgEl.dataset.kdMsgId ?? msgEl.dataset.kdVmId ?? '';
+  const msgId = Number(rawId.replace(/^[ns]:/, ''));
   if (!Number.isFinite(msgId) || msgId <= 0) {
     visible.value = false;
     return;
