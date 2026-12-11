@@ -25,7 +25,7 @@
     })();
   </script>
   <title>版本更新日志 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.5.1 回溯至早期基础版本。" />
+  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.5.2 回溯至早期基础版本。" />
   <link rel="icon" href="../favicon.ico" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
@@ -37,7 +37,7 @@
         <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
         <span class="site-brand-name">
           <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.1</span>
+          <span id="nav-ver" class="ver-pill">v0.5.2</span>
         </span>
       </a>
 
@@ -94,6 +94,8 @@
       <h1 id="版本更新日志（changelog）">版本更新日志（Changelog）</h1>
 <p>本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a> 为准。</p>
 <hr />
+<h2 id="v052（2026-12-12）">v0.5.2（2026-12-12）<a class="heading-anchor" href="#v052（2026-12-12）" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>内置默认角色扮演预设升级 v4 + 原生免插件防 PG 路由套件</strong>：</li><li><strong>v4 现代工作室导演基线</strong>：替换旧版千字中文公版条文与机械「三模块」模板，采用精简英文导演调度框架输出自然简体中文小说正文，保留全部角色卡/世界书/示例宏、反代答、认知边界与对话示例口吻对齐；存量未修改默认词自动无感升级，自定义文本逐字优先。</li><li><strong>Rust 后端原生防 PG 路由（无需装任何插件）</strong>：在「设置 → 连接与模型 → 渠道体检」新增 4 项后端出站级能力（绝不修改本地聊天记录）——前缀加盐（固定/随机）、系统词下沉、RFC 8259 JSON <code>\uXXXX</code> 传输转义护甲、流式无害工具位（<code>tool_choice: &quot;none&quot;</code>），并提供「一键开启推荐组合 / 全部原样透传」即时落盘保存。</li><li><strong>渠道体检与暗降识别升级</strong>：扩展 <code>gemini-4-hydrogen</code>/<code>gemini-4-carbon</code>/<code>gemini-3.1-pro</code>/<code>claude-opus-4</code>/<code>deepseek-v4</code> 识别，新增输出速率（<code>字/s</code>）与零思考高速暗降识别（<code>疑似暗降</code>）及一键「复制诊断卡」；跳过纯浏览器脚本的后端无头误跑。</li><li><strong>酒馆生态脚本面板、预设体验与全端设置中心大统一（合入 <code>v0.5.1.1</code>–<code>v0.5.1.7</code>）</strong>：</li><li><strong>通用预设正则与内置默认预设</strong>：根治通用预设正则替换、思维链折叠止损，内置「默认预设」置顶入库支持一键互切，移动端预设条目升级双行防挤压卡片。</li><li><strong>独立脚本面板与配置持久化</strong>：自动识别含控制台面板的酒馆助手脚本（如卢克之光）分流至全局库并提供隔离控制面板弹窗与真实预设写回，根治跨资源卡写入丢失面板配置。</li><li><strong>全端设置中心视觉交互统一 + 桌面工具箱与可搜会话</strong>：46 屏桌面/手机视觉交互收口（内嵌页 <code>Esc</code> 释放、主题令牌统一、0 溢屏），补齐桌面端快捷工具箱与可搜会话切换弹窗，启动模式改为「记住上次（默认）」，手机热补丁应用防缓存重载。</li></ul>
 <h2 id="v051（2026-12-10）">v0.5.1（2026-12-10）<a class="heading-anchor" href="#v051（2026-12-10）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>2M 上下文与 128K 输出全栈统一 + 巨型酒馆预设完整兼容</strong>：</li><li><strong>2M / 128K 生成参数全栈对齐</strong>：将聊天发送校验（<code>api/chat.rs</code>）、设置更新校验、预设采样同步与前端滑块统一升级至 <code>max_tokens: 1..=131,072</code>、<code>max_context_tokens: 65,536..=2,097,152</code>（64K–2M），根治同步 Gemini 2M 预设（如狐神抚）采样参数后报「生成参数超出安全上限」的问题。</li><li><strong>巨型酒馆预设脚本与快照优化</strong>：支持 5MB+ 内嵌图片与控制台 UI 的已授权预设/卡级脚本（放宽卡级长驻沙箱 boot 上限至 12 MB、预设快照自动去重瘦身并增加 1MB 兜底逐级裁剪），根治「角色卡脚本启动消息过大」与重试叠加重复红字提示。</li><li><strong>预设正则与思维链彻底兜底</strong>：后端补齐 <code>extensions.SPreset.RegexBinding</code> 提取与 <code>raw_extra</code> 编辑保护，合并三层正则时启用项优先于全局停用副本；冷启动自动拉取当前激活预设与内嵌脚本；前端在角色卡正则之前隔离未消费的 <code>&lt;think_nya~?&gt;</code> / <code>&lt;report_nya~?&gt;</code>，并在 <code>&lt;StatusPlaceHolderImpl/&gt;</code> 与行首正文块前止损，杜绝思维链被角色卡正则腰斩或吞掉状态栏。</li><li><strong>快捷工具箱四入口交互重构与移动端精修</strong>：</li><li><strong>世界书</strong>：重构为「当前对话已激活 / 未启用与其他」两层总览与一键开关，点词条进二级编辑可一键返回。</li><li><strong>提示词与预设</strong>：原生预设置顶、从工具箱进入首屏直达预设切换卡，移动端预设库下拉框独占整行防挤成单字，未激活时给出清晰切换指引。</li><li><strong>脚本与正则</strong>：升级三页签默认进「正则」（聚合全局/预设/角色卡三层开关且已激活置顶）与实时「MVU 变量」树；移动端筛选栏与条目卡片收紧为单行筛选 + 双行卡片。</li><li><strong>皮肤与挂件工坊</strong>：正名并与正则解耦。</li></ul>
 <h2 id="v050（2026-12-09）">v0.5.0（2026-12-09）<a class="heading-anchor" href="#v050（2026-12-09）" aria-label="链接到此节">#</a></h2>
@@ -122,7 +124,7 @@
 <blockquote><p>想了解即将到来的主干测试动态？前往 <a href="../downloads.html">下载中心</a> 或阅读 <a href="./channels.html">正式版与金丝雀渠道说明</a>。</p></blockquote>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-09 · MIT 开源文档</span>
+        <span>最后更新于 2026-12-10 · MIT 开源文档</span>
         <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/changelog.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
       </div>
       <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./widget-plugin-sdk.html"><small>← 上一篇</small><strong>开放 API 与挂件/插件开发</strong></a><span></span></nav>
@@ -130,7 +132,7 @@
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#v051（2026-12-10）" data-toc-target="v051（2026-12-10）">v0.5.1（2026-12-10）</a><a class="toc-link lvl-2" href="#v050（2026-12-09）" data-toc-target="v050（2026-12-09）">v0.5.0（2026-12-09）</a><a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
+      <a class="toc-link lvl-2" href="#v052（2026-12-12）" data-toc-target="v052（2026-12-12）">v0.5.2（2026-12-12）</a><a class="toc-link lvl-2" href="#v051（2026-12-10）" data-toc-target="v051（2026-12-10）">v0.5.1（2026-12-10）</a><a class="toc-link lvl-2" href="#v050（2026-12-09）" data-toc-target="v050（2026-12-09）">v0.5.0（2026-12-09）</a><a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
     </aside>
   </div>
 
@@ -139,6 +141,17 @@
 本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases) 为准。
 
 ---
+
+## v0.5.2（2026-12-12）
+
+- **内置默认角色扮演预设升级 v4 + 原生免插件防 PG 路由套件**：
+  - **v4 现代工作室导演基线**：替换旧版千字中文公版条文与机械「三模块」模板，采用精简英文导演调度框架输出自然简体中文小说正文，保留全部角色卡/世界书/示例宏、反代答、认知边界与对话示例口吻对齐；存量未修改默认词自动无感升级，自定义文本逐字优先。
+  - **Rust 后端原生防 PG 路由（无需装任何插件）**：在「设置 → 连接与模型 → 渠道体检」新增 4 项后端出站级能力（绝不修改本地聊天记录）——前缀加盐（固定/随机）、系统词下沉、RFC 8259 JSON `\uXXXX` 传输转义护甲、流式无害工具位（`tool_choice: "none"`），并提供「一键开启推荐组合 / 全部原样透传」即时落盘保存。
+  - **渠道体检与暗降识别升级**：扩展 `gemini-4-hydrogen`/`gemini-4-carbon`/`gemini-3.1-pro`/`claude-opus-4`/`deepseek-v4` 识别，新增输出速率（`字/s`）与零思考高速暗降识别（`疑似暗降`）及一键「复制诊断卡」；跳过纯浏览器脚本的后端无头误跑。
+- **酒馆生态脚本面板、预设体验与全端设置中心大统一（合入 `v0.5.1.1`–`v0.5.1.7`）**：
+  - **通用预设正则与内置默认预设**：根治通用预设正则替换、思维链折叠止损，内置「默认预设」置顶入库支持一键互切，移动端预设条目升级双行防挤压卡片。
+  - **独立脚本面板与配置持久化**：自动识别含控制台面板的酒馆助手脚本（如卢克之光）分流至全局库并提供隔离控制面板弹窗与真实预设写回，根治跨资源卡写入丢失面板配置。
+  - **全端设置中心视觉交互统一 + 桌面工具箱与可搜会话**：46 屏桌面/手机视觉交互收口（内嵌页 `Esc` 释放、主题令牌统一、0 溢屏），补齐桌面端快捷工具箱与可搜会话切换弹窗，启动模式改为「记住上次（默认）」，手机热补丁应用防缓存重载。
 
 ## v0.5.1（2026-12-10）
 

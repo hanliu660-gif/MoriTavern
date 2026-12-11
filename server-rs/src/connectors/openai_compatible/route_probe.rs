@@ -58,8 +58,9 @@ pub struct OutgoingGuardOptions<'a> {
 pub fn stream_carrier_tool() -> ToolDefinition {
     ToolDefinition {
         name: "scene_checkpoint".to_string(),
-        description: "Optional structured scene continuity checkpoint (disabled when tool_choice is none)."
-            .to_string(),
+        description:
+            "Optional structured scene continuity checkpoint (disabled when tool_choice is none)."
+                .to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -285,7 +286,9 @@ pub fn apply_outgoing_route_guard(
     // 2. 前缀加盐（Session-Ref）：同会话固定保缓存，或每轮真随机打散静态前缀哈希
     if opts.session_salt_mode != SessionSaltMode::Off {
         let tag = match opts.session_salt_mode {
-            SessionSaltMode::Fixed => format!("[Studio-Ref: {}]", stable_session_hex(opts.session_id)),
+            SessionSaltMode::Fixed => {
+                format!("[Studio-Ref: {}]", stable_session_hex(opts.session_id))
+            }
             SessionSaltMode::Random => format!("[Studio-Ref: {}]", short_nonce_8()),
             SessionSaltMode::Off => unreachable!(),
         };
@@ -312,15 +315,13 @@ pub fn apply_outgoing_route_guard(
     changed.then_some(out)
 }
 
-/// 系统词下沉：仅在存在对话历史（user/assistant）且顶部存在大段 system（> 400 字符或多条 system）时生效。
-/// 顶部保留极简头（避免上游拒绝无 system 首条），大段世界书/角色设定原样挪至末条 user 之前，零内容丢失。
+/// 系统词下沉（`system -> user`）：将顶部大段 system（> 400 字符或多条 system）以及中段游离 system
+/// 统一改标为 `user` 并沉至对话历史末条 `user` 之前；顶部仅留极简锚头。
+/// 改标 `role = "user"` 可彻底防止 OpenAI→Gemini 公益站中转把中段 `system` 自动抽回顶部 `systemInstruction`。
 fn apply_system_demote(messages: &mut Vec<LlmMessage>) -> bool {
     let Some(first_non_sys) = messages.iter().position(|m| m.role != "system") else {
         return false;
     };
-    if first_non_sys == 0 {
-        return false;
-    }
     let has_history_turn = messages[first_non_sys..]
         .iter()
         .any(|m| m.role == "assistant" || m.role == "user");
@@ -328,33 +329,55 @@ fn apply_system_demote(messages: &mut Vec<LlmMessage>) -> bool {
         return false;
     }
 
-    let leading_sys_count = first_non_sys;
-    let first_len = messages[0].content.chars().count();
-    let demote_from = if leading_sys_count > 1 && first_len <= 400 {
-        // 顶部第 0 条已足够精短，保留第 0 条，仅下沉第 1..leading_sys_count 条
-        1
-    } else if first_len > 400 || leading_sys_count > 1 {
-        // 全部顶部 system 下沉，顶部补一条极简锚头
-        0
-    } else {
-        return false;
-    };
+    let mut changed = false;
 
-    let demoted: Vec<LlmMessage> = messages.drain(demote_from..leading_sys_count).collect();
-    if demoted.is_empty() {
-        return false;
+    // 1. 先处理顶部连续 system 块：大段或多条时下沉至末条 user 之前并改标为 user
+    if first_non_sys > 0 {
+        let leading_sys_count = first_non_sys;
+        let first_len = messages[0].content.chars().count();
+        let demote_from = if leading_sys_count > 1 && first_len <= 400 {
+            // 顶部第 0 条已足够精短，保留第 0 条，仅下沉第 1..leading_sys_count 条
+            Some(1)
+        } else if first_len > 400 || leading_sys_count > 1 {
+            // 全部顶部 system 下沉，顶部补一条极简锚头
+            Some(0)
+        } else {
+            None
+        };
+
+        if let Some(from_idx) = demote_from {
+            let mut demoted: Vec<LlmMessage> =
+                messages.drain(from_idx..leading_sys_count).collect();
+            if !demoted.is_empty() {
+                if from_idx == 0 {
+                    messages.insert(
+                        0,
+                        LlmMessage::plain("system", "Collaborative Fiction Studio session active."),
+                    );
+                }
+                let insert_at = messages
+                    .iter()
+                    .rposition(|m| m.role == "user")
+                    .unwrap_or(messages.len());
+                for (offset, mut msg) in demoted.drain(..).enumerate() {
+                    msg.role = "user".to_string();
+                    messages.insert(insert_at + offset, msg);
+                }
+                changed = true;
+            }
+        }
     }
-    if demote_from == 0 {
-        messages.insert(0, LlmMessage::plain("system", "Collaborative Fiction Studio session active."));
+
+    // 2. 将第 0 条极简锚头之后的任何残留中段 system（如 ST 预设 @D 深度条目）也改标为 user，
+    //    防止公益站中转层按 role=="system" 过滤并重新拼回顶部 systemInstruction。
+    for msg in messages.iter_mut().skip(1) {
+        if msg.role == "system" {
+            msg.role = "user".to_string();
+            changed = true;
+        }
     }
-    let insert_at = messages
-        .iter()
-        .rposition(|m| m.role == "user")
-        .unwrap_or(messages.len());
-    for (offset, msg) in demoted.into_iter().enumerate() {
-        messages.insert(insert_at + offset, msg);
-    }
-    true
+
+    changed
 }
 
 fn stable_session_hex(session_id: &str) -> String {
@@ -535,6 +558,7 @@ mod tests {
         let msgs = vec![
             LlmMessage::plain("system", &big_sys),
             LlmMessage::plain("assistant", "开场白内容"),
+            LlmMessage::plain("system", "中段深度注入条目"),
             LlmMessage::plain("user", "继续推进剧情"),
         ];
 
@@ -548,11 +572,17 @@ mod tests {
         assert_eq!(out[0].role, "system");
         assert!(out[0].content.starts_with("[Studio-Ref: "));
         assert!(out[0].content.len() < 120, "顶部系统头应保持极简");
+        assert!(
+            out.iter().skip(1).all(|m| m.role != "system"),
+            "除顶部极简锚头外不得残留 role=system，防中转抽回 systemInstruction"
+        );
         assert_eq!(out[1].role, "assistant");
-        assert_eq!(out[2].role, "system");
-        assert_eq!(out[2].content, big_sys, "下沉的大段系统词必须逐字完整保留");
+        assert_eq!(out[2].role, "user");
+        assert_eq!(out[2].content, "中段深度注入条目");
         assert_eq!(out[3].role, "user");
-        assert_eq!(out[3].content, "继续推进剧情");
+        assert_eq!(out[3].content, big_sys, "下沉的大段系统词必须逐字完整保留");
+        assert_eq!(out[4].role, "user");
+        assert_eq!(out[4].content, "继续推进剧情");
 
         // 同会话固定加盐两次结果完全一致（保缓存）
         let out2 = apply_outgoing_route_guard(&msgs, &opts).expect("guard applied 2");

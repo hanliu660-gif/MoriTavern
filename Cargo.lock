@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "mori-desktop"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "libc",
  "mori-assets",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "mori-server"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-stream",
  "axum",

@@ -198,7 +198,7 @@ pub(super) fn build_gemini_body(
             "parts": [{ "text": system_parts.join("\n\n") }]
         });
     }
-    if !params.tools.is_empty() && params.tool_choice != ToolChoice::None {
+    if !params.tools.is_empty() {
         let decls: Vec<Value> = params
             .tools
             .iter()
@@ -212,6 +212,7 @@ pub(super) fn build_gemini_body(
             .collect();
         body["tools"] = json!([{ "functionDeclarations": decls }]);
         let mode = match &params.tool_choice {
+            ToolChoice::None => Some(json!({ "mode": "NONE" })),
             ToolChoice::Required => Some(json!({ "mode": "ANY" })),
             ToolChoice::Function(name) => Some(json!({
                 "mode": "ANY",

@@ -47,6 +47,7 @@ function toggle(): void {
       <span class="sv-thinking-meta">{{ charCount }} 字</span>
     </button>
     <div v-if="expanded" class="sv-thinking-body">
+      <!-- eslint-disable-next-line vue/no-v-html -- sanitized via DOMPurify upstream -->
       <div v-if="html" class="sv-thinking-html" v-html="html" />
       <pre v-else class="sv-thinking-pre">{{ text }}</pre>
     </div>

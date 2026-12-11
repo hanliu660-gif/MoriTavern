@@ -13,8 +13,7 @@ fn tmpdir(tag: &str) -> PathBuf {
 
 #[test]
 fn extract_json_string_reads_compact_json() {
-    let json =
-        r#"{"version":"0.2.0","build_time":"2026-08-28T12:00:00Z","dist_hash":"abc123"}"#;
+    let json = r#"{"version":"0.2.0","build_time":"2026-08-28T12:00:00Z","dist_hash":"abc123"}"#;
     assert_eq!(
         extract_json_string(json, "dist_hash"),
         Some("abc123".to_string())
@@ -129,8 +128,7 @@ fn drift_detects_mismatch_and_tolerates_missing_sidecar() {
     // sidecar 缺失(旧产物)→ 无法判定,绝不能误报漂移
     assert!(!versions_drifted(&root, &desktop));
 
-    let stamp =
-        |h: &str| format!(r#"{{"version":"0.2.0","build_time":"t","dist_hash":"{h}"}}"#);
+    let stamp = |h: &str| format!(r#"{{"version":"0.2.0","build_time":"t","dist_hash":"{h}"}}"#);
     std::fs::write(dist.join("mori-server.exe.build.json"), stamp("aaa")).unwrap();
     std::fs::write(dist.join("Kedai.exe.build.json"), stamp("aaa")).unwrap();
     assert!(!versions_drifted(&root, &desktop), "指纹一致不算漂移");
@@ -275,7 +273,9 @@ fn probe_reports_free_for_closed_port() {
         }
         occupied.push(addr);
     }
-    panic!("连续 8 个已释放的临时端口都被判为被占用,probe_port 的 Free 分支可能已失效:{occupied:?}");
+    panic!(
+        "连续 8 个已释放的临时端口都被判为被占用,probe_port 的 Free 分支可能已失效:{occupied:?}"
+    );
 }
 
 /// 端口上是非 Kedai 程序时必须判为 Occupied,而不是 Free

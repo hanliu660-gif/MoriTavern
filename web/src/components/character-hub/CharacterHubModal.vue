@@ -102,7 +102,7 @@ function selectTab(id: CharacterHubTab, focusEl?: HTMLButtonElement | null): voi
 }
 
 function onTabKeydown(e: KeyboardEvent, idx: number): void {
-  let nextIdx = idx;
+  let nextIdx: number;
   if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
   else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
   else if (e.key === 'Home') nextIdx = 0;
