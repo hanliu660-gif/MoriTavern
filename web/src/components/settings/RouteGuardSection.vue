@@ -28,7 +28,7 @@ async function applyPgRecommended(): Promise<void> {
     wire_json_escape: true,
     stream_tool_carrier: true,
   };
-  await save('已一键开启并保存原生 PG 防路由推荐组合（随机加盐 + 系统词下沉 + JSON 转义 + 流式工具位），下一轮主聊天立即生效');
+  await save('已一键开启并保存原生 PG 防路由推荐组合（随机加盐 + 系统词原位降权 + JSON 转义 + 流式工具位），下一轮主聊天立即生效');
 }
 
 async function resetPgPassthrough(): Promise<void> {
@@ -138,7 +138,7 @@ watch(
 
         <label class="kd-rg-check">
           <input v-model="draft.system_demote" type="checkbox" @change="markDirty" />
-          <span>系统词下沉（将顶部大段角色卡与世界书沉至对话历史之后，打破公版顶部 RP 特征）</span>
+          <span>系统词原位降权（将大段 system 原地转为 user，顶部仅留极简系统头，不挪动顺序且保前缀缓存）</span>
         </label>
 
         <label class="kd-rg-check">

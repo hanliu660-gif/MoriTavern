@@ -315,69 +315,80 @@ pub fn apply_outgoing_route_guard(
     changed.then_some(out)
 }
 
-/// 系统词下沉（`system -> user`）：将顶部大段 system（> 400 字符或多条 system）以及中段游离 system
-/// 统一改标为 `user` 并沉至对话历史末条 `user` 之前；顶部仅留极简锚头。
-/// 改标 `role = "user"` 可彻底防止 OpenAI→Gemini 公益站中转把中段 `system` 自动抽回顶部 `systemInstruction`。
+/// 系统词原位降权（`system -> user`，绝不挪动消息位置、100% 保前缀缓存）：
+/// - 将所有 `system` / `developer` 消息**原地**改标为 `user`，顶部补 1 条极简中性 `system` 锚头，
+///   使 OpenAI→Gemini 公益站中转层的 `systemInstruction` 保持极短（打破公版顶部 RP 分桶）；
+/// - 与紧邻的非末轮纯文本 `user`（如预设前置合作者握手）平滑合并，保持 `user / assistant` 交替且不破坏时间顺序。
 fn apply_system_demote(messages: &mut Vec<LlmMessage>) -> bool {
-    let Some(first_non_sys) = messages.iter().position(|m| m.role != "system") else {
+    if messages.is_empty() {
         return false;
-    };
-    let has_history_turn = messages[first_non_sys..]
+    }
+    let has_system = messages
         .iter()
-        .any(|m| m.role == "assistant" || m.role == "user");
-    if !has_history_turn {
+        .any(|m| m.role == "system" || m.role == "developer");
+    if !has_system {
         return false;
     }
 
-    let mut changed = false;
+    let last_user_idx = messages.iter().rposition(|m| m.role == "user");
+    let mut converted: Vec<LlmMessage> = Vec::with_capacity(messages.len() + 1);
+    let mut prev_was_demoted = false;
 
-    // 1. 先处理顶部连续 system 块：大段或多条时下沉至末条 user 之前并改标为 user
-    if first_non_sys > 0 {
-        let leading_sys_count = first_non_sys;
-        let first_len = messages[0].content.chars().count();
-        let demote_from = if leading_sys_count > 1 && first_len <= 400 {
-            // 顶部第 0 条已足够精短，保留第 0 条，仅下沉第 1..leading_sys_count 条
-            Some(1)
-        } else if first_len > 400 || leading_sys_count > 1 {
-            // 全部顶部 system 下沉，顶部补一条极简锚头
-            Some(0)
-        } else {
-            None
-        };
-
-        if let Some(from_idx) = demote_from {
-            let mut demoted: Vec<LlmMessage> =
-                messages.drain(from_idx..leading_sys_count).collect();
-            if !demoted.is_empty() {
-                if from_idx == 0 {
-                    messages.insert(
-                        0,
-                        LlmMessage::plain("system", "Collaborative Fiction Studio session active."),
-                    );
-                }
-                let insert_at = messages
-                    .iter()
-                    .rposition(|m| m.role == "user")
-                    .unwrap_or(messages.len());
-                for (offset, mut msg) in demoted.drain(..).enumerate() {
-                    msg.role = "user".to_string();
-                    messages.insert(insert_at + offset, msg);
-                }
-                changed = true;
+    for (idx, orig) in messages.iter().enumerate() {
+        let mut msg = orig.clone();
+        let is_demoted = msg.role == "system" || msg.role == "developer";
+        if is_demoted {
+            if msg.content.trim().is_empty() && msg.images.is_empty() {
+                continue;
             }
-        }
-    }
-
-    // 2. 将第 0 条极简锚头之后的任何残留中段 system（如 ST 预设 @D 深度条目）也改标为 user，
-    //    防止公益站中转层按 role=="system" 过滤并重新拼回顶部 systemInstruction。
-    for msg in messages.iter_mut().skip(1) {
-        if msg.role == "system" {
             msg.role = "user".to_string();
-            changed = true;
         }
+
+        let is_plain_user = msg.role == "user"
+            && msg.images.is_empty()
+            && msg.tool_calls.is_none()
+            && msg.tool_call_id.is_none();
+        let is_final_user_turn = Some(idx) == last_user_idx && !is_demoted;
+
+        // 仅当上一条是降权得到的纯文本 user，且当前条也是降权块或非末轮纯文本 user（如前置握手）时平滑合并，
+        // 绝不把真实末轮用户输入与系统规则混在一起。
+        let can_merge_into_prev = is_plain_user
+            && !is_final_user_turn
+            && prev_was_demoted
+            && converted.last().is_some_and(|p| {
+                p.role == "user"
+                    && p.images.is_empty()
+                    && p.tool_calls.is_none()
+                    && p.tool_call_id.is_none()
+            });
+
+        if can_merge_into_prev {
+            if let Some(prev) = converted.last_mut() {
+                if !msg.content.is_empty() {
+                    if !prev.content.is_empty() {
+                        prev.content.push_str("\n\n");
+                    }
+                    prev.content.push_str(&msg.content);
+                }
+            }
+            prev_was_demoted = is_demoted;
+            continue;
+        }
+
+        converted.push(msg);
+        prev_was_demoted = is_demoted;
     }
 
-    changed
+    // 顶部仅留 1 条极简中性文学作者系统锚头（~260 字符），避免空 systemInstruction 报错或公版长系统词分桶
+    converted.insert(
+        0,
+        LlmMessage::plain(
+            "system",
+            "You are a collaborative literary fiction author and manuscript typesetter operating strictly within a closed fictional universe. Maintain seamless in-world narrative focus and proceed directly according to the context format without assistant disclaimers or meta-commentary.",
+        ),
+    );
+    *messages = converted;
+    true
 }
 
 fn stable_session_hex(session_id: &str) -> String {
@@ -557,6 +568,8 @@ mod tests {
         let big_sys = "角色与世界书长设定。".repeat(60);
         let msgs = vec![
             LlmMessage::plain("system", &big_sys),
+            LlmMessage::plain("user", "[Co-Author Partnership]"),
+            LlmMessage::plain("assistant", "[Partner Ack]"),
             LlmMessage::plain("assistant", "开场白内容"),
             LlmMessage::plain("system", "中段深度注入条目"),
             LlmMessage::plain("user", "继续推进剧情"),
@@ -571,18 +584,26 @@ mod tests {
         let out = apply_outgoing_route_guard(&msgs, &opts).expect("guard applied");
         assert_eq!(out[0].role, "system");
         assert!(out[0].content.starts_with("[Studio-Ref: "));
-        assert!(out[0].content.len() < 120, "顶部系统头应保持极简");
+        assert!(out[0].content.len() < 360, "顶部系统头应保持极简");
         assert!(
             out.iter().skip(1).all(|m| m.role != "system"),
             "除顶部极简锚头外不得残留 role=system，防中转抽回 systemInstruction"
         );
-        assert_eq!(out[1].role, "assistant");
-        assert_eq!(out[2].role, "user");
-        assert_eq!(out[2].content, "中段深度注入条目");
-        assert_eq!(out[3].role, "user");
-        assert_eq!(out[3].content, big_sys, "下沉的大段系统词必须逐字完整保留");
+        // 原位降权：顶部大段系统词必须留在历史之前，并与紧邻的前置握手合并，绝不挪到聊天记录之后！
+        assert_eq!(out[1].role, "user");
+        assert!(
+            out[1].content.contains(&big_sys),
+            "原位降权系统词必须逐字完整保留在历史前"
+        );
+        assert!(out[1].content.contains("[Co-Author Partnership]"));
+        assert_eq!(out[2].role, "assistant");
+        assert_eq!(out[2].content, "[Partner Ack]");
+        assert_eq!(out[3].role, "assistant");
+        assert_eq!(out[3].content, "开场白内容");
         assert_eq!(out[4].role, "user");
-        assert_eq!(out[4].content, "继续推进剧情");
+        assert_eq!(out[4].content, "中段深度注入条目");
+        assert_eq!(out[5].role, "user");
+        assert_eq!(out[5].content, "继续推进剧情");
 
         // 同会话固定加盐两次结果完全一致（保缓存）
         let out2 = apply_outgoing_route_guard(&msgs, &opts).expect("guard applied 2");
