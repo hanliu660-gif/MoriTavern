@@ -144,7 +144,7 @@ object KedaiNative {
             file,
         )
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/json"
+            type = guessMimeType(safeName)
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, safeName)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -154,6 +154,128 @@ object KedaiNative {
         }
         context.startActivity(chooser)
         return ""
+    }
+
+    /** 校验桥接临时文件路径位于本应用私有缓存或数据目录下，防止目录穿越 */
+    private fun requireAppTempFile(context: Context, srcPath: String): File {
+        val src = File(srcPath).canonicalFile
+        val cacheRoot = context.cacheDir.canonicalFile.path + File.separator
+        val filesRoot = context.filesDir.canonicalFile.path + File.separator
+        if (!(src.path.startsWith(cacheRoot) || src.path.startsWith(filesRoot)) || !src.isFile) {
+            throw IllegalArgumentException("拒绝导出非应用暂存目录的文件")
+        }
+        return src
+    }
+
+    /** 清洗导出文件名（去掉路径分隔符与 Windows/Android 非法字符） */
+    private fun sanitizeExportName(rawName: String): String {
+        val cleaned = rawName
+            .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_")
+            .trim()
+            .trim('.')
+        if (cleaned.isEmpty()) throw IllegalArgumentException("导出文件名不能为空")
+        return cleaned
+    }
+
+    /**
+     * 把任意二进制/文本暂存文件写入设备公共「下载/MoriTavern」目录（零 JNI 体积上限），
+     * 返回实际落盘位置的可读描述（如 "下载/MoriTavern/矢车菊.png"）。
+     * 入参：`目标文件名\u001f暂存文件绝对路径`。完成后自动清理暂存文件。
+     */
+    @JvmStatic
+    @Keep
+    fun saveFileToDownloads(payload: String): String {
+        val idx = payload.indexOf(SEP)
+        if (idx < 0) throw IllegalArgumentException("导出参数格式错误")
+        val name = sanitizeExportName(payload.substring(0, idx))
+        val srcPath = payload.substring(idx + 1).trim()
+        val context = requireContext()
+        val srcFile = requireAppTempFile(context, srcPath)
+        val mime = guessMimeType(name)
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relDir = Environment.DIRECTORY_DOWNLOADS + File.separator + "MoriTavern"
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("系统下载目录不可写(MediaStore 插入失败)")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        srcFile.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: throw IllegalStateException("无法打开下载目录写入流")
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
+                val actualName = runCatching {
+                    resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: name
+                return "下载/MoriTavern/$actualName"
+            }
+
+            val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            val dir = File(baseDir, "MoriTavern").apply { mkdirs() }
+            val dest = File(dir, name)
+            srcFile.inputStream().use { inp ->
+                dest.outputStream().use { out -> inp.copyTo(out) }
+            }
+            return dest.absolutePath
+        } finally {
+            runCatching { srcFile.delete() }
+        }
+    }
+
+    /**
+     * 把任意二进制/文本暂存文件交给系统分享选单（支持 PNG/JSON/HTML/MD 等全部格式）。
+     * 入参：`目标文件名\u001f暂存文件绝对路径`。
+     */
+    @JvmStatic
+    @Keep
+    fun shareFileFromPath(payload: String): String {
+        val idx = payload.indexOf(SEP)
+        if (idx < 0) throw IllegalArgumentException("分享参数格式错误")
+        val safeName = sanitizeExportName(payload.substring(0, idx))
+        val srcPath = payload.substring(idx + 1).trim()
+        val context = requireContext()
+        val srcFile = requireAppTempFile(context, srcPath)
+
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val target = File(dir, safeName)
+        try {
+            srcFile.inputStream().use { inp ->
+                target.outputStream().use { out -> inp.copyTo(out) }
+            }
+        } finally {
+            runCatching { srcFile.delete() }
+        }
+
+        val uri: Uri = FileProvider.getUriForFile(
+            context,
+            context.packageName + ".fileprovider",
+            target,
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = guessMimeType(safeName)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, safeName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "导出到").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        return "已调起系统分享：$safeName"
     }
 
     /**
@@ -422,15 +544,22 @@ object KedaiNative {
         return "started"
     }
 
-    /** 按扩展名猜 MIME;未知一律 text/plain(产物多为文本),不猜二进制类型 */
+    /** 按扩展名猜 MIME;涵盖文本/聊天/角色卡/插画/压缩包导出格式 */
     private fun guessMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
-        "txt", "md", "log", "csv" -> "text/plain"
+        "txt", "log", "csv" -> "text/plain"
+        "md" -> "text/markdown"
+        "patch", "diff" -> "text/x-patch"
         "json" -> "application/json"
+        "jsonl", "ndjson" -> "application/x-ndjson"
         "html", "htm" -> "text/html"
         "xml" -> "text/xml"
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "svg" -> "image/svg+xml"
+        "zip" -> "application/zip"
         "pdf" -> "application/pdf"
-        else -> "text/plain"
+        else -> "application/octet-stream"
     }
 }

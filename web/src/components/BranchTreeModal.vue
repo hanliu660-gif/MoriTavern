@@ -13,6 +13,8 @@ import {
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { deleteSession } from '../api/sessions';
 import { askConfirm, askPrompt, showToast } from '../composables/useFeedback';
+import { reportExportSuccess } from '../composables/useExportFeedback';
+import { sanitizeExportFileName, saveHtmlFile, saveMarkdownFile } from '../exportFile';
 
 const store = useAppStore();
 const { currentCharacterId, currentCharacterName, currentSessionId } = storeToRefs(store);
@@ -104,15 +106,10 @@ async function exportClean(node: BranchTreeNode, format: 'md' | 'html'): Promise
   exportingId.value = `${node.id}:${format}`;
   try {
     const text = await fetchCleanChatExport(node.id, format);
-    const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
-    const blob = new Blob([text], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${node.title || 'story'}-干净阅读版.${format}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`已导出干净阅读版（.${format}）`, 'success');
+    const fileName = `${sanitizeExportFileName(node.title || 'story', 'story')}-干净阅读版.${format}`;
+    const res = format === 'html' ? await saveHtmlFile(fileName, text) : await saveMarkdownFile(fileName, text);
+    if (!res.saved) return;
+    reportExportSuccess(res, `已导出干净阅读版（.${format}）`);
   } catch (e: unknown) {
     showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   } finally {

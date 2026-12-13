@@ -92,18 +92,38 @@ function writeCardGlobals(characterId: string | undefined, globals: unknown): vo
  * 如 wuwa 协议 ww_agreement_accepted_v1 只需同意一次)。全角色共用一份,语义与 ST 同源一致。
  */
 const SCRIPT_LOCAL_STORAGE_KEY = 'kedai.sandbox-localstorage.v1';
+const RESOURCE_STORAGE_KEY = 'kedai.resource-storage.v1';
 
 export function readScriptLocalStorage(): Record<string, string> {
+  const out: Record<string, string> = {};
+  // 先合并 ScriptPanelModal（resourceStore）里各 script-panel:* 面板保存的配置作为底稿，
+  // 再用沙箱源级存储覆盖，确保在控制面板调完双马尾/呼噜/卢克档位后背景沙箱立刻读到同份配置。
+  try {
+    const rawRes = localStorage.getItem(RESOURCE_STORAGE_KEY);
+    const parsedRes: unknown = rawRes ? JSON.parse(rawRes) : null;
+    if (parsedRes && typeof parsedRes === 'object' && !Array.isArray(parsedRes)) {
+      for (const [entryKey, snap] of Object.entries(parsedRes as Record<string, unknown>)) {
+        if (!entryKey.startsWith('script-panel:') || !snap || typeof snap !== 'object') continue;
+        const loc = (snap as { local?: unknown }).local;
+        if (!loc || typeof loc !== 'object' || Array.isArray(loc)) continue;
+        for (const [k, val] of Object.entries(loc as Record<string, unknown>)) {
+          out[k] = String(val ?? '');
+        }
+      }
+    }
+  } catch {
+    /* 忽略损坏快照 */
+  }
   try {
     const raw = localStorage.getItem(SCRIPT_LOCAL_STORAGE_KEY);
     const v: unknown = raw ? JSON.parse(raw) : null;
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = String(val ?? '');
-    return out;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = String(val ?? '');
+    }
   } catch {
-    return {};
+    /* 忽略 */
   }
+  return out;
 }
 
 export function applyScriptLocalStorageOp(op: string, key: unknown, value: unknown): void {

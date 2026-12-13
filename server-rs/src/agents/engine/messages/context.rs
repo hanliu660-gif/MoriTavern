@@ -101,6 +101,18 @@ impl AgentEngine {
         session_id: &str,
         rctx: &mut RunContext<'_>,
     ) -> CollectedCtx {
+        self.collect_context_inner(req, session_id, rctx, false, None)
+            .await
+    }
+
+    pub(in crate::agents::engine) async fn collect_context_inner(
+        &self,
+        req: &AgentRunRequest,
+        session_id: &str,
+        rctx: &mut RunContext<'_>,
+        read_only: bool,
+        pending_user_message: Option<&str>,
+    ) -> CollectedCtx {
         // 构建 LLM 消息(系统提示 + 历史;与 Node 版一致,history 不带 extra → system 全部跳过)
         // 开场白(first_mes)由 create_session/ensure_session 作为首条 assistant 消息写入会话,
         // 历史中天然包含,不再重复注入 system(避免同一段文本出现两次)
@@ -124,6 +136,18 @@ impl AgentEngine {
         if let Some(regen_id) = req.regenerate_assistant_id {
             history.retain(|m| m.id < regen_id);
             compaction = compaction.filter(|(upto, _)| *upto < regen_id);
+        }
+        // 只读预构建(prepare-outbound):常规发送时用户消息尚未落库,在内存投影尾部模拟追加,
+        // 使世界书扫描、ST 预设装配与宏展开产出的 messages[] 与正式发送逐字节一致。
+        if let Some(pending) = pending_user_message {
+            history.push(MessageRecord {
+                id: i64::MAX,
+                session_id: session_id.to_string(),
+                role: "user".to_string(),
+                content: pending.to_string(),
+                extra: Value::Null,
+                created_at: String::new(),
+            });
         }
         // 历史压缩投影:读已存在的摘要(若曾压缩过),模型可见历史 = 摘要 + 截止点之后的原文。
         // 原文 history 保持不变,继续供 EJS 渲染与世界书分组读取完整历史。
@@ -252,7 +276,10 @@ impl AgentEngine {
                 crate::contracts::apply_contract_defaults(contract, &mut tree);
                 *rctx.assistant_vars = crate::parsing::assistant::AssistantVars::from_value(tree);
             }
-            if !rctx.assistant_vars.is_empty() && req.regenerate_assistant_id.is_none() {
+            if !read_only
+                && !rctx.assistant_vars.is_empty()
+                && req.regenerate_assistant_id.is_none()
+            {
                 // 初始变量树落库(同步 SQLite 写)挪进阻塞线程池(DB 并发改造);
                 // 重生成路径延迟到收尾成功落库,避免中途失败/空中断覆写旧变量状态。
                 let save_result = {

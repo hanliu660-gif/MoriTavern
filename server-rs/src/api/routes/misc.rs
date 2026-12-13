@@ -126,6 +126,11 @@ pub(crate) fn misc_routes() -> Router<Arc<AppState>> {
             "/api/export/rescue-bundle",
             get(import_export::export_rescue_bundle),
         )
+        // Android 端统一文本/二进制原生落盘通道（写入 Download/MoriTavern 或系统分享）
+        .route(
+            "/api/export/native-save",
+            post(import_export::export_native_save),
+        )
         // 综合导入原始文件归档(<root>/imports/;前端解析成功后回调,留档不参与解析)
         .route("/api/imports/archive", post(imports::archive))
         // 开放生态：扩展与皮肤工坊（本地 .zip/.json + 免 Git 仓库链接 + 安全模式）

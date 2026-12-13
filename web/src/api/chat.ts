@@ -14,6 +14,31 @@ export interface ChatAttachment {
   data_url: string;
 }
 
+/** 零密钥出站发包钩子覆写载荷（由隔离沙箱运行 CHAT_COMPLETION_PROMPT_READY + 虚拟 window.fetch 产出） */
+export interface OutboundOverridePayload {
+  messages: Array<{ role: string; content: unknown }>;
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  reasoning_effort?: string | null;
+  omit_stream_options?: boolean;
+  skip_builtin_route_guard?: boolean;
+}
+
+/** POST /api/chat/prepare-outbound 返回的只读零密钥出站消息快照 */
+export interface PreparedOutboundResponse {
+  ok: boolean;
+  model: string;
+  chat_completion_source: string;
+  preset_name: string;
+  messages: Array<{ role: string; content: string }>;
+  temperature: number;
+  top_p: number;
+  max_tokens: number;
+  stream: boolean;
+  reasoning_effort?: string | null;
+}
+
 export interface ChatStreamPayload {
   session_id?: string;
   character_id?: string;
@@ -46,6 +71,18 @@ export interface ChatStreamPayload {
     order?: number;
     should_scan?: boolean;
   }>;
+  /** 隔离沙箱发包钩子桥产出的零密钥出站覆写载荷 */
+  outbound_override?: OutboundOverridePayload;
+}
+
+/** 只读预构建本轮主 RP 出站消息（不含密钥，供隔离沙箱运行 ST 发包插件钩子）。 */
+export function prepareOutboundChat(
+  payload: Omit<ChatStreamPayload, 'attachments' | 'outbound_override'>,
+): Promise<PreparedOutboundResponse> {
+  return request<PreparedOutboundResponse>('/chat/prepare-outbound', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 /** 通知后端中止指定会话的生成任务。 */

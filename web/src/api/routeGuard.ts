@@ -7,6 +7,7 @@ export type RouteBadgeMode = 'anomaly_only' | 'always' | 'off';
 export type RoutePerturbMode = 'off' | 'tail_imprint' | 'soft_space';
 export type RouteSessionSaltMode = 'off' | 'fixed' | 'random';
 export type RouteEffortGuideMode = 'off' | 'low' | 'medium' | 'high';
+export type RouteContextArmorMode = 'off' | 'compact';
 
 export interface RouteHealthReport {
   level: RouteHealthLevel | string;
@@ -39,6 +40,7 @@ export interface RouteGuardConfig {
   wire_json_escape: boolean;
   stream_tool_carrier: boolean;
   native_effort_guide: RouteEffortGuideMode;
+  context_armor: RouteContextArmorMode;
 }
 
 export const DEFAULT_ROUTE_GUARD_CONFIG: RouteGuardConfig = {
@@ -51,6 +53,7 @@ export const DEFAULT_ROUTE_GUARD_CONFIG: RouteGuardConfig = {
   wire_json_escape: false,
   stream_tool_carrier: false,
   native_effort_guide: 'off',
+  context_armor: 'off',
 };
 
 /** 全局共享的当前徽章展示策略（修改设置保存后气泡立即可见变化，无需刷新页面） */

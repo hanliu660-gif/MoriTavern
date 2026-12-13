@@ -104,7 +104,7 @@ pub async fn task_artifact_download(
                     ),
                     (
                         axum::http::header::CONTENT_DISPOSITION,
-                        content_disposition(&name),
+                        crate::api::content_disposition_attachment(&name),
                     ),
                 ],
                 bytes,
@@ -112,22 +112,6 @@ pub async fn task_artifact_download(
                 .into_response()
         }
     }
-}
-
-/// RFC 5987 的 Content-Disposition:ASCII 兜底 + UTF-8 百分号编码(header 值须为可见 ASCII)
-fn content_disposition(name: &str) -> String {
-    let mut ascii = String::new();
-    let mut enc = String::new();
-    for b in name.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
-            ascii.push(b as char);
-            enc.push(b as char);
-        } else {
-            ascii.push('_');
-            enc.push_str(&format!("%{b:02X}"));
-        }
-    }
-    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{enc}")
 }
 
 /// POST /api/tasks/scratch/cleanup:立即回收任务草稿(PRODCAP-5)。

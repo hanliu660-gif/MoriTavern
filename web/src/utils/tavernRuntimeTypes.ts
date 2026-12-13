@@ -206,6 +206,7 @@ export interface TavernRuntimeSnapshot {
   presetName?: string;
   presetNames?: string[];
   presets?: Record<string, TavernPresetSnapshot>;
+  modelName?: string;
   regexes?: TavernRegex[];
   characterRegexEnabled?: boolean;
   audio?: TavernAudioSnapshot;
@@ -236,6 +237,7 @@ export interface TavernRuntimeDelta {
   presetName?: string;
   presetNames?: string[];
   presets?: Record<string, TavernPresetSnapshot>;
+  modelName?: string;
   regexes?: TavernRegex[];
   characterRegexEnabled?: boolean;
   audio?: TavernAudioSnapshot;

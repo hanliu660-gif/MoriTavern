@@ -30,6 +30,10 @@ import {
 import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
 import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { broadcastCardEvent } from '../utils/sandboxBroadcast';
+import {
+  registerSandboxReloadSink,
+  unregisterSandboxReloadSink,
+} from '../utils/sandboxOutboundBridge';
 import { showToast } from '../composables/useFeedback';
 import { useChatImageGen } from '../composables/useChatImageGen';
 import { useHtmlRenderDepth } from '../composables/useHtmlRenderDepth';
@@ -60,7 +64,7 @@ const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
-  regexScripts, presetRegexScripts, sessions, worldBooks, promptInject,
+  regexScripts, presetRegexScripts, sessions, worldBooks, promptInject, model,
 } = storeToRefs(store);
 const activePresetDoc = computed(() => promptInject.value?.st_preset ?? null);
 const activePresetScriptSig = computed(() =>
@@ -361,6 +365,7 @@ const runtimeHub = useTavernRuntimeHub({
   generating,
   worldBooks,
   activePreset: activePresetDoc,
+  modelName: model,
   globalRegexScripts: regexScripts,
   presetRegexScripts,
   executeSlash: async (cmd) => (await getSlashBridge()).executeTavernSlash(cmd),
@@ -447,7 +452,12 @@ watch(htmlRenderDepth, () => {
   void nextTick(async () => { await executeCurrentMessageScripts(); await frames.hydrate(); await hydrateRenderPanels(); });
 });
 
+const reloadCardSandboxNow = (): void => {
+  void syncCardScriptSandbox(true);
+};
+
 onMounted(async () => {
+  registerSandboxReloadSink(reloadCardSandboxNow);
   installMvuGlobals();
   void store.ensureRegexScriptsLoaded();
   if (typeof store.loadPromptInject === 'function' && !promptInject.value) {
@@ -463,6 +473,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  unregisterSandboxReloadSink(reloadCardSandboxNow);
   window.removeEventListener('message', frames.handleMessage);
   scrollArea.value?.removeEventListener('scroll', updateScrollButton);
   scriptRunner.cleanup();
@@ -567,15 +578,26 @@ watch([currentCharacterId, renderHtml, currentScriptAuthorized], ([_cid, htmlOn,
   if (_cid !== prevCid || !htmlOn || !authed) scriptRunner.cleanup();
 });
 
-// 卡级脚本(tavern_helper)长驻沙箱:按 characterId:scriptHash 幂等管理生命周期
+// 卡级/全局/预设脚本(tavern_helper)长驻沙箱:按 characterId:scriptHash 幂等管理生命周期
+// 用户主动导入并启用的全局脚本（如双马尾/卢克）与预设脚本（如呼噜呼噜）即使当前卡未单独点「授权脚本」
+// 也可在隔离沙箱运行；角色卡与世界书内嵌脚本仍严格受逐卡授权门禁（currentScriptAuthorized）控制。
 async function syncCardScriptSandbox(force = false): Promise<void> {
   const id = currentCharacterId.value;
   const authorized = currentScriptAuthorized.value;
   const hash = currentScriptHash.value;
-  if (!id || !authorized || !hash) {
+  const trustedHostScripts = mergeEnabledCardScripts(
+    enabledGlobalScripts.value,
+    globalScriptsOf(),
+    presetScriptsOf(activePresetDoc.value),
+  );
+  const canRunCardScripts = Boolean(authorized && hash);
+  if (!id || (!canRunCardScripts && trustedHostScripts.length === 0)) {
     cleanupCardScriptSandboxIfLoaded();
     return;
   }
+  const effectiveHash = canRunCardScripts
+    ? `${hash}:${globalScriptsSig.value}:${activePresetScriptSig.value}`
+    : `host:${globalScriptsSig.value}:${activePresetScriptSig.value}`;
   // 会话历史仍在加载且尚无消息时延后首次启动，避免空历史先启沙箱 #1 再被强杀重建 #2 造成跨帧握手竞态
   if ((loadingHistory.value || !currentSessionId.value) && messages.value.length === 0 && !force) {
     return;
@@ -583,33 +605,33 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
   // 列表项无 data_raw(体积大):卡级脚本与主世界书名必须读详情缓存
   const detail = await store.fetchCharacterDetail(id);
   // await 期间可能已切卡/撤授权/哈希升级:以最新值为准,失效则放弃本次启动
-  if (currentCharacterId.value !== id || !currentScriptAuthorized.value || currentScriptHash.value !== hash) return;
+  if (currentCharacterId.value !== id || (canRunCardScripts && (!currentScriptAuthorized.value || currentScriptHash.value !== hash))) return;
   const rawBookEntries =
     (detail?.data_raw as { character_book?: { entries?: unknown }; data?: { character_book?: { entries?: unknown } } } | undefined)?.character_book?.entries ??
     (detail?.data_raw as { data?: { character_book?: { entries?: unknown } } } | undefined)?.data?.character_book?.entries;
-  const boundBookScripts = [
-    ...worldbookBoundScriptsOf(rawBookEntries),
-    ...worldBooks.value.flatMap((wb) => (wb.enabled !== false && wb.data_raw ? worldbookBoundScriptsOf(wb.data_raw) : [])),
-  ];
+  const boundBookScripts = canRunCardScripts
+    ? [
+        ...worldbookBoundScriptsOf(rawBookEntries),
+        ...worldBooks.value.flatMap((wb) => (wb.enabled !== false && wb.data_raw ? worldbookBoundScriptsOf(wb.data_raw) : [])),
+      ]
+    : [];
   const scripts = mergeEnabledCardScripts(
-    enabledGlobalScripts.value,
-    globalScriptsOf(),
-    presetScriptsOf(activePresetDoc.value),
+    trustedHostScripts,
     boundBookScripts,
-    enabledCardScriptsOf(detail),
+    canRunCardScripts ? enabledCardScriptsOf(detail) : [],
   );
   if (scripts.length === 0 || !scrollArea.value) {
     cleanupCardScriptSandboxIfLoaded();
     return;
   }
   const { ensureCardScriptSandbox } = await loadCardScriptHost();
-  if (currentCharacterId.value !== id || !currentScriptAuthorized.value || currentScriptHash.value !== hash || !scrollArea.value) return;
+  if (currentCharacterId.value !== id || (canRunCardScripts && (!currentScriptAuthorized.value || currentScriptHash.value !== hash)) || !scrollArea.value) return;
   const book = (detail?.data_raw as Record<string, unknown> | undefined)?.character_book as
     | { name?: unknown }
     | undefined;
   await ensureCardScriptSandbox({
     characterId: id, characterName: detail?.name ?? currentCharacter.value?.name ?? '', readUserName: () => userName.value,
-    scriptHash: hash,
+    scriptHash: effectiveHash,
     scripts,
     container: scrollArea.value,
     lorebookName: typeof book?.name === 'string' && book.name.trim() ? book.name : null,

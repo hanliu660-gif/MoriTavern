@@ -18,6 +18,7 @@ mod build_tests;
 mod context;
 mod finalize;
 mod inject;
+mod prepare;
 pub mod st_assemble;
 #[cfg(test)]
 mod st_assemble_tests;

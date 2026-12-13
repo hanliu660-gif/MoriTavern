@@ -7,6 +7,7 @@ import {
   registerFeedbackHost,
   submitActiveDialog,
   useFeedbackState,
+  type ToastItem,
 } from '../composables/useFeedback';
 import { useDialogFocus } from '../composables/useDialogFocus';
 
@@ -47,6 +48,10 @@ function onConfirm(): void {
     submitActiveDialog();
   }
 }
+
+function onToastAction(item: ToastItem): void {
+  void item.action?.onClick();
+}
 </script>
 
 <template>
@@ -59,7 +64,17 @@ function onConfirm(): void {
       :class="`kd-toast-${t.variant}`"
       @click="dismissToast(t.id)"
     >
-      <span class="kd-toast-text">{{ t.message }}</span>
+      <div class="kd-toast-body">
+        <span class="kd-toast-text">{{ t.message }}</span>
+        <button
+          v-if="t.action"
+          type="button"
+          class="kd-toast-action"
+          @click.stop="onToastAction(t)"
+        >
+          {{ t.action.label }}
+        </button>
+      </div>
       <button type="button" class="kd-toast-close" aria-label="关闭提示">×</button>
     </div>
   </div>
@@ -116,13 +131,13 @@ function onConfirm(): void {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  max-width: min(360px, calc(100vw - var(--space-8)));
+  max-width: min(440px, calc(100vw - var(--space-8)));
   pointer-events: none;
 }
 .kd-toast-item {
   pointer-events: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -138,7 +153,33 @@ function onConfirm(): void {
 .kd-toast-info { border-left-color: var(--sv-blue); }
 .kd-toast-success { border-left-color: var(--sv-ink); }
 .kd-toast-error { border-left-color: var(--sv-red); }
-.kd-toast-text { min-width: 0; word-break: break-word; }
+.kd-toast-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+}
+.kd-toast-text {
+  min-width: 0;
+  word-break: break-word;
+  white-space: pre-line;
+}
+.kd-toast-action {
+  border: 1px solid var(--sv-blue);
+  background: color-mix(in srgb, var(--sv-blue) 12%, transparent);
+  color: var(--sv-blue);
+  border-radius: var(--radius-sm, var(--radius));
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.kd-toast-action:hover {
+  background: color-mix(in srgb, var(--sv-blue) 20%, transparent);
+}
 .kd-toast-close {
   border: 0;
   background: transparent;

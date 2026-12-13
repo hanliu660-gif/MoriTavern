@@ -8,8 +8,9 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm } from '../composables/useFeedback';
+import { reportExportSuccess } from '../composables/useExportFeedback';
 import * as api from '../api';
-import { downloadBlob } from '../exportFile';
+import { saveExportFile } from '../exportFile';
 import type { ImportSection, ParsedBundle } from '../utils/importBundle';
 import type { ImportSectionResult } from '../api';
 import {
@@ -469,14 +470,16 @@ async function runExport(): Promise<void> {
       if (bundle.sections[k] !== undefined) sections[k] = bundle.sections[k];
     }
     const out = { ...bundle, sections };
-    downloadBlob(
+    const res = await saveExportFile(
       `kedai-bundle-${new Date().toISOString().slice(0, 10)}.json`,
-      new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' }),
+      JSON.stringify(out, null, 2),
     );
-    msg.value =
+    if (!res.saved) return;
+    const summary =
       warnings.length > 0
-        ? { kind: 'ok', text: `已导出（跳过 ${warnings.length} 个解析失败的插件文件）。` }
-        : { kind: 'ok', text: '已导出森屿酒馆综合导出件。' };
+        ? `已导出森屿酒馆综合导出件（跳过 ${warnings.length} 个解析失败的插件文件）`
+        : '已导出森屿酒馆综合导出件';
+    msg.value = { kind: 'ok', text: reportExportSuccess(res, summary) };
   } catch (e) {
     msg.value = { kind: 'err', text: `导出失败：${(e as Error).message}` };
   } finally {

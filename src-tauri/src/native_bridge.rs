@@ -11,6 +11,8 @@ use serde::Deserialize;
 
 /// 用系统浏览器打开外链
 pub const OPEN_EXTERNAL_EVENT: &str = "kedai://open-external";
+/// 在系统文件管理器中打开并高亮已导出的本地文件（仅桌面端）
+pub const REVEAL_FILE_EVENT: &str = "kedai://reveal-file";
 /// 分享文本为文件(Android:写缓存 + 分享选单)
 pub const SHARE_FILE_EVENT: &str = "kedai://share-file";
 /// 启动长任务前台服务保活(仅 Android 有效)
@@ -27,6 +29,11 @@ pub const ALL_FILES_ACCESS_EVENT: &str = "kedai://all-files-access";
 #[derive(Debug, Deserialize)]
 pub struct OpenExternalPayload {
     pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RevealFilePayload {
+    pub path: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,6 +142,80 @@ pub fn open_external(url: &str) -> Result<(), String> {
     mori_server::services::native_bridge_android::open_external(url)
 }
 
+/// 校验本地文件路径是否允许交给系统文件管理器高亮展示：
+/// 拒绝空串、控制字符、双引号与不存在路径（防止把任意命令行参数喂给 explorer/open）。
+#[cfg(not(target_os = "android"))]
+fn validate_reveal_path(raw: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("文件路径为空".into());
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) || trimmed.contains('"') {
+        return Err("文件路径包含非法字符".into());
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.exists() {
+        return Err(format!("文件或目录不存在: {trimmed}"));
+    }
+    Ok(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// 在系统文件管理器中打开并选中指定本地文件（仅桌面端）。
+#[cfg(not(target_os = "android"))]
+pub fn reveal_file(raw_path: &str) -> Result<(), String> {
+    let path = validate_reveal_path(raw_path)?;
+    reveal_path_with_os(&path).map_err(|e| format!("打开所在目录失败: {e}"))
+}
+
+#[cfg(all(not(target_os = "android"), windows))]
+fn reveal_path_with_os(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let raw = path.to_string_lossy();
+    // canonicalize 在 Windows 上会带 `\\?\` 扩展前缀，explorer.exe 不认该前缀
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if clean.contains('"') || clean.contains('\0') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "路径含非法字符",
+        ));
+    }
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if path.is_dir() {
+        cmd.arg(clean);
+    } else {
+        // Windows explorer.exe 要求 `/select,"<path>"`（无 cmd.exe 解析，兼容空格/中文/逗号）
+        cmd.raw_arg(format!("/select,\"{clean}\""));
+    }
+    cmd.spawn().map(|_| ())
+}
+
+#[cfg(all(not(target_os = "android"), target_os = "macos"))]
+fn reveal_path_with_os(path: &std::path::Path) -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new("open");
+    if !path.is_dir() {
+        cmd.arg("-R");
+    }
+    cmd.arg(path).spawn().map(|_| ())
+}
+
+#[cfg(all(not(target_os = "android"), not(windows), not(target_os = "macos")))]
+fn reveal_path_with_os(path: &std::path::Path) -> std::io::Result<()> {
+    let target = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    std::process::Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(target_os = "android")]
+pub fn reveal_file(_raw_path: &str) -> Result<(), String> {
+    Err("打开所在目录仅在桌面端可用".into())
+}
+
 /// 分享文本为文件。桌面端不使用(导出走保存对话框),仅记录提示。
 #[cfg(not(target_os = "android"))]
 pub fn share_file(_name: &str, _content: &str) -> Result<(), String> {
@@ -223,7 +304,7 @@ pub fn restart_app() -> Result<(), String> {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
-    use super::validate_external_url;
+    use super::{validate_external_url, validate_reveal_path};
 
     #[test]
     fn external_url_validation_keeps_query_ampersand_and_blocks_bad_schemes() {
@@ -233,5 +314,16 @@ mod tests {
         assert!(validate_external_url("file:///C:/Windows/System32/calc.exe").is_err());
         assert!(validate_external_url("https://example.com/\r\ncalc").is_err());
         assert!(validate_external_url("https://example.com/\0").is_err());
+    }
+
+    #[test]
+    fn reveal_path_validation_rejects_bad_chars_and_missing_paths() {
+        assert!(validate_reveal_path("").is_err());
+        assert!(validate_reveal_path("   ").is_err());
+        assert!(validate_reveal_path("C:\\a\"b\\c.json").is_err());
+        assert!(validate_reveal_path("C:\\a\0b\\c.json").is_err());
+        assert!(validate_reveal_path("/nonexistent/path/for/moritavern/test").is_err());
+        let tmp = std::env::temp_dir();
+        assert!(validate_reveal_path(&tmp.to_string_lossy()).is_ok());
     }
 }

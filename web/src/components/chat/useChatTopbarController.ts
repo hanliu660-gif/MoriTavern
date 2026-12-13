@@ -300,18 +300,21 @@ export function useChatTopbarController() {
     const sid = currentSessionId.value;
     if (!sid) return;
     try {
-      const { fetchCleanChatExport } = await import('../../api/phase3');
+      const [
+        { fetchCleanChatExport },
+        { sanitizeExportFileName, saveHtmlFile, saveMarkdownFile },
+        { reportExportSuccess },
+      ] = await Promise.all([
+        import('../../api/phase3'),
+        import('../../exportFile'),
+        import('../../composables/useExportFeedback'),
+      ]);
       const text = await fetchCleanChatExport(sid, format);
       const cur = sessions.value.find((s) => s.id === sid);
-      const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
-      const blob = new Blob([text], { type: mime });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${cur?.title || 'story'}-干净阅读版.${format}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`已导出干净阅读版（.${format}）`, 'success');
+      const fileName = `${sanitizeExportFileName(cur?.title || 'story', 'story')}-干净阅读版.${format}`;
+      const res = format === 'html' ? await saveHtmlFile(fileName, text) : await saveMarkdownFile(fileName, text);
+      if (!res.saved) return;
+      reportExportSuccess(res, `已导出干净阅读版（.${format}）`);
     } catch (e: unknown) {
       showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     }
@@ -322,17 +325,21 @@ export function useChatTopbarController() {
     const sid = currentSessionId.value;
     if (!sid) return;
     try {
-      const { exportChatJsonl } = await import('../../api/sessions');
+      const [
+        { exportChatJsonl },
+        { sanitizeExportFileName, saveJsonlFile },
+        { reportExportSuccess },
+      ] = await Promise.all([
+        import('../../api/sessions'),
+        import('../../exportFile'),
+        import('../../composables/useExportFeedback'),
+      ]);
       const text = await exportChatJsonl(sid);
       const cur = sessions.value.find((s) => s.id === sid);
-      const blob = new Blob([text], { type: 'application/x-ndjson;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${cur?.title || 'chat'}.jsonl`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast('已导出 SillyTavern .jsonl 记录', 'success');
+      const fileName = `${sanitizeExportFileName(cur?.title || 'chat', 'chat')}.jsonl`;
+      const res = await saveJsonlFile(fileName, text);
+      if (!res.saved) return;
+      reportExportSuccess(res, '已导出 SillyTavern .jsonl 记录');
     } catch (e: unknown) {
       showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     }

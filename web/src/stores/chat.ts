@@ -7,6 +7,11 @@ import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import * as api from '../api';
 import { broadcastCardEvent, broadcastMvuUpdate } from '../utils/sandboxBroadcast';
+import {
+  hasOutboundHookRunner,
+  resolveOutboundHookReasoningEffort,
+  runRegisteredOutboundHooks,
+} from '../utils/sandboxOutboundBridge';
 import { getActiveInjectedPromptsPayload, pruneOnceInjectedPrompts } from '../utils/tavernInjectedPrompts';
 // SSE 事件纯函数化 + mvu 状态纯函数(经 '../api' 类型依赖)
 import { idleAgent, reduceSseEvent } from '../sseReducer';
@@ -15,7 +20,7 @@ import type { MvuVars } from '../mvu/mvuStore';
 import { emptyVariables } from '../mvu/variables';
 import type { AgentActivity, UiMessage } from '../sseReducer';
 import { createChatStreamService } from '../chatStreamService';
-import { saveExportFile } from '../exportFile';
+import { saveExportFile, type ExportResult } from '../exportFile';
 import { writeLastSessionId } from '../lastPosition';
 import type { ApiEventLogEntry } from '../devTools';
 import { useGenSettingsStore } from './genSettings';
@@ -361,23 +366,107 @@ export const useChatStore = defineStore('app.chat', () => {
     const injectedPrompts = getActiveInjectedPromptsPayload();
     const streamSeq = ++activeStreamSeq;
     const streamSid = currentSessionId.value;
+    const basePayload: api.ChatStreamPayload = {
+      session_id: streamSid ?? undefined,
+      character_id: cid,
+      message: text,
+      agent_mode: agentMode.value,
+      temperature: genSettings.temperature,
+      top_p: genSettings.topP,
+      max_tokens: genSettings.maxTokens,
+      resend_message_id: opts.resendMessageId,
+      regenerate_assistant_id: opts.regenerateAssistantId,
+      continue_assistant_id: opts.continueAssistantId,
+      attachments: opts.attachments,
+      group_trigger: opts.groupTrigger ? true : undefined,
+      reasoning_effort: effort === 'auto' ? undefined : effort,
+      injected_prompts: injectedPrompts.length > 0 ? injectedPrompts : undefined,
+    };
+
+    // 零密钥出站发包钩子桥：仅当存在已启动的沙箱脚本且处于主 RP 聊天模式（无附件/非工具循环）时，
+    // 先向后端只读预构建零密钥 messages[]，在隔离沙箱依次跑 CHAT_COMPLETION_PROMPT_READY（呼噜呼噜）
+    // 与虚拟 window.fetch（双马尾/卢克之光），再随 outbound_override 交给 Rust 后端持密钥发包。
+    if (
+      streamSid &&
+      (agentMode.value === 'fast' || agentMode.value === 'deep') &&
+      (!opts.attachments || opts.attachments.length === 0) &&
+      hasOutboundHookRunner()
+    ) {
+      try {
+        const prepared = await api.prepareOutboundChat({
+          session_id: streamSid,
+          character_id: cid,
+          message: text,
+          agent_mode: agentMode.value,
+          temperature: genSettings.temperature,
+          top_p: genSettings.topP,
+          max_tokens: genSettings.maxTokens,
+          resend_message_id: opts.resendMessageId,
+          regenerate_assistant_id: opts.regenerateAssistantId,
+          continue_assistant_id: opts.continueAssistantId,
+          group_trigger: opts.groupTrigger ? true : undefined,
+          reasoning_effort: effort === 'auto' ? undefined : effort,
+          injected_prompts: injectedPrompts.length > 0 ? injectedPrompts : undefined,
+        });
+        if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) {
+          return { accepted: false, code: 'aborted' };
+        }
+        if (prepared?.ok && Array.isArray(prepared.messages) && prepared.messages.length > 0) {
+          const hookRes = await runRegisteredOutboundHooks(
+            {
+              session_id: streamSid,
+              gen_type: genType,
+              model: prepared.model,
+              chat_completion_source: prepared.chat_completion_source,
+              preset_name: prepared.preset_name,
+              messages: prepared.messages,
+              temperature: prepared.temperature,
+              top_p: prepared.top_p,
+              max_tokens: prepared.max_tokens,
+              stream: prepared.stream,
+              reasoning_effort: prepared.reasoning_effort ?? null,
+            },
+            2500,
+          );
+          if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) {
+            return { accepted: false, code: 'aborted' };
+          }
+          if (
+            hookRes?.ok &&
+            hookRes.modified &&
+            hookRes.payload &&
+            Array.isArray(hookRes.payload.messages) &&
+            hookRes.payload.messages.length > 0
+          ) {
+            const p = hookRes.payload;
+            const ov: api.OutboundOverridePayload = {
+              messages: p.messages as Array<{ role: string; content: unknown }>,
+              omit_stream_options: hookRes.fetchHooked || hookRes.promptHooked,
+              skip_builtin_route_guard: hookRes.fetchHooked,
+            };
+            if (typeof p.temperature === 'number' && Number.isFinite(p.temperature)) {
+              ov.temperature = p.temperature;
+            }
+            if (typeof p.top_p === 'number' && Number.isFinite(p.top_p)) {
+              ov.top_p = p.top_p;
+            }
+            if (typeof p.max_tokens === 'number' && Number.isFinite(p.max_tokens) && p.max_tokens > 0) {
+              ov.max_tokens = Math.trunc(p.max_tokens);
+            }
+            const resolvedEffort = resolveOutboundHookReasoningEffort(p, hookRes.fetchHooked);
+            if (resolvedEffort !== undefined) {
+              ov.reasoning_effort = resolvedEffort;
+            }
+            basePayload.outbound_override = ov;
+          }
+        }
+      } catch (err) {
+        console.warn('[mori-outbound-hook] 零密钥出站钩子回退原样发送:', err);
+      }
+    }
+
     const outcome = await chatStream.start(
-      {
-        session_id: streamSid ?? undefined,
-        character_id: cid,
-        message: text,
-        agent_mode: agentMode.value,
-        temperature: genSettings.temperature,
-        top_p: genSettings.topP,
-        max_tokens: genSettings.maxTokens,
-        resend_message_id: opts.resendMessageId,
-        regenerate_assistant_id: opts.regenerateAssistantId,
-        continue_assistant_id: opts.continueAssistantId,
-        attachments: opts.attachments,
-        group_trigger: opts.groupTrigger ? true : undefined,
-        reasoning_effort: effort === 'auto' ? undefined : effort,
-        injected_prompts: injectedPrompts.length > 0 ? injectedPrompts : undefined,
-      },
+      basePayload,
       (event) => {
         if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid) return;
         onSseEvent(event);
@@ -664,17 +753,15 @@ export const useChatStore = defineStore('app.chat', () => {
   }
 
   /**
-   * 导出当前会话(保存 JSON),返回导出文件名。
-   * 桌面版弹出系统保存对话框由用户选择导出位置;浏览器回退常规下载。
-   * 用户取消对话框时返回 null(调用方不提示成功/失败);无会话时抛错。
+   * 导出当前会话(保存 JSON),返回含真实保存位置的 ExportResult。
+   * 桌面版弹出系统保存对话框由用户选择导出位置;安卓写入 下载/MoriTavern;浏览器回退下载。
    */
-  async function exportCurrentChat(): Promise<string | null> {
+  async function exportCurrentChat(): Promise<ExportResult> {
     const sid = currentSessionId.value;
     if (!sid) throw new Error('没有可导出的会话');
     const data = await api.exportChat(sid);
     const fileName = `kedai-export-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-    const saved = await saveExportFile(fileName, JSON.stringify(data, null, 2));
-    return saved ? fileName : null;
+    return saveExportFile(fileName, JSON.stringify(data, null, 2));
   }
 
   // 注册给回调桥(M5 断环):task store 的合成事件经此进事件日志与语义处理,

@@ -4,6 +4,7 @@ import { IFRAME_EVENTS, TAVERN_EVENTS } from '../../utils/tavernRuntimeTypes';
 import { MVU_INLINE_ENGINE_JS } from '../mvu-inline-engine';
 import { TAVERN_COMPAT_SHIM_JS } from '../tavern-compat-shim';
 import { buildEcosystemRuntimeJs } from '../th-runtime/ecosystem';
+import { OUTBOUND_HOOK_BRIDGE_SCRIPT } from './outbound-hook';
 
 const EXTRA_TAVERN_KEYS = Object.keys(TAVERN_EVENTS).filter((k) => k !== 'MESSAGE_SWIPED');
 const TAVERN_OVERRIDES: Record<string, string> = {};
@@ -11,7 +12,12 @@ for (const [k, v] of Object.entries(TAVERN_EVENTS)) {
   if (k !== 'MESSAGE_SWIPED' && v !== k.toLowerCase()) TAVERN_OVERRIDES[k] = v;
 }
 
-export const MVU_TAVERN_SCRIPT = `// 6ccd4bda787e
+export function getMvuTavernScript(allowVirtualFetch: boolean): string {
+  const fetchShadow = allowVirtualFetch
+    ? 'const XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,localStorage=__kdMemoryStorage,sessionStorage=__kdSessionStorage;'
+    : 'const fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,localStorage=__kdMemoryStorage,sessionStorage=__kdSessionStorage;';
+  const outboundBridge = allowVirtualFetch ? OUTBOUND_HOOK_BRIDGE_SCRIPT : '';
+  return `// 6ccd4bda787e
 const __kdUnwrap=function(v){
   if(Array.isArray(v)){
     if(v.length===2&&typeof v[1]==='string')return v[0];
@@ -343,7 +349,7 @@ const __kdSubstituteMacros=function(text){
 globalThis.substitudeMacros=__kdSubstituteMacros;
 globalThis.substituteMacros=__kdSubstituteMacros;
 const Dom=Object.freeze({setText:(selector,text)=>rpc('setText',selector,text),setHtml:(selector,html)=>rpc('setHtml',selector,html),setAttribute:(selector,name,value)=>rpc('setAttribute',selector,name,value)});
-const fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,localStorage=__kdMemoryStorage,sessionStorage=__kdSessionStorage;
+${fetchShadow}
 const tavern_events=(function(){
   const o={MESSAGE_SWIPED:'message_swiped'};
   const ks=${JSON.stringify(EXTRA_TAVERN_KEYS.join(','))}.split(','),ov=${JSON.stringify(TAVERN_OVERRIDES)};
@@ -458,4 +464,9 @@ try{
     return __kdExec?__kdExec.apply(document,arguments):false;
   };
 }catch(_e){}
-globalThis.tavern_events=tavern_events;`;
+globalThis.tavern_events=tavern_events;
+${outboundBridge}
+`;
+}
+
+export const MVU_TAVERN_SCRIPT = getMvuTavernScript(false);

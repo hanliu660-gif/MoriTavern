@@ -857,11 +857,24 @@ impl AgentEngine {
             } else {
                 // deep / fast:应用步骤级消息视图([本步指令])与步骤级温度/输出上限(无工具)
                 let emit_reasoning = self.settings_snapshot().emit_reasoning;
-                execute_generation(
+                let mut exec_overrides =
+                    crate::agents::engine::types::GenerationExecutionOverrides::default();
+                let mut final_msgs = step_msgs;
+                if attempt == 1 {
+                    if let Some(ov) = req.outbound_override.as_ref() {
+                        ov.apply_to_step(
+                            session_id,
+                            &mut final_msgs,
+                            &mut step_params,
+                            &mut exec_overrides,
+                        );
+                    }
+                }
+                execute_generation_with_overrides(
                     self,
                     session_id,
                     &run_id.to_string(),
-                    &step_msgs,
+                    &final_msgs,
                     &step_params,
                     tx,
                     abort,
@@ -869,6 +882,7 @@ impl AgentEngine {
                     true,
                     emit_reasoning,
                     None,
+                    exec_overrides,
                 )
                 .await?
             };

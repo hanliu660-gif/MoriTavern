@@ -1,8 +1,14 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils';
+import { ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { useTavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 import { flushResourceStore } from '../resourceStore';
+import { buildGlobalsUtilRuntimeJs } from '../sandbox/th-runtime/globals-util';
+import {
+  registerSandboxReloadSink,
+  unregisterSandboxReloadSink,
+} from '../utils/sandboxOutboundBridge';
 import ScriptPanelModal from './ScriptPanelModal.vue';
 
 vi.mock('../resourceStore', () => ({
@@ -62,6 +68,64 @@ describe('ScriptPanelModal', () => {
 
     wrapper.unmount();
     expect(flushResourceStore).toHaveBeenCalledTimes(3);
+    hub.dispose();
+  });
+
+  it('向面板快照透传当前模型名，并在 localStorage 改写后关窗立即重载后台沙箱', async () => {
+    const modelName = ref('抗截断-pg-gemini-4-argon');
+    const hub = useTavernRuntimeHub({ modelName });
+    expect(hub.buildSnapshot().modelName).toBe('抗截断-pg-gemini-4-argon');
+    expect(buildGlobalsUtilRuntimeJs()).toContain('custom_model:activeModel');
+
+    const reloadSpy = vi.fn();
+    registerSandboxReloadSink(reloadSpy);
+    const wrapper = mount(ScriptPanelModal, {
+      global: { stubs: { Teleport: true } },
+      props: {
+        target: {
+          id: 'twintail',
+          name: '双马尾插件 v5.4.5',
+          content: 'window.fetch = x; "/api/backends/chat-completions/generate";',
+          scope: 'global',
+        },
+        runtimeHub: hub,
+        buildCompatScript: () => '/*compat*/',
+        currentCharacter: null,
+        currentCharacterId: null,
+        sessionId: 's1',
+        messages: [],
+        mvuVariables: null,
+        userName: '千夏',
+      },
+    });
+
+    const iframe = wrapper.find('iframe.sv-script-panel-frame').element as HTMLIFrameElement;
+    const src = iframe.getAttribute('src') ?? '';
+    const nonce = decodeURIComponent(src.split('#')[1] ?? '');
+
+    // 模拟面板内插件修改 localStorage 配置（如开关塞垃圾）
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: {
+          channel: 'kedai-resource-frame-v1',
+          nonce,
+          type: 'store-sync',
+          subtype: 'storage',
+          which: 'local',
+          op: 'set',
+          key: 'twintail_settings',
+          value: '{"garbageEnabled":true}',
+        },
+      }),
+    );
+
+    // 立即关闭弹窗应同步触发后台 /sandbox.html 重载（无需等到防抖结束或重启应用）
+    await wrapper.get('[aria-label="关闭脚本控制面板"]').trigger('click');
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+    wrapper.unmount();
+    unregisterSandboxReloadSink(reloadSpy);
     hub.dispose();
   });
 });

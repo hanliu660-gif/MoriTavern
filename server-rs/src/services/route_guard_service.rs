@@ -29,6 +29,10 @@ fn default_native_effort_guide() -> String {
     "off".to_string()
 }
 
+fn default_context_armor() -> String {
+    "off".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RouteGuardConfig {
     /// 是否启用只读路由/掉包体检（记录真实响应模型、思考签名、流式分片与耗时）
@@ -56,9 +60,14 @@ pub struct RouteGuardConfig {
     #[serde(default)]
     pub stream_tool_carrier: bool,
     /// 原生防 PG 路由 · Gemini 4 原生算力引导头："off" | "low" (0.20) | "medium" (0.50) | "high" (0.80)
-    /// 开启后在顶部 system 第 1 行注入标准 `SPECIAL INSTRUCTION` 算力与静默思考引导，并在底栏留「默认」时自动补发 `reasoning_effort`。
+    /// 开启后在顶部 system 第 1 行注入标准 `SPECIAL INSTRUCTION` 算力与静默思考引导，并配套导演协议块。
     #[serde(default = "default_native_effort_guide")]
     pub native_effort_guide: String,
+    /// 原生防 PG 路由 · 内容级出站脱敏护甲："off" | "compact"
+    /// 穿透网关 JSON 解析：对历史与世界书高敏词做局部 `⟦U:HEX⟧` 编码 + 氛围词 `¦` 分隔、末轮输入紧凑编码、
+    /// 清理历史 U+2800 与 `<rule_*>` / 纯 RP `<UNTRUSTED_PROMPT_SOURCE>` 壳、并保持 `PostSys = 0` 缓存优先拓扑。
+    #[serde(default = "default_context_armor")]
+    pub context_armor: String,
 }
 
 impl Default for RouteGuardConfig {
@@ -73,6 +82,7 @@ impl Default for RouteGuardConfig {
             wire_json_escape: false,
             stream_tool_carrier: false,
             native_effort_guide: default_native_effort_guide(),
+            context_armor: default_context_armor(),
         }
     }
 }
@@ -103,6 +113,10 @@ impl RouteGuardConfig {
             "low" => "low".to_string(),
             "medium" => "medium".to_string(),
             "high" => "high".to_string(),
+            _ => "off".to_string(),
+        };
+        self.context_armor = match self.context_armor.trim().to_ascii_lowercase().as_str() {
+            "compact" | "on" => "compact".to_string(),
             _ => "off".to_string(),
         };
     }
@@ -181,6 +195,7 @@ mod tests {
                 wire_json_escape: true,
                 stream_tool_carrier: true,
                 native_effort_guide: "low".into(),
+                context_armor: "compact".into(),
             })
             .unwrap();
         assert_eq!(updated.perturb_mode, "tail_imprint");
@@ -189,6 +204,7 @@ mod tests {
         assert!(updated.wire_json_escape);
         assert!(updated.stream_tool_carrier);
         assert_eq!(updated.native_effort_guide, "low");
+        assert_eq!(updated.context_armor, "compact");
 
         let reloaded = RouteGuardService::new(dir.clone());
         assert_eq!(reloaded.get(), updated);

@@ -2,7 +2,10 @@
 // + /api/export/bundle(IMPHUB 综合导出,bundle v1,2026-10-09)
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
-use crate::api::{db_err, internal, not_found, validation};
+use crate::api::{
+    content_disposition_attachment, db_err, internal, not_found, sanitize_export_filename,
+    validation,
+};
 use crate::models::types::StMessage;
 use crate::parsing::chat_jsonl::{format_st_jsonl, parse_st_jsonl};
 use crate::parsing::regex_script::RegexScript;
@@ -143,6 +146,11 @@ pub async fn export_chat_clean(
         .unwrap_or("用户")
         .to_string();
 
+    let clean_stem = if title.trim().is_empty() {
+        format!("reading-{sid}")
+    } else {
+        format!("{}-干净阅读版", title.trim())
+    };
     if is_html {
         let html = crate::services::branch_meta_service::format_clean_html(
             &title, &char_name, &user_name, &msgs,
@@ -156,7 +164,7 @@ pub async fn export_chat_clean(
                 ),
                 (
                     axum::http::header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"reading-{sid}.html\""),
+                    content_disposition_attachment(&format!("{clean_stem}.html")),
                 ),
             ],
             html,
@@ -175,7 +183,7 @@ pub async fn export_chat_clean(
                 ),
                 (
                     axum::http::header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"reading-{sid}.md\""),
+                    content_disposition_attachment(&format!("{clean_stem}.md")),
                 ),
             ],
             md,
@@ -211,14 +219,19 @@ pub async fn export_chat_jsonl(
                 .map(|c| c.chara_name)
                 .unwrap_or_else(|| "Character".to_string());
             let msgs = sessions.export_chat(&sid_q);
-            Some((sess.created_at, char_name, msgs))
+            Some((sess.created_at, sess.title, char_name, msgs))
         })
         .await;
     match res {
         Err(e) => db_err(&e),
         Ok(None) => not_found("会话不存在"),
-        Ok(Some((created_at, char_name, msgs))) => {
+        Ok(Some((created_at, title, char_name, msgs))) => {
             let body = format_st_jsonl(&msgs, &user_name, &char_name, &created_at, None);
+            let stem = if title.trim().is_empty() {
+                format!("{char_name}-{sid}")
+            } else {
+                format!("{char_name}-{}", title.trim())
+            };
             (
                 axum::http::StatusCode::OK,
                 [
@@ -228,7 +241,7 @@ pub async fn export_chat_jsonl(
                     ),
                     (
                         axum::http::header::CONTENT_DISPOSITION,
-                        format!("attachment; filename=\"chat-{sid}.jsonl\""),
+                        content_disposition_attachment(&format!("{stem}.jsonl")),
                     ),
                 ],
                 body,
@@ -682,6 +695,86 @@ pub async fn export_rescue_bundle(State(state): State<Arc<AppState>>) -> Respons
         "presets_meta": preset_metas,
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct NativeExportQuery {
+    pub name: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// POST /api/export/native-save?name=...&mode=downloads|share
+///
+/// Android 端统一文本/二进制落盘通道：前端直接 POST 原始字节流（无 JNI 字符串大小上限、
+/// 支持 PNG/图片/大备份），服务端落入应用私有缓存临时文件后同步调用 Kotlin MediaStore.Downloads
+/// （默认 `下载/MoriTavern/<name>`）或系统分享选单，并返回真实保存路径或同步错误。
+pub async fn export_native_save(
+    Query(q): Query<NativeExportQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    let safe_name = sanitize_export_filename(&q.name, "");
+    if safe_name.is_empty() {
+        return validation("缺少合法的导出文件名");
+    }
+    let mode = match q.mode.as_deref().map(str::trim) {
+        None | Some("") | Some("downloads") => "downloads",
+        Some("share") => "share",
+        Some(other) => return validation(format!("不支持的导出模式: {other}")),
+    };
+    #[cfg(target_os = "android")]
+    {
+        let mode_owned = mode.to_string();
+        let name_owned = safe_name.clone();
+        let result = tokio::task::spawn_blocking(move || -> Result<(String, String), String> {
+            let updates_dir = crate::services::native_bridge_android::get_update_cache_dir()?;
+            let cache_root = std::path::Path::new(&updates_dir)
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| std::path::PathBuf::from(&updates_dir));
+            let tmp_dir = cache_root.join("exports_tmp");
+            std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建导出暂存目录失败: {e}"))?;
+            let tmp_path = tmp_dir.join(format!("exp-{}.bin", uuid::Uuid::new_v4()));
+            std::fs::write(&tmp_path, &body).map_err(|e| format!("写入导出暂存文件失败: {e}"))?;
+            let tmp_str = tmp_path.to_string_lossy().into_owned();
+            let bridge_res = if mode_owned == "share" {
+                crate::services::native_bridge_android::share_file_from_path(&name_owned, &tmp_str)
+            } else {
+                crate::services::native_bridge_android::save_file_to_downloads(
+                    &name_owned,
+                    &tmp_str,
+                )
+            };
+            if bridge_res.is_err() {
+                let _ = std::fs::remove_file(&tmp_path);
+            }
+            let location = bridge_res?;
+            let actual_name = location
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|s| !s.is_empty() && mode_owned == "downloads")
+                .unwrap_or(&name_owned)
+                .to_string();
+            Ok((location, actual_name))
+        })
+        .await;
+        match result {
+            Err(e) => internal(format!("原生导出线程失败: {e}")),
+            Ok(Err(e)) => internal(e),
+            Ok(Ok((location, file_name))) => Json(json!({
+                "ok": true,
+                "location": location,
+                "file_name": file_name,
+                "mode": mode,
+            }))
+            .into_response(),
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&body, mode, safe_name);
+        validation("原生直存通道仅用于 Android 客户端")
+    }
 }
 
 #[cfg(test)]

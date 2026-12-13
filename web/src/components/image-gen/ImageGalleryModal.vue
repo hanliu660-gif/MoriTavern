@@ -10,6 +10,8 @@ import {
 } from '../../api/imageGen';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { showToast } from '../../composables/useFeedback';
+import { reportExportSuccess } from '../../composables/useExportFeedback';
+import { saveHtmlFile } from '../../exportFile';
 
 const appStore = useAppStore();
 const imgStore = useImageGenStore();
@@ -124,14 +126,9 @@ async function exportBook(): Promise<void> {
   exporting.value = true;
   try {
     const html = await downloadIllustratedBookHtml(activeSessionId.value);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kedai-book-${activeSessionId.value.slice(0, 8)}.html`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('已导出纸质书页式图文纪念集', 'success');
+    const res = await saveHtmlFile(`kedai-book-${activeSessionId.value.slice(0, 8)}.html`, html);
+    if (!res.saved) return;
+    reportExportSuccess(res, '已导出纸质书页式图文纪念集');
   } catch (e: unknown) {
     showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   } finally {

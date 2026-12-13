@@ -4,6 +4,8 @@
 // 错误分类边界;差异面只有:端点路径、请求体映射、鉴权头、流式事件解析。
 mod anthropic;
 mod anthropic_parser;
+pub mod context_armor;
+mod context_armor_terms;
 mod gemini;
 mod gemini_parser;
 mod openai_body;

@@ -5,7 +5,8 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
 import type { PresetLibraryMeta, SessionWithCharacter } from '../api';
-import { downloadBlob } from '../exportFile';
+import { saveBlobFile } from '../exportFile';
+import { reportExportSuccess } from '../composables/useExportFeedback';
 
 const store = useAppStore();
 const { characters, worldBooks, currentCharacterId, currentSessionId } = storeToRefs(store);
@@ -48,8 +49,9 @@ async function runDownload(
   statusMsg.value = null;
   try {
     const asset = await fetcher();
-    downloadBlob(asset.fileName, asset.blob);
-    statusMsg.value = { kind: 'ok', text: `已导出 ${label}：${asset.fileName}` };
+    const res = await saveBlobFile(asset.fileName, asset.blob);
+    if (!res.saved) return;
+    statusMsg.value = { kind: 'ok', text: reportExportSuccess(res, `已导出 ${label}`) };
   } catch (e) {
     statusMsg.value = { kind: 'err', text: `导出${label}失败：${(e as Error).message}` };
   } finally {

@@ -420,7 +420,10 @@ export async function executeSandboxedCharacterScript(
           environment.window.addEventListener('scroll', scheduleGeoPush, true);
           environment.window.addEventListener('resize', scheduleGeoPush);
           iframe.contentWindow?.postMessage(boot, '*');
-        } else if (utf8Bytes(message) > MAX_MESSAGE_BYTES) {
+        } else if (
+          utf8Bytes(message) >
+          (message.type === 'outbound-hook-result' ? 12 * 1024 * 1024 : MAX_MESSAGE_BYTES)
+        ) {
           throw new Error('角色卡脚本消息过大');
         } else if (
           context.runtimeHub?.handleFrameMessage({ ...message }, {
@@ -509,6 +512,16 @@ export async function executeSandboxedCharacterScript(
           if (data && typeof data === 'object') {
             context.onMvuReplace?.(data as { stat_data?: unknown; display_data?: unknown });
           }
+        } else if (message.type === 'outbound-hook-result') {
+          context.onOutboundHookResult?.({
+            hookId: String(message.hookId ?? ''),
+            ok: Boolean(message.ok),
+            modified: Boolean(message.modified),
+            promptHooked: Boolean(message.promptHooked),
+            fetchHooked: Boolean(message.fetchHooked),
+            payload: message.payload,
+            error: typeof message.error === 'string' ? message.error : undefined,
+          });
         } else if (message.type === 'done') {
           // 脚本运行中注入的节点(append/setHtml)可能带 data-kd-on*,收尾补绑一轮
           bindInlineHandlers();

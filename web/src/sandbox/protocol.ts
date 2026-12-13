@@ -89,8 +89,16 @@ interface SandboxRequest {
     | 'uninject-prompts'
     | 'macro-like-register'
     | 'macro-like-unregister'
-    | 'refresh-message';
+    | 'refresh-message'
+    | 'outbound-hook-result';
   id?: number | string;
+  hookId?: string;
+  ok?: boolean;
+  modified?: boolean;
+  promptHooked?: boolean;
+  fetchHooked?: boolean;
+  payload?: unknown;
+  error?: string;
   op?: string;
   args?: unknown[];
   ops?: JqOperation[];
@@ -189,6 +197,16 @@ export interface SandboxExecutionContext {
    * 未传时沙箱改动只留内存(旧行为,刷新即丢)。
    */
   onMvuReplace?: (data: { stat_data?: unknown; display_data?: unknown }) => void;
+  /** 沙箱零密钥出站发包钩子回包回调（run-outbound-hooks → outbound-hook-result） */
+  onOutboundHookResult?: (result: {
+    hookId: string;
+    ok: boolean;
+    modified: boolean;
+    promptHooked: boolean;
+    fetchHooked: boolean;
+    payload?: unknown;
+    error?: string;
+  }) => void;
   /**
    * 宿主→沙箱投递入口(执行器写入,调用方不要预设):目前用于 script-button-click。
    * 由 iframe-lifecycle 在 iframe 就绪后填充,cardScriptHost 通过它把按钮点击送回沙箱。

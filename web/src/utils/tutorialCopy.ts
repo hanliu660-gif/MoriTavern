@@ -1,11 +1,11 @@
-// 新手教程文案表(v3 场景式引导,2026-12):全仓唯一一份教程与关于页速查卡数据源。
-// 所有 nav / navLabel 与 SettingsHub.vue 保持逐字一致,由 `tools/check-tutorial.mjs` 机检护航。
+// 新手教程文案表(v4 双模式统一精简版):全仓唯一一份教程与关于页速查手册数据源。
+// 角色扮演 5 步 + 任务工作台 4 步（各一套、零重复）；nav / navLabel 由 `tools/check-tutorial.mjs` 机检护航。
 import type { SettingsNavRequest, TutorialStepId } from '../onboarding';
 
 /** 一步的文案 */
 export interface StepCopy {
   title: string;
-  /** 精炼要点(分步向导与关于页场景速查卡共用) */
+  /** 精炼要点(分步向导与关于页速查手册共用) */
   lines: string[];
   /** 跳转落点;非空时带「带我去设置」按钮 */
   nav?: SettingsNavRequest;
@@ -16,77 +16,64 @@ export interface StepCopy {
 }
 
 export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
-  'q-card': {
-    title: '导入角色卡 / 整包搬家',
+  'r-card': {
+    title: '导入角色卡 / 一键搬家',
     lines: [
-      '单张导卡：点左栏底部「导入角色卡」（手机点左上角菜单打开角色抽屉），支持 PNG / CHARX / JSON，自动解析内嵌世界书与正则。',
-      '整包搬家：进入「综合导入 / 导出」，支持 SillyTavern、TauriTavern（TT）与 SillyDroid 备份 ZIP 一键迁入（安卓 TT 请先在 TT 设置里导出备份 ZIP），绝不读取密钥。',
+      '单张导卡：点左栏底部「导入角色卡」（手机点左上角菜单打开侧栏），支持 PNG V2/V3、CHARX 与 JSON，内嵌世界书与正则自动解析；多开场角色在顶栏「开场」随时切换。',
+      '整包搬家：进入「综合导入 / 导出」可一键迁入 SillyTavern、TauriTavern（TT）与 SillyDroid 备份 ZIP（支持 7 类双向原生导出，绝不读取密钥）。',
     ],
     nav: { kind: 'panel', panel: 'importBundle' },
     navLabel: '数据与记忆 · 综合导入 / 导出',
-    tourNote: '已有酒馆或 TT 备份包可直接点右侧按钮导入，完成后点右下角「继续教程」。',
-  },
-  'q-preset': {
-    title: '导入预设与单卡绑定',
-    lines: [
-      '进入「酒馆与创作 › 提示词注入」导入 ST / TT 预设 JSON；启用后预设自带的正则会自动随当前预设切换生效，不污染全局。',
-      '需要给某张卡单独绑定不同预设时，打开聊天顶栏右侧「⋯」→「当前角色专属预设」直接锁定。',
-    ],
-    nav: { kind: 'section', section: 'prompt' },
-    navLabel: '酒馆与创作 · 提示词注入',
-  },
-  'q-api': {
-    title: '填写 API 与选择模型',
-    lines: [
-      '进入「连接与模型 › 连接配置」，按接口选协议（OpenAI Chat / Responses / Claude / Gemini 原生），填好接口地址与 API Key 后点「刷新列表」选模型并保存。',
-      '点「测试默认连接」连通后即可回聊天开始对话；聊天顶栏点「透视」可核对真实发给模型的提示词与一键复制诊断包。',
-    ],
-    nav: { kind: 'section', section: 'connections' },
-    navLabel: '连接与模型 · 连接配置',
-    tourNote: '现在可以先配好 API 并测试连通，点右下角「继续教程」回到下一步。',
-  },
-  'q-plugin': {
-    title: '扩展、皮肤与内置功能',
-    lines: [
-      '酒馆助手垫片、EJS 提示词模板、结构化记忆表格与剧情小手机已原生内置，开箱即用无需手装。',
-      '需要安装主题皮肤或沙箱挂件时，进入「外观与体验 › 扩展与插件」，支持 .zip 离线包与链接直装。',
-    ],
-    nav: { kind: 'panel', panel: 'assets' },
-    navLabel: '外观与体验 · 扩展与插件',
-  },
-  'q-regex': {
-    title: '正则与前端交互卡',
-    lines: [
-      '思维链折叠、状态栏与文字美化属于「正则」，可在「外观与体验 › 扩展与插件 › 预设正则」查看开关；在「酒馆与创作 › 正则与脚本」点「导入」也支持自动识别正则 .json 与酒馆助手脚本。',
-      '前端交互卡按钮点不动时，打开聊天顶栏「HTML」并点击旁边的「JS 禁用」完成授权即生效。',
-    ],
-    nav: { kind: 'panel', panel: 'scripts' },
-    navLabel: '酒馆与创作 · 正则与脚本',
-  },
-  'r-start': {
-    title: '第一步：导入角色卡与开场',
-    lines: [
-      '点左栏「导入角色卡」（手机点左上角菜单打开角色抽屉），支持 PNG V2/V3、CHARX 与 JSON，内嵌世界书与正则自动解析；多开场角色在顶栏点「开场」随时切换。',
-      '已有 SillyTavern / TauriTavern（TT）数据可在「数据与记忆 › 综合导入 / 导出」一键迁入 7 大类资产（角色卡、聊天记录与 MVU 状态、世界书、预设、正则、快速回复、人设面具），并支持 7 类原生导出。',
-      '左栏顶部可「搜索角色」、切宽屏「书架」展厅，右键或长按角色卡可置顶与快速编辑。',
-    ],
+    tourNote: '已有酒馆或 TT 备份包可直接点右侧按钮迁入，完成后点右下角「继续教程」。',
   },
   's-api': {
     title: '连接主模型与全局副 API',
     lines: [
-      '在「连接配置」填好接口地址、API Key 与模型后，顶部「当前默认主模型」速览卡可快速切换默认连接与模型；采样与上下文在「生成与预算」调节。',
-      '多套模型可收进连接池统一管理，并选一套轻量模型设为「全局默认副 API」——配一次，记忆表、会话压缩、小手机与生图提词自动共用。',
-      '使用公益站担心偷换模型、假流式或掉思考时，可在「渠道体检」开启只读 6 维检测。',
+      '在「连接配置」选择接口协议（OpenAI Chat / Responses / Claude / Gemini 原生），填好接口地址与 API Key 后点「刷新列表」选主模型并测试连通。',
+      '可把一套轻量模型设为「全局默认副 API」，记忆表、会话压缩、小手机与生图提词自动共用；公益站可在「渠道体检」开启只读 6 维检测，聊天顶栏「透视」可核对实际发包。',
     ],
     nav: { kind: 'section', section: 'connections' },
     navLabel: '连接与模型 · 连接配置',
-    tourNote: '现在可以先配好默认主模型并测试连通；点右下角浮条「继续教程」随时回到下一步。',
+    tourNote: '现在可以先配好默认主模型并测试连通，点右下角浮条「继续教程」回到下一步。',
+  },
+  'r-preset': {
+    title: '预设、正则与前端交互卡',
+    lines: [
+      '在「提示词注入」导入 ST / TT 预设 JSON，预设自带正则会自动随预设切换生效；需给单张角色卡绑定不同预设或主角面具时，在聊天顶栏「⋯」里单独锁定。',
+      '状态栏或前端交互卡排版异常时打开顶栏「HTML」（安全 HTML 渲染），按钮点不动时点旁边的「JS 禁用」完成授权；扩展、皮肤与正则在「扩展与插件」「正则与脚本」管理。',
+    ],
+    nav: { kind: 'section', section: 'prompt' },
+    navLabel: '酒馆与创作 · 提示词注入',
+  },
+  'r-memory': {
+    title: '长剧防失忆与沉浸玩法',
+    lines: [
+      '顶栏「⋯」打开「记忆库与压缩」，同屏管理跨会话记忆、结构化记忆表（随回溯自动回滚）与可视化压缩；同菜单可打开「剧情分支树」切换多线剧情或导出干净 HTML / Markdown 阅读版。',
+      '在「酒馆与创作」与「外观与体验」可按需开启「用户设定与面具」「生图工作台」「语音朗读 TTS」「多角色群聊」与「剧情小手机」。',
+    ],
+    nav: { kind: 'panel', panel: 'memory' },
+    navLabel: '数据与记忆 · 记忆库与压缩',
+  },
+  't-start': {
+    title: '下达目标、附件与任务工作台',
+    lines: [
+      '左栏顶部切到「任务」，在「下达目标」写下需求并选择执行模式（三段式 / 单 Agent / 多 Agent / 先规划后批准 / 团队协作 / 自定义流程），可点「导入附件」随任务提交最多 10 个文件。',
+      '「任务工作台」集中呈现「计划步骤」「子任务执行」「流程步骤进度」「最终计划」「对话记录」与「交付校验」，顶栏可切「步骤 / 全消息 / 压缩」三档视图，右侧看「Agent 状态 / 调用情况」。',
+    ],
+  },
+  't-flow': {
+    title: '自定义流程、工作区与安全授权',
+    lines: [
+      '在「执行流程」编排多节点调用链并绑定到「自定义流程」；关联工作区后可审阅文件 diff、导出 `.patch` 并一键回滚。',
+      '在「授权与命令执行」按「严格 / 宽松 / 放行」三档管理权限，敏感工具可设为「始终需授权」；「MCP 服务」「扩展与插件」与能力包按需开启。',
+    ],
+    nav: { kind: 'section', section: 'flow' },
+    navLabel: 'Agent 与任务 · 执行流程',
   },
   's-sync': {
     title: '电脑 ↔ 手机多端一键同步',
     lines: [
-      '同 Wi-Fi 下在「数据与记忆 › 多端同步」开启电脑端主机，手机点「扫描附近设备」核对 6 位配对码即可双向增量同步角色卡、聊天、世界书、面具与画廊。',
-      '也支持标准 WebDAV（坚果云 / NAS 等）；同步前自动备份本地库，绝不覆盖本机密钥。',
+      '同 Wi-Fi 下在「多端同步」开启电脑主机，手机点「扫描附近设备」核对 6 位配对码即可双向增量同步角色卡、聊天、世界书、面具与画廊；也支持标准 WebDAV（同步前自动备份，绝不覆盖密钥）。',
     ],
     nav: { kind: 'section', section: 'sync' },
     navLabel: '数据与记忆 · 多端同步',
@@ -94,72 +81,18 @@ export const STEP_COPY: Record<TutorialStepId, StepCopy> = {
   's-android-exec': {
     title: '执行器等级（Android）',
     lines: [
-      'Android 端提供安全沙箱 / Shizuku（ADB）/ ROOT 三档执行器等级，默认安全沙箱无需额外配置。',
-      '所有命令按风险等级记入「执行审计」，随时可回溯。',
+      'Android 端提供安全沙箱 / Shizuku（ADB）/ ROOT 三档执行器等级，默认安全沙箱无需额外配置；全部命令按风险等级记入审计日志。',
     ],
     nav: { kind: 'section', section: 'exec' },
     navLabel: 'Agent 与任务 · 授权与命令执行',
   },
-  'r-display': {
-    title: '前端卡渲染、多面具与发送兜底',
-    lines: [
-      '状态栏或排版异常时打开顶栏「HTML」（安全 HTML 渲染，按卡记忆）；卡片按钮点不动时点「JS 禁用」授权即可生效。',
-      '在「酒馆与创作 › 用户设定与面具」可建多套主角面具，并在顶栏「⋯」按角色卡单独锁定，换卡自动切身份。',
-      '断网或超时失败时草稿保留在输入框，顶栏一键重试或续写截断回复。',
-    ],
-    nav: { kind: 'section', section: 'userPersona' },
-    navLabel: '酒馆与创作 · 用户设定与面具',
-  },
-  'r-memory': {
-    title: '长剧不失忆：记忆表、压缩与缓存护卫',
-    lines: [
-      '聊天顶栏「⋯」打开「记忆库与压缩」，同屏管理跨会话长期记忆、结构化记忆表（角色/关系/服饰/背包/地点/事件，随回溯自动回滚）与可视化会话压缩。',
-      '内置通用前缀缓存护卫自动稳定静态提示词与世界书顺序，顶栏可实时查看上下文占用与缓存命中率。',
-      '在「⋯」还可打开「剧情分支树」切换多线剧情，或一键导出干净的 HTML / Markdown 阅读版。',
-    ],
-    nav: { kind: 'panel', panel: 'memory' },
-    navLabel: '数据与记忆 · 记忆库与压缩',
-  },
-  'r-play': {
-    title: '沉浸玩法：生图画廊、语音、群聊与小手机',
-    lines: [
-      '在「生图工作台」接好 5 大引擎之一，每条回复都可一键配图或框选精绘，作品自动入「艺术画廊」（手机端自动防污染系统相册）。',
-      '在「外观与体验 › 语音朗读 TTS」绑定角色专属音色后，点击回复即可开口朗读。',
-      '「多角色群聊」支持多位角色同场点将接话；「剧情小手机」可在沙盒里刷剧情朋友圈、看角色日记与番外小剧场。',
-    ],
-    nav: { kind: 'section', section: 'imageGen' },
-    navLabel: '酒馆与创作 · 生图工作台',
-  },
-  't-start': {
-    title: '任务模式：下达目标与导入附件',
-    lines: [
-      '左栏顶部切到「任务」（手机点左上角菜单在侧栏顶部切换），在「下达目标」写下需求并选执行模式（三段式 / 单 Agent / 多 Agent / 先规划后批准 / 团队协作 / 自定义流程）。',
-      '点「导入附件」可随任务提交多个文件（单任务最多 10 个、单文件 25MB），详情页「任务附件」随时可查。',
-    ],
-  },
-  't-board': {
-    title: '任务工作台、过程三档与 Agent 面板',
-    lines: [
-      '「任务工作台」集中展示「计划步骤」「子任务执行」「流程步骤进度」「最终计划」「对话记录」与「交付校验」，未完成步骤会如实标为「部分完成」。',
-      '顶栏可在「步骤 / 全消息 / 压缩」三档切换过程视图，右侧「AGENT」面板含「Agent 状态」与「调用情况」两页签。',
-    ],
-  },
-  't-flow': {
-    title: '自定义流程、工作区与授权闸门',
-    lines: [
-      '在「Agent 与任务 › 执行流程」编排多节点调用链并绑定到「自定义流程」；关联工作区后可审阅文件 diff 与一键回滚。',
-      '在「授权与命令执行」按「严格 / 宽松 / 放行」三档管理命令权限，敏感工具可设为「始终需授权」；「MCP 服务」「扩展与插件」与能力包均在任务模式下按需开启。',
-    ],
-    nav: { kind: 'section', section: 'flow' },
-    navLabel: 'Agent 与任务 · 执行流程',
-  },
 };
 
-/** 关于页「场景速查卡」段落:标题 + 来源步骤 + 可选一键直达落点 */
+/** 关于页「场景速查手册」段落:与双模式教程严格同源,零重复 */
 export interface AboutSectionCopy {
   heading: string;
   steps: TutorialStepId[];
-  /** true 时把每个 step 拆成带编号与独立直达按钮的紧凑条目（适合「快速上手」） */
+  /** true 时把每个 step 拆成带编号与独立直达按钮的紧凑条目 */
   stepCards?: boolean;
   extraLines?: string[];
   nav?: SettingsNavRequest;
@@ -168,64 +101,27 @@ export interface AboutSectionCopy {
 
 export const ABOUT_SECTIONS: AboutSectionCopy[] = [
   {
-    heading: '快速上手（导卡 · 预设 · API · 扩展 · 正则）',
-    steps: ['q-card', 'q-preset', 'q-api', 'q-plugin', 'q-regex'],
+    heading: '角色扮演 · 5 步上手',
+    steps: ['r-card', 's-api', 'r-preset', 'r-memory', 's-sync'],
     stepCards: true,
   },
   {
-    heading: 'SillyTavern / TT 一键迁入与双向导出',
-    steps: ['r-start'],
-    nav: { kind: 'panel', panel: 'importBundle' },
-    navLabel: '综合导入 / 导出',
+    heading: '任务工作台 · 核心指南（共用上方连接与多端同步）',
+    steps: ['t-start', 't-flow'],
+    stepCards: true,
   },
   {
-    heading: '连接主模型、全局副 API 与路由体检',
-    steps: ['s-api'],
-    nav: { kind: 'section', section: 'connections' },
-    navLabel: '去配连接与模型',
-  },
-  {
-    heading: '电脑 ↔ 手机多端增量同步',
-    steps: ['s-sync'],
-    nav: { kind: 'section', section: 'sync' },
-    navLabel: '去开多端同步',
-  },
-  {
-    heading: '卡片渲染（HTML / JS）与多面具人设',
-    steps: ['r-display'],
-    nav: { kind: 'section', section: 'userPersona' },
-    navLabel: '去配用户面具',
-  },
-  {
-    heading: '长剧防失忆 · 记忆表、压缩与缓存护卫',
-    steps: ['r-memory'],
-    nav: { kind: 'panel', panel: 'memory' },
-    navLabel: '打开记忆库与压缩',
-  },
-  {
-    heading: '沉浸玩法 · 生图画廊、语音、群聊与小手机',
-    steps: ['r-play'],
-    nav: { kind: 'section', section: 'imageGen' },
-    navLabel: '打开生图工作台',
-  },
-  {
-    heading: 'AI 任务模式、工作台与自定义流程',
-    steps: ['t-start', 't-board', 't-flow'],
-    nav: { kind: 'section', section: 'flow' },
-    navLabel: '去配执行流程',
-  },
-  {
-    heading: '快捷键与实用小技巧',
+    heading: '快捷键与实用技巧',
     steps: [],
     extraLines: [
-      'Enter 发送，Shift+Enter 换行；输入「/」触发命令联想；右键或长按角色卡可置顶与编辑提示词。',
-      '主题皮肤与全局预设正则在「外观与体验 › 扩展与插件」管理；Agent 技能、流程与工具插件归属「任务」模式；默认模式与配色可在「外观与体验 › 界面」随时切换。',
+      'Enter 发送，Shift+Enter 换行；输入「/」触发命令联想；右键或长按角色卡可置顶、搜索角色或快速编辑。',
+      '默认模式与配色可在「外观与体验 › 界面」随时切换；所有导出均会展示真实保存路径（桌面支持一键打开所在目录）。',
     ],
   },
 ];
 
 export const ABOUT_OMIT: { id: TutorialStepId; reason: string }[] = [
-  { id: 's-android-exec', reason: 'Android 专属执行器档位，Windows 侧关于页不讲' },
+  { id: 's-android-exec', reason: 'Android 专属执行器档位，桌面端关于页不讲' },
 ];
 
 export function aboutSectionLines(section: AboutSectionCopy): string[] {

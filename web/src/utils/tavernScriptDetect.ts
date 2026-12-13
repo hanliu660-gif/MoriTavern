@@ -135,18 +135,22 @@ export function buildScriptPanelDocument(script: {
   name: string;
   content: string;
   info?: string;
+  dark?: boolean;
 }): string {
   const safeTitle = String(script.name || '酒馆脚本面板')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
   const safeCode = escapeInlineScriptTag(script.content);
+  const isDark = script.dark !== false;
+  const fgColor = isDark ? '#e2e8f0' : '#1e293b';
+  const hintColor = isDark ? '#cbd5e1' : '#334155';
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="${isDark ? 'dark' : 'light'}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta name="color-scheme" content="dark light" />
+<meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
 <title>${safeTitle}</title>
 <style>
   html, body {
@@ -158,14 +162,15 @@ export function buildScriptPanelDocument(script: {
     box-sizing: border-box;
     font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     background: transparent;
-    color: inherit;
+    color: ${fgColor};
     overflow-x: hidden;
   }
   #kd-script-panel-hint {
     padding: 14px 16px;
     font-size: 13px;
     line-height: 1.6;
-    opacity: 0.72;
+    color: ${hintColor};
+    opacity: 0.92;
   }
 </style>
 </head>
@@ -174,13 +179,17 @@ export function buildScriptPanelDocument(script: {
 <script>
 (function () {
   // 独立脚本控制面板弹窗本身即脚本的可见宿主视口：
-  // 覆盖 resource-frame 面向聊天消息卡设计的离屏虚拟 __kdParentProxy，
+  // 覆盖 resource-frame 与 th-runtime/dom-viewport 面向聊天消息卡设计的离屏虚拟 __kdParentProxy 与只读 window.parent getter，
   // 让习惯挂到 window.top.document.body / window.parent.document.body 的酒馆面板脚本
-  // （如卢克之光、各类悬浮设置面板）直接把样式与 UI 挂载到本弹窗的可见 document 中。
+  // （如双马尾、卢克之光、各类悬浮设置面板）直接把样式与 UI 挂载到本弹窗的可见 document 中。
   // 注：本 iframe 无 allow-same-origin，仍与宿主主页面 DOM / token 彻底隔离，
   // 且 REAL_PARENT 已在框架顶层闭包保存，不影响与宿主的 postMessage 通信。
   try { window.__kdParentProxy = window; } catch (e) {}
-  try { window.parent = window; } catch (e) {}
+  try {
+    Object.defineProperty(window, 'parent', { configurable: true, enumerable: true, writable: true, value: window });
+  } catch (e) {
+    try { window.parent = window; } catch (e2) {}
+  }
 
   var hint = document.getElementById('kd-script-panel-hint');
   var checkTimer = 0;

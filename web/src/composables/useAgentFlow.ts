@@ -5,8 +5,9 @@
 import { computed, ref } from 'vue';
 import { useAppStore } from '../store';
 import * as api from '../api';
-import { downloadBlob } from '../exportFile';
+import { sanitizeExportFileName, saveExportFile } from '../exportFile';
 import { askConfirm } from './useFeedback';
+import { reportExportSuccess } from './useExportFeedback';
 import {
   cleanStepsTools,
   normalizeStepAction,
@@ -40,12 +41,10 @@ export const TOOL_MODE_LABELS = {
 export const UNSAVED_EXPORT_HINT =
   '有未保存的修改:导出的是**已保存**的版本(不含当前编辑)。要继续吗?\n(先点「保存执行流程」即导出最新版)';
 
-/** 下载 JSON(文件名净化非法字符后交给 downloadBlob;helper 只管落盘) */
-function downloadJson(base: string, payload: unknown): void {
-  downloadBlob(
-    `${base.replace(/[\\/:*?"<>|]/g, '_')}.json`,
-    new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
-  );
+/** 保存流程 JSON（清洗非法字符后走统一保存通道，返回含真实路径的 ExportResult） */
+function saveFlowJson(base: string, payload: unknown) {
+  const fileName = sanitizeExportFileName(`${base}.json`, 'kedai-flow.json');
+  return saveExportFile(fileName, JSON.stringify(payload, null, 2));
 }
 
 export function useAgentFlow() {
@@ -192,12 +191,14 @@ export function useAgentFlow() {
     const storedName = stored?.name || flowName.value || '未命名';
     try {
       const bundle = await api.exportAgentFlows(id);
-      downloadJson(`kedai-flow-${storedName}`, bundle);
+      const res = await saveFlowJson(`kedai-flow-${storedName}`, bundle);
+      if (!res.saved) return;
       // 闭包可能不止一个:如实告知,避免用户以为只导了一个
       const extra = bundle.flows.length - 1;
-      flowMsg.value =
+      const summary =
         extra > 0 ? `已导出「${storedName}」及其 ${extra} 个子流程` : `已导出「${storedName}」`;
-      setTimeout(() => (flowMsg.value = ''), 3000);
+      flowMsg.value = reportExportSuccess(res, summary);
+      setTimeout(() => (flowMsg.value = ''), 6000);
     } catch (e) {
       flowMsg.value = `导出失败:${(e as Error).message}`;
     }

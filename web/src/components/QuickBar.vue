@@ -10,6 +10,8 @@ import { useAppStore } from '../store';
 import { toggleDarkMode } from '../theme';
 import { showToast } from '../composables/useFeedback';
 import { triggerCardScriptButton, useCardScriptButtons } from '../utils/cardScriptButtons';
+import { enabledGlobalScripts, openScriptPanel } from '../composables/useGlobalTavernScripts';
+import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
 import {
   useQuickBar,
   type BuiltinQuickBarActionId,
@@ -151,6 +153,26 @@ function onRuntimeClick(act: QuickBarRuntimeAction): void {
 
 function onCardScriptClick(name: string): void {
   if (config.value.displayMode === 'collapsible') emit('close');
+  const trimmed = name.trim();
+  const panelHost = enabledGlobalScripts.value.find(
+    (s) =>
+      s.enabled &&
+      s.content.trim() &&
+      s.buttons?.some((b) => b.name.trim() === trimmed) &&
+      analyzeTavernScriptCapabilities(s.content, s.buttons?.length ?? 0).hasPanelUi,
+  );
+  if (panelHost) {
+    openScriptPanel({
+      id: panelHost.id,
+      name: panelHost.name,
+      content: panelHost.content,
+      info: panelHost.info,
+      buttons: panelHost.buttons,
+      scope: 'global',
+      initialButton: trimmed,
+    });
+    return;
+  }
   triggerCardScriptButton(name);
 }
 

@@ -343,6 +343,31 @@ export const useCharacterStore = defineStore('app.character', () => {
     });
   }
 
+  function invalidateCharacterDetail(id: string): void {
+    characterDetails.delete(id);
+    detailInflight.delete(id);
+  }
+
+  /** 保存角色级脚本后清详情缓存并重算当前角色脚本哈希（同步刷新 JS 授权门与沙箱） */
+  async function refreshCharacterScripts(id: string): Promise<void> {
+    if (!id) return;
+    invalidateCharacterDetail(id);
+    if (currentCharacterId.value !== id) return;
+    const regexStore = useRegexScriptsStore();
+    await regexStore.ensureRegexScriptsLoaded();
+    const detail = await fetchCharacterDetail(id);
+    if (currentCharacterId.value !== id) return;
+    const selected = characters.value.find((c) => c.id === id);
+    const cardScripts = collectCardScripts(detail?.data_raw as Record<string, unknown> | undefined);
+    const next = await hashRegexScripts(
+      mergedRegexScripts(regexStore.regexScripts, selected?.regex_scripts ?? []),
+      cardScripts,
+    );
+    if (currentCharacterId.value !== id) return;
+    currentScriptHash.value = next;
+    scriptAuthVersion.value += 1;
+  }
+
   function isCharacterScriptAuthorized(characterId: string, scriptHash: string): boolean {
     return scriptAuthorizationStore.isAuthorized(characterId, scriptHash);
   }
@@ -403,6 +428,7 @@ export const useCharacterStore = defineStore('app.character', () => {
     authorizeCurrentCharacterScripts,
     revokeCharacterScripts,
     isCharacterScriptAuthorized,
+    refreshCharacterScripts,
     updateCharacterPrompt,
     duplicateCharacter,
     fetchCharacterDetail,

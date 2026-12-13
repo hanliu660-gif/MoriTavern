@@ -38,7 +38,19 @@ vi.mock('../api', async (importOriginal) => {
     listWorldBooks: vi.fn().mockResolvedValue([]),
   };
 });
-vi.mock('../exportFile', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../exportFile', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../exportFile')>();
+  return {
+    ...orig,
+    saveExportFile: vi.fn(async (name: string) => ({
+      saved: true,
+      fileName: name,
+      path: `C:\\exports\\${name}`,
+      locationLabel: `C:\\exports\\${name}`,
+      via: 'dialog' as const,
+    })),
+  };
+});
 vi.mock('../composables/useFeedback', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../composables/useFeedback')>();
   return {
@@ -48,7 +60,7 @@ vi.mock('../composables/useFeedback', async (importOriginal) => {
 });
 
 import * as api from '../api';
-import { downloadBlob } from '../exportFile';
+import { saveExportFile } from '../exportFile';
 import { askConfirm } from '../composables/useFeedback';
 import { useAppStore } from '../store';
 import ImportBundleModal from './ImportBundleModal.vue';
@@ -244,12 +256,12 @@ describe('ImportBundleModal(综合导出)', () => {
     await flushPromises();
 
     expect(mocked.exportBundle).toHaveBeenCalledWith('roleplay');
-    expect(downloadBlob).toHaveBeenCalledTimes(1);
-    const [name, blob] = vi.mocked(downloadBlob).mock.calls[0];
+    expect(saveExportFile).toHaveBeenCalledTimes(1);
+    const [name, text] = vi.mocked(saveExportFile).mock.calls[0];
     expect(String(name)).toMatch(/^kedai-bundle-\d{4}-\d{2}-\d{2}\.json$/);
-    const text = await (blob as Blob).text();
     expect(text).toContain('"flows"');
     expect(text).not.toContain('"preset_entries"');
+    expect(wrapper.text()).toContain('C:\\exports\\');
   });
 
   it('任务模式:导出页签不渲染 ①⑥(也不导出)', async () => {

@@ -295,6 +295,21 @@ pub fn run() {
                     },
                 );
                 app.listen(
+                    native_bridge::REVEAL_FILE_EVENT,
+                    |event| match serde_json::from_str::<native_bridge::RevealFilePayload>(
+                        event.payload(),
+                    ) {
+                        Ok(p) => {
+                            if let Err(e) = native_bridge::reveal_file(&p.path) {
+                                tracing::warn!(path = p.path, error = e, "打开所在目录失败");
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = e.to_string(), "reveal-file 载荷解析失败")
+                        }
+                    },
+                );
+                app.listen(
                     native_bridge::SHARE_FILE_EVENT,
                     |event| match serde_json::from_str::<native_bridge::ShareFilePayload>(
                         event.payload(),

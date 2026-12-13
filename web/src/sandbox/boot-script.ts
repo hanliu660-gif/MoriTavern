@@ -8,7 +8,7 @@ import { getRuntimeCompatScript } from './boot/runtime-compat';
 import { getJqueryCoreScript } from './boot/jquery-core';
 import { JQUERY_WINDOW_SCRIPT } from './boot/jquery-window';
 import { JQUERY_METHODS_SCRIPT } from './boot/jquery-methods';
-import { MVU_TAVERN_SCRIPT } from './boot/mvu-tavern';
+import { getMvuTavernScript } from './boot/mvu-tavern';
 import { getSharedBridgeScript } from './boot/shared-bridge';
 
 /**
@@ -85,7 +85,8 @@ for(let __i=0;__i<__kdSegments.length;__i++){
   document.head.appendChild(__tag);
   const __s=document.createElement('script');
   const __scopedHeader=
-    'const getScriptId=function(){return '+JSON.stringify(__segId)+';};'
+    'const window=globalThis.__kdScriptWin||globalThis,self=window,top=window,parent=globalThis.__kdParentProxy||window;'
+    +'const getScriptId=function(){return '+JSON.stringify(__segId)+';};'
     +'const getScriptName=function(){return '+JSON.stringify(__segName)+';};'
     +'const getScriptInfo=function(){return '+JSON.stringify(__segInfo)+';};'
     +'const getButtonEvent=function(n){return __kdMakeBtnEvent('+JSON.stringify(__segId)+',n);};'
@@ -116,7 +117,7 @@ const __KD_LOREBOOK__=${initialLorebook};
     getJqueryCoreScript(initialMirror, initialControls),
     JQUERY_WINDOW_SCRIPT,
     JQUERY_METHODS_SCRIPT,
-    MVU_TAVERN_SCRIPT,
+    getMvuTavernScript(segments !== null),
     getSharedBridgeScript(initialShared),
     runUserCode,
     '\n',

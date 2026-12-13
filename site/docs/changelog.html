@@ -25,7 +25,7 @@
     })();
   </script>
   <title>版本更新日志 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.5.2 回溯至早期基础版本。" />
+  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.5.3 回溯至早期基础版本。" />
   <link rel="icon" href="../favicon.ico" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
@@ -37,7 +37,7 @@
         <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
         <span class="site-brand-name">
           <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.2</span>
+          <span id="nav-ver" class="ver-pill">v0.5.3</span>
         </span>
       </a>
 
@@ -94,6 +94,8 @@
       <h1 id="版本更新日志（changelog）">版本更新日志（Changelog）</h1>
 <p>本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a> 为准。</p>
 <hr />
+<h2 id="v053（2026-12-13）">v0.5.3（2026-12-13）<a class="heading-anchor" href="#v053（2026-12-13）" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>零密钥出站发包钩子桥与双马尾/呼噜生态全链路打通</strong>：</li><li><strong>零密钥发包钩子桥（<code>POST /api/chat/prepare-outbound</code> + 隔离虚拟 <code>fetch</code>）</strong>：完整支持 <code>CHAT_COMPLETION_SETTINGS_READY</code>、<code>CHAT_COMPLETION_PROMPT_READY</code> 与虚拟 <code>window.fetch('/api/backends/chat-completions/generate')</code> 在无网络、无密钥的不透明沙箱中改写请求体与 <code>data:image/</code> 多模态载荷，绝不接触 API Key 或直连外网。</li><li><strong>双马尾面板配置热重载与思考档位自动同步</strong>：控制面板改写配置后自动热重载后台出站沙箱并实时生效；出站钩子透传当前模型名与插件写入的 <code>reasoning_effort</code>（支持 <code>low</code>/<code>medium</code>/<code>high</code>/<code>xhigh</code> 及显式禁用清空），森屿底栏保持「默认」即可自动跟随双马尾等插件面板的思考档位切换。</li><li><strong>内容级防 PG 路由护甲与渠道体检升级</strong>：新增内容级 <code>context_armor</code> 护甲管线，补齐 Gemini 4 双层算力引导与缓冲中转豁免。</li><li><strong>全端导出体验彻底重做（Desktop + Android + Web）</strong>：</li><li><strong>真实落盘与位置反馈</strong>：修复桌面端 Tauri 文件写权限并新增「打开所在目录」一键定位（<code>explorer /select</code>）；Android 端新增 <code>POST /api/export/native-save</code>，经 <code>MediaStore.Downloads</code> 直接写入系统「下载/MoriTavern」目录并修正原生分享 MIME 类型；后端 6 处导出端点补齐 RFC 5987 中文文件名编码。</li><li><strong>20+ 导出入口全面统一</strong>：聊天记录、角色卡、预设、世界书、脚本/快捷回复、代理流程、分支树与画廊图片统一经 <code>exportFile.ts</code> 落盘，始终明确提示真实文件名与保存目录。</li><li><strong>双模式精简新手教程（v4）</strong>：</li><li>合并精简为「角色扮演（5 步）/ 任务助手（4 步，安卓含命令执行扩展）」两条清晰主线，移除多余选择页与关于页重复卡片，同步补齐教程防漂移机检。</li></ul>
 <h2 id="v052（2026-12-12）">v0.5.2（2026-12-12）<a class="heading-anchor" href="#v052（2026-12-12）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>内置默认角色扮演预设升级 v4 + 原生免插件防 PG 路由套件</strong>：</li><li><strong>v4 现代工作室导演基线</strong>：替换旧版千字中文公版条文与机械「三模块」模板，采用精简英文导演调度框架输出自然简体中文小说正文，保留全部角色卡/世界书/示例宏、反代答、认知边界与对话示例口吻对齐；存量未修改默认词自动无感升级，自定义文本逐字优先。</li><li><strong>Rust 后端原生防 PG 路由（无需装任何插件）</strong>：在「设置 → 连接与模型 → 渠道体检」新增 4 项后端出站级能力（绝不修改本地聊天记录）——前缀加盐（固定/随机）、系统词下沉、RFC 8259 JSON <code>\uXXXX</code> 传输转义护甲、流式无害工具位（<code>tool_choice: &quot;none&quot;</code>），并提供「一键开启推荐组合 / 全部原样透传」即时落盘保存。</li><li><strong>渠道体检与暗降识别升级</strong>：扩展 <code>gemini-4-hydrogen</code>/<code>gemini-4-carbon</code>/<code>gemini-3.1-pro</code>/<code>claude-opus-4</code>/<code>deepseek-v4</code> 识别，新增输出速率（<code>字/s</code>）与零思考高速暗降识别（<code>疑似暗降</code>）及一键「复制诊断卡」；跳过纯浏览器脚本的后端无头误跑。</li><li><strong>酒馆生态脚本面板、预设体验与全端设置中心大统一（合入 <code>v0.5.1.1</code>–<code>v0.5.1.7</code>）</strong>：</li><li><strong>通用预设正则与内置默认预设</strong>：根治通用预设正则替换、思维链折叠止损，内置「默认预设」置顶入库支持一键互切，移动端预设条目升级双行防挤压卡片。</li><li><strong>独立脚本面板与配置持久化</strong>：自动识别含控制台面板的酒馆助手脚本（如卢克之光）分流至全局库并提供隔离控制面板弹窗与真实预设写回，根治跨资源卡写入丢失面板配置。</li><li><strong>全端设置中心视觉交互统一 + 桌面工具箱与可搜会话</strong>：46 屏桌面/手机视觉交互收口（内嵌页 <code>Esc</code> 释放、主题令牌统一、0 溢屏），补齐桌面端快捷工具箱与可搜会话切换弹窗，启动模式改为「记住上次（默认）」，手机热补丁应用防缓存重载。</li></ul>
 <h2 id="v051（2026-12-10）">v0.5.1（2026-12-10）<a class="heading-anchor" href="#v051（2026-12-10）" aria-label="链接到此节">#</a></h2>
@@ -124,7 +126,7 @@
 <blockquote><p>想了解即将到来的主干测试动态？前往 <a href="../downloads.html">下载中心</a> 或阅读 <a href="./channels.html">正式版与金丝雀渠道说明</a>。</p></blockquote>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-10 · MIT 开源文档</span>
+        <span>最后更新于 2026-12-12 · MIT 开源文档</span>
         <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/changelog.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
       </div>
       <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./widget-plugin-sdk.html"><small>← 上一篇</small><strong>开放 API 与挂件/插件开发</strong></a><span></span></nav>
@@ -132,7 +134,7 @@
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#v052（2026-12-12）" data-toc-target="v052（2026-12-12）">v0.5.2（2026-12-12）</a><a class="toc-link lvl-2" href="#v051（2026-12-10）" data-toc-target="v051（2026-12-10）">v0.5.1（2026-12-10）</a><a class="toc-link lvl-2" href="#v050（2026-12-09）" data-toc-target="v050（2026-12-09）">v0.5.0（2026-12-09）</a><a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
+      <a class="toc-link lvl-2" href="#v053（2026-12-13）" data-toc-target="v053（2026-12-13）">v0.5.3（2026-12-13）</a><a class="toc-link lvl-2" href="#v052（2026-12-12）" data-toc-target="v052（2026-12-12）">v0.5.2（2026-12-12）</a><a class="toc-link lvl-2" href="#v051（2026-12-10）" data-toc-target="v051（2026-12-10）">v0.5.1（2026-12-10）</a><a class="toc-link lvl-2" href="#v050（2026-12-09）" data-toc-target="v050（2026-12-09）">v0.5.0（2026-12-09）</a><a class="toc-link lvl-2" href="#v0414（2026-12-09）" data-toc-target="v0414（2026-12-09）">v0.4.14（2026-12-09）</a><a class="toc-link lvl-2" href="#v0413（2026-12-09）" data-toc-target="v0413（2026-12-09）">v0.4.13（2026-12-09）</a><a class="toc-link lvl-2" href="#v0412（2026-12-08）" data-toc-target="v0412（2026-12-08）">v0.4.12（2026-12-08）</a><a class="toc-link lvl-2" href="#v0411（2026-12-07）" data-toc-target="v0411（2026-12-07）">v0.4.11（2026-12-07）</a><a class="toc-link lvl-2" href="#v0410" data-toc-target="v0410">v0.4.10</a><a class="toc-link lvl-2" href="#v049" data-toc-target="v049">v0.4.9</a><a class="toc-link lvl-2" href="#v048" data-toc-target="v048">v0.4.8</a><a class="toc-link lvl-2" href="#v047-v0471" data-toc-target="v047-v0471">v0.4.7 ~ v0.4.7.1</a><a class="toc-link lvl-2" href="#v046" data-toc-target="v046">v0.4.6</a><a class="toc-link lvl-2" href="#v045-v045+st2" data-toc-target="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2</a>
     </aside>
   </div>
 
@@ -141,6 +143,18 @@
 本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases) 为准。
 
 ---
+
+## v0.5.3（2026-12-13）
+
+- **零密钥出站发包钩子桥与双马尾/呼噜生态全链路打通**：
+  - **零密钥发包钩子桥（`POST /api/chat/prepare-outbound` + 隔离虚拟 `fetch`）**：完整支持 `CHAT_COMPLETION_SETTINGS_READY`、`CHAT_COMPLETION_PROMPT_READY` 与虚拟 `window.fetch('/api/backends/chat-completions/generate')` 在无网络、无密钥的不透明沙箱中改写请求体与 `data:image/` 多模态载荷，绝不接触 API Key 或直连外网。
+  - **双马尾面板配置热重载与思考档位自动同步**：控制面板改写配置后自动热重载后台出站沙箱并实时生效；出站钩子透传当前模型名与插件写入的 `reasoning_effort`（支持 `low`/`medium`/`high`/`xhigh` 及显式禁用清空），森屿底栏保持「默认」即可自动跟随双马尾等插件面板的思考档位切换。
+  - **内容级防 PG 路由护甲与渠道体检升级**：新增内容级 `context_armor` 护甲管线，补齐 Gemini 4 双层算力引导与缓冲中转豁免。
+- **全端导出体验彻底重做（Desktop + Android + Web）**：
+  - **真实落盘与位置反馈**：修复桌面端 Tauri 文件写权限并新增「打开所在目录」一键定位（`explorer /select`）；Android 端新增 `POST /api/export/native-save`，经 `MediaStore.Downloads` 直接写入系统「下载/MoriTavern」目录并修正原生分享 MIME 类型；后端 6 处导出端点补齐 RFC 5987 中文文件名编码。
+  - **20+ 导出入口全面统一**：聊天记录、角色卡、预设、世界书、脚本/快捷回复、代理流程、分支树与画廊图片统一经 `exportFile.ts` 落盘，始终明确提示真实文件名与保存目录。
+- **双模式精简新手教程（v4）**：
+  - 合并精简为「角色扮演（5 步）/ 任务助手（4 步，安卓含命令执行扩展）」两条清晰主线，移除多余选择页与关于页重复卡片，同步补齐教程防漂移机检。
 
 ## v0.5.2（2026-12-12）
 

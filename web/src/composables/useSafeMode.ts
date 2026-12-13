@@ -5,6 +5,7 @@ import { ref } from 'vue';
 import { request } from '../api/client';
 import { saveExportFile } from '../exportFile';
 import { showToast } from './useFeedback';
+import { reportExportSuccess } from './useExportFeedback';
 
 const SAFE_MODE_KEY = 'kedai.safeMode';
 const BOOT_PENDING_KEY = 'kedai.bootPendingTs';
@@ -102,11 +103,11 @@ export async function exportRescueBackup(): Promise<boolean> {
     const data = await request<Record<string, unknown>>('/export/rescue-bundle');
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const fileName = `moritavern-rescue-${stamp}.json`;
-    const saved = await saveExportFile(fileName, JSON.stringify(data, null, 2));
-    if (saved) {
-      showToast(`已导出整库抢救备份：${fileName}`, 'success');
+    const res = await saveExportFile(fileName, JSON.stringify(data, null, 2));
+    if (res.saved) {
+      reportExportSuccess(res, '已导出整库抢救备份');
     }
-    return saved;
+    return res.saved;
   } catch (e: unknown) {
     showToast(`抢救备份导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     return false;

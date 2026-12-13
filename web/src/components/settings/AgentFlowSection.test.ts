@@ -33,7 +33,19 @@ Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: tru
 
 // 导出落盘在 jsdom 里无处可去(URL.createObjectURL 未实现);本批次只断言「导了什么」,
 // 故把落盘换成捕获桩(与 useAgentFlow.test.ts 同款)。
-vi.mock('../../exportFile', () => ({ downloadBlob: vi.fn(), saveExportFile: vi.fn() }));
+vi.mock('../../exportFile', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../exportFile')>();
+  return {
+    ...orig,
+    saveExportFile: vi.fn(async (name: string) => ({
+      saved: true,
+      fileName: name,
+      path: `C:\\exports\\${name}`,
+      locationLabel: `C:\\exports\\${name}`,
+      via: 'dialog' as const,
+    })),
+  };
+});
 
 /** 二维流程:两源节点 → 合并(显式成果节点) */
 function sampleFlow(): AgentFlowConfig {

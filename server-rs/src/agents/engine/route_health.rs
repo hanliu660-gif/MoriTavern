@@ -292,7 +292,9 @@ pub fn evaluate_route_health(obs: RouteHealthObservation) -> RouteHealthReport {
         if obs.total_ms < 2500 {
             suspect = true;
             reasons.push("高阶思考模型出现零思考且 2.5 秒内闪吐长文，疑似被路由降级".to_string());
-        } else if chars_per_sec.is_some_and(|cps| cps >= 100.0) && obs.ttft_ms < 8000 {
+        } else if chars_per_sec.is_some_and(|cps| cps >= 100.0)
+            && (obs.ttft_ms < 8000 || (is_buffered_channel && obs.total_ms < 15000))
+        {
             let cps = chars_per_sec.unwrap_or(0.0);
             let ttft_s = (obs.ttft_ms as f64) / 1000.0;
             suspect = true;
@@ -422,6 +424,22 @@ mod tests {
         let v3c = evaluate_route_health(o3c);
         assert_eq!(v3c.level, "v3_suspect");
         assert!(v3c.reasons.iter().any(|r| r.contains("暗中降级")));
+
+        // V3d: 抗截断缓冲通道零思考 + 9 秒吐 1917 字（213 字/s，首字即总耗时 8.97s），仍应标为 V3 暗降
+        let mut o3d = base_obs();
+        o3d.requested_model = "抗截断-pg-gemini-4-argon".into();
+        o3d.response_model = Some("抗截断-pg-gemini-4-argon".into());
+        o3d.has_thought_signature = false;
+        o3d.reasoning_chars = 0;
+        o3d.reasoning_tokens = 0;
+        o3d.ttft_ms = 8967;
+        o3d.total_ms = 8968;
+        o3d.token_chunks = 1;
+        o3d.content_chars = 1917;
+        let v3d = evaluate_route_health(o3d);
+        assert_eq!(v3d.level, "v3_suspect");
+        assert!(!v3d.non_stream_dump);
+        assert!(v3d.reasons.iter().any(|r| r.contains("暗中降级")));
 
         // V2b: 4H 正常首字 13.9s、63 字/s 无官方签名（PG 桥接站正常表现，不应误报 V3）
         let mut o2b = base_obs();

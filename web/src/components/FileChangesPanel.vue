@@ -21,6 +21,7 @@ import {
   type TaskFileChange,
 } from '../api';
 import { saveTextFile } from '../exportFile';
+import { reportExportSuccess } from '../composables/useExportFeedback';
 import { askConfirm } from '../composables/useFeedback';
 
 const store = useAppStore();
@@ -232,9 +233,12 @@ async function exportPatch(): Promise<void> {
   try {
     const text = await getTaskChangesPatch(taskId);
     const name = `kedai-task-${taskId.slice(0, 8)}-changes.patch`;
-    const saved = await saveTextFile(name, text, 'Patch', ['patch', 'diff'], 'text/x-patch');
-    if (saved) {
-      patchFeedback.value = { ok: true, text: `patch 已导出(${name}),可用 git apply 应用` };
+    const res = await saveTextFile(name, text, 'Patch', ['patch', 'diff'], 'text/x-patch');
+    if (res.saved) {
+      patchFeedback.value = {
+        ok: true,
+        text: reportExportSuccess(res, 'patch 已导出（可用 git apply 应用）'),
+      };
     }
   } catch (e) {
     patchFeedback.value = {

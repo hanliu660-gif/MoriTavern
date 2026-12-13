@@ -25,12 +25,13 @@ async function applyPgRecommended(): Promise<void> {
     ...draft.value,
     session_salt_mode: 'fixed',
     native_effort_guide: 'low',
-    wire_json_escape: true,
+    context_armor: 'compact',
+    wire_json_escape: false,
     system_demote: false,
     stream_tool_carrier: false,
     perturb_mode: 'off',
   };
-  await save('已一键开启并保存原生 PG 防路由推荐组合（固定加盐 + Gemini 4 算力引导头 + JSON 转义），下一轮主聊天立即生效');
+  await save('已一键开启并保存原生 PG 防路由推荐组合（固定加盐 + 算力引导头 + 内容级脱敏护甲 + 洁净线协议），下一轮主聊天立即生效');
 }
 
 async function resetPgPassthrough(): Promise<void> {
@@ -38,6 +39,7 @@ async function resetPgPassthrough(): Promise<void> {
     ...draft.value,
     session_salt_mode: 'off',
     native_effort_guide: 'off',
+    context_armor: 'off',
     system_demote: false,
     wire_json_escape: false,
     stream_tool_carrier: false,
@@ -143,9 +145,17 @@ watch(
           <label class="sv-inp-tag">算力引导头</label>
           <select v-model="draft.native_effort_guide" class="sv-select" @change="markDirty">
             <option value="off">关闭（默认，不注入算力与静默思考引导头）</option>
-            <option value="low">低档 EFFORT 0.20（推荐，触发 Gemini 4 深度思考并自动补发 reasoning_effort）</option>
+            <option value="low">低档 EFFORT 0.20（推荐，配套导演分镜协议，聊天底栏留「默认」走洁净线协议）</option>
             <option value="medium">中档 EFFORT 0.50（更深思考链，耗时略增）</option>
             <option value="high">高档 EFFORT 0.80（最长思考链，适合复杂长剧情）</option>
+          </select>
+        </div>
+
+        <div class="sv-inp-row">
+          <label class="sv-inp-tag">内容脱敏护甲</label>
+          <select v-model="draft.context_armor" class="sv-select" @change="markDirty">
+            <option value="off">关闭（默认，历史与输入原样直出）</option>
+            <option value="compact">紧凑编码护甲（推荐，历史高敏词局部 ⟦U:HEX⟧ + ¦ 脱敏、末轮输入编码、PostSys=0 保缓存与去壳）</option>
           </select>
         </div>
 
@@ -156,7 +166,7 @@ watch(
 
         <label class="kd-rg-check">
           <input v-model="draft.wire_json_escape" type="checkbox" @change="markDirty" />
-          <span>JSON 传输转义护甲（出站将中文转为标准 \uXXXX 编码，上游解析 100% 原样不乱码）</span>
+          <span>JSON 传输转义护甲（旧版兼容，跳过 model 字段；推荐优先使用上方「内容脱敏护甲」）</span>
         </label>
 
         <label class="kd-rg-check">

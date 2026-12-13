@@ -17,6 +17,7 @@ pub mod audio;
 pub mod aux_api;
 pub mod characters;
 pub mod chat;
+pub mod chat_outbound;
 pub mod chat_raw;
 pub mod compat_diag;
 pub mod computer_use;
@@ -80,7 +81,9 @@ pub(crate) use errors::{
     conflict, err_status, err_with_code, internal, not_found, upstream, validation, ErrorCode,
 };
 pub use util::WithStatus;
-pub(crate) use util::{db_err, sse_response};
+pub(crate) use util::{
+    content_disposition_attachment, db_err, sanitize_export_filename, sse_response,
+};
 
 use crate::api::app_state::AppState;
 use axum::extract::{DefaultBodyLimit, Query};

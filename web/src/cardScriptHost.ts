@@ -35,6 +35,14 @@ import type { TavernRuntimeHub } from './composables/useTavernRuntimeHub';
 import { clearScriptErrorNotices } from './render';
 import { cleanupHostScriptAttrs } from './sandbox/dom-rpc';
 import { clearCardScriptButtons, setStaticCardScriptButtons } from './utils/cardScriptButtons';
+import {
+  registerOutboundHookRunner,
+  registerSandboxStorageSyncSink,
+  unregisterOutboundHookRunner,
+  unregisterSandboxStorageSyncSink,
+  type OutboundHookInputPayload,
+  type OutboundHookRunResult,
+} from './utils/sandboxOutboundBridge';
 import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
 import type { TavernPresetSnapshot, TavernRegex } from './utils/tavernRuntimeTypes';
 
@@ -539,11 +547,60 @@ interface ActiveCardSandboxes {
 let active: ActiveCardSandboxes | null = null;
 // 启动串行化:角色快速切换时 ensure/cleanup 不交错(旧沙箱先毁,新沙箱后建)
 let queue: Promise<unknown> = Promise.resolve();
+let outboundHookSeq = 0;
+const pendingOutboundHooks = new Map<
+  string,
+  { resolve: (v: OutboundHookRunResult | null) => void; timer: ReturnType<typeof setTimeout> }
+>();
+
+function clearPendingOutboundHooks(): void {
+  for (const [, entry] of pendingOutboundHooks) {
+    clearTimeout(entry.timer);
+    entry.resolve(null);
+  }
+  pendingOutboundHooks.clear();
+}
+
+function runActiveSandboxOutboundHooks(
+  payload: OutboundHookInputPayload,
+  timeoutMs = 2500,
+): Promise<OutboundHookRunResult | null> {
+  const send = active?.context?.sendToSandbox;
+  if (!send) return Promise.resolve(null);
+  const hookId = `obh_${++outboundHookSeq}_${Date.now()}`;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingOutboundHooks.delete(hookId);
+      resolve(null);
+    }, Math.max(300, timeoutMs));
+    pendingOutboundHooks.set(hookId, { resolve, timer });
+    try {
+      send({ type: 'run-outbound-hooks', hookId, payload });
+    } catch {
+      clearTimeout(timer);
+      pendingOutboundHooks.delete(hookId);
+      resolve(null);
+    }
+  });
+}
+
+function forwardLocalStorageToActiveSandbox(op: string, key?: string, value?: string): void {
+  const send = active?.context?.sendToSandbox;
+  if (!send) return;
+  try {
+    send({ type: 'local-storage-sync', op, key, value });
+  } catch {
+    /* 沙箱已卸载:忽略 */
+  }
+}
 
 /** 销毁当前卡级脚本沙箱(切角色/撤授权/组件卸载时调用);幂等 */
 export function cleanupCardScriptSandbox(): void {
   const prev = active;
   active = null;
+  clearPendingOutboundHooks();
+  unregisterOutboundHookRunner(runActiveSandboxOutboundHooks);
+  unregisterSandboxStorageSyncSink(forwardLocalStorageToActiveSandbox);
   clearCardScriptButtons();
   for (const cleanup of prev?.cleanups ?? []) {
     try {
@@ -637,11 +694,30 @@ async function ensureInner(opts: CardScriptHostOptions): Promise<void> {
     rpcExtensions,
     onScriptButtons: opts.onScriptButtons,
     onMvuReplace: opts.onMvuReplace,
+    onOutboundHookResult: (res) => {
+      const pending = pendingOutboundHooks.get(res.hookId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pendingOutboundHooks.delete(res.hookId);
+      pending.resolve({
+        ok: res.ok,
+        modified: res.modified,
+        promptHooked: res.promptHooked,
+        fetchHooked: res.fetchHooked,
+        payload:
+          res.payload && typeof res.payload === 'object' && !Array.isArray(res.payload)
+            ? (res.payload as Record<string, unknown>)
+            : undefined,
+        error: res.error,
+      });
+    },
     runtimeHub: opts.runtimeHub,
     // 已授权卡/预设级长驻沙箱：承载内嵌图片与完整控制台 UI 的巨型酒馆预设脚本（如 5MB+ 狐神抚）
     maxBootBytes: 12 * 1024 * 1024,
   };
   active = { key, cleanups, container: opts.container, context };
+  registerOutboundHookRunner(runActiveSandboxOutboundHooks);
+  registerSandboxStorageSyncSink(forwardLocalStorageToActiveSandbox);
   const segments = runnable.map((s) => ({
     id: s.id,
     name: s.name || s.id,

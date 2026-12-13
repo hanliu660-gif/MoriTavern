@@ -17,6 +17,11 @@ import {
 import type { TavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 import { unwrapStatTree } from '../mvu/unwrap';
 import { applyResourceSync, flushResourceStore, loadResourceSnapshot, type ResourceSyncMessage } from '../resourceStore';
+import { applyScriptLocalStorageOp, readScriptLocalStorage } from '../sandbox/dom-rpc';
+import {
+  requestSandboxReload,
+  syncSandboxLocalStorage,
+} from '../utils/sandboxOutboundBridge';
 import {
   analyzeTavernScriptCapabilities,
   buildScriptPanelDocument,
@@ -55,8 +60,31 @@ const booted = ref(false);
 
 const storeKey = computed(() => (props.target ? `script-panel:${props.target.id}` : 'script-panel:none'));
 
+let storageDirty = false;
+let reloadDebounceTimer: number | null = null;
+
+function flushSandboxReload(immediate = false): void {
+  if (reloadDebounceTimer !== null) {
+    window.clearTimeout(reloadDebounceTimer);
+    reloadDebounceTimer = null;
+  }
+  if (!storageDirty) return;
+  if (immediate) {
+    storageDirty = false;
+    requestSandboxReload();
+    return;
+  }
+  reloadDebounceTimer = window.setTimeout(() => {
+    reloadDebounceTimer = null;
+    if (!storageDirty) return;
+    storageDirty = false;
+    requestSandboxReload();
+  }, 1200);
+}
+
 const close = (): void => {
   flushResourceStore(storeKey.value);
+  flushSandboxReload(true);
   emit('close');
 };
 useDialogFocus(modalMask, close);
@@ -142,12 +170,20 @@ async function bootPanelFrame(): Promise<void> {
   const key = storeKey.value;
   frameError.value = '';
   try {
+    const isDark =
+      typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark';
     const html = buildScriptPanelDocument({
       name: target.name,
       content: target.content,
       info: target.info,
+      dark: isDark,
     });
-    const snapshot = await loadResourceSnapshot(key);
+    const rawSnapshot = await loadResourceSnapshot(key);
+    const sharedLocal = readScriptLocalStorage();
+    const snapshot = {
+      ...rawSnapshot,
+      local: { ...sharedLocal, ...(rawSnapshot.local ?? {}) },
+    };
     const list = props.messages ?? [];
     const lastId = Math.max(0, list.length - 1);
     const ch = props.currentCharacter;
@@ -218,6 +254,16 @@ async function bootPanelFrame(): Promise<void> {
       messageId: lastId,
     });
     booted.value = true;
+    const autoBtn =
+      target.initialButton?.trim() ||
+      (target.buttons && target.buttons.length === 1 ? target.buttons[0].name : '');
+    if (autoBtn) {
+      window.setTimeout(() => {
+        if (nonce.value === activeNonce && frame.isConnected) {
+          triggerButton(autoBtn);
+        }
+      }, 450);
+    }
   } catch (err) {
     frameError.value = `面板初始化失败：${err instanceof Error ? err.message : String(err)}`;
   }
@@ -225,6 +271,7 @@ async function bootPanelFrame(): Promise<void> {
 
 function triggerButton(btnName: string): void {
   const evName = `script_button_${btnName}`;
+  const scopedEv = props.target?.id ? `script_button_${props.target.id}_${btnName}` : '';
   const win = frameRef.value?.contentWindow;
   if (win && nonce.value) {
     win.postMessage(
@@ -237,6 +284,18 @@ function triggerButton(btnName: string): void {
       },
       '*',
     );
+    if (scopedEv && scopedEv !== evName) {
+      win.postMessage(
+        {
+          channel: 'kedai-resource-frame-v1',
+          nonce: nonce.value,
+          type: 'cross-event',
+          name: scopedEv,
+          args: [],
+        },
+        '*',
+      );
+    }
   }
   props.runtimeHub.broadcastLifecycleEvent(evName);
 }
@@ -269,6 +328,14 @@ function onWindowMessage(ev: MessageEvent): void {
   if (m.type === 'store-sync') {
     const syncMsg = ev.data as ResourceSyncMessage;
     applyResourceSync(storeKey.value, syncMsg);
+    if (syncMsg?.subtype === 'storage' && syncMsg.which === 'local') {
+      applyScriptLocalStorageOp(syncMsg.op, syncMsg.key, syncMsg.value);
+      syncSandboxLocalStorage(syncMsg.op, syncMsg.key, syncMsg.value);
+      // 双马尾等酒馆插件只在 init() 读一次 localStorage（无 storage 事件监听）：
+      // 防抖 + 关窗时重载后台 /sandbox.html，确保面板改完配置立刻对下一把发包生效。
+      storageDirty = true;
+      flushSandboxReload(false);
+    }
     return;
   }
   if (m.type === 'tavern-call') {
@@ -316,6 +383,7 @@ watch(
 onMounted(() => window.addEventListener('message', onWindowMessage));
 onBeforeUnmount(() => {
   flushResourceStore(storeKey.value);
+  flushSandboxReload(true);
   window.removeEventListener('message', onWindowMessage);
   unregisterCurrent();
 });
@@ -358,7 +426,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="capabilities?.hasFetchHook" class="sv-script-panel-notice">
-          说明：本脚本包含 ST 浏览器发包劫持（拦截 chat-completions），MoriTavern 由 Rust 后端直连上游，该部分不会生效；面板界面与预设改写能力可在下方隔离视口正常使用。
+          说明：本脚本包含 ST 浏览器发包劫持（拦截 chat-completions），已接入森屿「零密钥出站发包钩子桥」——仅在隔离沙箱内改写请求体与参数，脚本绝不接触 API Key 或直连外网；下方可正常调节面板配置并实时同步。
         </div>
         <div v-if="frameError" class="sv-script-panel-error">{{ frameError }}</div>
 

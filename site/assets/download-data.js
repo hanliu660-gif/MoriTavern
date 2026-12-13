@@ -11,8 +11,8 @@
   var RELEASES_PAGE = 'https://github.com/' + REPO + '/releases';
   var META_ORIGIN = (location.hostname === 'ota.huyasi.top') ? '' : 'https://ota.huyasi.top';
 
-  var LATEST_VER = 'v0.5.2';
-  var LATEST_DATE = '2026-12-12';
+  var LATEST_VER = 'v0.5.3';
+  var LATEST_DATE = '2026-12-13';
   var MULTI_VER = 'v0.4.12';
   var MULTI_DATE = '2026-12-08';
 
@@ -105,11 +105,11 @@
     stable.publishedAt = LATEST_DATE;
     stable.winPortable = {
       ver: LATEST_VER,
-      name: 'MoriTavern-v0.5.2-win64-portable.zip',
-      size: '12.85 MB',
+      name: 'MoriTavern-v0.5.3-win64-portable.zip',
+      size: '12.57 MB',
       time: LATEST_DATE,
-      sha: '0b8c2d9bbf2902c5eb2edde3a1d92d92353999d22d5fc9a454232012f317a39f',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.2-win64-portable.zip',
+      sha: '6c3cb2e295155d38fb46f90687322b9092f2b3dc176da721e39a8fa075647dfe',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.3-win64-portable.zip',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
@@ -165,22 +165,22 @@
     };
     stable.apk = {
       ver: LATEST_VER,
-      name: 'MoriTavern-v0.5.2-android-arm64.apk',
-      size: '20.30 MB',
+      name: 'MoriTavern-v0.5.3-android-arm64.apk',
+      size: '20.39 MB',
       time: LATEST_DATE,
-      sha: '66cbdac615b23f865b69ea2474460d03757b012157ac7205d2a5e9e442177479',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.2-android-arm64.apk',
+      sha: 'e45e637cd40bf01ce256faa1a08a488bf82c4110607b96ca478aa87b85381c5b',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.3-android-arm64.apk',
       ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
     stable.ohos = {
-      ver: MULTI_VER,
-      name: 'MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
-      size: '12.41 MB',
-      time: MULTI_DATE,
-      sha: '331f97ec7a4ae9930380a86102fd6cc2637de58f47f8bd88af6a67e8fbfadb0a',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
-      ghUrl: multiRelUrl,
+      ver: LATEST_VER,
+      name: 'MoriTavern-v0.5.3-ohos-arm64-v8a.hap',
+      size: '12.82 MB',
+      time: LATEST_DATE,
+      sha: '4adf8877958f0c9dfe4e013011ec734fc60b668f8d166a6ea22d97267a28791a',
+      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.5.3-ohos-arm64-v8a.hap',
+      ghUrl: stable.releaseUrl,
       source: 'Huyasi OTA'
     };
 

@@ -15,6 +15,16 @@ pub(super) struct SseParser {
     /// 路由体检：是否已上报过基础响应元数据与思考签名（避免每 token 重复刷块）
     meta_emitted: bool,
     sig_emitted: bool,
+    /// 累计 usage 缓冲（部分 OpenAI→Gemini 中转会在多个分片重复带累计 usage；
+    /// 与 AnthropicParser / GeminiParser 同口径，流末合并产出唯一一个 Usage 块防重复累加）
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    total_tokens: i64,
+    prompt_cache_hit_tokens: i64,
+    prompt_cache_miss_tokens: i64,
+    reasoning_tokens: i64,
+    usage_seen: bool,
+    usage_emitted: bool,
 }
 
 /// 正文流式 `<think>...</think>` 剥离状态机(兼容把思考链内联在 `delta.content` 的推理模型):
@@ -148,7 +158,43 @@ impl SseParser {
             self.parse_event(&event, out)?;
         }
         self.think_tag.flush(out);
-        self.pending_tools.flush(out)
+        self.pending_tools.flush(out)?;
+        self.emit_usage(out);
+        Ok(())
+    }
+
+    fn absorb_usage(&mut self, usage: &Value) {
+        let (prompt, completion, total, hit, miss, reasoning) = parse_usage(usage);
+        if prompt == 0 && completion == 0 && total == 0 && hit == 0 && miss == 0 && reasoning == 0 {
+            return;
+        }
+        self.usage_seen = true;
+        self.prompt_tokens = self.prompt_tokens.max(prompt);
+        self.completion_tokens = self.completion_tokens.max(completion);
+        self.total_tokens = self.total_tokens.max(total);
+        self.prompt_cache_hit_tokens = self.prompt_cache_hit_tokens.max(hit);
+        self.prompt_cache_miss_tokens = self.prompt_cache_miss_tokens.max(miss);
+        self.reasoning_tokens = self.reasoning_tokens.max(reasoning);
+    }
+
+    fn emit_usage(&mut self, out: &mut Vec<LlmStreamChunk>) {
+        if !self.usage_seen || self.usage_emitted {
+            return;
+        }
+        self.usage_emitted = true;
+        let total = if self.total_tokens > 0 {
+            self.total_tokens
+        } else {
+            self.prompt_tokens + self.completion_tokens
+        };
+        out.push(LlmStreamChunk::Usage {
+            prompt_tokens: self.prompt_tokens,
+            completion_tokens: self.completion_tokens,
+            total_tokens: total,
+            prompt_cache_hit_tokens: self.prompt_cache_hit_tokens,
+            prompt_cache_miss_tokens: self.prompt_cache_miss_tokens,
+            reasoning_tokens: self.reasoning_tokens,
+        });
     }
 
     pub(super) fn is_done(&self) -> bool {
@@ -180,6 +226,7 @@ impl SseParser {
             self.done = true;
             self.think_tag.flush(out);
             self.pending_tools.flush(out)?;
+            self.emit_usage(out);
             return Ok(true);
         }
         // 非 JSON data 行:兼容 keepalive/注释(计数容忍),超阈值视为协议损坏。
@@ -285,23 +332,8 @@ impl SseParser {
                 }
             }
         }
-        if let Some(usage) = v.get("usage") {
-            let (
-                prompt_tokens,
-                completion_tokens,
-                total_tokens,
-                prompt_cache_hit_tokens,
-                prompt_cache_miss_tokens,
-                reasoning_tokens,
-            ) = parse_usage(usage);
-            out.push(LlmStreamChunk::Usage {
-                prompt_tokens,
-                completion_tokens,
-                total_tokens,
-                prompt_cache_hit_tokens,
-                prompt_cache_miss_tokens,
-                reasoning_tokens,
-            });
+        if let Some(usage) = v.get("usage").filter(|u| u.is_object()) {
+            self.absorb_usage(usage);
         }
         // finish_reason 处理:
         // - tool_calls:flush 工具调用(确保参数聚合完整),并同样产出 Finish 块——
@@ -463,5 +495,37 @@ mod think_tests {
             .collect();
         assert_eq!(reasoning, "推理A内联思考");
         assert_eq!(tokens, "正文<the>正常");
+    }
+
+    #[test]
+    fn deduplicates_cumulative_usage_across_multiple_sse_chunks() {
+        let mut p = SseParser::default();
+        let mut out = Vec::new();
+        let chunks = [
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"step1\"}}],\"usage\":{\"prompt_tokens\":11699,\"completion_tokens\":200,\"total_tokens\":11899}}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"step2\"}}],\"usage\":{\"prompt_tokens\":11699,\"completion_tokens\":500,\"total_tokens\":12199}}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"正文\"}}],\"usage\":{\"prompt_tokens\":11699,\"completion_tokens\":1054,\"total_tokens\":12753}}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11699,\"completion_tokens\":1054,\"total_tokens\":12753}}\n\n",
+            "data: [DONE]\n\n",
+        ];
+        for c in chunks {
+            p.push(c.as_bytes(), &mut out).unwrap();
+        }
+        p.finish(&mut out).unwrap();
+
+        let usages: Vec<_> = out
+            .iter()
+            .filter(|c| matches!(c, LlmStreamChunk::Usage { .. }))
+            .collect();
+        assert_eq!(usages.len(), 1, "多帧累计 usage 只应合并产出 1 次");
+        assert!(matches!(
+            usages[0],
+            LlmStreamChunk::Usage {
+                prompt_tokens: 11699,
+                completion_tokens: 1054,
+                total_tokens: 12753,
+                ..
+            }
+        ));
     }
 }

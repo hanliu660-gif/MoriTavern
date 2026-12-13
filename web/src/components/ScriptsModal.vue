@@ -13,6 +13,7 @@ import { extractRegexScriptsFromImport, parseScriptTreeImport, stripByExportWith
 import { openScriptPanel, reloadGlobalScripts } from '../composables/useGlobalTavernScripts';
 import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
 import { saveExportFile } from '../exportFile';
+import { reportExportSuccess } from '../composables/useExportFeedback';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm } from '../composables/useFeedback';
 import {
@@ -243,6 +244,7 @@ async function save(): Promise<void> {
       await reloadGlobalScripts();
     } else {
       charCount.value = countScripts(trees.value);
+      await store.refreshCharacterScripts(characterId.value);
     }
     imported.value = false;
     msg.value = {
@@ -287,13 +289,14 @@ async function exportNow(): Promise<void> {
     // 仅 data/button:先强制标记 export_with,再按语义剥离 content/info(结构保留)
     const out = onlyDataButton.value ? stripByExportWith(forceExportWith(data)) : data;
     const fileName = `脚本树-${scope.value}${onlyDataButton.value ? '-仅data-button' : ''}.json`;
-    const saved = await saveExportFile(fileName, JSON.stringify(out, null, 2));
-    if (saved) {
+    const res = await saveExportFile(fileName, JSON.stringify(out, null, 2));
+    if (res.saved) {
+      const label = `已导出 ${out.length} 个脚本节点${onlyDataButton.value ? '（仅 data/button）' : ''}`;
       msg.value = {
         kind: 'ok',
-        text: `已导出 ${out.length} 个节点${onlyDataButton.value ? '(仅 data/button)' : ''}`,
+        text: reportExportSuccess(res, label),
       };
-      setTimeout(() => (msg.value = null), 3000);
+      setTimeout(() => (msg.value = null), 6000);
     }
   } catch (err) {
     msg.value = { kind: 'err', text: `导出失败:${(err as Error).message}` };
@@ -361,7 +364,7 @@ async function importNow(file: File): Promise<void> {
     msg.value = {
       kind: 'ok',
       text: `已导入 ${incoming.length} 个脚本节点（id 已自动重分配；点下方「保存导入的脚本」写入${
-        hasFetchHook ? '；注意：含 ST 浏览器发包劫持部分在 Rust 后端下不生效，面板与预设改写可用' : ''
+        hasFetchHook ? '；已接入零密钥出站发包钩子桥，脚本绝不接触 API Key' : ''
       }）`,
     };
   } catch (err) {
@@ -455,12 +458,12 @@ onMounted(() => {
                     仅 data/button
                   </label>
                 </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" @click="exportNow">
-                    {{ exporting ? '导出中…' : '导出' }}
+                <div class="flex flex-wrap items-center gap-3">
+                  <button class="sv-btn primary sv-btn-sm" :disabled="importing" title="从本地 JSON 文件载入脚本树或 ST 正则" @click="importFile?.click()">
+                    {{ importing ? '导入中…' : '导入脚本' }}
                   </button>
-                  <button class="sv-btn ghost sv-btn-sm" :disabled="importing" @click="importFile?.click()">
-                    {{ importing ? '导入中…' : '导入' }}
+                  <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" title="将当前作用域脚本树保存为本地 JSON 文件" @click="exportNow">
+                    {{ exporting ? '导出中…' : '导出为 JSON' }}
                   </button>
                 </div>
               </div>
@@ -598,7 +601,7 @@ onMounted(() => {
                         >打开控制面板</button>
                       </div>
                       <p v-if="editingCaps?.hasFetchHook" class="sv-note" style="margin: var(--space-1-5) 0 0">
-                        提示：检测到本脚本劫持了 ST 浏览器 fetch 发包，MoriTavern 由 Rust 后端直连上游，该部分不会生效；控制面板与预设改写可正常使用。
+                        提示：本脚本包含 ST 浏览器发包劫持，已接入森屿「零密钥出站发包钩子桥」——仅在隔离沙箱内改写请求体与参数，脚本绝不接触 API Key 或直连外网。
                       </p>
                     </div>
                     <div class="sv-field">

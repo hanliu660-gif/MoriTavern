@@ -139,6 +139,38 @@ pub(crate) async fn execute_generation(
     tx: &mpsc::Sender<SseEvent>,
     abort: &watch::Receiver<bool>,
     flag: &AbortFlag,
+    emit_tokens: bool,
+    emit_reasoning: bool,
+    live_usage: Option<&mut TokenUsage>,
+) -> Result<ExecutorResult, EngineError> {
+    execute_generation_with_overrides(
+        engine,
+        session_id,
+        run_id,
+        messages,
+        params,
+        tx,
+        abort,
+        flag,
+        emit_tokens,
+        emit_reasoning,
+        live_usage,
+        crate::agents::engine::types::GenerationExecutionOverrides::default(),
+    )
+    .await
+}
+
+/// 流式执行 LLM 生成（支持外部零密钥发包钩子桥的执行期覆写：跳过内置防路由二次叠加 / 省略 stream_options）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_generation_with_overrides(
+    engine: &AgentEngine,
+    session_id: &str,
+    run_id: &str,
+    messages: &[LlmMessage],
+    params: &GenerationParams,
+    tx: &mpsc::Sender<SseEvent>,
+    abort: &watch::Receiver<bool>,
+    flag: &AbortFlag,
     // 是否把正文增量透出为 Token 事件(RPFLOW-1):草稿步/归档步等隐藏步骤传 false,
     // 产物不进消息气泡;工具调用/重试等其余事件照常透出。
     emit_tokens: bool,
@@ -150,6 +182,7 @@ pub(crate) async fn execute_generation(
     // 只有外部累加器能保住「超时前已收到的用量」;成功路径由返回值统一入账,
     // 调用方不得再读它,避免双计。聊天路径恒 None,行为不变。
     mut live_usage: Option<&mut TokenUsage>,
+    exec_overrides: crate::agents::engine::types::GenerationExecutionOverrides,
 ) -> Result<ExecutorResult, EngineError> {
     // LLM 请求快照(第四点·主题 A):开关开启时,把真正下发的完整消息数组落盘,
     // 供回放/调试「模型到底看到了什么」。失败仅告警,不阻塞生成。
@@ -185,7 +218,11 @@ pub(crate) async fn execute_generation(
     let native_effort = crate::connectors::openai_compatible::route_probe::NativeEffortGuide::parse(
         &rg_cfg.native_effort_guide,
     );
-    if is_main_rp_reply {
+    let context_armor = crate::connectors::openai_compatible::route_probe::ContextArmorMode::parse(
+        &rg_cfg.context_armor,
+    );
+    let apply_builtin_guard = is_main_rp_reply && !exec_overrides.skip_builtin_route_guard;
+    if apply_builtin_guard {
         let guard_opts = crate::connectors::openai_compatible::route_probe::OutgoingGuardOptions {
             session_id,
             session_salt_mode:
@@ -193,6 +230,8 @@ pub(crate) async fn execute_generation(
                     &rg_cfg.session_salt_mode,
                 ),
             native_effort_guide: native_effort,
+            context_armor,
+            strip_untrusted_shells: params.tools.is_empty(),
             system_demote: rg_cfg.system_demote,
             perturb_mode: crate::connectors::openai_compatible::route_probe::PerturbMode::parse(
                 &rg_cfg.perturb_mode,
@@ -247,33 +286,45 @@ pub(crate) async fn execute_generation(
     let mut finish_reason: Option<String> = None;
     let mut route_tracker = if is_main_rp_reply && rg_cfg.diagnostics_enabled {
         Some(super::super::route_health::RouteHealthTracker::new(
-            resolved_model,
+            resolved_model.clone(),
         ))
     } else {
         None
     };
 
     let mut run_params = params.clone();
-    if is_main_rp_reply && run_params.reasoning_effort.is_none() {
-        // 外高内低：开启算力引导头时 HTTP 层默认下发 high 锁住高阶推理节点，
-        // 内部思考深度由顶部 SPECIAL INSTRUCTION EFFORT LEVEL (0.20/0.50/0.80) 精确控流防空回。
-        if native_effort
-            != crate::connectors::openai_compatible::route_probe::NativeEffortGuide::Off
+    // 洁净线协议对齐：不再在底栏留「默认」时静默强塞 `reasoning_effort: "high"`（会与顶行
+    // `EFFORT LEVEL: 0.20` 互相打架；实测 ST 对自定义端点默认不下发 `reasoning_effort`）。
+    // 用户在聊天底栏显式选择 低/中/高 时仍严格按用户选择下发。
+    let pg_guard_active = apply_builtin_guard
+        && (context_armor
+            != crate::connectors::openai_compatible::route_probe::ContextArmorMode::Off
+            || native_effort
+                != crate::connectors::openai_compatible::route_probe::NativeEffortGuide::Off);
+    if pg_guard_active {
+        if let Some(min_max) =
+            crate::connectors::openai_compatible::route_probe::gemini_anti_route_min_max_tokens(
+                &resolved_model,
+            )
         {
-            run_params.reasoning_effort = Some("high".to_string());
+            if run_params.max_tokens < min_max {
+                run_params.max_tokens = min_max;
+            }
         }
     }
-    if is_main_rp_reply && rg_cfg.stream_tool_carrier && run_params.tools.is_empty() {
+    if apply_builtin_guard && rg_cfg.stream_tool_carrier && run_params.tools.is_empty() {
         run_params
             .tools
             .push(crate::connectors::openai_compatible::route_probe::stream_carrier_tool());
         run_params.tool_choice = crate::models::types::ToolChoice::None;
     }
-    let wire_escape = is_main_rp_reply && rg_cfg.wire_json_escape;
+    let wire_escape = apply_builtin_guard && rg_cfg.wire_json_escape;
+    let omit_stream_options = pg_guard_active || exec_overrides.force_omit_stream_options;
 
     let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel();
-    let generate = crate::connectors::openai_compatible::route_probe::with_wire_json_escape(
+    let generate = crate::connectors::openai_compatible::route_probe::with_wire_options(
         wire_escape,
+        omit_stream_options,
         connector.generate_stream(messages, run_params, abort.clone(), chunk_tx),
     );
     tokio::pin!(generate);

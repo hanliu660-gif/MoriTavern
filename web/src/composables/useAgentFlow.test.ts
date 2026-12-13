@@ -7,14 +7,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { importReportMessage, normalizeFlowFile, useAgentFlow } from './useAgentFlow';
-import { downloadBlob } from '../exportFile';
+import { saveExportFile } from '../exportFile';
 import { resetApiTokenForTest } from '../api/client';
 import type { AgentFlowConfig, FlowImportReport } from '../api/types';
 
-// 导出落盘在 jsdom 里无处可去(URL.createObjectURL 未实现),换成本地捕获:
-// 断言「导的是什么文件名、什么内容」才是本批的验收点。
-vi.mock('../exportFile', () => ({ downloadBlob: vi.fn(), saveExportFile: vi.fn() }));
-const downloadMock = downloadBlob as unknown as ReturnType<typeof vi.fn>;
+// 导出落盘在 jsdom 里无处可去,换成本地捕获:
+// 断言「导的是什么文件名、什么内容、是否回显保存位置」才是本批的验收点。
+vi.mock('../exportFile', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../exportFile')>();
+  return {
+    ...orig,
+    saveExportFile: vi.fn(async (name: string) => ({
+      saved: true,
+      fileName: name,
+      path: `C:\\exports\\${name}`,
+      locationLabel: `C:\\exports\\${name}`,
+      via: 'dialog' as const,
+    })),
+  };
+});
+const saveMock = vi.mocked(saveExportFile);
 
 /** 样例二维流程:左路 / 右路 两源节点 → 合并(显式成果节点) */
 function sampleFlow(): AgentFlowConfig {
@@ -233,14 +245,14 @@ describe('流程搬运 7a:导出接线(导入侧已收编「综合导入」窗�
     setActivePinia(createPinia());
     resetApiTokenForTest();
     vi.restoreAllMocks();
-    downloadMock.mockClear();
+    saveMock.mockClear();
   });
 
   // IMPHUB 步骤 C:导入流程(含 on_conflict 覆盖模式)与「导出全部流程」收编
   // ImportBundleModal;导入侧的归一/报告断言仍在上一个 describe,组件级接线见
   // components/ImportBundleModal.test.ts(含 on_conflict=replace 的请求体断言)。
 
-  it('导出当前流程:走搬运包端点(带 id),文件名与提示含子流程数', async () => {
+  it('导出当前流程:走搬运包端点(带 id),文件名与提示含子流程数与保存位置', async () => {
     const api = mockApi([
       {
         url: '/api/agent-flows/export',
@@ -260,16 +272,17 @@ describe('流程搬运 7a:导出接线(导入侧已收编「综合导入」窗�
     await flow.exportFlowNow();
 
     expect(api.urls.some((u) => u.includes('/agent-flows/export?id=f1'))).toBe(true);
-    expect(downloadMock).toHaveBeenCalledTimes(1);
-    const [fileName, blob] = downloadMock.mock.calls[0] as [string, Blob];
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    const [fileName, text] = saveMock.mock.calls[0];
     expect(fileName).toBe('kedai-flow-测试菱形流程.json');
-    const payload = JSON.parse(await blob.text()) as { flows: AgentFlowConfig[]; root_id: string };
+    const payload = JSON.parse(text) as { flows: AgentFlowConfig[]; root_id: string };
     expect(payload.flows.map((f) => f.id)).toEqual(['f1', 'f2']);
     expect(payload.root_id).toBe('f1');
     expect(flow.flowMsg.value).toContain('1 个子流程');
+    expect(flow.flowMsg.value).toContain('C:\\exports\\kedai-flow-测试菱形流程.json');
   });
 
-  it('导出单流程(无子流程)也给成功提示,不静默清空消息', async () => {
+  it('导出单流程(无子流程)也给成功提示与保存位置,不静默清空消息', async () => {
     mockApi([
       {
         url: '/api/agent-flows/export',
@@ -282,7 +295,8 @@ describe('流程搬运 7a:导出接线(导入侧已收编「综合导入」窗�
     const flow = await loadedFlow();
     flow.flowId.value = 'f1';
     await flow.exportFlowNow();
-    expect(flow.flowMsg.value).toBe('已导出「测试菱形流程」');
+    expect(flow.flowMsg.value).toContain('已导出「测试菱形流程」');
+    expect(flow.flowMsg.value).toContain('保存位置：C:\\exports\\kedai-flow-测试菱形流程.json');
   });
 
   it('有未保存修改:导出前先确认;取消则不发请求', async () => {
@@ -302,13 +316,13 @@ describe('流程搬运 7a:导出接线(导入侧已收编「综合导入」窗�
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0][0]).toContain('已保存');
     expect(api.urls.some((u) => u.includes('/agent-flows/export'))).toBe(false);
-    expect(downloadMock).not.toHaveBeenCalled();
+    expect(saveMock).not.toHaveBeenCalled();
 
     // 确认继续 → 正常导出
     confirm.mockReturnValue(true);
     await flow.exportFlowNow();
     expect(api.urls.some((u) => u.includes('/agent-flows/export?id=f1'))).toBe(true);
-    expect(downloadMock).toHaveBeenCalledTimes(1);
+    expect(saveMock).toHaveBeenCalledTimes(1);
   });
 
   it('无草稿改动时不弹确认(避免噪音)', async () => {
@@ -323,6 +337,6 @@ describe('流程搬运 7a:导出接线(导入侧已收编「综合导入」窗�
     const confirm = vi.spyOn(window, 'confirm');
     await flow.exportFlowNow();
     expect(confirm).not.toHaveBeenCalled();
-    expect(downloadMock).toHaveBeenCalledTimes(1);
+    expect(saveMock).toHaveBeenCalledTimes(1);
   });
 });

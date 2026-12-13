@@ -24,6 +24,18 @@ impl AgentEngine {
         rctx: &mut RunContext<'_>,
         recall_query_vec: Option<&[f32]>,
     ) -> Vec<i64> {
+        self.finalize_messages_inner(req, session_id, ctx, rctx, recall_query_vec, false)
+    }
+
+    pub(in crate::agents::engine) fn finalize_messages_inner(
+        &self,
+        req: &AgentRunRequest,
+        session_id: &str,
+        ctx: &CollectedCtx,
+        rctx: &mut RunContext<'_>,
+        recall_query_vec: Option<&[f32]>,
+        read_only: bool,
+    ) -> Vec<i64> {
         // 反思失败建议(位置0):本轮初始构建时恒为空(未失败/未生成),后续失败才注入
         let is_st_preset_mode = ctx.inject_snapshot.mode
             == crate::services::prompt_inject_service::InjectMode::StPreset
@@ -98,10 +110,12 @@ impl AgentEngine {
         // 早已用 spawn_blocking 规避、而此处漏掉的一处,属纪律不统一。
         // 用 `park_worker`:让出调度核心,语义与 spawn_blocking 等价而调用点保持同步
         // (顺序不变是本函数的硬要求:变量必须在本轮消息构建之后、下发之前落库)。
-        crate::utils::blocking::park_worker(|| {
-            self.sessions
-                .save_session_vars(session_id, rctx.session_vars);
-        });
+        if !read_only {
+            crate::utils::blocking::park_worker(|| {
+                self.sessions
+                    .save_session_vars(session_id, rctx.session_vars);
+            });
+        }
         let mut llm_messages = messages;
         // 运行时主 Agent 提示词(AGENTS_RUNTIME.md)：仅在非 ST 预设或工具模式（AGENT/CUSTOM）下注入 system 开头；
         // 纯净 ST 预设角色扮演（FAST/DEEP，无工具）跳过注入以保持 100% 原生 ST 预设。

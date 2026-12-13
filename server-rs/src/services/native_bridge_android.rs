@@ -41,6 +41,19 @@ pub fn save_to_downloads(name: &str, content: &str) -> Result<String, String> {
     call_string_static(NATIVE_CLASS, "saveToDownloads", &payload)
 }
 
+/// 把任意二进制/文本暂存文件写入设备公共「下载/MoriTavern」目录（免 JNI 体积上限），
+/// 返回实际落盘位置可读描述（如 `下载/MoriTavern/foo.png`）。
+pub fn save_file_to_downloads(name: &str, src_path: &str) -> Result<String, String> {
+    let payload = format!("{name}{SEP}{src_path}");
+    call_string_static(NATIVE_CLASS, "saveFileToDownloads", &payload)
+}
+
+/// 把任意二进制/文本暂存文件交给系统分享选单（按扩展名自动识别 MIME）。
+pub fn share_file_from_path(name: &str, src_path: &str) -> Result<String, String> {
+    let payload = format!("{name}{SEP}{src_path}");
+    call_string_static(NATIVE_CLASS, "shareFileFromPath", &payload)
+}
+
 /// 打开系统的「所有文件访问」授权页(仅 Android;数据根默认在公共 Download 目录)。
 pub fn request_all_files_access() -> Result<(), String> {
     call_string_static_no_arg(NATIVE_CLASS, "requestAllFilesAccess").map(|_| ())

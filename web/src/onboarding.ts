@@ -1,4 +1,4 @@
-// 首启引导(新手教程 v2)的机制层:偏好/完成标记的存储层 + 精简 6 步启航步骤表纯函数。
+// 首启引导(新手教程 v4 · 双模式统一精简版)的机制层:偏好/完成标记存储 + 双模式各一套步骤表。
 // 单独成根级模块(L1,零依赖):
 //   ① 判定与存储逻辑能在纯 node 环境单测(注入 StorageLike);
 //   ② `SettingsSectionKey` 的单一来源放这里(L2/L3 共享,避免反向依赖)。
@@ -25,8 +25,8 @@ export type SettingsSectionKey =
   /** 已退役分区键(2026-11-07 并入 api,保留联合以兼容旧深链接重定向) */
   | 'model';
 
-/** 教程覆盖范围:quickstart = 酒馆极速起飞5步;both = 双模式全览;preferred = 仅看所选模式;none = 跳过 */
-export type TutorialScope = 'quickstart' | 'both' | 'preferred' | 'none';
+/** 教程范围:preferred = 走所选模式的统一教程;none = 跳过 */
+export type TutorialScope = 'preferred' | 'none';
 
 /** 独立面板型跳转落点(与 SettingsHub action key 对齐) */
 export type TutorialPanelKey = 'importBundle' | 'assets' | 'memory' | 'groupChat' | 'phoneSim' | 'scripts';
@@ -52,14 +52,14 @@ export const PANEL_STORE_FLAG: Record<
 };
 
 /**
- * 精简启航教程步骤 id(2026-12 v2 重构 + 极速起飞 5 步):
- *   q-* 快速玩酒馆 5 步速通(导卡/导预设/填 API/插件/正则);
- *   r-* 角色扮演专属;t-* 任务模式专属;s-* 双模式共用的核心基座(仅在首条分支讲一次)。
+ * 双模式统一精简教程步骤 id（共 8 步，角色扮演 5 步 / 任务工作台 4 步，Android 各 +1 步）:
+ *   r-* 角色扮演专属（导卡搬家 / 预设正则交互卡 / 记忆与玩法）;
+ *   t-* 任务模式专属（下达目标与工作台 / 自定义流程与授权）;
+ *   s-* 双模式共用的核心基座（连接模型与副 API / 多端同步 / Android 执行器等级）。
  */
 export type TutorialStepId =
-  | 'q-card' | 'q-preset' | 'q-api' | 'q-plugin' | 'q-regex'
-  | 'r-start' | 'r-display' | 'r-memory' | 'r-play'
-  | 't-start' | 't-board' | 't-flow'
+  | 'r-card' | 'r-preset' | 'r-memory'
+  | 't-start' | 't-flow'
   | 's-api' | 's-sync' | 's-android-exec';
 
 /** 存储接口(注入式;浏览器传 localStorage,单测传内存实现) */
@@ -166,59 +166,31 @@ export function resolveLaunchMode(preference: AppMode | null, stickyRaw: string 
   return stickyRaw === 'task' ? 'task' : 'roleplay';
 }
 
-/** 共同基座段:连上主/副模型 + 多端同步(Android 额外释放执行器等级) */
-function sharedSteps(isAndroid: boolean): TutorialStepId[] {
-  const steps: TutorialStepId[] = ['s-api', 's-sync'];
+/** 角色扮演统一教程（桌面 5 步 / Android 6 步） */
+function roleplaySteps(isAndroid: boolean): TutorialStepId[] {
+  const steps: TutorialStepId[] = ['r-card', 's-api', 'r-preset', 'r-memory', 's-sync'];
   if (isAndroid) steps.push('s-android-exec');
   return steps;
 }
 
-/** 角色扮演精简启航(桌面 6 步 / Android 7 步) */
-function roleplaySteps(includeShared: boolean, isAndroid: boolean): TutorialStepId[] {
-  const steps: TutorialStepId[] = ['r-start'];
-  if (includeShared) steps.push(...sharedSteps(isAndroid));
-  steps.push('r-display', 'r-memory', 'r-play');
+/** 任务工作台统一教程（桌面 4 步 / Android 5 步） */
+function taskSteps(isAndroid: boolean): TutorialStepId[] {
+  const steps: TutorialStepId[] = ['t-start', 's-api', 't-flow', 's-sync'];
+  if (isAndroid) steps.push('s-android-exec');
   return steps;
 }
-
-/** 任务模式精简启航(桌面 5 步 / Android 6 步) */
-function taskSteps(includeShared: boolean, isAndroid: boolean): TutorialStepId[] {
-  const steps: TutorialStepId[] = ['t-start'];
-  if (includeShared) steps.push(...sharedSteps(isAndroid));
-  steps.push('t-board', 't-flow');
-  return steps;
-}
-
-/** 快速玩酒馆 5 步起飞（只讲导卡、导预设、填 API、插件在哪装、正则在哪改） */
-const QUICKSTART_STEPS: readonly TutorialStepId[] = [
-  'q-card',
-  'q-preset',
-  'q-api',
-  'q-plugin',
-  'q-regex',
-];
 
 export function buildTutorialPlan(opts: {
   preference: AppMode;
-  scope: TutorialScope;
+  scope?: TutorialScope;
   isAndroid: boolean;
 }): TutorialStepId[] {
   if (opts.scope === 'none') return [];
-  if (opts.scope === 'quickstart') return [...QUICKSTART_STEPS];
-  const roleplayFirst = opts.preference === 'roleplay';
-  const first = roleplayFirst
-    ? roleplaySteps(true, opts.isAndroid)
-    : taskSteps(true, opts.isAndroid);
-  if (opts.scope === 'preferred') return first;
-  const second = roleplayFirst
-    ? taskSteps(false, opts.isAndroid)
-    : roleplaySteps(false, opts.isAndroid);
-  return [...first, ...second];
+  return opts.preference === 'task'
+    ? taskSteps(opts.isAndroid)
+    : roleplaySteps(opts.isAndroid);
 }
 
 export function planBranches(scope: TutorialScope, preference: AppMode): AppMode[] {
-  if (scope === 'none') return [];
-  if (scope === 'quickstart') return ['roleplay'];
-  if (scope === 'preferred') return [preference];
-  return [preference, preference === 'roleplay' ? 'task' : 'roleplay'];
+  return scope === 'none' ? [] : [preference];
 }

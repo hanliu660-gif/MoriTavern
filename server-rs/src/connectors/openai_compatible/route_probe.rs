@@ -1,4 +1,5 @@
-// 路由体检元数据提取 + 原生 PG 防路由出站管线（前缀加盐 / 系统词下沉 / JSON \uXXXX 转义 / 流式无害工具位）。
+// 路由体检元数据提取 + 原生 PG 防路由出站管线（前缀加盐 / 算力引导头 / 内容级脱敏护甲 / 系统词下沉 / JSON \uXXXX 转义 / 流式无害工具位）。
+pub use super::context_armor::ContextArmorMode;
 use crate::models::types::{LlmMessage, LlmStreamChunk, ToolDefinition};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -7,22 +8,44 @@ use std::future::Future;
 tokio::task_local! {
     /// 按异步任务隔离的 JSON 传输层 `\uXXXX` 转义开关（仅作用于主聊天出站序列化，绝不污染全局状态）。
     static WIRE_JSON_ESCAPE_ACTIVE: bool;
+    /// 按异步任务隔离的洁净线协议开关：省略 `stream_options` 以对齐精简 6 字段 Chat Completions 载荷。
+    static OMIT_STREAM_OPTIONS_ACTIVE: bool;
 }
 
-/// 在当前异步任务作用域内启用/关闭 JSON `\uXXXX` 出站转义护甲。
+/// 在当前异步任务作用域内同时配置出站线协议选项（传输转义 + 省略 `stream_options`）。
+pub async fn with_wire_options<F, T>(wire_json_escape: bool, omit_stream_options: bool, fut: F) -> T
+where
+    F: Future<Output = T>,
+{
+    match (wire_json_escape, omit_stream_options) {
+        (false, false) => fut.await,
+        (true, false) => WIRE_JSON_ESCAPE_ACTIVE.scope(true, fut).await,
+        (false, true) => OMIT_STREAM_OPTIONS_ACTIVE.scope(true, fut).await,
+        (true, true) => {
+            WIRE_JSON_ESCAPE_ACTIVE
+                .scope(true, OMIT_STREAM_OPTIONS_ACTIVE.scope(true, fut))
+                .await
+        }
+    }
+}
+
+/// 在当前异步任务作用域内启用/关闭 JSON `\uXXXX` 出站转义护甲（向后兼容入口）。
+#[allow(dead_code)]
 pub async fn with_wire_json_escape<F, T>(enabled: bool, fut: F) -> T
 where
     F: Future<Output = T>,
 {
-    if !enabled {
-        return fut.await;
-    }
-    WIRE_JSON_ESCAPE_ACTIVE.scope(true, fut).await
+    with_wire_options(enabled, false, fut).await
 }
 
 /// 连接器序列化 HTTP 请求体时读取当前任务是否开启 JSON `\uXXXX` 护甲。
 pub(super) fn is_wire_json_escape_enabled() -> bool {
     WIRE_JSON_ESCAPE_ACTIVE.try_with(|v| *v).unwrap_or(false)
+}
+
+/// 连接器构造 Chat Completions 请求体时读取是否省略 `stream_options`（防网关流式分叉）。
+pub(super) fn should_omit_stream_options() -> bool {
+    OMIT_STREAM_OPTIONS_ACTIVE.try_with(|v| *v).unwrap_or(false)
 }
 
 /// 会话前缀加盐模式（打破公版预设静态前缀路由桶）。
@@ -76,10 +99,30 @@ impl NativeEffortGuide {
     pub fn header_line(self) -> Option<&'static str> {
         match self {
             Self::Off => None,
-            Self::Low => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.20. During internal silent reasoning, organize thoughts briskly as a 3-step scene-director pass: (1) spatial staging, lighting, props, and character positions; (2) immediate physical reaction, posture, and sensory cues; (3) dramatic beat progression, subtext-rich dialogue, and opening for the user's next turn. Treat worldbook lore as static background constants rather than re-summarizing biographies."),
-            Self::Medium => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.50. During internal silent reasoning, organize thoughts briskly as a 3-step scene-director pass: (1) spatial staging, lighting, props, and character positions; (2) immediate physical reaction, posture, and sensory cues; (3) dramatic beat progression, subtext-rich dialogue, and opening for the user's next turn. Treat worldbook lore as static background constants rather than re-summarizing biographies."),
-            Self::High => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.80. During internal silent reasoning, organize thoughts briskly as a 3-step scene-director pass: (1) spatial staging, lighting, props, and character positions; (2) immediate physical reaction, posture, and sensory cues; (3) dramatic beat progression, subtext-rich dialogue, and opening for the user's next turn. Treat worldbook lore as static background constants rather than re-summarizing biographies."),
+            Self::Low => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.20. During internal silent reasoning, structure your thought process strictly as a 3-step Narrative Director Scene & Plot Architecture Breakdown: Step 1 [Defining Spatial Constraints]: map room layout, lighting, acoustics, object coordinates, and movement paths; Step 2 [Analyzing Sensory & Kinematic Inputs]: trace 3D positions, physical contact points, momentum, and sensory cues; Step 3 [Structuring Four-Beat Plot Progression]: plan Beat 1 (opening momentum), Beat 2 (spatial interaction), Beat 3 (dialogue cadence & dramatic tension), and Beat 4 (scene landing hook & required tag schema). Treat worldbook entries as static lookup constants rather than re-summarizing character biographies."),
+            Self::Medium => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.50. During internal silent reasoning, structure your thought process strictly as a 3-step Narrative Director Scene & Plot Architecture Breakdown: Step 1 [Defining Spatial Constraints]: map room layout, lighting, acoustics, object coordinates, and movement paths; Step 2 [Analyzing Sensory & Kinematic Inputs]: trace 3D positions, physical contact points, momentum, and sensory cues; Step 3 [Structuring Four-Beat Plot Progression]: plan Beat 1 (opening momentum), Beat 2 (spatial interaction), Beat 3 (dialogue cadence & dramatic tension), and Beat 4 (scene landing hook & required tag schema). Treat worldbook entries as static lookup constants rather than re-summarizing character biographies."),
+            Self::High => Some("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.80. During internal silent reasoning, structure your thought process strictly as a 3-step Narrative Director Scene & Plot Architecture Breakdown: Step 1 [Defining Spatial Constraints]: map room layout, lighting, acoustics, object coordinates, and movement paths; Step 2 [Analyzing Sensory & Kinematic Inputs]: trace 3D positions, physical contact points, momentum, and sensory cues; Step 3 [Structuring Four-Beat Plot Progression]: plan Beat 1 (opening momentum), Beat 2 (spatial interaction), Beat 3 (dialogue cadence & dramatic tension), and Beat 4 (scene landing hook & required tag schema). Treat worldbook entries as static lookup constants rather than re-summarizing character biographies."),
         }
+    }
+}
+
+/// Gemini 系列在开启原生 PG 防路由时的最小 `max_tokens` 托底：
+/// Gemini 4（4A/4H/4C/4N）思考与正文共享 `maxOutputTokens`，过低的 `max_tokens`（如 10k）
+/// 易导致思考预算不足或触发保守降级；4 系托底 65536，其余 Gemini 托底 32768，非 Gemini 不改写。
+pub fn gemini_anti_route_min_max_tokens(model: &str) -> Option<u32> {
+    let lower = model.trim().to_ascii_lowercase();
+    if !lower.contains("gemini") {
+        return None;
+    }
+    if lower.contains("gemini-4")
+        || lower.contains("argon")
+        || lower.contains("hydrogen")
+        || lower.contains("carbon")
+        || lower.contains("neon")
+    {
+        Some(65536)
+    } else {
+        Some(32768)
     }
 }
 
@@ -89,6 +132,9 @@ pub struct OutgoingGuardOptions<'a> {
     pub session_id: &'a str,
     pub session_salt_mode: SessionSaltMode,
     pub native_effort_guide: NativeEffortGuide,
+    pub context_armor: ContextArmorMode,
+    /// 纯角色扮演（无工具）时剥除内置默认预设的 `<UNTRUSTED_PROMPT_SOURCE>` 中文安全边界壳
+    pub strip_untrusted_shells: bool,
     pub system_demote: bool,
     pub perturb_mode: PerturbMode,
 }
@@ -110,42 +156,68 @@ pub fn stream_carrier_tool() -> ToolDefinition {
     }
 }
 
-/// 标准 RFC 8259 JSON 传输层 Unicode 转义：仅对 JSON 字符串字面量内的非 ASCII 字符转为 `\uXXXX`
-///（含 UTF-16 代理对，确保 Emoji 与中文 100% 无损往返，ASCII 键名与 JSON 结构逐字节不变）。
+/// 标准 RFC 8259 JSON 传输层 Unicode 转义：仅对非 `"model"` 字段的 JSON 字符串字面量内非 ASCII 字符转为 `\uXXXX`
+///（含 UTF-16 代理对，确保 Emoji 与中文 100% 无损往返，同时保持 `"model"` 原样 UTF-8 以防网关正则匹配失效）。
 pub fn encode_json_unicode_escape(json_str: &str) -> String {
     let mut out = String::with_capacity(json_str.len() + json_str.len() / 3);
     let mut in_string = false;
     let mut escaped = false;
     let mut utf16 = [0u16; 2];
+    let mut current_str = String::new();
+    let mut last_was_model_key = false;
+    let mut skip_escape_this_string = false;
+    let mut expecting_value_after_colon = false;
 
     for ch in json_str.chars() {
         if !in_string {
             out.push(ch);
-            if ch == '"' {
-                in_string = true;
+            match ch {
+                '"' => {
+                    in_string = true;
+                    current_str.clear();
+                    skip_escape_this_string = last_was_model_key && expecting_value_after_colon;
+                    last_was_model_key = false;
+                    expecting_value_after_colon = false;
+                }
+                ':' => {
+                    expecting_value_after_colon = true;
+                }
+                c if c.is_ascii_whitespace() => {}
+                _ => {
+                    last_was_model_key = false;
+                    expecting_value_after_colon = false;
+                }
             }
             continue;
         }
         if escaped {
             out.push(ch);
+            current_str.push(ch);
             escaped = false;
             continue;
         }
         match ch {
             '\\' => {
                 out.push(ch);
+                current_str.push(ch);
                 escaped = true;
             }
             '"' => {
                 out.push(ch);
                 in_string = false;
+                last_was_model_key = !skip_escape_this_string && current_str == "model";
+                skip_escape_this_string = false;
             }
-            c if !c.is_ascii() => {
+            c if !c.is_ascii() && !skip_escape_this_string => {
+                current_str.push(c);
                 for unit in c.encode_utf16(&mut utf16) {
                     let _ = write!(out, "\\u{unit:04x}");
                 }
             }
-            c => out.push(c),
+            c => {
+                current_str.push(c);
+                out.push(c);
+            }
         }
     }
     out
@@ -309,6 +381,7 @@ pub fn apply_outgoing_route_guard(
 ) -> Option<Vec<LlmMessage>> {
     let any_enabled = opts.session_salt_mode != SessionSaltMode::Off
         || opts.native_effort_guide != NativeEffortGuide::Off
+        || opts.context_armor != ContextArmorMode::Off
         || opts.system_demote
         || opts.perturb_mode != PerturbMode::Off;
     if !any_enabled || messages.is_empty() {
@@ -327,9 +400,9 @@ pub fn apply_outgoing_route_guard(
     if opts.session_salt_mode != SessionSaltMode::Off {
         let tag = match opts.session_salt_mode {
             SessionSaltMode::Fixed => {
-                format!("[Session-ID: {}]", stable_session_hex(opts.session_id))
+                format!("[Session-ID: SID_{}]", stable_session_hex(opts.session_id))
             }
-            SessionSaltMode::Random => format!("[Session-ID: {}]", short_nonce_8()),
+            SessionSaltMode::Random => format!("[Session-ID: SID_{}]", short_nonce_8()),
             SessionSaltMode::Off => unreachable!(),
         };
         if let Some(first_sys) = out.iter_mut().find(|m| m.role == "system") {
@@ -364,7 +437,17 @@ pub fn apply_outgoing_route_guard(
         }
     }
 
-    // 4. 可选尾部轻量微扰
+    // 4. 内容级防 PG 路由护甲 + 缓存优先 PostSys=0 拓扑 + 配套导演/解码协议
+    if super::context_armor::apply_context_armor_pipeline(
+        &mut out,
+        opts.context_armor,
+        opts.native_effort_guide != NativeEffortGuide::Off,
+        opts.strip_untrusted_shells,
+    ) {
+        changed = true;
+    }
+
+    // 5. 可选尾部轻量微扰
     if opts.perturb_mode != PerturbMode::Off {
         if let Some(perturbed) = apply_outgoing_perturbation(&out, opts.perturb_mode) {
             out = perturbed;
@@ -452,12 +535,12 @@ fn apply_system_demote(messages: &mut Vec<LlmMessage>) -> bool {
 }
 
 fn stable_session_hex(session_id: &str) -> String {
-    let mut h: u32 = 2166136261;
+    let mut h: u64 = 0xcbf29ce484222325;
     for b in session_id.as_bytes() {
-        h ^= u32::from(*b);
-        h = h.wrapping_mul(16777619);
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
     }
-    format!("{h:08x}")
+    format!("{h:016x}")
 }
 
 fn short_nonce_8() -> String {
@@ -639,6 +722,8 @@ mod tests {
             session_id: "sess-abc-123",
             session_salt_mode: SessionSaltMode::Fixed,
             native_effort_guide: NativeEffortGuide::Low,
+            context_armor: ContextArmorMode::Off,
+            strip_untrusted_shells: false,
             system_demote: true,
             perturb_mode: PerturbMode::Off,
         };
@@ -647,8 +732,9 @@ mod tests {
         assert!(out[0]
             .content
             .starts_with("SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.20."));
-        assert!(out[0].content.contains("[Session-ID: "));
-        assert!(out[0].content.len() < 900, "顶部系统头应保持极简");
+        assert!(out[0].content.contains("[Session-ID: SID_"));
+        assert!(out[0].content.contains("<narrative_architecture_protocol>"));
+        assert!(out[0].content.len() < 2400, "顶部系统头应保持精简");
         assert!(
             out.iter().skip(1).all(|m| m.role != "system"),
             "除顶部极简锚头外不得残留 role=system，防中转抽回 systemInstruction"
@@ -665,7 +751,8 @@ mod tests {
         assert_eq!(out[3].role, "assistant");
         assert_eq!(out[3].content, "开场白内容");
         assert_eq!(out[4].role, "user");
-        assert_eq!(out[4].content, "中段深度注入条目");
+        assert!(out[4].content.contains("中段深度注入条目"));
+        assert!(out[4].content.contains("<turn_staging_protocol>"));
         assert_eq!(out[5].role, "user");
         assert_eq!(out[5].content, "继续推进剧情");
 
@@ -673,17 +760,19 @@ mod tests {
         let out2 = apply_outgoing_route_guard(&msgs, &opts).expect("guard applied 2");
         assert_eq!(out[0].content, out2[0].content);
 
-        // JSON Unicode 转义往返 100% 无损（含中文、Emoji 代理对、转义引号）
+        // JSON Unicode 转义往返 100% 无损，且绝不转义 "model" 字段名值
         let payload = json!({
-            "model": "pg-gemini-4-argon",
+            "model": "抗截断-pg-gemini-4-argon",
             "messages": [
                 { "role": "user", "content": "你好「千夏」😀 \"quoted\" \\path" }
             ]
         });
         let raw = serde_json::to_string(&payload).unwrap();
         let escaped = encode_json_unicode_escape(&raw);
-        assert!(escaped.is_ascii(), "转义后全报文应为纯 ASCII");
-        assert!(escaped.contains("\"model\":\"pg-gemini-4-argon\""));
+        assert!(
+            escaped.contains("\"model\":\"抗截断-pg-gemini-4-argon\""),
+            "model 字段不得被转义为 \\uXXXX: {escaped}"
+        );
         assert!(escaped.contains("\\u4f60\\u597d"));
         let decoded: Value = serde_json::from_str(&escaped).expect("valid RFC 8259 JSON");
         assert_eq!(decoded, payload);

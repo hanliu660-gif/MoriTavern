@@ -246,31 +246,28 @@ for (const [id, c] of Object.entries(STEP_COPY)) {
   }
 }
 
-// R6 步数一致性 + 报告(内部一致:都需要 = 首分支 + 次分支去掉共同段)
+// R6 步数一致性 + 报告(双模式各一套统一教程:无重复步骤、共享段齐全、Android 精确 +1 步)
 {
   const plan = (preference, scope, isAndroid) =>
     onb.buildTutorialPlan({ preference, scope, isAndroid });
   const bad = [];
-  for (const isAndroid of [false, true]) {
-    for (const preference of ['roleplay', 'task']) {
-      const p1 = plan(preference, 'preferred', isAndroid);
-      const pBoth = plan(preference, 'both', isAndroid);
-      const other = preference === 'roleplay' ? 'task' : 'roleplay';
-      const p2 = plan(other, 'preferred', isAndroid);
-      const shared = p2.filter((id) => id.startsWith('s-'));
-      const expected = p1.length + (p2.length - shared.length);
-      if (pBoth.length !== expected) {
-        bad.push(`${preference}/Android=${isAndroid}: 都需要 ${pBoth.length} 步 ≠ 派生 ${expected} 步`);
-      }
-      // 共同段在两条分支都讲时只能出现一次
-      for (const id of shared) {
-        if (pBoth.filter((x) => x === id).length !== 1) bad.push(`共同段 ${id} 在「都需要」里重复`);
-      }
-      if (!bad.length) {
-        info(
-          `R6 步数(偏好=${preference}, Android=${isAndroid}):单分支 ${p1.length} / 都需要 ${pBoth.length}`,
-        );
-      }
+  for (const preference of ['roleplay', 'task']) {
+    const pDesk = plan(preference, 'preferred', false);
+    const pAnd = plan(preference, 'preferred', true);
+    if (pDesk.length === 0) bad.push(`${preference} 桌面端教程步数为 0`);
+    if (new Set(pDesk).size !== pDesk.length) bad.push(`${preference} 桌面端存在重复步骤`);
+    if (new Set(pAnd).size !== pAnd.length) bad.push(`${preference} Android 端存在重复步骤`);
+    if (pAnd.length !== pDesk.length + 1 || !pAnd.includes('s-android-exec')) {
+      bad.push(`${preference} Android 端应比桌面多 1 步 s-android-exec(${pDesk.length} -> ${pAnd.length})`);
+    }
+    if (!pDesk.includes('s-api') || !pDesk.includes('s-sync')) {
+      bad.push(`${preference} 缺少共享基座 s-api / s-sync`);
+    }
+    if (plan(preference, 'none', false).length !== 0) {
+      bad.push(`${preference} scope=none 应为空表`);
+    }
+    if (!bad.length) {
+      info(`R6 步数(模式=${preference}):桌面 ${pDesk.length} 步 / Android ${pAnd.length} 步`);
     }
   }
   for (const b of bad) fail('R6', b);

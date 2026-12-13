@@ -392,17 +392,7 @@ pub async fn export_png(State(state): State<Arc<AppState>>, Path(id): Path<Strin
         Ok(None) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
         Ok(Some(Err(e))) => err_status(e, StatusCode::INTERNAL_SERVER_ERROR),
         Ok(Some(Ok((file_name, bytes)))) => {
-            let ascii_fallback: String = file_name
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let disp = format!("attachment; filename=\"{ascii_fallback}\"");
+            let disp = crate::api::content_disposition_attachment(&file_name);
             (
                 StatusCode::OK,
                 [

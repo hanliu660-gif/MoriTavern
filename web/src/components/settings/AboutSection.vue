@@ -59,7 +59,7 @@ function openOnboarding(): void {
     <div class="sv-data-row about-block">
       <div class="info">
         <b>新手引导</b>
-        <span>按步骤完成配色选择、主/副模型配置、备份搬家与核心玩法速览，随时可重新打开。</span>
+        <span>角色扮演（5 步）与任务工作台（4 步）两套精简引导，随时可重新打开。</span>
       </div>
       <div class="about-head-btns">
         <button

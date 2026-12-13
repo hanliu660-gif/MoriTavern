@@ -91,6 +91,18 @@ addEventListener('message',(event)=>{
     }catch(_e){}
   } else if(m.type==='shared-update'){
     try{__kdSharedApply(m.globals);}catch(_e){}
+  } else if(m.type==='local-storage-sync'){
+    try{if(typeof __kdMemoryStorage==='object'&&__kdMemoryStorage&&typeof __kdMemoryStorage.__kdApplyExternal==='function')__kdMemoryStorage.__kdApplyExternal(m.op,m.key,m.value);}catch(_e){}
+  } else if(m.type==='run-outbound-hooks'){
+    try{
+      if(typeof globalThis.__kdRunOutboundHooks==='function'){
+        void globalThis.__kdRunOutboundHooks(m.hookId,m.payload);
+      }else{
+        send('outbound-hook-result',{hookId:m.hookId,ok:true,modified:false,promptHooked:false,fetchHooked:false});
+      }
+    }catch(e){
+      send('outbound-hook-result',{hookId:m.hookId,ok:false,modified:false,promptHooked:false,fetchHooked:false,error:e&&e.message?String(e.message):String(e)});
+    }
   }
 });
 const warn=(m)=>send('warn',{message:String(m)});

@@ -51,6 +51,7 @@ export const useAppStore = defineStore('app', () => {
     authorizeCurrentCharacterScripts: character.authorizeCurrentCharacterScripts,
     revokeCharacterScripts: character.revokeCharacterScripts,
     isCharacterScriptAuthorized: character.isCharacterScriptAuthorized,
+    refreshCharacterScripts: character.refreshCharacterScripts,
     updateCharacterPrompt: character.updateCharacterPrompt,
     duplicateCharacter: character.duplicateCharacter,
     fetchCharacterDetail: character.fetchCharacterDetail,

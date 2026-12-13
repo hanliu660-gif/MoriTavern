@@ -1,5 +1,5 @@
 // 首启引导机制层单测(纯 node:注入内存 StorageLike,不需要 jsdom)。
-// 覆盖四类判定:首启识别、偏好读取、启动模式解析、步骤表生成。
+// 覆盖四类判定:首启识别、偏好读取、启动模式解析、双模式统一精简步骤表。
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_APP_MODE_KEY,
@@ -123,95 +123,58 @@ describe('启动模式解析 resolveLaunchMode', () => {
     expect(resolveLaunchMode(null, 'roleplay')).toBe('roleplay');
   });
 
-  it('无偏好且粘性值缺失/异常 = roleplay(与改动前逐字一致)', () => {
+  it('无偏好且粘性值缺失/异常 = roleplay', () => {
     expect(resolveLaunchMode(null, null)).toBe('roleplay');
     expect(resolveLaunchMode(null, '')).toBe('roleplay');
     expect(resolveLaunchMode(null, 'bogus')).toBe('roleplay');
   });
 });
 
-describe('教程步骤表 buildTutorialPlan', () => {
-  const bothRoleplayFirst = buildTutorialPlan({ preference: 'roleplay', scope: 'both', isAndroid: false });
-
-  it('不需要 = 空表', () => {
+describe('双模式统一教程步骤表 buildTutorialPlan', () => {
+  it('跳过(none) = 空表', () => {
     expect(buildTutorialPlan({ preference: 'roleplay', scope: 'none', isAndroid: false })).toEqual([]);
     expect(buildTutorialPlan({ preference: 'task', scope: 'none', isAndroid: true })).toEqual([]);
   });
 
-  it('快速玩酒馆(quickstart) = 极速起飞 5 步(导卡/导预设/填 API/插件/正则)', () => {
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'quickstart', isAndroid: false })).toEqual([
-      'q-card',
-      'q-preset',
-      'q-api',
-      'q-plugin',
-      'q-regex',
+  it('角色扮演统一教程 = 5 步(导卡搬家/连模型/预设正则交互卡/记忆与玩法/多端同步)', () => {
+    expect(buildTutorialPlan({ preference: 'roleplay', isAndroid: false })).toEqual([
+      'r-card',
+      's-api',
+      'r-preset',
+      'r-memory',
+      's-sync',
     ]);
-    expect(planBranches('quickstart', 'roleplay')).toEqual(['roleplay']);
   });
 
-  it('只看喜欢的 = 单分支', () => {
-    const p = buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false });
-    expect(p.every((id) => id.startsWith('t-') || id.startsWith('s-'))).toBe(true);
-    expect(p).toContain('s-api');
+  it('任务工作台统一教程 = 4 步(下达目标工作台/连模型/自定义流程与授权/多端同步)', () => {
+    const p = buildTutorialPlan({ preference: 'task', isAndroid: false });
+    expect(p).toEqual(['t-start', 's-api', 't-flow', 's-sync']);
     expect(p.some((id) => id.startsWith('r-'))).toBe(false);
   });
 
-  it('都需要时角色扮演分支在前(偏好 = 角色扮演)', () => {
-    expect(bothRoleplayFirst.findIndex((id) => id === 'r-start')).toBeLessThan(
-      bothRoleplayFirst.findIndex((id) => id === 't-start'),
-    );
-  });
-
-  it('都需要时任务分支在前(偏好 = 任务)', () => {
-    const p = buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false });
-    expect(p.findIndex((id) => id === 't-start')).toBeLessThan(p.findIndex((id) => id === 'r-start'));
-  });
-
-  it('设置共同段只出现一次(第二条分支不重复讲)', () => {
-    expect(bothRoleplayFirst.filter((id) => id === 's-api')).toHaveLength(1);
-    expect(bothRoleplayFirst.filter((id) => id === 's-sync')).toHaveLength(1);
-    const taskFirst = buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false });
-    expect(taskFirst.filter((id) => id === 's-api')).toHaveLength(1);
-  });
-
-  it('Android 专属步骤按平台门控', () => {
-    expect(bothRoleplayFirst).not.toContain('s-android-exec');
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'both', isAndroid: true })).toContain('s-android-exec');
-    // 只看喜欢的 + Android 同样释放
-    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: true })).toContain('s-android-exec');
-  });
-
-  it('两条分支各自的专属步骤不串门', () => {
-    expect(bothRoleplayFirst).toContain('r-play');
-    expect(bothRoleplayFirst).toContain('t-board');
-    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false })).not.toContain('r-play');
+  it('Android 专属步骤按平台门控(两套各 +1 步 s-android-exec)', () => {
+    expect(buildTutorialPlan({ preference: 'roleplay', isAndroid: false })).not.toContain('s-android-exec');
+    expect(buildTutorialPlan({ preference: 'roleplay', isAndroid: true })).toContain('s-android-exec');
+    expect(buildTutorialPlan({ preference: 'task', isAndroid: true })).toContain('s-android-exec');
   });
 });
 
-// TUTSYNC OB-8/OB-12(2026-10-10):教程步骤表的**完整性**不变量。
-// 原有断言只锁顺序与门控、读不出「某一步被漏掉」或「某条文案没有对应步骤」——
-// 这正是 2026-09-28 之后教程烂掉而 54 例测试全绿的原因之一,故本组断言是新加的机器信号。
 describe('教程步骤表完整性(TUTSYNC 不变量)', () => {
-  /** 四种组合能讲到的全部步骤 id(偏好 × 范围 × 平台) */
   const allPlanIds = (): Set<TutorialStepId> => {
     const out = new Set<TutorialStepId>();
     for (const preference of ['roleplay', 'task'] as const) {
-      for (const scope of ['quickstart', 'both', 'preferred'] as const) {
-        for (const isAndroid of [false, true] as const) {
-          for (const id of buildTutorialPlan({ preference, scope, isAndroid })) out.add(id);
-        }
+      for (const isAndroid of [false, true] as const) {
+        for (const id of buildTutorialPlan({ preference, isAndroid })) out.add(id);
       }
     }
     return out;
   };
 
-  it('步数:角色扮演 6 / 任务 5 / 都需要 9(桌面),Android 各 +1', () => {
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: false })).toHaveLength(6);
-    expect(buildTutorialPlan({ preference: 'task', scope: 'preferred', isAndroid: false })).toHaveLength(5);
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'both', isAndroid: false })).toHaveLength(9);
-    expect(buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: false })).toHaveLength(9);
-    expect(buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: true })).toHaveLength(7);
-    expect(buildTutorialPlan({ preference: 'task', scope: 'both', isAndroid: true })).toHaveLength(10);
+  it('步数:角色扮演 5 / 任务 4(桌面),Android 各 +1', () => {
+    expect(buildTutorialPlan({ preference: 'roleplay', isAndroid: false })).toHaveLength(5);
+    expect(buildTutorialPlan({ preference: 'task', isAndroid: false })).toHaveLength(4);
+    expect(buildTutorialPlan({ preference: 'roleplay', isAndroid: true })).toHaveLength(6);
+    expect(buildTutorialPlan({ preference: 'task', isAndroid: true })).toHaveLength(5);
   });
 
   it('每条文案都有对应步骤、每个步骤都有文案(无孤儿、无漏写)', () => {
@@ -236,19 +199,19 @@ describe('教程步骤表完整性(TUTSYNC 不变量)', () => {
     }
   });
 
-  it('共同段步骤 id 全部以 s- 开头且顺序固定(新增项按导航顺序插入)', () => {
-    const p = buildTutorialPlan({ preference: 'roleplay', scope: 'preferred', isAndroid: false });
-    const shared = p.filter((id) => id.startsWith('s-'));
-    expect(shared).toEqual(['s-api', 's-sync']);
+  it('共同段步骤 id 全部以 s- 开头且在两套教程中顺序固定', () => {
+    const rpShared = buildTutorialPlan({ preference: 'roleplay', isAndroid: false }).filter((id) => id.startsWith('s-'));
+    const taskShared = buildTutorialPlan({ preference: 'task', isAndroid: false }).filter((id) => id.startsWith('s-'));
+    expect(rpShared).toEqual(['s-api', 's-sync']);
+    expect(taskShared).toEqual(['s-api', 's-sync']);
   });
 });
 
 describe('讲解分支记录 planBranches', () => {
-  it('不需要 = 空;只看喜欢的 = 偏好那一条;都需要 = 偏好在前', () => {
+  it('跳过 = 空;走教程 = 对应单模式', () => {
     expect(planBranches('none', 'roleplay')).toEqual([]);
     expect(planBranches('preferred', 'task')).toEqual(['task']);
-    expect(planBranches('both', 'roleplay')).toEqual(['roleplay', 'task']);
-    expect(planBranches('both', 'task')).toEqual(['task', 'roleplay']);
+    expect(planBranches('preferred', 'roleplay')).toEqual(['roleplay']);
   });
 });
 

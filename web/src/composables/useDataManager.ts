@@ -4,6 +4,7 @@ import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import * as api from '../api';
 import { askConfirm, showToast } from './useFeedback';
+import { reportExportSuccess } from './useExportFeedback';
 import {
   buildTaskParamTierPatch,
   identifyTaskParamTier,
@@ -112,10 +113,10 @@ export function useDataManager() {
     }
     importError.value = '';
     try {
-      const fileName = await store.exportCurrentChat();
-      if (fileName === null) return; // 用户在保存对话框中取消
-      exportMsg.value = `已导出:${fileName}`;
-      setTimeout(() => (exportMsg.value = ''), 3000);
+      const res = await store.exportCurrentChat();
+      if (!res.saved) return; // 用户在保存对话框中取消
+      exportMsg.value = reportExportSuccess(res, '已导出当前会话 JSON');
+      setTimeout(() => (exportMsg.value = ''), 6000);
     } catch (e) {
       importError.value = `导出失败:${(e as Error).message}`;
     }
@@ -130,12 +131,12 @@ export function useDataManager() {
     importError.value = '';
     try {
       const text = await api.exportChatJsonl(sid);
-      const { saveExportFile } = await import('../exportFile');
+      const { saveJsonlFile } = await import('../exportFile');
       const fileName = `kedai-chat-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`;
-      const saved = await saveExportFile(fileName, text);
-      if (!saved) return;
-      exportMsg.value = `已导出酒馆格式:${fileName}`;
-      setTimeout(() => (exportMsg.value = ''), 3000);
+      const res = await saveJsonlFile(fileName, text);
+      if (!res.saved) return;
+      exportMsg.value = reportExportSuccess(res, '已导出酒馆 .jsonl');
+      setTimeout(() => (exportMsg.value = ''), 6000);
     } catch (e) {
       importError.value = `导出失败:${(e as Error).message}`;
     }

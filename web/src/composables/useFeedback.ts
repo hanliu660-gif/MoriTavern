@@ -3,10 +3,16 @@ import { readonly, ref } from 'vue';
 
 export type ToastVariant = 'info' | 'success' | 'error';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => unknown;
+}
+
 export interface ToastItem {
   id: number;
   message: string;
   variant: ToastVariant;
+  action?: ToastAction;
 }
 
 export interface ConfirmOptions {
@@ -59,15 +65,16 @@ export function registerFeedbackHost(): () => void {
   };
 }
 
-/** 弹出轻量非阻塞 Toast 提示(默认 3.2 秒自动消失) */
+/** 弹出轻量非阻塞 Toast 提示(默认 3.2 秒自动消失；可附带操作按钮如「打开所在目录」) */
 export function showToast(
   message: string,
   variant: ToastVariant = 'info',
   durationMs = 3200,
+  action?: ToastAction,
 ): number {
   const id = ++toastSeq;
   // 最多同时保留 4 条,避免连续触发刷屏
-  const next = [...toasts.value.slice(-3), { id, message, variant }];
+  const next = [...toasts.value.slice(-3), { id, message, variant, action }];
   toasts.value = next;
   if (durationMs > 0) {
     const timer = setTimeout(() => dismissToast(id), durationMs);

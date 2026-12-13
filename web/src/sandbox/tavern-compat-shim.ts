@@ -146,9 +146,50 @@ let __kdStCtxCache={
   chat:(__kdRuntimeSnap&&Array.isArray(__kdRuntimeSnap.messages))?__kdRuntimeSnap.messages.map(function(m){return {name:m.name||'',role:m.role,is_user:m.role==='user',is_system:Boolean(m.is_hidden||m.role==='system'),mes:m.message||'',message:m.message||''};}):[],
   characters:(__kdRuntimeSnap&&Array.isArray(__kdRuntimeSnap.characters))?__kdRuntimeSnap.characters:[],
   characterId:(__kdRuntimeSnap&&__kdRuntimeSnap.characterId)||'',
+  chatId:(__kdRuntimeSnap&&__kdRuntimeSnap.sessionId)||'',
   name1:(__kdRuntimeSnap&&__kdRuntimeSnap.userName)||'用户',
   name2:(__kdRuntimeSnap&&__kdRuntimeSnap.characterName)||'',
   chatMetadata:(__kdRuntimeSnap&&__kdRuntimeSnap.chatMetadata)||{},
+};
+const __kdBuildChatCompletionSettings=function(){
+  const inUse=__kdRuntimeSnap&&__kdRuntimeSnap.presets&&__kdRuntimeSnap.presets.in_use?__kdRuntimeSnap.presets.in_use:null;
+  const rawPrompts=inUse&&Array.isArray(inUse.prompts)?inUse.prompts:[];
+  const rawUnused=inUse&&Array.isArray(inUse.prompts_unused)?inUse.prompts_unused:[];
+  const mapPrompt=function(p){
+    const ident=String((p&&p.id)||(p&&p.identifier)||'');
+    return {
+      identifier:ident,
+      id:ident,
+      name:String((p&&p.name)||ident),
+      role:String((p&&p.role)||'system'),
+      content:String((p&&p.content)||''),
+      enabled:Boolean(p&&p.enabled!==false),
+      system_prompt:Boolean(p&&p.system_prompt),
+      marker:Boolean(p&&p.marker),
+      injection_position:(p&&p.position&&p.position.type==='in_chat')?1:0,
+      injection_depth:(p&&p.position&&typeof p.position.depth==='number')?p.position.depth:4,
+      injection_order:(p&&p.position&&typeof p.position.order==='number')?p.position.order:100,
+    };
+  };
+  const allPrompts=rawPrompts.concat(rawUnused).map(mapPrompt);
+  const orderEntries=rawPrompts.map(function(p){
+    return {identifier:String((p&&p.id)||(p&&p.identifier)||''),enabled:Boolean(p&&p.enabled!==false)};
+  });
+  const meta=(typeof __kdOutboundMeta==='object'&&__kdOutboundMeta)?__kdOutboundMeta:{};
+  const presetName=meta.presetName||(__kdRuntimeSnap&&__kdRuntimeSnap.presetName)||'';
+  return {
+    chat_completion_source:meta.chatCompletionSource||'custom',
+    custom_model:meta.model||'',
+    openai_model:meta.model||'',
+    preset_name:presetName,
+    preset_settings_openai:presetName,
+    temperature:typeof meta.temperature==='number'?meta.temperature:0.9,
+    top_p:typeof meta.topP==='number'?meta.topP:1.0,
+    openai_max_tokens:typeof meta.maxTokens==='number'?meta.maxTokens:32768,
+    stream_openai:true,
+    prompts:allPrompts,
+    prompt_order:[{character_id:100001,order:orderEntries}],
+  };
 };
 let __kdStCtxFetched=false;
 const __kdRefreshStContext=function(){
@@ -173,22 +214,37 @@ const __kdSillyTavernCtx={
   get characters(){return __kdStCtxCache.characters;},
   get characterId(){return __kdStCtxCache.characterId;},
   get this_chid(){return __kdStCtxCache.characterId;},
+  get chatId(){return __kdStCtxCache.chatId;},
+  getCurrentChatId:function(){return __kdStCtxCache.chatId||'';},
+  get groupId(){return null;},
+  get mainApi(){return 'openai';},
   get name1(){return __kdStCtxCache.name1;},
   get name2(){return __kdStCtxCache.name2;},
   get chatMetadata(){return __kdStCtxCache.chatMetadata;},
+  get chat_metadata(){return __kdStCtxCache.chatMetadata;},
+  get chatCompletionSettings(){return __kdBuildChatCompletionSettings();},
+  get oai_settings(){return __kdBuildChatCompletionSettings();},
+  get powerUserSettings(){return {};},
   get extensionSettings(){return __kdGlobals;},
   getContext:__kdGetStContext,
+  getPresetManager:function(){return typeof globalThis.getPresetManager==='function'?globalThis.getPresetManager():null;},
+  getRequestHeaders:function(){return {'Content-Type':'application/json','X-CSRF-Token':'mori-sandbox-csrf'};},
   event_types:tavern_events,
+  eventTypes:tavern_events,
   eventSource:Object.freeze({on:eventOn,off:eventOff,removeListener:eventRemoveListener,makeFirst:eventMakeFirst,makeLast:eventMakeLast,emit:eventEmit,emitAndWait:eventEmitAndWait,once:eventOnce}),
   saveSettingsDebounced:function(){rpc('global-save',__kdGlobals).catch(function(){});},
   saveMetadata:function(){return Promise.resolve();},
+  saveChat:function(){return Promise.resolve();},
+  saveChatDebounced:function(){return Promise.resolve();},
   substituteParams:function(text){return typeof globalThis.substitudeMacros==='function'?globalThis.substitudeMacros(text):String(text??'');},
+  substituteParamsExtended:function(text){return typeof globalThis.substitudeMacros==='function'?globalThis.substitudeMacros(text):String(text??'');},
   executeSlashCommands:triggerSlash,
   executeSlashCommandsWithOptions:triggerSlash,
   callPopup:function(html){try{return Promise.resolve(confirm(String(html??'')));}catch(_e){return Promise.resolve(false);}},
   registerMacro:function(){return undefined;},
   getTokenCountAsync:getTokenCountAsync,
 };
+try{Object.defineProperty(globalThis,'oai_settings',{configurable:true,enumerable:true,get:function(){return __kdBuildChatCompletionSettings();}});}catch(_e){}
 const __kdSillyTavernApi=new Proxy(__kdSillyTavernCtx,{
   get:function(target,prop,receiver){
     if(prop==='getContext')return __kdGetStContext;

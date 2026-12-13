@@ -15,6 +15,13 @@ import { fetchCleanChatExport } from '../../api/phase3';
 import { deleteSession as apiDeleteSession } from '../../api/sessions';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { askConfirm, askPrompt, showToast } from '../../composables/useFeedback';
+import { reportExportSuccess } from '../../composables/useExportFeedback';
+import {
+  sanitizeExportFileName,
+  saveExportFile,
+  saveHtmlFile,
+  saveMarkdownFile,
+} from '../../exportFile';
 import type { CharacterRecord } from '../../api';
 import { avatarFileName, formatRelativeTime } from './hubFormat';
 import CharacterStatsTab from './CharacterStatsTab.vue';
@@ -190,8 +197,9 @@ async function onExportPng(): Promise<void> {
   const c = character.value;
   if (!c) return;
   try {
-    await downloadCharacterPng(c.id, c.chara_name || c.name);
-    showToast('已导出角色卡 PNG（V2/V3 兼容）', 'success');
+    const res = await downloadCharacterPng(c.id, c.chara_name || c.name);
+    if (!res.saved) return;
+    reportExportSuccess(res, '已导出角色卡 PNG（V2/V3 兼容）');
   } catch (e: unknown) {
     showToast(e instanceof Error ? e.message : String(e), 'error');
   }
@@ -201,31 +209,26 @@ async function onExportJson(): Promise<void> {
   closeMenus();
   const c = character.value;
   if (!c) return;
-  const det = detail.value ?? (await store.fetchCharacterDetail(c.id));
-  const payload = det?.data_raw ?? { name: c.chara_name, description: c.description, first_mes: c.first_mes };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${(c.chara_name || c.name || 'character').replace(/[\\/:*?"<>|]/g, '_')}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast('已导出角色卡 JSON', 'success');
+  try {
+    const det = detail.value ?? (await store.fetchCharacterDetail(c.id));
+    const payload = det?.data_raw ?? { name: c.chara_name, description: c.description, first_mes: c.first_mes };
+    const fileName = `${sanitizeExportFileName(c.chara_name || c.name || 'character', 'character')}.json`;
+    const res = await saveExportFile(fileName, JSON.stringify(payload, null, 2));
+    if (!res.saved) return;
+    reportExportSuccess(res, '已导出角色卡 JSON');
+  } catch (e: unknown) {
+    showToast(`导出角色卡 JSON 失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
 }
 
 async function onExportSession(s: CharacterSessionSummary, format: 'html' | 'md'): Promise<void> {
   closeMenus();
   try {
     const text = await fetchCleanChatExport(s.id, format);
-    const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
-    const blob = new Blob([text], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(s.title || 'chat').replace(/[\\/:*?"<>|]/g, '_')}-干净阅读版.${format}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`已导出干净阅读版（.${format}）`, 'success');
+    const fileName = `${sanitizeExportFileName(s.title || 'chat', 'chat')}-干净阅读版.${format}`;
+    const res = format === 'html' ? await saveHtmlFile(fileName, text) : await saveMarkdownFile(fileName, text);
+    if (!res.saved) return;
+    reportExportSuccess(res, `已导出干净阅读版（.${format}）`);
   } catch (e: unknown) {
     showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   }

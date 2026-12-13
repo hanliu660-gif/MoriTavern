@@ -14,6 +14,8 @@ export interface ScriptPanelTarget {
   info?: string;
   buttons?: Array<{ name: string; visible?: boolean }>;
   scope: 'global' | 'preset' | 'character';
+  /** 可选：面板启动后自动触发的脚本按钮名（如从快捷栏点「⚙ 双马尾插件」直接展开设置面板） */
+  initialButton?: string;
 }
 
 const globalScriptTree = ref<ScriptTree>([]);

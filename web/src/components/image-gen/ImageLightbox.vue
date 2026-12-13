@@ -9,6 +9,8 @@ import { useAppStore } from '../../store';
 import { useImageGenStore } from '../../stores/imageGen';
 import type { GeneratedImageItem, GeneratedImageSlot } from '../../api/imageGen';
 import { showToast } from '../../composables/useFeedback';
+import { reportExportSuccess } from '../../composables/useExportFeedback';
+import { saveImageFromUrl } from '../../exportFile';
 
 const appStore = useAppStore();
 const imgStore = useImageGenStore();
@@ -54,6 +56,25 @@ const editAspect = ref('2:3');
 const lockSeed = ref(false);
 const aiInstruction = ref('');
 const busyAction = ref(false);
+const savingImage = ref(false);
+
+async function saveCurrentImage(): Promise<void> {
+  const item = currentItem.value;
+  if (!item || savingImage.value) return;
+  savingImage.value = true;
+  try {
+    const res = await saveImageFromUrl(
+      `/api/images/${encodeURIComponent(item.id)}`,
+      `kedai-${item.id}`,
+    );
+    if (!res.saved) return;
+    reportExportSuccess(res, '已保存原图');
+  } catch (e: unknown) {
+    showToast(`保存原图失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  } finally {
+    savingImage.value = false;
+  }
+}
 
 watch(
   currentItem,
@@ -368,11 +389,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             <div class="kd-lb-sub-actions">
               <button type="button" class="kd-lb-btn" @click="launchInpaint">局部涂抹重绘</button>
               <button type="button" class="kd-lb-btn" @click="addAsNaiReference">设为参考图</button>
-              <a
+              <button
+                type="button"
                 class="kd-lb-btn"
-                :href="`/api/images/${encodeURIComponent(currentItem.id)}`"
-                :download="`kedai-${currentItem.id}`"
-              >下载原图</a>
+                :disabled="savingImage"
+                @click="saveCurrentImage"
+              >{{ savingImage ? '保存中…' : '下载原图' }}</button>
             </div>
           </div>
         </aside>

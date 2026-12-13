@@ -61,3 +61,76 @@ where
     );
     response
 }
+
+/// 清洗导出文件名（保留中文/Unicode，剔除路径分隔符与 Windows/Unix 非法字符）。
+pub(crate) fn sanitize_export_filename(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() || trimmed.chars().all(|c| c == '_') {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// RFC 5987 标准 `Content-Disposition: attachment` 构造器：
+/// 同时下发 ASCII 兜底 `filename="..."` 与完整 UTF-8 百分号编码 `filename*=UTF-8''...`，
+/// 解决中文角色卡/世界书/预设名被洗成 `____.png` 或退化成 UUID 的问题。
+pub(crate) fn content_disposition_attachment(name: &str) -> String {
+    let safe = sanitize_export_filename(name, "export");
+    let mut ascii = String::with_capacity(safe.len());
+    let mut enc = String::with_capacity(safe.len() * 2);
+    for b in safe.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
+            ascii.push(b as char);
+            enc.push(b as char);
+        } else {
+            ascii.push('_');
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    // 纯中文名洗完后 stem 全是 `_`，ASCII 兜底改用 `export.<ext>`，真实中文名仍由 filename*= 完整保留
+    let ascii_fallback = match ascii.rsplit_once('.') {
+        Some((stem, ext)) if stem.trim_matches('_').is_empty() && !ext.is_empty() => {
+            format!("export.{ext}")
+        }
+        None if ascii.trim_matches('_').is_empty() => "export".to_string(),
+        _ => ascii,
+    };
+    format!("attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{enc}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{content_disposition_attachment, sanitize_export_filename};
+
+    #[test]
+    fn rfc5987_preserves_cjk_filename_with_clean_ascii_fallback() {
+        let disp = content_disposition_attachment("矢车菊堕落记.png");
+        assert!(disp.starts_with("attachment; filename=\"export.png\"; filename*=UTF-8''"));
+        assert!(disp.contains(".png"));
+        assert!(disp.contains("%E7%9F%A2"));
+    }
+
+    #[test]
+    fn rfc5987_keeps_ascii_and_sanitizes_illegal_chars() {
+        assert_eq!(
+            sanitize_export_filename("a/b:c*d?.json", "x.json"),
+            "a_b_c_d_.json"
+        );
+        let disp = content_disposition_attachment("preset-v1.2.json");
+        assert_eq!(
+            disp,
+            "attachment; filename=\"preset-v1.2.json\"; filename*=UTF-8''preset-v1.2.json"
+        );
+    }
+}

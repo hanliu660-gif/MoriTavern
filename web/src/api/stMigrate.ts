@@ -95,9 +95,24 @@ async function parseError(res: Response): Promise<never> {
   throw new ApiError(res.status, code, body.error, apiErrorMessage(res.status, code, body.error));
 }
 
-function parseFilename(res: Response, fallback: string): string {
+/**
+ * 从响应头 `Content-Disposition` 解析文件名：
+ * 优先解析 RFC 5987 `filename*=UTF-8''...`（完整保留中文与 Unicode），
+ * 其次回退传统 `filename="..."`，均缺省时用 fallback。
+ */
+export function parseContentDispositionFilename(res: Response, fallback: string): string {
   const disp = res.headers.get('content-disposition') ?? '';
-  const match = /filename="?([^";]+)"?/i.exec(disp);
+  const extMatch = /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i.exec(disp);
+  if (extMatch?.[1]) {
+    const raw = extMatch[1].trim().replace(/^"|"$/g, '');
+    try {
+      const decoded = decodeURIComponent(raw).trim();
+      if (decoded) return decoded;
+    } catch {
+      if (raw) return raw;
+    }
+  }
+  const match = /filename\s*=\s*"?([^";\r\n]+)"?/i.exec(disp);
   return match?.[1]?.trim() || fallback;
 }
 
@@ -111,7 +126,7 @@ export async function fetchAuthorizedAsset(
   if (!res.ok) await parseError(res);
   return {
     blob: await res.blob(),
-    fileName: parseFilename(res, fallbackName),
+    fileName: parseContentDispositionFilename(res, fallbackName),
   };
 }
 

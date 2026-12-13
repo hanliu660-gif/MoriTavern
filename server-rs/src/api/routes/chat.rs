@@ -79,6 +79,8 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
         .route("/api/undo/{id}/restore", post(undo::restore_snapshot))
         // 聊天(SSE)
         .route("/api/chat/send", post(chat::send))
+        // 只读预构建零密钥出站载荷(供隔离沙箱插件发包钩子桥使用)
+        .route("/api/chat/prepare-outbound", post(chat::prepare_outbound))
         // 角色卡资源页作者脚本的自由生成桥(吸血鬼卡开场白等;一次性、非流式、不写会话)
         .route("/api/chat/generate-raw", post(chat::generate_raw))
         .route("/api/chat/stop", post(chat::stop))

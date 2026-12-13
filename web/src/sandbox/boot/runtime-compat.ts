@@ -229,7 +229,9 @@ try{if(document.documentElement){document.documentElement.getBoundingClientRect=
 const __kdMakeStorage=function(saved,persist){
   const store=Object.assign({},saved||{});
   const sync=function(op,k,v){if(persist){try{send('local-storage',{op:op,key:k,value:v});}catch(_e){}}};
-  return{getItem: function(k){return Object.prototype.hasOwnProperty.call(store,k)?store[k]:null;},setItem: function(k,v){store[k]=String(v);sync('set',k,store[k]);},removeItem: function(k){delete store[k];sync('remove',k);},clear: function(){for(const k in store)delete store[k];sync('clear');},key: function(i){return Object.keys(store)[i]||null;},get length(){return Object.keys(store).length;}};
+  const api={getItem: function(k){return Object.prototype.hasOwnProperty.call(store,k)?store[k]:null;},setItem: function(k,v){store[k]=String(v);sync('set',k,store[k]);},removeItem: function(k){delete store[k];sync('remove',k);},clear: function(){for(const k in store)delete store[k];sync('clear');},key: function(i){return Object.keys(store)[i]||null;},get length(){return Object.keys(store).length;}};
+  Object.defineProperty(api,'__kdApplyExternal',{enumerable:false,value:function(op,k,v){if(op==='set'&&typeof k==='string')store[k]=String(v??'');else if(op==='remove'&&typeof k==='string')delete store[k];else if(op==='clear'){for(const kk in store)delete store[kk];}}});
+  return api;
 };
 const __kdMemoryStorage=__kdMakeStorage(__kdSavedLocal,true);
 const __kdSessionStorage=__kdMakeStorage(null,false);

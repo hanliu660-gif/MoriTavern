@@ -12,7 +12,7 @@ import tailwindcss from '@tailwindcss/vite';
  */
 function buildSizeOptimizePlugin(): Plugin {
   const inlineRawRe = /[\\/]src[\\/]sandbox[\\/](?:mvu-inline-engine|lodash-zod-shim)\.ts$/;
-  const inlineTplRe = /[\\/]src[\\/]sandbox[\\/](?:tavern-compat-shim|boot[\\/](?:message-bus|jquery-window|jquery-methods)|th-runtime[\\/](?:chat-worldbook|dom-viewport|globals-util|ecosystem))\.ts$/;
+  const inlineTplRe = /[\\/]src[\\/]sandbox[\\/](?:tavern-compat-shim|boot[\\/](?:message-bus|outbound-hook|jquery-window|jquery-methods)|th-runtime[\\/](?:chat-worldbook|dom-viewport|globals-util|ecosystem))\.ts$/;
   const inlineSlotTplRe = /[\\/]src[\\/]sandbox[\\/](?:boot[\\/](?:mvu-tavern|runtime-compat|jquery-core|shared-bridge)|th-runtime[\\/](?:variables|events))\.ts$/;
   const inlineKeepIdentSlotRe = /[\\/]src[\\/]sandbox[\\/]th-runtime[\\/]index\.ts$/;
   const pureJsYamlRe = /(?<==\s*)(?:defineScalarTag|defineSequenceTag|defineMappingTag|new Schema|new RegExp|YAML11_SCHEMA\.withTags|Symbol)\(/g;
@@ -106,7 +106,7 @@ function buildSizeOptimizePlugin(): Plugin {
       }
       if (inlineSlotTplRe.test(id) || inlineKeepIdentSlotRe.test(id)) {
         const keepIdent = inlineKeepIdentSlotRe.test(id);
-        const m = /(export const \w+(?:\s*:\s*string)?\s*=\s*|return\s+)`([\s\S]*)`(;[\r\n\s]*(?:\}[\r\n\s]*)?)$/.exec(code);
+        const m = /(export const \w+(?:\s*:\s*string)?\s*=\s*|return\s+)`([\s\S]*)`(;[\r\n\s]*(?:\}[\r\n\s]*(?:export const \w+(?:\s*:\s*string)?\s*=\s*[^`]+;[\r\n\s]*)?)?)$/.exec(code);
         if (m) {
           const packed = await minifySlotTemplate(m[2], keepIdent);
           return { code: code.slice(0, m.index) + m[1] + packed + m[3], map: null };

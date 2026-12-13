@@ -105,6 +105,7 @@ describe('RouteHealthPill & RouteGuardSection', () => {
     expect(w.text()).toContain('渠道体检');
     expect(w.text()).toContain('原生防 PG 路由');
     expect(w.text()).toContain('算力引导头');
+    expect(w.text()).toContain('内容脱敏护甲');
     expect(w.text()).toContain('系统词原位降权');
     expect(w.text()).toContain('JSON 传输转义护甲');
     expect(w.text()).toContain('流式无害工具位');
@@ -115,5 +116,15 @@ describe('RouteHealthPill & RouteGuardSection', () => {
     await quickBtn!.trigger('click');
     await flushPromises();
     expect(w.text()).toContain('已一键开启并保存原生 PG 防路由推荐组合');
+    const { authorizedFetch } = await import('../api/client');
+    const putCall = vi
+      .mocked(authorizedFetch)
+      .mock.calls.find((c) => c[1]?.method === 'PUT');
+    expect(putCall).toBeTruthy();
+    const sent = JSON.parse(String(putCall![1]?.body)) as { config: Record<string, unknown> };
+    expect(sent.config.context_armor).toBe('compact');
+    expect(sent.config.wire_json_escape).toBe(false);
+    expect(sent.config.session_salt_mode).toBe('fixed');
+    expect(sent.config.native_effort_guide).toBe('low');
   });
 });

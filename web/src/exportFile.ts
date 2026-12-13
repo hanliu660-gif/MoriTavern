@@ -1,7 +1,7 @@
-// 导出文件保存:
-//  - Android:写入应用缓存后经系统分享选单导出(SAF/content:// 语义,插件 fs 路径写入不适用);
-//  - 桌面 Tauri:系统保存对话框,用户自由选择导出位置;
-//  - 浏览器:优先 File System Access API 弹保存对话框,不可用时回退常规下载。
+// 统一导出文件保存（L1 纯能力层，文本 + 二进制全覆盖）：
+//  - Android Tauri：经本地内嵌后端 /api/export/native-save 同步写入公共「下载/MoriTavern」（免权限、无 JNI 体积上限、回传真实路径与错误）；
+//  - 桌面 Tauri：系统保存对话框，用户选定路径后用 plugin-fs 写入文本/二进制，回传真实绝对路径（支持「打开所在目录」）；
+//  - 浏览器：优先 File System Access API 弹保存对话框，不可用时回退常规下载并如实标注「浏览器下载目录」。
 
 declare global {
   interface Window {
@@ -14,6 +14,130 @@ declare global {
 
 import { isTauri } from '@tauri-apps/api/core';
 import { isAndroidTauri } from './platform';
+import { authorizedFetch, BASE, retryOnUnauthorized } from './api/client';
+
+export type ExportChannel = 'dialog' | 'downloads' | 'share' | 'picker' | 'browser';
+
+export interface ExportResult {
+  saved: boolean;
+  /** 实际文件名（用户在保存对话框改名或安卓自动去重后反映最终名称） */
+  fileName: string;
+  /** 桌面端落盘的完整本地绝对路径（供「打开所在目录」定位） */
+  path?: string;
+  /** 面向用户的清晰保存位置描述 */
+  locationLabel: string;
+  /** 实际使用的导出通道 */
+  via: ExportChannel;
+}
+
+export interface SaveBlobOptions {
+  filterName?: string;
+  extensions?: string[];
+  mimeType?: string;
+}
+
+/** 清洗导出文件名：剔除路径分隔符、控制字符与 Windows/Android 非法字符，保留中文与扩展名。 */
+export function sanitizeExportFileName(raw: string, fallback = 'export'): string {
+  let noCtrl = '';
+  for (const ch of raw) {
+    const code = ch.charCodeAt(0);
+    noCtrl += code < 0x20 || code === 0x7f ? '_' : ch;
+  }
+  const cleaned = noCtrl
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '');
+  if (!cleaned || /^_+$/.test(cleaned)) return fallback;
+  return cleaned;
+}
+
+/** 从完整路径或文件名中取出末段文件名（同时兼容 Windows `\` 与 POSIX `/`）。 */
+export function extractFileBasename(pathOrName: string, fallback: string): string {
+  const parts = pathOrName.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || fallback;
+}
+
+const MIME_BY_EXT: Record<string, { filterName: string; extensions: string[]; mimeType: string }> = {
+  json: { filterName: 'JSON', extensions: ['json'], mimeType: 'application/json' },
+  jsonl: { filterName: 'SillyTavern Chat (.jsonl)', extensions: ['jsonl'], mimeType: 'application/x-ndjson' },
+  ndjson: { filterName: 'NDJSON', extensions: ['ndjson', 'jsonl'], mimeType: 'application/x-ndjson' },
+  html: { filterName: 'HTML 网页', extensions: ['html', 'htm'], mimeType: 'text/html' },
+  htm: { filterName: 'HTML 网页', extensions: ['htm', 'html'], mimeType: 'text/html' },
+  md: { filterName: 'Markdown', extensions: ['md'], mimeType: 'text/markdown' },
+  patch: { filterName: 'Patch', extensions: ['patch', 'diff'], mimeType: 'text/x-patch' },
+  diff: { filterName: 'Patch', extensions: ['diff', 'patch'], mimeType: 'text/x-patch' },
+  txt: { filterName: '文本文件', extensions: ['txt'], mimeType: 'text/plain' },
+  png: { filterName: 'PNG 图片', extensions: ['png'], mimeType: 'image/png' },
+  jpg: { filterName: 'JPEG 图片', extensions: ['jpg', 'jpeg'], mimeType: 'image/jpeg' },
+  jpeg: { filterName: 'JPEG 图片', extensions: ['jpeg', 'jpg'], mimeType: 'image/jpeg' },
+  webp: { filterName: 'WebP 图片', extensions: ['webp'], mimeType: 'image/webp' },
+  gif: { filterName: 'GIF 图片', extensions: ['gif'], mimeType: 'image/gif' },
+  svg: { filterName: 'SVG 图片', extensions: ['svg'], mimeType: 'image/svg+xml' },
+  zip: { filterName: 'ZIP 压缩包', extensions: ['zip'], mimeType: 'application/zip' },
+};
+
+const EXT_BY_MIME: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+};
+
+/** 按扩展名推断对话框过滤器与 MIME 类型。 */
+export function inferFileType(
+  fileName: string,
+  mimeHint?: string,
+): { filterName: string; extensions: string[]; mimeType: string } {
+  const dot = fileName.lastIndexOf('.');
+  const ext = dot >= 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+  const hit = MIME_BY_EXT[ext];
+  if (hit) {
+    return {
+      filterName: hit.filterName,
+      extensions: hit.extensions,
+      mimeType: mimeHint?.split(';')[0]?.trim() || hit.mimeType,
+    };
+  }
+  const cleanMime = mimeHint?.split(';')[0]?.trim() || 'application/octet-stream';
+  return {
+    filterName: ext ? `${ext.toUpperCase()} 文件` : '文件',
+    extensions: ext ? [ext] : ['bin'],
+    mimeType: cleanMime,
+  };
+}
+
+/** 生成面向用户的保存位置说明文本。 */
+export function formatExportLocation(res: ExportResult): string {
+  if (!res.saved) return '';
+  switch (res.via) {
+    case 'dialog':
+      return res.path ? `保存位置：${res.path}` : `文件名：${res.fileName}`;
+    case 'downloads':
+      return `保存位置：${res.locationLabel}`;
+    case 'share':
+      return res.locationLabel || `已调起系统分享：${res.fileName}`;
+    case 'picker':
+      return `文件名：${res.fileName}（已保存至你选择的目录）`;
+    case 'browser':
+      return `文件名：${res.fileName}（请查看浏览器「下载」目录）`;
+  }
+}
+
+/** 桌面 Tauri：在系统文件管理器中打开并选中已导出的文件。 */
+export async function revealExportedFile(path: string): Promise<boolean> {
+  if (!path || isAndroidTauri || !isTauri()) return false;
+  try {
+    const { emit } = await import('@tauri-apps/api/event');
+    await emit('kedai://reveal-file', { path });
+    return true;
+  } catch (e) {
+    console.warn('[kedai] 打开所在目录失败', e);
+    return false;
+  }
+}
 
 /**
  * 浏览器常规下载(不弹保存对话框,位置由浏览器决定):
@@ -24,7 +148,7 @@ export function downloadBlob(fileName: string, blob: Blob): void {
   try {
     const a = document.createElement('a');
     a.href = url;
-    a.download = fileName;
+    a.download = sanitizeExportFileName(fileName, 'export');
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -33,11 +157,96 @@ export function downloadBlob(fileName: string, blob: Blob): void {
   }
 }
 
+/** Android Tauri：经本地后端同步写入公共「下载/MoriTavern」目录（支持大体积与任意二进制，绝不吞错）。 */
+async function saveViaAndroidNative(
+  fileName: string,
+  body: Blob | Uint8Array | string,
+  mode: 'downloads' | 'share' = 'downloads',
+): Promise<ExportResult> {
+  const payload = body instanceof Uint8Array ? new Blob([new Uint8Array(body)]) : body;
+  const qs = `name=${encodeURIComponent(fileName)}&mode=${mode}`;
+  const res = await retryOnUnauthorized(() =>
+    authorizedFetch(
+      `${BASE}/export/native-save?${qs}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: payload,
+      },
+      false,
+    ),
+  );
+  if (!res.ok) {
+    let errText = `导出失败（HTTP ${res.status}）`;
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json.error) errText = json.error;
+    } catch {
+      /* 非 JSON 错误体忽略 */
+    }
+    throw new Error(errText);
+  }
+  const data = (await res.json()) as { location?: string; file_name?: string };
+  const actualName = data.file_name || fileName;
+  const location = data.location || `下载/MoriTavern/${actualName}`;
+  return {
+    saved: true,
+    fileName: actualName,
+    locationLabel: location,
+    via: mode,
+  };
+}
+
+/** 浏览器保存回退：优先 File System Access API 选位置，失败/不支持时回退常规下载。 */
+async function saveViaBrowser(
+  fileName: string,
+  blob: Blob,
+  filterName: string,
+  extensions: string[],
+  mimeType: string,
+): Promise<ExportResult> {
+  const cleanMime = mimeType.split(';')[0]?.trim() || 'application/octet-stream';
+  if (typeof window !== 'undefined' && window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: filterName,
+            accept: { [cleanMime]: extensions.map((e) => (e.startsWith('.') ? e : `.${e}`)) },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      const actualName = handle.name || fileName;
+      return {
+        saved: true,
+        fileName: actualName,
+        locationLabel: `${actualName}（已保存至你选择的位置）`,
+        via: 'picker',
+      };
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') {
+        return { saved: false, fileName, locationLabel: '', via: 'picker' };
+      }
+      console.warn('保存对话框不可用,回退常规下载', e);
+    }
+  }
+  downloadBlob(fileName, blob);
+  return {
+    saved: true,
+    fileName,
+    locationLabel: `浏览器「下载」目录/${fileName}`,
+    via: 'browser',
+  };
+}
+
 /**
- * 保存文本文件,返回是否成功保存(CODE-2 起 patch 导出与 JSON 导出共用本实现)。
- * - `filterName` / `extensions` / `mimeType` 决定保存对话框的过滤器与浏览器下载的 MIME;
- * - 返回 false = 用户在保存对话框点了「取消」(调用方不应提示成功/失败);
- * - 抛出异常 = 保存失败(调用方提示错误)。
+ * 统一保存文本文件，返回含真实路径/位置描述的 ExportResult。
+ * - `saved === false` 表示用户在保存对话框中点了「取消」；
+ * - 写入失败则抛出异常由调用方提示错误。
  */
 export async function saveTextFile(
   fileName: string,
@@ -45,64 +254,121 @@ export async function saveTextFile(
   filterName: string,
   extensions: string[],
   mimeType: string,
-): Promise<boolean> {
+): Promise<ExportResult> {
+  const safeName = sanitizeExportFileName(fileName, `export.${extensions[0] || 'txt'}`);
   if (isAndroidTauri) {
-    // Android:插件 dialog.save 返回的是 SAF content:// URI,插件 fs 的 writeTextFile
-    // 按文件系统路径 + 作用域校验写入,语义不匹配 → 改走「写缓存 + 系统分享 Intent」。
-    // 分享选单由用户选择落点(文件管理器/微信/网盘等),是移动端导出的标准做法。
-    try {
-      const { emit } = await import('@tauri-apps/api/event');
-      await emit('kedai://share-file', { name: fileName, content });
-      return true;
-    } catch (e) {
-      console.warn('[kedai] Android 分享导出失败', e);
-      throw e;
-    }
+    return saveViaAndroidNative(safeName, new Blob([content], { type: mimeType }), 'downloads');
   }
   if (isTauri()) {
-    // 桌面版:系统保存对话框 → 用户选位置 → 写入所选路径
     const { save } = await import('@tauri-apps/plugin-dialog');
     const { writeTextFile } = await import('@tauri-apps/plugin-fs');
     const path = await save({
-      defaultPath: fileName,
+      defaultPath: safeName,
       filters: [{ name: filterName, extensions }],
     });
-    if (!path) return false; // 用户取消
-    await writeTextFile(path, content);
-    return true;
-  }
-  // 浏览器回退:优先保存对话框选位置,不可用时常规下载(位置由浏览器决定)
-  const blob = new Blob([content], { type: mimeType });
-  if (window.showSaveFilePicker) {
-    try {
-      const handle = await window.showSaveFilePicker({
-        suggestedName: fileName,
-        types: [
-          {
-            description: filterName,
-            accept: { [mimeType]: extensions.map((e) => `.${e}`) },
-          },
-        ],
-      });
-      const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      return true;
-    } catch (e) {
-      // 用户取消 → 视为取消(不报错);其余异常回退常规下载
-      if ((e as Error).name === 'AbortError') return false;
-      console.warn('保存对话框不可用,回退常规下载', e);
+    if (!path) {
+      return { saved: false, fileName: safeName, locationLabel: '', via: 'dialog' };
     }
+    await writeTextFile(path, content);
+    return {
+      saved: true,
+      fileName: extractFileBasename(path, safeName),
+      path,
+      locationLabel: path,
+      via: 'dialog',
+    };
   }
-  downloadBlob(fileName, blob);
-  return true;
+  const blob = new Blob([content], { type: mimeType });
+  return saveViaBrowser(safeName, blob, filterName, extensions, mimeType);
 }
 
 /**
- * 保存导出文件(JSON)。保留原签名供既有调用方,内部走 `saveTextFile`。
- * - 返回 false = 用户在保存对话框点了「取消」(调用方不应提示成功/失败);
- * - 抛出异常 = 保存失败(调用方提示错误)。
+ * 统一保存二进制文件（PNG 角色卡 / 原图 / ZIP 等），桌面弹原生保存对话框，
+ * 安卓直写公共「下载/MoriTavern」，浏览器优先 Picker 再回退常规下载。
  */
-export async function saveExportFile(fileName: string, content: string): Promise<boolean> {
+export async function saveBinaryFile(
+  fileName: string,
+  data: Blob | Uint8Array,
+  filterName: string,
+  extensions: string[],
+  mimeType = 'application/octet-stream',
+): Promise<ExportResult> {
+  const safeName = sanitizeExportFileName(fileName, `export.${extensions[0] || 'bin'}`);
+  if (isAndroidTauri) {
+    return saveViaAndroidNative(safeName, data, 'downloads');
+  }
+  if (isTauri()) {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const { writeFile } = await import('@tauri-apps/plugin-fs');
+    const path = await save({
+      defaultPath: safeName,
+      filters: [{ name: filterName, extensions }],
+    });
+    if (!path) {
+      return { saved: false, fileName: safeName, locationLabel: '', via: 'dialog' };
+    }
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer());
+    await writeFile(path, bytes);
+    return {
+      saved: true,
+      fileName: extractFileBasename(path, safeName),
+      path,
+      locationLabel: path,
+      via: 'dialog',
+    };
+  }
+  const blob = data instanceof Blob ? data : new Blob([new Uint8Array(data)], { type: mimeType });
+  return saveViaBrowser(safeName, blob, filterName, extensions, mimeType);
+}
+
+/** 按文件名自动推断格式并保存 Blob（文本/二进制通用，适合后端直接返回 Blob 的导出接口）。 */
+export async function saveBlobFile(
+  fileName: string,
+  blob: Blob,
+  opts: SaveBlobOptions = {},
+): Promise<ExportResult> {
+  const safeName = sanitizeExportFileName(fileName, 'export.bin');
+  const inferred = inferFileType(safeName, opts.mimeType || blob.type);
+  return saveBinaryFile(
+    safeName,
+    blob,
+    opts.filterName ?? inferred.filterName,
+    opts.extensions ?? inferred.extensions,
+    opts.mimeType ?? inferred.mimeType,
+  );
+}
+
+/** 保存 JSON 导出文件。 */
+export function saveExportFile(fileName: string, content: string): Promise<ExportResult> {
   return saveTextFile(fileName, content, 'JSON', ['json'], 'application/json');
+}
+
+/** 保存 SillyTavern `.jsonl` 聊天记录（专用过滤器与 NDJSON MIME）。 */
+export function saveJsonlFile(fileName: string, content: string): Promise<ExportResult> {
+  return saveTextFile(fileName, content, 'SillyTavern Chat (.jsonl)', ['jsonl'], 'application/x-ndjson');
+}
+
+/** 保存 HTML 阅读版 / 图文纪念集。 */
+export function saveHtmlFile(fileName: string, content: string): Promise<ExportResult> {
+  return saveTextFile(fileName, content, 'HTML 网页', ['html', 'htm'], 'text/html');
+}
+
+/** 保存 Markdown 阅读版。 */
+export function saveMarkdownFile(fileName: string, content: string): Promise<ExportResult> {
+  return saveTextFile(fileName, content, 'Markdown', ['md'], 'text/markdown');
+}
+
+/** 拉取本地图片资源并经统一通道保存原图（修复安卓 WebView 点击 `<a download>` 跳走页面问题）。 */
+export async function saveImageFromUrl(url: string, fallbackName: string): Promise<ExportResult> {
+  const res = await retryOnUnauthorized(() => authorizedFetch(url, { method: 'GET' }, false));
+  if (!res.ok) {
+    throw new Error(`下载图片失败（HTTP ${res.status}）`);
+  }
+  const blob = await res.blob();
+  const mime = (blob.type || res.headers.get('content-type') || 'image/png').split(';')[0]?.trim().toLowerCase() || 'image/png';
+  const safeBase = sanitizeExportFileName(fallbackName, 'moritavern-image');
+  const hasImgExt = /\.(png|jpe?g|webp|gif|svg)$/i.test(safeBase);
+  const ext = EXT_BY_MIME[mime] ?? 'png';
+  const finalName = hasImgExt ? safeBase : `${safeBase}.${ext}`;
+  return saveBlobFile(finalName, blob, { mimeType: mime });
 }

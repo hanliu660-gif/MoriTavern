@@ -5,6 +5,8 @@
 //   POST /api/characters/{id}/duplicate  — 复制角色卡（含头像与设定）
 //   GET  /api/characters/{id}/export     — 导出 ST 兼容 V2/V3 双写 PNG
 import { authorizedFetch, BASE, request } from './client';
+import { parseContentDispositionFilename } from './stMigrate';
+import { sanitizeExportFileName, saveBlobFile, type ExportResult } from '../exportFile';
 import type { CharacterRecord } from './types';
 
 export type CharacterHubTab = 'stats' | 'worldbook' | 'persona' | 'overview';
@@ -105,7 +107,10 @@ export async function duplicateCharacter(id: string): Promise<CharacterRecord> {
   });
 }
 
-export async function downloadCharacterPng(id: string, fallbackName: string): Promise<void> {
+export async function downloadCharacterPng(
+  id: string,
+  fallbackName: string,
+): Promise<ExportResult> {
   const res = await authorizedFetch(
     `${BASE}/characters/${encodeURIComponent(id)}/export`,
     { method: 'GET' },
@@ -115,10 +120,11 @@ export async function downloadCharacterPng(id: string, fallbackName: string): Pr
     throw new Error(`导出角色卡失败（HTTP ${res.status}）`);
   }
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${(fallbackName || 'character').replace(/[\\/:*?"<>|]/g, '_')}.png`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const fallback = `${sanitizeExportFileName(fallbackName || 'character', 'character')}.png`;
+  const fileName = parseContentDispositionFilename(res, fallback);
+  return saveBlobFile(fileName, blob, {
+    filterName: '角色卡 PNG',
+    extensions: ['png'],
+    mimeType: 'image/png',
+  });
 }

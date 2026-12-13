@@ -13,20 +13,22 @@ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(240);
 /// 假流式 / 高思考模型超时（600s）：假流式会等上游整轮思考完毕再吐出首字节，绝不能被本地过早掐断。
 const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// 规范化用户指定的思考强度：仅放行 `low` / `medium` / `high`，拒绝 `none`/`0` 以防 400 Budget 0 报错。
+/// 规范化用户/插件指定的思考强度：放行 `low` / `medium` / `high`（`xhigh` 映射为 `high`），
+/// 拒绝 `none`/`0`/`min`/`minimal` 以防 400 Budget 0 报错。
 pub fn normalize_reasoning_effort(raw: Option<&str>) -> Option<&'static str> {
     match raw?.trim().to_ascii_lowercase().as_str() {
         "low" => Some("low"),
         "medium" => Some("medium"),
-        "high" => Some("high"),
+        "high" | "xhigh" => Some("high"),
         _ => None,
     }
 }
 
-/// 识别假流式/非真流模型名（如 `假流式-pg-gemini-4-argon` / `pseudo-*`）。
+/// 识别假流式/抗截断服务端缓冲模型名（如 `假流式-pg-gemini-4-argon` / `抗截断-pg-gemini-4-argon` / `pseudo-*`）。
 pub fn is_pseudo_streaming_model(model: &str) -> bool {
     let lower = model.to_ascii_lowercase();
     model.contains("假流式")
+        || model.contains("抗截断")
         || lower.contains("pseudo")
         || lower.contains("non-stream")
         || lower.contains("nostream")
@@ -169,10 +171,12 @@ mod tests {
         assert_eq!(normalize_reasoning_effort(Some("LOW")), Some("low"));
         assert_eq!(normalize_reasoning_effort(Some("medium")), Some("medium"));
         assert_eq!(normalize_reasoning_effort(Some("high")), Some("high"));
+        assert_eq!(normalize_reasoning_effort(Some("xhigh")), Some("high"));
         assert_eq!(normalize_reasoning_effort(Some("none")), None);
         assert_eq!(normalize_reasoning_effort(Some("0")), None);
         assert_eq!(normalize_reasoning_effort(Some("auto")), None);
         assert!(is_pseudo_streaming_model("假流式-pg-gemini-4-argon"));
+        assert!(is_pseudo_streaming_model("抗截断-pg-gemini-4-argon"));
         assert!(is_pseudo_streaming_model("pseudo-gemini-3-pro"));
         assert!(!is_pseudo_streaming_model("pg-gemini-4-argon"));
     }

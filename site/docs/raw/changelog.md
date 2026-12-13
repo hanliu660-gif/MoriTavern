@@ -4,6 +4,18 @@
 
 ---
 
+## v0.5.3（2026-12-13）
+
+- **零密钥出站发包钩子桥与双马尾/呼噜生态全链路打通**：
+  - **零密钥发包钩子桥（`POST /api/chat/prepare-outbound` + 隔离虚拟 `fetch`）**：完整支持 `CHAT_COMPLETION_SETTINGS_READY`、`CHAT_COMPLETION_PROMPT_READY` 与虚拟 `window.fetch('/api/backends/chat-completions/generate')` 在无网络、无密钥的不透明沙箱中改写请求体与 `data:image/` 多模态载荷，绝不接触 API Key 或直连外网。
+  - **双马尾面板配置热重载与思考档位自动同步**：控制面板改写配置后自动热重载后台出站沙箱并实时生效；出站钩子透传当前模型名与插件写入的 `reasoning_effort`（支持 `low`/`medium`/`high`/`xhigh` 及显式禁用清空），森屿底栏保持「默认」即可自动跟随双马尾等插件面板的思考档位切换。
+  - **内容级防 PG 路由护甲与渠道体检升级**：新增内容级 `context_armor` 护甲管线，补齐 Gemini 4 双层算力引导与缓冲中转豁免。
+- **全端导出体验彻底重做（Desktop + Android + Web）**：
+  - **真实落盘与位置反馈**：修复桌面端 Tauri 文件写权限并新增「打开所在目录」一键定位（`explorer /select`）；Android 端新增 `POST /api/export/native-save`，经 `MediaStore.Downloads` 直接写入系统「下载/MoriTavern」目录并修正原生分享 MIME 类型；后端 6 处导出端点补齐 RFC 5987 中文文件名编码。
+  - **20+ 导出入口全面统一**：聊天记录、角色卡、预设、世界书、脚本/快捷回复、代理流程、分支树与画廊图片统一经 `exportFile.ts` 落盘，始终明确提示真实文件名与保存目录。
+- **双模式精简新手教程（v4）**：
+  - 合并精简为「角色扮演（5 步）/ 任务助手（4 步，安卓含命令执行扩展）」两条清晰主线，移除多余选择页与关于页重复卡片，同步补齐教程防漂移机检。
+
 ## v0.5.2（2026-12-12）
 
 - **内置默认角色扮演预设升级 v4 + 原生免插件防 PG 路由套件**：

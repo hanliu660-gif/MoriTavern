@@ -4,14 +4,11 @@
 //   types.rs      共享小类型:AbortFlag / AgentRunRequest / RunHandle / RunContext
 //   util.rs       辅助小函数:SSE 事件构造与发送、错误分类、变量标签查找与内容重建
 //   plan.rs       规划阶段(plan_phase)
-//   messages/     LLM 消息构建(build)、@INJECT/反思建议/槽位插入(inject)、上下文裁剪(trim)、
-//                 上下文收集与消息构建收尾(context: collect_context/finalize_messages)
+//   messages/     LLM 消息构建(build/inject/trim/context/prepare)
 //   run_loop.rs   主状态机循环 step_loop(步骤执行 / 反思回退 / custom 即时补丁)
 //   run_scripts.rs 角色脚本执行(run_character_scripts 与 generate/import 处理器)
 //   run_finish.rs 收尾落库(收/发统计、swipes 重生成更新、record_usage、run 登记清理)
 //   executor.rs / mvu.rs / worldbook.rs / compaction.rs / reflector_integration.rs 见各自文件头
-//                 (generate_text 在 executor 尾;压缩引擎方法在 compaction 尾;
-//                  build_reflect_advice 在 reflector_integration 尾)
 //   tool_loop/     工具循环(C-2C):mod.rs 编排、round.rs 单轮执行、guard.rs 停止判定
 use crate::agents::planner::{
     extract_expression, looks_like_calculation, make_custom_plan, make_plan,
@@ -68,7 +65,8 @@ pub(crate) mod worldbook_group;
 pub use self::archive::DeferredArchive;
 
 use self::executor::{
-    budget_reached, execute_generation, maybe_run_tool, run_tool_loop, ToolLoopRequest,
+    budget_reached, execute_generation, execute_generation_with_overrides, maybe_run_tool,
+    run_tool_loop, ToolLoopRequest,
 };
 use self::messages::{
     draft_heal_budget, inject_reflect_advice, retreat_to_generating_step, step_params_for,
@@ -78,7 +76,7 @@ use self::messages::{
 pub(crate) use self::messages::anchor_of;
 use self::mvu::{apply_mvu_patches, generate_mvu_status, strip_status_bar_tag};
 use self::reflector_integration::{build_reflect_advice, critique_and_revise, reflect_with_tools};
-pub use self::types::{AbortFlag, AgentRunRequest, EngineError};
+pub use self::types::{AbortFlag, AgentRunRequest, EngineError, OutboundOverride};
 use self::types::{RunContext, RunHandle};
 use self::util::{check_aborted, rebuild_content_keeping_blocks, send_event, step_evt};
 

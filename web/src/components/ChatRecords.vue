@@ -5,9 +5,10 @@ import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { isAndroid } from '../platform';
 import * as api from '../api';
-import { saveExportFile } from '../exportFile';
+import { sanitizeExportFileName, saveExportFile, saveJsonlFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm, askPrompt } from '../composables/useFeedback';
+import { reportExportSuccess } from '../composables/useExportFeedback';
 import SkeletonBlock from './SkeletonBlock.vue';
 
 const store = useAppStore();
@@ -156,14 +157,15 @@ async function removeSession(s: api.SessionWithCharacter): Promise<void> {
   }
 }
 
-/** 导出单个会话(SillyTavern 兼容);桌面版弹保存对话框选择位置,浏览器回退下载 */
+/** 导出单个会话(SillyTavern 兼容);桌面版弹保存对话框选择位置,安卓直存 下载/MoriTavern,浏览器回退下载 */
 async function exportSession(s: api.SessionWithCharacter): Promise<void> {
   try {
     const data = await api.exportChat(s.id);
-    const fileName = `kedai-${charName(s)}-${s.title.replace(/[\\/:*?"<>|]/g, '_')}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-    const saved = await saveExportFile(fileName, JSON.stringify(data, null, 2));
-    if (!saved) return; // 用户取消
-    feedback.value = { kind: 'ok', text: `已导出:${fileName}` };
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fileName = sanitizeExportFileName(`kedai-${charName(s)}-${s.title}-${stamp}.json`, `kedai-chat-${stamp}.json`);
+    const res = await saveExportFile(fileName, JSON.stringify(data, null, 2));
+    if (!res.saved) return; // 用户取消
+    feedback.value = { kind: 'ok', text: reportExportSuccess(res, `已导出会话「${s.title}」`) };
   } catch (e) {
     feedback.value = { kind: 'err', text: `导出失败:${(e as Error).message}` };
   }
@@ -173,10 +175,11 @@ async function exportSession(s: api.SessionWithCharacter): Promise<void> {
 async function exportSessionJsonl(s: api.SessionWithCharacter): Promise<void> {
   try {
     const text = await api.exportChatJsonl(s.id);
-    const fileName = `kedai-${charName(s)}-${s.title.replace(/[\\/:*?"<>|]/g, '_')}-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`;
-    const saved = await saveExportFile(fileName, text);
-    if (!saved) return;
-    feedback.value = { kind: 'ok', text: `已导出酒馆 .jsonl:${fileName}` };
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fileName = sanitizeExportFileName(`kedai-${charName(s)}-${s.title}-${stamp}.jsonl`, `kedai-chat-${stamp}.jsonl`);
+    const res = await saveJsonlFile(fileName, text);
+    if (!res.saved) return;
+    feedback.value = { kind: 'ok', text: reportExportSuccess(res, `已导出酒馆 .jsonl「${s.title}」`) };
   } catch (e) {
     feedback.value = { kind: 'err', text: `导出失败:${(e as Error).message}` };
   }
@@ -193,8 +196,16 @@ async function onImportFile(e: Event): Promise<void> {
   input.value = '';
   if (!file || !importTarget.value) return;
   importError.value = '';
+  const target = importTarget.value;
+  importTarget.value = null;
+  const ok = await askConfirm({
+    title: '覆盖导入会话记录',
+    message: `确定用文件「${file.name}」替换会话「${target.title}」（当前 ${target.message_count ?? 0} 条消息）的全部内容？\n\n原会话消息将被覆盖且不可撤销。`,
+    confirmText: '确认覆盖导入',
+    danger: true,
+  });
+  if (!ok) return;
   try {
-    const target = importTarget.value;
     const text = await file.text();
     let count = 0;
     if (api.isJsonlChatText(text, file.name)) {
@@ -211,7 +222,6 @@ async function onImportFile(e: Event): Promise<void> {
       await store.loadHistory(target.id);
     }
     feedback.value = { kind: 'ok', text: `已导入 ${count} 条消息到「${target.title}」` };
-    importTarget.value = null;
   } catch (err) {
     importError.value = (err as Error).message;
   }
@@ -271,9 +281,9 @@ onMounted(() => {
             <div class="sv-wb-ops">
               <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="openSession(s)">打开</button>
               <button class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="renameSessionRow(s)">重命名</button>
-              <button class="sv-btn ghost sv-btn-sm" @click="exportSessionJsonl(s)">导出 .jsonl</button>
-              <button class="sv-btn ghost sv-btn-sm" @click="exportSession(s)">导出 JSON</button>
-              <button class="sv-btn ghost sv-btn-sm" @click="importTarget = s; importInput?.click()">导入</button>
+              <button class="sv-btn ghost sv-btn-sm" title="导出为 SillyTavern 标准 .jsonl" @click="exportSessionJsonl(s)">导出 .jsonl</button>
+              <button class="sv-btn ghost sv-btn-sm" title="导出为 JSON" @click="exportSession(s)">导出 JSON</button>
+              <button class="sv-btn ghost sv-btn-sm" title="导入文件并覆盖替换此会话全部消息（需二次确认）" @click="importTarget = s; importInput?.click()">覆盖导入…</button>
               <button class="sv-btn danger sv-btn-sm" :disabled="busy" @click="removeSession(s)">删除</button>
             </div>
           </div>

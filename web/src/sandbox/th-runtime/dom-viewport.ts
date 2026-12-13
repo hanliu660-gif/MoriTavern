@@ -95,9 +95,21 @@ function __kdInstallUnifiedDomViewport(){
   };
   globalThis.__kdThHostDoc=hd;
   var realParent=__kdParentRef;
+  var __kdBindCache=new WeakMap();
+  var __kdReadGlobal=function(k){
+    if(k==='fetch')return globalThis.fetch;
+    var v=globalThis[k];
+    if(typeof v==='function'&&!('prototype' in v)&&Function.prototype.toString.call(v).indexOf('[native code]')>=0){
+      var b=__kdBindCache.get(v);
+      if(!b){b=v.bind(globalThis);__kdBindCache.set(v,b);}
+      return b;
+    }
+    return v;
+  };
   var parentProxy=new Proxy({},{
     get:function(_t,k){
       if(k==='document')return hd;
+      if(k==='frameElement')return null;
       if(k==='postMessage')return function(msg,origin){
         if(msg&&typeof msg==='object'&&msg.type==='resizeIframe'){
           var rh=Number(msg.height);
@@ -106,10 +118,38 @@ function __kdInstallUnifiedDomViewport(){
         }
         return realParent.postMessage.apply(realParent,arguments);
       };
-      if(k==='top'||k==='parent'||k==='self'||k==='window')return parentProxy;
-      var v=globalThis[k];
-      return typeof v==='function'&&Object.keys(v).length===0?v.bind(globalThis):v;
+      if(k==='top'||k==='parent'||k==='self'||k==='window'||k==='frames'||k==='globalThis')return parentProxy;
+      return __kdReadGlobal(k);
     },
+    set:function(_t,k,v){
+      if(k==='document'||k==='top'||k==='parent'||k==='self'||k==='window'||k==='frames'||k==='globalThis'||k==='frameElement')return true;
+      globalThis[k]=v;
+      return true;
+    },
+    has:function(_t,k){
+      if(k==='document'||k==='top'||k==='parent'||k==='self'||k==='window'||k==='frames'||k==='globalThis'||k==='frameElement')return true;
+      return k in globalThis;
+    },
+    deleteProperty:function(_t,k){
+      if(k==='document'||k==='top'||k==='parent'||k==='self'||k==='window'||k==='frames'||k==='globalThis'||k==='frameElement')return true;
+      try{return delete globalThis[k];}catch(_e){return false;}
+    },
+    getOwnPropertyDescriptor:function(_t,k){
+      if(k==='document'||k==='top'||k==='parent'||k==='self'||k==='window'||k==='frames'||k==='globalThis'||k==='frameElement'){
+        return {configurable:true,enumerable:true,writable:false,value:parentProxy[k]};
+      }
+      var d=Object.getOwnPropertyDescriptor(globalThis,k);
+      return d?Object.assign({},d,{configurable:true}):undefined;
+    },
+    defineProperty:function(t,k,desc){
+      if(k==='document'||k==='top'||k==='parent'||k==='self'||k==='window'||k==='frames'||k==='globalThis'||k==='frameElement')return true;
+      try{
+        Object.defineProperty(globalThis,k,desc);
+        if(desc&&desc.configurable===false){try{Object.defineProperty(t,k,desc);}catch(_e){}}
+        return true;
+      }catch(_e){return false;}
+    },
+    ownKeys:function(){return Reflect.ownKeys(globalThis);},
   });
   globalThis.__kdParentProxy=parentProxy;
   try{Object.defineProperty(window,'parent',{configurable:true,enumerable:true,get:function(){return parentProxy;}});}catch(_e){}

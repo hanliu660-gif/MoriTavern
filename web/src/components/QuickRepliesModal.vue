@@ -11,6 +11,7 @@ import * as api from '../api';
 import { saveExportFile } from '../exportFile';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm } from '../composables/useFeedback';
+import { reportExportSuccess } from '../composables/useExportFeedback';
 
 const AUTO_SEND_KEY = 'kedai.quick-reply-auto-send.v1';
 function readAutoSend(): boolean {
@@ -96,21 +97,28 @@ function addCommonTemplates(): void {
 }
 
 async function exportQrJson(): Promise<void> {
-  const payload = {
-    version: 2,
-    name: 'MoriTavern Quick Replies',
-    qrList: drafts.value.map((d, idx) => ({
-      id: idx + 1,
-      label: d.label || d.name,
-      title: d.name,
-      message: d.content,
-      disabled: !d.enabled,
-    })),
-  };
-  const saved = await saveExportFile('kedai-quick-replies.json', JSON.stringify(payload, null, 2));
-  if (saved) {
-    msg.value = { kind: 'ok', text: `已导出 ${drafts.value.length} 条快速回复（兼容酒馆 QR JSON）` };
-    setTimeout(() => (msg.value = null), 2500);
+  try {
+    const payload = {
+      version: 2,
+      name: 'MoriTavern Quick Replies',
+      qrList: drafts.value.map((d, idx) => ({
+        id: idx + 1,
+        label: d.label || d.name,
+        title: d.name,
+        message: d.content,
+        disabled: !d.enabled,
+      })),
+    };
+    const res = await saveExportFile('kedai-quick-replies.json', JSON.stringify(payload, null, 2));
+    if (res.saved) {
+      msg.value = {
+        kind: 'ok',
+        text: reportExportSuccess(res, `已导出 ${drafts.value.length} 条快速回复`),
+      };
+      setTimeout(() => (msg.value = null), 6000);
+    }
+  } catch (err) {
+    msg.value = { kind: 'err', text: `导出失败：${(err as Error).message}` };
   }
 }
 
@@ -253,8 +261,8 @@ async function load(): Promise<void> {
               <span>点击快捷回复时直接发送（关闭则仅填入输入框）</span>
             </label>
             <button class="sv-btn ghost sv-btn-sm" type="button" @click="addCommonTemplates">一键添加常用快捷词</button>
-            <button class="sv-btn ghost sv-btn-sm" type="button" @click="importInput?.click()">导入 ST QR JSON</button>
-            <button class="sv-btn ghost sv-btn-sm" type="button" :disabled="drafts.length === 0" @click="exportQrJson">导出 JSON</button>
+            <button class="sv-btn primary sv-btn-sm" type="button" @click="importInput?.click()">导入 ST QR JSON</button>
+            <button class="sv-btn ghost sv-btn-sm" type="button" :disabled="drafts.length === 0" @click="exportQrJson">导出为 JSON</button>
             <input ref="importInput" type="file" :accept="isAndroid ? undefined : '.json,application/json'" class="hidden" @change="onImportQrFile" />
           </div>
           <details class="sv-note" style="margin-top: var(--space-2)">

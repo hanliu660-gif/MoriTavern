@@ -71,6 +71,7 @@ export interface TavernRuntimeHubOptions {
   presetName?: Ref<string>;
   presetNames?: Ref<string[]>;
   activePreset?: Ref<StPresetDocument | null | undefined>;
+  modelName?: Ref<string>;
   globalRegexScripts?: Ref<RegexScript[]>;
   presetRegexScripts?: Ref<RegexScript[]>;
   characterRegexEnabled?: Ref<boolean>;
@@ -523,6 +524,7 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       presetName: presetState.presetName,
       presetNames: presetState.presetNames,
       presets: presetState.presets,
+      modelName: opts.modelName?.value?.trim() || '',
       regexes: buildRegexSnapshot(),
       characterRegexEnabled: opts.characterRegexEnabled?.value ?? true,
       audio: readAudioSnapshot(),
@@ -826,6 +828,13 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
           pushSyncDelta({ regexes: buildRegexSnapshot() });
         },
       ),
+    );
+  }
+  if (opts.modelName) {
+    stopWatches.push(
+      watch(opts.modelName, (val) => {
+        pushSyncDelta({ modelName: (val ?? '').trim() });
+      }),
     );
   }
   if (opts.worldBooks) {

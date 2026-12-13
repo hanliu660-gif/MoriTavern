@@ -5,7 +5,9 @@ import { computed, ref } from 'vue';
 import type { GeneratedImageSlot } from '../../api/imageGen';
 import { useImageGenStore, type ActiveImageJob } from '../../stores/imageGen';
 import { cssAspectRatio } from '../../utils/imageTags';
-import { askConfirm } from '../../composables/useFeedback';
+import { askConfirm, showToast } from '../../composables/useFeedback';
+import { reportExportSuccess } from '../../composables/useExportFeedback';
+import { saveImageFromUrl } from '../../exportFile';
 
 const props = defineProps<{
   sessionId: string;
@@ -66,6 +68,21 @@ function reroll(slot: GeneratedImageSlot): void {
     aspectOverride: item.aspect,
     styleIdOverride: 'style-none',
   });
+}
+
+async function saveSlotImage(slot: GeneratedImageSlot): Promise<void> {
+  const item = activeItemOf(slot);
+  if (!item) return;
+  try {
+    const res = await saveImageFromUrl(
+      `/api/images/${encodeURIComponent(item.id)}`,
+      `kedai-${item.id}`,
+    );
+    if (!res.saved) return;
+    reportExportSuccess(res, '已保存插画原图');
+  } catch (e: unknown) {
+    showToast(`保存图片失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  }
 }
 
 async function removeCurrent(slot: GeneratedImageSlot): Promise<void> {
@@ -165,12 +182,12 @@ function showCaption(): boolean {
               title="全屏灯箱与改词"
               @click="onImageClick(slot)"
             >详情</button>
-            <a
+            <button
+              type="button"
               class="kd-illust-btn"
-              :href="`/api/images/${encodeURIComponent(activeItemOf(slot).id)}`"
-              :download="`kedai-${activeItemOf(slot).id}`"
-              title="下载原图"
-            >保存</a>
+              title="保存原图"
+              @click="saveSlotImage(slot)"
+            >保存</button>
             <button
               type="button"
               class="kd-illust-btn is-danger"

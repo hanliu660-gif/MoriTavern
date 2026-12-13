@@ -1,6 +1,7 @@
 // 聊天路由(核心):/api/chat/send(SSE)、/api/chat/stop
-use crate::agents::engine::AgentRunRequest;
+use crate::agents::engine::{AgentRunRequest, OutboundOverride};
 use crate::api::app_state::AppState;
+pub use crate::api::chat_outbound::prepare_outbound;
 pub use crate::api::chat_raw::{generate_raw, GenerateRawBody, GenerateRawMessage};
 use crate::api::json_body::JsonBody;
 use crate::api::{db_err, err_status};
@@ -77,6 +78,9 @@ pub struct SendBody {
     /// 前端脚本 `injectPrompts` 注册的会话级动态注入提示词（Phase 5 共享契约）
     #[serde(default)]
     pub injected_prompts: Option<Vec<crate::models::types::InjectPromptItem>>,
+    /// 前端零密钥发包钩子桥（CHAT_COMPLETION_PROMPT_READY + 虚拟 window.fetch）产出的出站覆写载荷
+    #[serde(default)]
+    pub outbound_override: Option<OutboundOverride>,
 }
 
 /// 一条聊天图像附件(前端读取 File 为 data URL 后提交;`mime` 为冗余提示,
@@ -343,6 +347,12 @@ pub async fn send(
         }
     }
 
+    if let Some(ref ov) = body.outbound_override {
+        if let Err(e) = ov.validate_and_convert() {
+            return err_status(e, StatusCode::BAD_REQUEST);
+        }
+    }
+
     // 原子占位必须发生在任何消息写入之前;所有前置校验已完成。
     // 守卫随作用域自动清理:早退 / panic / 任务丢弃都必然移除条目(见 PendingRunGuard)。
     let (pending_guard, generation_lock) = {
@@ -505,6 +515,7 @@ pub async fn send(
         regenerate_assistant_id: body.regenerate_assistant_id,
         continue_assistant_id: body.continue_assistant_id,
         injected_prompts,
+        outbound_override: body.outbound_override,
     };
 
     // 后台运行 Agent(assistant 落库在 Finish 前完成;若含延迟归档步,先释放会话锁再异步执行)。

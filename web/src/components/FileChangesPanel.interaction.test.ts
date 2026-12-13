@@ -105,14 +105,31 @@ vi.mock('../api', async (importOriginal) => {
 
 // 保存通道整体 mock:测试只关心「内容与文件名进了保存调用」与取消语义,
 // 不落真实对话框/下载(jsdom 也没有 URL.createObjectURL 之外的那套能力)。
-vi.mock('../exportFile', () => ({
-  saveTextFile: vi.fn(async (name: string, content: string) => {
-    h.patchSaveArgs.push([name, content]);
-    return h.patchSaveOk;
-  }),
-  saveExportFile: vi.fn(async () => true),
-  downloadBlob: vi.fn(),
-}));
+vi.mock('../exportFile', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../exportFile')>();
+  return {
+    ...orig,
+    saveTextFile: vi.fn(async (name: string, content: string) => {
+      h.patchSaveArgs.push([name, content]);
+      return h.patchSaveOk
+        ? {
+            saved: true,
+            fileName: name,
+            path: `C:\\exports\\${name}`,
+            locationLabel: `C:\\exports\\${name}`,
+            via: 'dialog' as const,
+          }
+        : { saved: false, fileName: name, locationLabel: '', via: 'dialog' as const };
+    }),
+    saveExportFile: vi.fn(async (name: string) => ({
+      saved: true,
+      fileName: name,
+      locationLabel: name,
+      via: 'browser' as const,
+    })),
+    downloadBlob: vi.fn(),
+  };
+});
 
 import { useTaskStore } from '../stores/task';
 import FileChangesPanel from './FileChangesPanel.vue';

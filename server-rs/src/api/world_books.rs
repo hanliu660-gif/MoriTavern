@@ -175,22 +175,13 @@ pub async fn export_world_book(
         json!({ "entries": {} })
     };
     let body = serde_json::to_vec_pretty(&payload).unwrap_or_else(|_| b"{\"entries\":{}}".to_vec());
-    let ascii_name: String = rec
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let stem = ascii_name.trim_matches('_');
-    let file_name = if stem.is_empty() {
+    let raw_name = rec.name.trim();
+    let file_name = if raw_name.is_empty() {
         format!("worldbook-{id}.json")
+    } else if raw_name.to_ascii_lowercase().ends_with(".json") {
+        raw_name.to_string()
     } else {
-        format!("{stem}.json")
+        format!("{raw_name}.json")
     };
     (
         StatusCode::OK,
@@ -201,7 +192,7 @@ pub async fn export_world_book(
             ),
             (
                 axum::http::header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{file_name}\""),
+                crate::api::content_disposition_attachment(&file_name),
             ),
         ],
         body,
